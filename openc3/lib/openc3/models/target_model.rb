@@ -64,6 +64,7 @@ module OpenC3
     @@item_map_cache = {}
     @@packet_cache = {}
     @@packet_cache_mutex = Mutex.new
+    @@packet_cache_pruned_at = Time.at(0)
     @@sync_packet_count_data = {}
     @@sync_packet_count_time = nil
     @@sync_packet_count_delay_seconds = 1.0 # Sync packet counts every second
@@ -344,7 +345,14 @@ module OpenC3
 
       # Store in cache
       @@packet_cache_mutex.synchronize do
-        @@packet_cache[cache_key] = { packet: packet, time: Time.now }
+        now = Time.now
+        # A lookup only replaces its own entry, so without this every packet ever
+        # requested stays in memory (hundreds of MB per process on a large target)
+        if (now - @@packet_cache_pruned_at) >= PACKET_CACHE_TIMEOUT
+          @@packet_cache.delete_if { |_key, cached| (now - cached[:time]) >= PACKET_CACHE_TIMEOUT }
+          @@packet_cache_pruned_at = now
+        end
+        @@packet_cache[cache_key] = { packet: packet, time: now }
       end
 
       packet
@@ -377,6 +385,22 @@ module OpenC3
       raise "Target '#{target_name}' does not exist for scope: #{scope} (TargetModel)" unless get(name: target_name, scope: scope)
 
       store_for_target(target_name, scope: scope).hkeys("#{scope}__openc3#{type.to_s.downcase}__#{target_name}").sort
+    end
+
+    # Yields each packet hash under the target_name in name order. Unlike packets,
+    # only one parsed packet is held at a time: parsing a large target's whole
+    # definition at once takes hundreds of MB, which Ruby doesn't return to the OS.
+    # @yieldparam packet [Hash] Packet hash
+    def self.each_packet(target_name, type: :TLM, scope:, batch_size: 100)
+      names = packet_names(target_name, type: type, scope: scope)
+      store = store_for_target(target_name, scope: scope)
+      key = "#{scope}__openc3#{type.to_s.downcase}__#{target_name}"
+      names.each_slice(batch_size) do |batch|
+        store.hmget(key, *batch).each do |packet_json|
+          # Skip a packet removed since packet_names
+          yield JSON.parse(packet_json, allow_nan: true, create_additions: true) if packet_json
+        end
+      end
     end
 
     # Returns the names of the hidden packets without parsing every packet definition.
