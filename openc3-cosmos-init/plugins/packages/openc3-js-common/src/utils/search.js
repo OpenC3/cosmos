@@ -160,11 +160,20 @@ const tokenizedFilter = function (value, query) {
   return match.ranges.length ? match.ranges : true
 }
 
+// Closest match first: exact matches above typo matches, earlier matches
+// above later ones, and otherwise the order the items came in
+const compareRanked = function (a, b) {
+  return (
+    a.match.distance - b.match.distance ||
+    a.match.index - b.match.index ||
+    a.index - b.index
+  )
+}
+
 // Sort items so the closest matches come first, which matters because
-// auto-select-first means whatever lands on top is what Enter picks. Exact
-// matches sort above typo matches, earlier matches above later ones, and
-// anything else keeps the order it came in with. key names the property on
-// each item holding the text to match.
+// auto-select-first means whatever lands on top is what Enter picks. Items
+// that don't match go last, in the order they came in with. key names the
+// property on each item holding the text to match.
 const tokenizedSort = function (items, query, key) {
   if (!query?.trim()) {
     return items
@@ -180,13 +189,60 @@ const tokenizedSort = function (items, query, key) {
         if (a.match === b.match) return a.index - b.index
         return a.match === null ? 1 : -1
       }
-      return (
-        a.match.distance - b.match.distance ||
-        a.match.index - b.match.index ||
-        a.index - b.index
-      )
+      return compareRanked(a, b)
     })
     .map((ranked) => ranked.item)
 }
 
-export { tokenizedFilter, tokenizedMatch, tokenizedSort }
+// Where the earliest of tokens appears in text, or -1 unless every token
+// appears exactly. This matches what tokenizedMatch gives an exact match
+// (distance 0, index the start of the first range) without its typo search.
+const literalIndex = function (text, tokens) {
+  let first = text.length
+  for (const token of tokens) {
+    const index = text.indexOf(token)
+    if (index === -1) {
+      return -1
+    }
+    first = Math.min(first, index)
+  }
+  return first
+}
+
+// Filter items down to the ones matching query, closest match first, for
+// lists that do their own filtering rather than handing tokenizedFilter to
+// Vuetify. Typos are only allowed when nothing matches as typed, so "temp1"
+// lists TEMP1 and TEMP1_MEGA but not TEMP2. An item whose full name was typed
+// comes first. key names the property holding the text to match.
+const tokenizedSearch = function (items, query, key) {
+  const trimmed = query?.trim()
+  if (!trimmed) {
+    return items
+  }
+  const lower = trimmed.toLowerCase()
+  const tokens = lower.split(/\s+/)
+  // Look for exact matches first. The typo search costs far more and its
+  // results would be thrown away if anything matches exactly.
+  const matched = []
+  items.forEach((item, index) => {
+    const text = String(item[key] ?? '').toLowerCase()
+    const start = literalIndex(text, tokens)
+    if (start !== -1) {
+      const match = { distance: 0, index: start }
+      matched.push({ item, index, match, named: text === lower })
+    }
+  })
+  if (matched.length === 0) {
+    items.forEach((item, index) => {
+      const match = tokenizedMatch(item[key], trimmed)
+      if (match !== null) {
+        matched.push({ item, index, match, named: false })
+      }
+    })
+  }
+  return matched
+    .sort((a, b) => b.named - a.named || compareRanked(a, b))
+    .map((ranked) => ranked.item)
+}
+
+export { tokenizedFilter, tokenizedMatch, tokenizedSearch, tokenizedSort }

@@ -375,6 +375,58 @@ module OpenC3
       end
     end
 
+    describe "determine_latest_packets_for_items" do
+      before(:each) do
+        TargetModel.class_variable_get(:@@item_map_cache).clear
+        Store.set("DEFAULT__INST__item_to_packet_map", JSON.generate({ "A" => ["P1", "P2", "P3"], "B" => ["P1", "P2", "P3"], "C" => ["P3"] }))
+        Store.hset("DEFAULT__tlm__INST", "P1", JSON.generate({ "PACKET_TIMESECONDS" => 20.0 }))
+        Store.hset("DEFAULT__tlm__INST", "P2", JSON.generate({ "PACKET_TIMESECONDS" => 30.0 }))
+        Store.hset("DEFAULT__tlm__INST", "P3", JSON.generate({ "PACKET_TIMESECONDS" => nil }))
+      end
+
+      it "returns the packet received most recently for each item" do
+        latest = CvtModel.determine_latest_packets_for_items("INST", ["A", "B", "C"], scope: "DEFAULT")
+        # C's only packet was never received so it's returned anyway
+        expect(latest).to eql({ "A" => "P2", "B" => "P2", "C" => "P3" })
+      end
+
+      it "reads every candidate packet once in a single call however many items share it" do
+        packets = {}
+        expect(Store.instance).to receive(:hmget).once.with("DEFAULT__tlm__INST", "P1", "P2", "P3").and_call_original
+        expect(Store.instance).not_to receive(:hget).with("DEFAULT__tlm__INST", anything)
+        CvtModel.determine_latest_packets_for_items("INST", ["A", "B", "C"], scope: "DEFAULT", packets: packets)
+        # The hashes read are returned so values can be looked up without reading them again
+        expect(packets.keys).to contain_exactly("P1", "P2", "P3")
+        expect(packets["P2"]).to eql({ "PACKET_TIMESECONDS" => 30.0 })
+      end
+
+      it "uses packets read within the cache timeout" do
+        CvtModel.determine_latest_packets_for_items("INST", ["A"], cache_timeout: 10, scope: "DEFAULT")
+        expect(Store.instance).not_to receive(:hmget)
+        expect(CvtModel.determine_latest_packets_for_items("INST", ["B"], cache_timeout: 10, scope: "DEFAULT")).to eql({ "B" => "P2" })
+      end
+
+      it "reads the CVT from the target's db_shard" do
+        # The mocks keep a separate Redis per db_shard
+        allow(Store).to receive(:db_shard_for_target).and_return(1)
+        shard_store = Store.instance(db_shard: 1)
+        shard_store.set("DEFAULT__INST__item_to_packet_map", JSON.generate({ "A" => ["P1", "P2"] }))
+        shard_store.hset("DEFAULT__tlm__INST", "P1", JSON.generate({ "PACKET_TIMESECONDS" => 50.0 }))
+        shard_store.hset("DEFAULT__tlm__INST", "P2", JSON.generate({ "PACKET_TIMESECONDS" => 40.0 }))
+        # db_shard 0 says P2
+        expect(CvtModel.determine_latest_packets_for_items("INST", ["A"], scope: "DEFAULT")).to eql({ "A" => "P1" })
+      end
+
+      it "complains about items which don't exist" do
+        expect { CvtModel.determine_latest_packets_for_items("INST", ["A", "NOPE"], scope: "DEFAULT") }.to raise_error(RuntimeError, "Item 'INST LATEST NOPE' does not exist for scope: DEFAULT")
+      end
+
+      it "complains about packets with no current values" do
+        Store.hdel("DEFAULT__tlm__INST", "P2")
+        expect { CvtModel.determine_latest_packets_for_items("INST", ["A"], scope: "DEFAULT") }.to raise_error(RuntimeError, "Packet 'INST P2' has no current values in CVT")
+      end
+    end
+
     describe "overrides" do
       it "returns all overrides the CVT" do
         model = TargetModel.new(folder_name: "INST", name: "INST", scope: "DEFAULT")

@@ -33,17 +33,19 @@ from openc3.utilities.time import formatted
 from test.test_helper import System, mock_redis, setup_system, shard_redis
 
 
-ORIGINAL_PACKET_ITEM = TargetModel.packet_item
+ORIGINAL_PACKET = TargetModel.packet
 PLAIN_TEMP1 = {"name": "TEMP1", "data_type": "UINT", "limits": {}}
 
 
 # Make TEMP1 a LATEST item in HEALTH_STATUS and PARAMS. PARAMS TEMP1 is the
 # same as HEALTH_STATUS TEMP1 unless params_temp1 is given.
 def latest_candidates(params_temp1=None):
-    def packet_item(target_name, packet_name, item_name, type="TLM", scope="DEFAULT"):
-        if packet_name == "PARAMS" and item_name == "TEMP1":
-            return params_temp1 or ORIGINAL_PACKET_ITEM("INST", "HEALTH_STATUS", "TEMP1", scope=scope)
-        return ORIGINAL_PACKET_ITEM(target_name, packet_name, item_name, type=type, scope=scope)
+    def packet(target_name, packet_name, type="TLM", scope="DEFAULT"):
+        result = ORIGINAL_PACKET(target_name, packet_name, type=type, scope=scope)
+        if packet_name == "PARAMS":
+            temp1 = params_temp1 or TargetModel.packet_item("INST", "HEALTH_STATUS", "TEMP1", scope=scope)
+            result = {**result, "items": [*result["items"], temp1]}
+        return result
 
     def item_map(target_name, scope="DEFAULT"):
         return {"TEMP1": ["HEALTH_STATUS", "PARAMS"]}
@@ -52,7 +54,7 @@ def latest_candidates(params_temp1=None):
         return set(packets)
 
     def decorator(func):
-        func = patch.object(TargetModel, "packet_item", new=packet_item)(func)
+        func = patch.object(TargetModel, "packet", new=packet)(func)
         func = patch.object(CvtModel, "tsdb_packets_with_tables", new=packets_with_tables)(func)
         return patch.object(TargetModel, "get_item_to_packet_map", new=item_map)(func)
 
@@ -853,6 +855,20 @@ class TestTlmApi(unittest.TestCase):
         self.assertEqual(vals[14][2], "RED_LOW")
 
     # get_tlm_values
+    def test_get_tlm_values_reads_each_latest_candidate_packet_once_however_many_items_share_it(self):
+        expected = [tlm_raw("INST LATEST CCSDSVER"), tlm_raw("INST LATEST CCSDSTYPE")]
+        packet_names = TargetModel.get_item_to_packet_map("INST", scope="DEFAULT")["CCSDSVER"]
+        self.assertGreater(len(packet_names), 1)
+        redis = shard_redis(0)
+        with (
+            patch.object(CvtModel, "get", side_effect=AssertionError("CvtModel.get called")),
+            patch.object(redis, "hmget", wraps=redis.hmget) as hmget,
+        ):
+            # No cache_timeout so the tlm_raw calls above aren't reused
+            vals = get_tlm_values(["INST__LATEST__CCSDSVER__RAW", "INST__LATEST__CCSDSTYPE__RAW"], cache_timeout=0)
+        hmget.assert_called_once_with("DEFAULT__tlm__INST", packet_names)
+        self.assertEqual([val[0] for val in vals], expected)
+
     def test_get_tlm_values_complains_about_non_existant_targets(self):
         with self.assertRaisesRegex(RuntimeError, "Packet 'BLAH HEALTH_STATUS' has no current values in CVT"):
             get_tlm_values(["BLAH__HEALTH_STATUS__TEMP1__CONVERTED"])
@@ -979,7 +995,7 @@ class TestTlmApi(unittest.TestCase):
     @latest_candidates()
     def test_get_tlm_values_historical_latest_range_of_only_latest_uses_the_current_packet(self):
         with (
-            patch.object(CvtModel, "determine_latest_packet_for_item", return_value="PARAMS"),
+            patch.object(CvtModel, "determine_latest_packets_for_items", return_value={"TEMP1": "PARAMS"}),
             patch.object(CvtModel, "tsdb_lookup", return_value=[]) as tsdb_lookup,
         ):
             get_tlm_values(
@@ -1070,7 +1086,7 @@ class TestTlmApi(unittest.TestCase):
     @latest_candidates(params_temp1=PLAIN_TEMP1)
     def test_get_tlm_values_historical_latest_range_of_only_latest_uses_the_current_packet_type_and_limits(self):
         with (
-            patch.object(CvtModel, "determine_latest_packet_for_item", return_value="PARAMS"),
+            patch.object(CvtModel, "determine_latest_packets_for_items", return_value={"TEMP1": "PARAMS"}),
             patch.object(CvtModel, "tsdb_lookup", return_value=[]) as tsdb_lookup,
         ):
             get_tlm_values(
@@ -1082,15 +1098,36 @@ class TestTlmApi(unittest.TestCase):
 
     @latest_candidates(params_temp1=PLAIN_TEMP1)
     def test_get_tlm_available_returns_the_best_type_and_limits_of_any_latest_packet(self):
-        with patch.object(CvtModel, "determine_latest_packet_for_item", return_value="PARAMS"):
+        with patch.object(CvtModel, "determine_latest_packets_for_items", return_value={"TEMP1": "PARAMS"}):
             self.assertEqual(
                 get_tlm_available(["INST__LATEST__TEMP1__FORMATTED"]), ["INST__LATEST__TEMP1__FORMATTED__LIMITS"]
             )
 
+    @patch("openc3.api.tlm_api.authorize")
+    def test_get_tlm_available_authorizes_and_reads_each_latest_candidate_packet_once(self, mock_authorize):
+        with patch.object(TargetModel, "packet_item", side_effect=AssertionError("packet_item called")):
+            available = get_tlm_available(
+                [
+                    "INST__LATEST__CCSDSVER__CONVERTED",
+                    "INST__LATEST__CCSDSTYPE__CONVERTED",
+                    "INST__LATEST__CCSDSSHF__CONVERTED",
+                ]
+            )
+        self.assertEqual(
+            available,
+            ["INST__LATEST__CCSDSVER__RAW", "INST__LATEST__CCSDSTYPE__CONVERTED", "INST__LATEST__CCSDSSHF__CONVERTED"],
+        )
+        authorized = [
+            (call.kwargs["target_name"], call.kwargs["packet_name"]) for call in mock_authorize.call_args_list
+        ]
+        # CCSDSVER is in every INST packet
+        self.assertGreater(len(authorized), 1)
+        self.assertEqual(len(authorized), len(set(authorized)))
+
     @latest_candidates()
     @patch("openc3.api.tlm_api.authorize")
     def test_get_tlm_available_latest_authorizes_every_candidate(self, mock_authorize):
-        with patch.object(CvtModel, "determine_latest_packet_for_item", return_value="PARAMS"):
+        with patch.object(CvtModel, "determine_latest_packets_for_items", return_value={"TEMP1": "PARAMS"}):
             get_tlm_available(["INST__LATEST__TEMP1__CONVERTED"])
         self.assertCountEqual(
             [call.kwargs["packet_name"] for call in mock_authorize.call_args_list], ["HEALTH_STATUS", "PARAMS"]
