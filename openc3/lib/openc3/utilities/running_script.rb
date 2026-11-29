@@ -589,6 +589,13 @@ class RunningScript
         process.environment['OPENC3_API_USER'] = ENV.fetch('OPENC3_API_USER', nil)
         if ENV['OPENC3_SERVICE_PASSWORD']
           auth_secret = { 'user' => ENV.fetch('OPENC3_API_USER', nil), 'password' => ENV.fetch('OPENC3_SERVICE_PASSWORD') }
+        elsif username != 'Anonymous'
+          # Without a service password (Enterprise) a script authenticates with the
+          # user's offline access token. Script Runner only requests one for users
+          # who have the Keycloak offline_access role.
+          raise "No offline access token for user '#{username}'. Scripts run with the user's Keycloak offline access token. " \
+                "An administrator must assign the 'offline_access' realm role to '#{username}' in Keycloak, " \
+                "then the user must log out of COSMOS and log back in."
         else
           raise "No authentication available for script"
         end
