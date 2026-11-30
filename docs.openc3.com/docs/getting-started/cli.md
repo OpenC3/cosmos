@@ -320,6 +320,33 @@ You can optionally pass it the scope to install the plugin in (for Enterprise) a
 
 There is also a `--variables` option, which allows you to pass the path to a JSON file containing your plugin variables. This is the same as the optional variables file mentioned above for `cli validate`.
 
+### Upgrading an Installed Plugin
+
+When you run `cli load` without a plugin hash file, COSMOS decides whether the gem upgrades an installed plugin by comparing names. It takes the gem file name, drops `.gem`, and drops everything after the **last hyphen**, which it treats as the version. It does the same to each installed plugin name, after removing the `__<timestamp>` suffix that `cli list` shows.
+
+- **Names match and the file name is different:** COSMOS upgrades that plugin and keeps its existing plugin variables.
+- **Names match and the file name is identical:** COSMOS prints `No version change detected` and changes nothing.
+- **No name matches:** COSMOS installs the gem as a new plugin. If the new plugin defines a microservice the installed one already has, the install fails with an error such as `openc3_microservices:DEFAULT__USER__CFDP already exists at create`.
+
+**Don't rename the gem file.** Load it under the name `gem build` gives it, `<gem name>-<version>.gem`. COSMOS also uses the file name to decide which old versions of the gem to remove on install, and which gem to remove on unload (see [Microservices](/docs/development/microservices)). A renamed file can stop upgrades from matching and leave old gems behind in `/gems/gems`.
+
+If your pipeline needs to tag each build with an identifier such as a commit hash, put it in the version when you build, separated by a period:
+
+```bash
+% openc3.sh cli rake build VERSION=1.0.1.abcdefg
+```
+
+This produces `openc3-cosmos-cfdp-1.0.1.abcdefg.gem`. RubyGems treats a version that contains letters as a prerelease, which COSMOS installs normally.
+
+| Gem file                               | Compared as                | Upgrades an installed `openc3-cosmos-cfdp-1.0.0.gem`?                                                                 |
+| -------------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `openc3-cosmos-cfdp-1.0.1.gem`         | `openc3-cosmos-cfdp`       | Yes                                                                                                                   |
+| `openc3-cosmos-cfdp-1.0.1.abcdefg.gem` | `openc3-cosmos-cfdp`       | Yes                                                                                                                   |
+| `openc3-cosmos-cfdp-1.0.1-abcdefg.gem` | `openc3-cosmos-cfdp-1.0.1` | No. It installs as a new plugin, old gems aren't cleaned up, and the gem can't be removed when the plugin is unloaded |
+| `openc3-cosmos-cfdp-1.0.1_abcdefg.gem` | `openc3-cosmos-cfdp`       | Yes, but the gem can't be removed when the plugin is unloaded                                                         |
+
+If a plugin is already installed under a name that won't match, upgrade it once from the [Admin Plugins tab](/docs/tools/admin#plugins). That keeps its variables and installs it under the new file name, so later `cli load` upgrades match on their own. Running `cli unload` and then `cli load` also works, but the plugin variables go back to their defaults.
+
 ## List
 
 <span class="badge badge--secondary since-heading">Since 5.16.0</span>
