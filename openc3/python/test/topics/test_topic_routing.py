@@ -199,11 +199,12 @@ class TestRouterTopicMultipleDbShards(unittest.TestCase):
         shard(1).write_topic("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", {"a": "tlm"})
         RouterTopic.connect_router("ROUTE", scope="DEFAULT")
         topics = {received.get(timeout=3), received.get(timeout=3)}
-        stop.set()
-        # The generator only acks when it's resumed with the result
+        # The generator only acks when it's resumed with the result so keep the
+        # reader running until the ack is written
         deadline = time.time() + 3
         while shard(2).exists("{DEFAULT__ACKCMD}ROUTER__ROUTE") == 0 and time.time() < deadline:
             time.sleep(0.01)
+        stop.set()
         self.assertEqual(topics, {"DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", "{DEFAULT__CMD}ROUTER__ROUTE"})
         self.assertEqual(shard(2).xlen("{DEFAULT__CMD}ROUTER__ROUTE"), 1)
         self.assertEqual(shard(0).exists("{DEFAULT__CMD}ROUTER__ROUTE"), 0)

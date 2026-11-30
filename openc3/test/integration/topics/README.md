@@ -4,15 +4,15 @@
 `DbShardResolver` in `openc3/lib/openc3/utilities/db_shard_resolver.rb` and
 `openc3/python/openc3/utilities/db_shard_resolver.py`):
 
-| Topic                                     | db_shard                    |
-| ----------------------------------------- | --------------------------- |
-| `SCOPE__TELEMETRY__{INST}__HEALTH_STATUS` | target `INST`               |
-| `SCOPE__DECOMINTERFACE__{INST}`           | target `INST`               |
-| `{SCOPE__CMD}TARGET__INST` (and `ACKCMD`) | target `INST`               |
-| `{SCOPE__CMD}INTERFACE__X` (and `ACKCMD`) | interface `X`               |
-| `{SCOPE__CMD}ROUTER__X` (and `ACKCMD`)    | router `X`                  |
-| `MICROSERVICE__SCOPE__DECOM__INST`        | microservice                |
-| anything else                             | 0, or the `default_db_shard` |
+| Topic                                     | db_shard                        |
+| ----------------------------------------- | ------------------------------- |
+| `SCOPE__TELEMETRY__{INST}__HEALTH_STATUS` | target `INST`                   |
+| `SCOPE__DECOMINTERFACE__{INST}`           | target `INST`                   |
+| `{SCOPE__CMD}TARGET__INST` (and `ACKCMD`) | target `INST`                   |
+| `{SCOPE__CMD}INTERFACE__X` (and `ACKCMD`) | interface `X`                   |
+| `{SCOPE__CMD}ROUTER__X` (and `ACKCMD`)    | router `X`                      |
+| `MICROSERVICE__SCOPE__DECOM__INST`        | microservice                    |
+| anything else                             | 0, or the `non_target_db_shard` |
 
 The unit tests give each db_shard its own mock Redis, but the mocks don't
 block in XREAD so the multi db_shard read timing is only covered here, against
@@ -32,12 +32,11 @@ db_shard. Stop them with `docker compose -f docker-compose.test.yml down`.
 
 ## Tests
 
-```bash
-cd openc3
-bundle exec rspec test/integration/topics/ruby
+From the repository root:
 
-cd openc3/python
-uv run pytest ../test/integration/topics/python
+```bash
+(cd openc3 && bundle exec rspec test/integration/topics/ruby)
+(cd openc3/python && uv run pytest ../test/integration/topics/python)
 ```
 
 The tests that need `Topic` to route by name are skipped when run against an
@@ -60,12 +59,11 @@ routed by name, so the same script measures both:
 `cmd_round_trip_two_shards` is dominated by the split read timeout: each pass
 blocks on the idle db_shard for its share (500ms) of the 1s timeout.
 
-```bash
-cd openc3
-bundle exec ruby test/integration/topics/ruby/benchmark_topic_routing.rb <label> [runs]
+From the repository root:
 
-cd openc3/python
-uv run python ../test/integration/topics/python/benchmark_topic_routing.py <label> [runs]
+```bash
+(cd openc3 && bundle exec ruby test/integration/topics/ruby/benchmark_topic_routing.rb <label> [runs])
+(cd openc3/python && uv run python ../test/integration/topics/python/benchmark_topic_routing.py <label> [runs])
 ```
 
 `run_against.sh` runs both languages against another git ref (checked out

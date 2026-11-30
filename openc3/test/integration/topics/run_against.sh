@@ -32,6 +32,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 OPENC3=$(cd "$HERE/../../.." && pwd)
 REPO=$(git -C "$OPENC3" rev-parse --show-toplevel)
 HEAD_LABEL=$(git -C "$REPO" rev-parse --abbrev-ref HEAD)
+# Keep the labels apart when this checkout is on the ref, e.g. comparing
+# uncommitted changes against main
+if [[ "$HEAD_LABEL" == "$REF" ]]; then
+  HEAD_LABEL="$HEAD_LABEL-checkout"
+fi
 
 WORKTREE=$(mktemp -d)
 cleanup() {

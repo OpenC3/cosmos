@@ -23,8 +23,8 @@ services:
   valkey-shard0:
     <<: *valkey
     ports:
-      - "127.0.0.1:6390:6379"
+      - "127.0.0.1:${OPENC3_TOPICS_SHARD0_PORT:-6390}:6379"
   valkey-shard1:
     <<: *valkey
     ports:
-      - "127.0.0.1:6391:6379"
+      - "127.0.0.1:${OPENC3_TOPICS_SHARD1_PORT:-6391}:6379"

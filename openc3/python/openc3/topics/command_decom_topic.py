@@ -114,3 +114,4 @@ class CommandDecomTopic(Topic):
                     return value
 
                 return cmd_item[param_name]
+        return None

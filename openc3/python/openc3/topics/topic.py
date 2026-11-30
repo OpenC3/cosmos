@@ -428,7 +428,7 @@ class Topic(metaclass=TopicMeta):
             db_shard: Explicit db_shard or None to route by the topic name.
 
         Returns:
-            (msg_id, msg_hash) or (None, None).
+            (msg_id, msg_hash) or None if the topic is empty.
         """
         return cls.store_for_topic(topic, db_shard).get_oldest_message(topic)
 

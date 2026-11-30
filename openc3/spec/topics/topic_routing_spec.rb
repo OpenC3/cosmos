@@ -198,6 +198,9 @@ module OpenC3
         EphemeralStore.instance(db_shard: 1).write_topic('DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS', { 'a' => 'tlm' })
         RouterTopic.connect_router('ROUTE', scope: 'DEFAULT')
         2.times { received.pop(timeout: 3) && nil }
+        # The ack is written after the block returns so wait for it before killing the reader
+        deadline = Time.now + 3
+        sleep 0.01 while !EphemeralStore.instance(db_shard: 2).exists?('{DEFAULT__ACKCMD}ROUTER__ROUTE') and Time.now < deadline
       ensure
         thread.kill
         thread.join
