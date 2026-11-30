@@ -142,13 +142,13 @@ COSMOS includes several built-in color themes that change the look and feel of t
 
 The available themes are:
 
-| Theme | Description |
-|-------|-------------|
+| Theme           | Description                                 |
+| --------------- | ------------------------------------------- |
 | Astro (Default) | Standard Astro dark theme with blue accents |
-| Dark Cobalt | Neutral grey with cobalt blue accent |
-| Dark Indigo | Cool grey with indigo/purple accent |
-| Dark Slate | Blue-grey with teal/cyan accent |
-| Dark Emerald | Neutral grey with emerald green accent |
+| Dark Cobalt     | Neutral grey with cobalt blue accent        |
+| Dark Indigo     | Cool grey with indigo/purple accent         |
+| Dark Slate      | Blue-grey with teal/cyan accent             |
+| Dark Emerald    | Neutral grey with emerald green accent      |
 
 The selected theme is a system-wide setting that applies to all users. After saving, each user must refresh their browser to see the updated theme.
 
