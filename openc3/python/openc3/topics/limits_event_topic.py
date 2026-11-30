@@ -11,6 +11,7 @@
 
 import json
 import re
+import time
 
 from openc3.system.system import System
 from openc3.topics.topic import Topic
@@ -26,29 +27,184 @@ from openc3.utilities.store import Store
 # While this isn't a clean separation of topics (streams) and models (key-value)
 # it helps maintain consistency as the topic and model are linked.
 class LimitsEventTopic(Topic):
-    # Returns the items in a limits group grouped by target and packet, or None if the
-    # group is undefined. Reads the store directly to avoid a circular reference to TargetModel.
+    LIMITS_GROUP_PACKET = "LIMITS_GROUP"
+
+    # Limits groups are stored in <SCOPE>__limits_groups under <TARGET>__<GROUP>.
+    # Group names can't contain a double underscore so the key is unambiguous.
     @classmethod
-    def limits_group_items(cls, group_name, scope):
-        group = Store.hget(f"{scope}__limits_groups", group_name)
-        if group is None:
-            return None
-        items = {}
-        for target_name, packet_name, item_name in json.loads(group):
-            items.setdefault(target_name, {}).setdefault(packet_name, []).append(item_name)
-        return items
+    def limits_group_key(cls, target_name, group_name):
+        return f"{target_name}__{group_name}"
+
+    # Returns the target name and group name of a store key. Groups stored before
+    # they were owned by a target have no target name.
+    @classmethod
+    def split_limits_group_key(cls, key):
+        parts = key.split("__", 1)
+        if len(parts) == 1:
+            return None, key
+        return parts[0], parts[1]
 
     @classmethod
-    def _active_db_shards(cls, scope):
-        """Collect all unique target db_shards from TargetModel"""
+    def _limits_groups(cls, scope):
+        groups = Store.hgetall(f"{scope}__limits_groups") or {}
+        return {(k.decode() if isinstance(k, bytes) else k): v for k, v in groups.items()}
+
+    # Finds the store key of a limits group from the arguments passed to the
+    # limits group APIs: either a target name and group name or just a group name.
+    # A group name alone must only be defined by one target. It can also be the
+    # TARGET__GROUP key returned by get_limits_groups for a name several targets share.
+    @classmethod
+    def find_limits_group(cls, target_name, group_name, scope):
+        group_name = str(group_name).upper()
+        keys = list(cls._limits_groups(scope).keys())
+        # Like Ruby an empty target name is a target name, not an omitted one
+        if target_name is not None:
+            target_name = str(target_name).upper()
+            key = cls.limits_group_key(target_name, group_name)
+            if key in keys:
+                return key
+            raise RuntimeError(
+                f"LIMITS_GROUP {target_name} {group_name} undefined. Ensure target {target_name} contains the line: LIMITS_GROUP {group_name}"
+            )
+
+        # An exact match is a TARGET__GROUP key or a group stored before groups were owned by a target
+        if group_name in keys:
+            return group_name
+
+        matches = [key for key in keys if cls.split_limits_group_key(key)[1] == group_name]
+        if len(matches) == 0:
+            raise RuntimeError(
+                f"LIMITS_GROUP {group_name} undefined. Ensure your telemetry definition contains the line: LIMITS_GROUP {group_name}"
+            )
+        if len(matches) == 1:
+            return matches[0]
+        targets = sorted(cls.split_limits_group_key(key)[0] for key in matches)
+        raise RuntimeError(
+            f"LIMITS_GROUP {group_name} is defined by targets {', '.join(targets)}. "
+            f"Specify the target name and the group name, e.g. ('{targets[0]}', '{group_name}')."
+        )
+
+    # Returns the store key of the group named by a limits group event. Events without
+    # a target name (written before groups were owned by a target) name a group defined
+    # by only one target.
+    @classmethod
+    def limits_group_event_key(cls, event, scope):
+        target_name = event.get("target_name")
+        group_name = event.get("group_name")
+        if target_name:
+            return cls.limits_group_key(target_name, group_name)
+        try:
+            return cls.find_limits_group(None, group_name, scope)
+        except RuntimeError:
+            return None
+
+    # Whether a limits group event applies to the items of nested groups.
+    # Only events which say otherwise (cascade: False) don't.
+    @classmethod
+    def limits_group_event_cascade(cls, event):
+        return event.get("cascade") is not False
+
+    # Returns the items in a limits group grouped by target and packet, or None if the
+    # group is undefined. Reads the store directly to avoid a circular reference to TargetModel.
+    # key is the store key of the group (see limits_group_key). cascade is whether
+    # to include the items of nested groups.
+    @classmethod
+    def limits_group_items(cls, key, scope, cascade=True):
+        if key is None:
+            return None
+        groups = cls._limits_groups(scope)
+        if key not in groups:
+            return None
+        items = {}
+        cls._expand_limits_group(key, groups, items, set(), set(), cascade)
+        return items
+
+    # Returns the store keys of a group and, with cascade, of every defined group
+    # nested below it. These are the groups whose own enabled flag a
+    # LIMITS_GROUP_ENABLE_STATE event sets or clears (see limits_group_settings).
+    # Empty if the group is undefined.
+    @classmethod
+    def limits_group_keys(cls, key, scope, cascade=True):
+        if key is None:
+            return []
+        groups = cls._limits_groups(scope)
+        if key not in groups:
+            return []
+        if not cascade:
+            return [key]
+        visited = set()
+        cls._expand_limits_group(key, groups, {}, visited, set(), True)
+        return [group for group in visited if group in groups]
+
+    # A group can be disabled itself (by disable_limits_group with cascade False)
+    # independent of its members. Groups without a setting are enabled. Returns
+    # the settings keyed by group store key, e.g. {"enabled": False}.
+    @classmethod
+    def limits_group_settings(cls, scope):
+        settings = Store.hgetall(f"{scope}__limits_group_settings") or {}
+        return {(key.decode() if isinstance(key, bytes) else key): json.loads(value) for key, value in settings.items()}
+
+    # Nested groups are members named <TARGET> LIMITS_GROUP <GROUP>. They have no limits
+    # of their own so expand them into the items of the child group, unless cascade
+    # is False in which case they're skipped. Children which aren't defined (yet) are
+    # ignored and each group is only expanded once which also guards against cycles.
+    # seen holds the items already added.
+    @classmethod
+    def _expand_limits_group(cls, key, groups, items, visited, seen, cascade=True):
+        if key in visited:
+            return
+        visited.add(key)
+        group = groups.get(key)
+        if group is None:
+            return
+        for target_name, packet_name, item_name in json.loads(group):
+            if packet_name == cls.LIMITS_GROUP_PACKET:
+                if cascade:
+                    cls._expand_limits_group(
+                        cls.limits_group_key(target_name, item_name), groups, items, visited, seen, cascade
+                    )
+            # A set rather than a scan of the item list since groups can contain many thousands of items
+            elif (target_name, packet_name, item_name) not in seen:
+                seen.add((target_name, packet_name, item_name))
+                items.setdefault(target_name, {}).setdefault(packet_name, []).append(item_name)
+
+    # How long the set of active db_shards is cached. Every limits event is
+    # written to every active db_shard, and looking them up reads and parses every
+    # target, which is too slow to do per event when many items change state.
+    # Only LIMITS_CHANGE events use the cache, so a target added on a new db_shard
+    # gets them within this time. Decom microservices ignore LIMITS_CHANGE events,
+    # and the events that change their limits always look up the current db_shards.
+    ACTIVE_DB_SHARDS_CACHE_TIMEOUT = 10  # seconds
+    _active_db_shards_cache = {}
+
+    @classmethod
+    def _active_db_shards(cls, scope, use_cache=True):
+        """Collect all unique target db_shards from TargetModel
+
+        use_cache: Whether to return the cached db_shards if they haven't timed out.
+        The db_shards are cached either way."""
+        now = time.monotonic()
+        cached = cls._active_db_shards_cache.get(scope)
+        if use_cache and cached and now < cached[0]:
+            return cached[1]
+
         db_shards = {0}
         for _name, json_data in Store.hgetall(f"{scope}__openc3_targets").items():
             parsed = json.loads(json_data)
             db_shards.add(int(parsed.get("db_shard", 0) or 0))
+        db_shards = frozenset(db_shards)
+        cls._active_db_shards_cache[scope] = (now + cls.ACTIVE_DB_SHARDS_CACHE_TIMEOUT, db_shards)
         return db_shards
 
     @classmethod
-    def write(cls, event, scope):
+    def clear_active_db_shards_cache(cls):
+        cls._active_db_shards_cache = {}
+
+    # publish: Whether to write the event to the limits events stream. When False
+    #   only the store is updated, which a decom microservice uses while resyncing
+    #   so the resync can't flood the stream it is recovering from.
+    @classmethod
+    def write(cls, event, scope, publish=True):
         match event["type"]:
             case "LIMITS_CHANGE":
                 # The current_limits hash keeps only the current limits state of items
@@ -104,11 +260,25 @@ class LimitsEventTopic(Topic):
                     field,
                     json.dumps(limits_settings),
                 )
+                if not event.get("enabled", False):
+                    cls.clear_disabled_current_limits([field], scope)
 
             case "LIMITS_GROUP_ENABLE_STATE":
                 # Groups can contain many thousands of items so read and write the settings in bulk
                 fields = []
-                for target_name, packets in (cls.limits_group_items(event["group_name"], scope) or {}).items():
+                key = cls.limits_group_event_key(event, scope)
+                cascade = cls.limits_group_event_cascade(event)
+                # Only disabling with cascade false disables the group itself, so a group of
+                # only nested groups can be disabled on its own. Otherwise the group, and with
+                # cascade every group below it, follows its members again: with cascade they're
+                # all changed too, and a later change to any member then shows in the group.
+                group_keys = cls.limits_group_keys(key, scope, cascade)
+                if group_keys:
+                    if not cascade and not event["enabled"]:
+                        Store.hset(f"{scope}__limits_group_settings", key, json.dumps({"enabled": False}))
+                    else:
+                        Store.hdel(f"{scope}__limits_group_settings", *group_keys)
+                for target_name, packets in (cls.limits_group_items(key, scope, cascade) or {}).items():
                     for packet_name, item_names in packets.items():
                         for item_name in item_names:
                             fields.append(f"{target_name}__{packet_name}__{item_name}")
@@ -120,6 +290,8 @@ class LimitsEventTopic(Topic):
                         limits_settings["enabled"] = event["enabled"]
                         updates[field] = json.dumps(limits_settings)
                     Store.hset(f"{scope}__current_limits_settings", mapping=updates)
+                    if not event.get("enabled", False):
+                        cls.clear_disabled_current_limits(fields, scope)
 
             case "LIMITS_STATE_COLOR":
                 # Persist the state color so it survives a decom microservice restart (applied by sync_system)
@@ -150,9 +322,14 @@ class LimitsEventTopic(Topic):
             case _:
                 raise RuntimeError(f"Invalid limits event type '{event['type']}'")
 
-        # Write to all active db_shards so each decom microservice can read limits events inline
+        if not publish:
+            return
+
+        # Write to all active db_shards so each decom microservice can read limits events inline.
+        # Only LIMITS_CHANGE events are frequent enough to need the cache. The rest change
+        # decom limits so they must reach a decom on a db_shard that was just added.
         msg_hash = {"event": json.dumps(event, cls=JsonEncoder)}
-        for db_shard in cls._active_db_shards(scope):
+        for db_shard in cls._active_db_shards(scope, use_cache=event["type"] == "LIMITS_CHANGE"):
             Topic.write_topic(f"{scope}__openc3_limits_events", msg_hash, "*", 1000, db_shard=db_shard)
 
     # Remove the JSON encoding to return hashes directly
@@ -241,6 +418,17 @@ class LimitsEventTopic(Topic):
                 if re.match(rf"^{target_name}__", item):
                     Store.hdel(f"{scope}__current_limits_settings", item)
 
+        # Removing the target removes its groups so a reinstalled target, or a new
+        # group with the same name, doesn't start disabled
+        if not packet_name:
+            groups = [
+                group.decode() if isinstance(group, bytes) else group
+                for group in (Store.hkeys(f"{scope}__limits_group_settings") or [])
+            ]
+            groups = [group for group in groups if group.startswith(f"{target_name}__")]
+            if groups:
+                Store.hdel(f"{scope}__limits_group_settings", *groups)
+
     # Removes a limits set from the limits_sets hash and from the
     # current_limits_settings of every item. Note that the set is not removed
     # from the TargetModel packet definitions; that is cleaned up on the next
@@ -282,18 +470,24 @@ class LimitsEventTopic(Topic):
         return [int(x) for x in oldest_id.split("-")] > [int(x) for x in previous_id.split("-")]
 
     # Reload all limits state from the store, used to recover from missed limits events.
-    # System.limits_set() always queries Redis so only the item settings need syncing.
+    # telemetry is the packets by target to update, default all in System
     @classmethod
-    def resync_system(cls, scope):
-        cls.sync_system(scope)
+    def resync_system(cls, scope, telemetry=None):
+        System.set_limits_set(cls.current_set(scope), scope)
+        cls.sync_system(scope, telemetry=telemetry)
 
     # Update the local System based on overall state
+    # telemetry is the packets by target to update, default all in System.
+    # Decom microservices sharing a process pass just their own targets because
+    # disabling limits calls the target's limits change callback every time.
     @classmethod
-    def sync_system(cls, scope):
+    def sync_system(cls, scope, telemetry=None):
         all_limits_settings = Store.hgetall(f"{scope}__current_limits_settings")
         # decode the binary string keys to strings
         all_limits_settings = {k.decode(): v for (k, v) in all_limits_settings.items()}
-        telemetry = System.telemetry.all()
+        if telemetry is None:
+            telemetry = System.telemetry.all()
+        disabled_fields = []
         for item, limits_settings in all_limits_settings.items():
             target_name, packet_name, item_name = item.split("__")
             target = telemetry.get(target_name, None)
@@ -312,7 +506,10 @@ class LimitsEventTopic(Topic):
                             continue
                         if limits_set == "state_colors":
                             for state_name, color in settings.items():
-                                System.limits.set_state_color(target_name, packet_name, item_name, state_name, color)
+                                # Earlier versions of the Ruby API saved a cleared color as "" so treat it as cleared
+                                System.limits.set_state_color(
+                                    target_name, packet_name, item_name, state_name, color or None
+                                )
                             continue
                         if change_type:
                             Logger.warn(
@@ -338,6 +535,22 @@ class LimitsEventTopic(Topic):
                             System.limits.enable(target_name, packet_name, item_name)
                         else:
                             System.limits.disable(target_name, packet_name, item_name)
+                            disabled_fields.append(item)
+        cls.clear_disabled_current_limits(disabled_fields, scope)
+
+    # Clear any limits state left in current_limits for disabled items in one pass.
+    # Disabling an item only publishes a LIMITS_CHANGE (which clears its state) when
+    # the decom microservice has a local state for it. After a decom restart the local
+    # state is nil until the next packet, while current_limits can still hold the state
+    # from before the restart. An item disabled while the decom wasn't running is the same.
+    @classmethod
+    def clear_disabled_current_limits(cls, fields, scope):
+        if not fields:
+            return
+        states = Store.hmget(f"{scope}__current_limits", fields)
+        updates = {field: "" for field, state in zip(fields, states, strict=True) if state}
+        if updates:
+            Store.hset(f"{scope}__current_limits", mapping=updates)
 
     # Process a single limits event dict and update the local System accordingly.
     # Called inline by DecomMicroservice when reading from the limits events topic.
@@ -389,7 +602,12 @@ class LimitsEventTopic(Topic):
 
             case "LIMITS_GROUP_ENABLE_STATE":
                 enabled = event.get("enabled", False)
-                for target_name, packets in (cls.limits_group_items(event["group_name"], scope) or {}).items():
+                for target_name, packets in (
+                    cls.limits_group_items(
+                        cls.limits_group_event_key(event, scope), scope, cls.limits_group_event_cascade(event)
+                    )
+                    or {}
+                ).items():
                     target = telemetry.get(target_name)
                     if not target:
                         continue
@@ -426,7 +644,7 @@ class LimitsEventTopic(Topic):
                         )
 
             case "LIMITS_SET":
-                pass  # Ignore, System.limits_set() always queries Redis
+                System.set_limits_set(event["set"], scope)
 
     # Update the local system based on limits events (standalone read loop).
     # Still available for non-decom consumers that need to sync limits.

@@ -316,6 +316,19 @@ class TestCvtModel(unittest.TestCase):
         self.assertEqual(result[0][0], 1)
         self.assertEqual(result[0][1], "GREEN")
 
+    def test_never_marks_limits_group_values_stale(self):
+        self.update_temp1(rxtime=(time.time() - 10))
+        CvtModel.set(
+            {"TEMPS": 2, "TEMPS__C": "RED", "TEMPS__L": "RED", "RECEIVED_TIMESECONDS": time.time() - 10},
+            "GRP",
+            "LIMITS_GROUP",
+            scope="DEFAULT",
+        )
+        values = [["GRP", "LIMITS_GROUP", "TEMPS", "CONVERTED"], ["INST", "HEALTH_STATUS", "TEMP1", "RAW"]]
+        result = CvtModel.get_tlm_values(values, stale_time=9)
+        self.assertEqual(result[0], ["RED", "RED"])
+        self.assertEqual(result[1][1], "STALE")
+
     def test_returns_overridden_values(self):
         self.update_temp1()
         json_hash = {}
@@ -404,6 +417,33 @@ class TestCvtModel(unittest.TestCase):
         self.assertEqual(
             CvtModel.get_item("INST", "HEALTH_STATUS", "TEMP1", type="WITH_UNITS", scope="DEFAULT"),
             "0",
+        )
+        CvtModel.normalize("INST", "HEALTH_STATUS", "TEMP1", type="ALL", scope="DEFAULT")
+
+    def test_set_item_and_override_store_a_none_formatted_value_as_an_empty_string(self):
+        # Matches Ruby's nil.to_s rather than str(None) which is "None"
+        self.update_temp1()
+        CvtModel.set_item("INST", "HEALTH_STATUS", "TEMP1", None, type="FORMATTED", scope="DEFAULT")
+        self.assertEqual(
+            CvtModel.get_item("INST", "HEALTH_STATUS", "TEMP1", type="FORMATTED", scope="DEFAULT"),
+            "",
+        )
+        CvtModel.set_item("INST", "HEALTH_STATUS", "TEMP1", None, type="ALL", scope="DEFAULT")
+        self.assertEqual(
+            CvtModel.get_item("INST", "HEALTH_STATUS", "TEMP1", type="FORMATTED", scope="DEFAULT"),
+            "",
+        )
+        self.update_temp1()
+        CvtModel.override("INST", "HEALTH_STATUS", "TEMP1", None, type="FORMATTED", scope="DEFAULT")
+        self.assertEqual(
+            CvtModel.get_item("INST", "HEALTH_STATUS", "TEMP1", type="FORMATTED", scope="DEFAULT"),
+            "",
+        )
+        CvtModel.normalize("INST", "HEALTH_STATUS", "TEMP1", type="ALL", scope="DEFAULT")
+        CvtModel.override("INST", "HEALTH_STATUS", "TEMP1", None, type="ALL", scope="DEFAULT")
+        self.assertEqual(
+            CvtModel.get_item("INST", "HEALTH_STATUS", "TEMP1", type="FORMATTED", scope="DEFAULT"),
+            "",
         )
         CvtModel.normalize("INST", "HEALTH_STATUS", "TEMP1", type="ALL", scope="DEFAULT")
 

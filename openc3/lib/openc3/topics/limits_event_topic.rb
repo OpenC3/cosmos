@@ -25,31 +25,185 @@ module OpenC3
   # While this isn't a clean separation of topics (streams) and models (key-value)
   # it helps maintain consistency as the topic and model are linked.
   class LimitsEventTopic < Topic
+    LIMITS_GROUP_PACKET = 'LIMITS_GROUP'.freeze
+
+    # Limits groups are stored in <SCOPE>__limits_groups under <TARGET>__<GROUP>.
+    # Group names can't contain a double underscore so the key is unambiguous.
+    #
+    # @return [String] The store key of the group
+    def self.limits_group_key(target_name, group_name)
+      "#{target_name}__#{group_name}"
+    end
+
+    # @return [Array(String, String)] The target name and group name of a store key.
+    #   Groups stored before they were owned by a target have no target name.
+    def self.split_limits_group_key(key)
+      target_name, group_name = key.split('__', 2)
+      return [nil, key] unless group_name
+
+      [target_name, group_name]
+    end
+
+    # Finds the store key of a limits group from the arguments passed to the
+    # limits group APIs: either a target name and group name or just a group name.
+    # A group name alone must only be defined by one target. It can also be the
+    # TARGET__GROUP key returned by get_limits_groups for a name several targets share.
+    #
+    # @param target_name [String, nil] Target which defines the group
+    # @param group_name [String] Group name
+    # @return [String] The store key of the group
+    def self.find_limits_group(target_name, group_name, scope:)
+      group_name = group_name.to_s.upcase
+      keys = Store.hkeys("#{scope}__limits_groups")
+      if target_name
+        target_name = target_name.to_s.upcase
+        key = limits_group_key(target_name, group_name)
+        return key if keys.include?(key)
+
+        raise "LIMITS_GROUP #{target_name} #{group_name} undefined. Ensure target #{target_name} contains the line: LIMITS_GROUP #{group_name}"
+      end
+
+      # An exact match is a TARGET__GROUP key or a group stored before groups were owned by a target
+      return group_name if keys.include?(group_name)
+
+      matches = keys.select { |key| split_limits_group_key(key)[1] == group_name }
+      case matches.length
+      when 0
+        raise "LIMITS_GROUP #{group_name} undefined. Ensure your telemetry definition contains the line: LIMITS_GROUP #{group_name}"
+      when 1
+        matches[0]
+      else
+        targets = matches.map { |key| split_limits_group_key(key)[0] }.sort
+        raise "LIMITS_GROUP #{group_name} is defined by targets #{targets.join(', ')}. Specify the target name and the group name, e.g. ('#{targets[0]}', '#{group_name}')."
+      end
+    end
+
+    # @return [String, nil] The store key of the group named by a limits group event.
+    #   Events without a target name (written before groups were owned by a target)
+    #   name a group defined by only one target.
+    def self.limits_group_event_key(event, scope:)
+      target_name = event[:target_name] || event['target_name']
+      group_name = event[:group_name] || event['group_name']
+      return limits_group_key(target_name, group_name) if target_name
+
+      begin
+        find_limits_group(nil, group_name, scope: scope)
+      rescue RuntimeError
+        nil
+      end
+    end
+
+    # @return [Boolean] Whether a limits group event applies to the items of nested
+    #   groups. Only events which say otherwise (cascade: false) don't.
+    def self.limits_group_event_cascade?(event)
+      cascade = event.key?(:cascade) ? event[:cascade] : event['cascade']
+      cascade != false
+    end
+
     # Returns the items in a limits group grouped by target and packet, or nil if the
     # group is undefined. Reads the store directly to avoid a circular reference to TargetModel.
+    #
+    # @param key [String] Store key of the group (see limits_group_key)
+    # @param cascade [Boolean] Whether to include the items of nested groups
     # @return [Hash{String => Hash{String => Array<String>}}, nil]
-    def self.limits_group_items(group_name, scope:)
-      json = Store.hget("#{scope}__limits_groups", group_name)
-      return nil unless json
+    def self.limits_group_items(key, cascade: true, scope:)
+      return nil unless key
+
+      groups = Store.hgetall("#{scope}__limits_groups")
+      return nil unless groups[key]
 
       items = {}
-      JSON.parse(json, allow_nan: true, create_additions: true).each do |target_name, packet_name, item_name|
-        ((items[target_name] ||= {})[packet_name] ||= []) << item_name
-      end
+      _expand_limits_group(key, groups, items, Set.new, Set.new, cascade)
       items
     end
 
+    # Returns the store keys of a group and, with cascade, of every defined group
+    # nested below it. These are the groups whose own enabled flag a
+    # LIMITS_GROUP_ENABLE_STATE event sets or clears (see limits_group_settings).
+    #
+    # @param key [String] Store key of the group (see limits_group_key)
+    # @param cascade [Boolean] Whether to include the nested groups
+    # @return [Array<String>] Group keys, empty if the group is undefined
+    def self.limits_group_keys(key, cascade: true, scope:)
+      return [] unless key
+
+      groups = Store.hgetall("#{scope}__limits_groups")
+      return [] unless groups[key]
+      return [key] unless cascade
+
+      visited = Set.new
+      _expand_limits_group(key, groups, {}, visited, Set.new, true)
+      visited.select { |group| groups[group] }
+    end
+
+    # A group can be disabled itself (by disable_limits_group with cascade false)
+    # independent of its members. Groups without a setting are enabled.
+    #
+    # @return [Hash{String => Hash}] Settings keyed by group store key, e.g. { 'enabled' => false }
+    def self.limits_group_settings(scope:)
+      Store.hgetall("#{scope}__limits_group_settings").transform_values do |json|
+        JSON.parse(json, allow_nan: true, create_additions: true)
+      end
+    end
+
+    # Nested groups are members named <TARGET> LIMITS_GROUP <GROUP>. They have no limits
+    # of their own so expand them into the items of the child group, unless cascade
+    # is false in which case they're skipped. Children which aren't defined (yet) are
+    # ignored and each group is only expanded once which also guards against cycles.
+    #
+    # @param seen [Set<Array(String, String, String)>] Items already added
+    def self._expand_limits_group(key, groups, items, visited, seen, cascade = true)
+      return if visited.include?(key)
+
+      visited << key
+      json = groups[key]
+      return unless json
+
+      JSON.parse(json, allow_nan: true, create_additions: true).each do |target_name, packet_name, item_name|
+        if packet_name == LIMITS_GROUP_PACKET
+          _expand_limits_group(limits_group_key(target_name, item_name), groups, items, visited, seen, cascade) if cascade
+        # A Set rather than include? on the item list since groups can contain many thousands of items
+        elsif seen.add?([target_name, packet_name, item_name])
+          ((items[target_name] ||= {})[packet_name] ||= []) << item_name
+        end
+      end
+    end
+
+    # How long the set of active db_shards is cached. Every limits event is
+    # written to every active db_shard, and looking them up reads and parses every
+    # target, which is too slow to do per event when many items change state.
+    # Only LIMITS_CHANGE events use the cache, so a target added on a new db_shard
+    # gets them within this time. Decom microservices ignore LIMITS_CHANGE events,
+    # and the events that change their limits always look up the current db_shards.
+    ACTIVE_DB_SHARDS_CACHE_TIMEOUT = 10 # seconds
+    @active_db_shards_cache = {}
+
     # Collect all unique target db_shards from TargetModel
-    def self._active_db_shards(scope:)
+    # @param use_cache [Boolean] Whether to return the cached db_shards if they haven't timed out.
+    #   The db_shards are cached either way.
+    def self._active_db_shards(scope:, use_cache: true)
+      now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      cached = @active_db_shards_cache[scope]
+      return cached[1] if use_cache and cached and now < cached[0]
+
       db_shards = Set.new([0])
       Store.hgetall("#{scope}__openc3_targets").each do |_name, json|
         parsed = JSON.parse(json, allow_nan: true, create_additions: true)
         db_shards << (parsed['db_shard'] || 0).to_i
       end
+      db_shards.freeze
+      @active_db_shards_cache[scope] = [now + ACTIVE_DB_SHARDS_CACHE_TIMEOUT, db_shards]
       db_shards
     end
 
-    def self.write(event, scope:)
+    def self.clear_active_db_shards_cache
+      @active_db_shards_cache = {}
+    end
+
+    # @param publish [Boolean] Whether to write the event to the limits events stream.
+    #   When false only the store is updated, which a decom microservice uses while
+    #   resyncing so the resync can't flood the stream it is recovering from.
+    def self.write(event, scope:, publish: true)
       case event[:type]
       when :LIMITS_CHANGE
         # The current_limits hash keeps only the current limits state of items
@@ -98,11 +252,26 @@ module OpenC3
         end
         limits_settings['enabled'] = event[:enabled]
         Store.hset("#{scope}__current_limits_settings", field, JSON.generate(limits_settings, allow_nan: true))
+        clear_disabled_current_limits([field], scope: scope) unless ConfigParser.handle_true_false_nil(event[:enabled])
 
       when :LIMITS_GROUP_ENABLE_STATE
         # Groups can contain many thousands of items so read and write the settings in bulk
         fields = []
-        (limits_group_items(event[:group_name], scope: scope) || {}).each do |target_name, packets|
+        key = limits_group_event_key(event, scope: scope)
+        cascade = limits_group_event_cascade?(event)
+        # Only disabling with cascade false disables the group itself, so a group of
+        # only nested groups can be disabled on its own. Otherwise the group, and with
+        # cascade every group below it, follows its members again: with cascade they're
+        # all changed too, and a later change to any member then shows in the group.
+        group_keys = limits_group_keys(key, cascade: cascade, scope: scope)
+        unless group_keys.empty?
+          if !cascade and !event[:enabled]
+            Store.hset("#{scope}__limits_group_settings", key, JSON.generate({ 'enabled' => false }, allow_nan: true))
+          else
+            Store.hdel("#{scope}__limits_group_settings", *group_keys)
+          end
+        end
+        (limits_group_items(key, cascade: cascade, scope: scope) || {}).each do |target_name, packets|
           packets.each do |packet_name, item_names|
             item_names.each { |item_name| fields << "#{target_name}__#{packet_name}__#{item_name}" }
           end
@@ -121,6 +290,7 @@ module OpenC3
             updates[field] = JSON.generate(limits_settings, allow_nan: true)
           end
           Store.hmset("#{scope}__current_limits_settings", *updates.flatten)
+          clear_disabled_current_limits(fields, scope: scope) unless ConfigParser.handle_true_false_nil(event[:enabled])
         end
 
       when :LIMITS_STATE_COLOR
@@ -133,7 +303,8 @@ module OpenC3
           limits_settings = {}
         end
         limits_settings['state_colors'] ||= {}
-        limits_settings['state_colors'][event[:state_name].to_s] = event[:color].to_s
+        # A cleared color is saved as nil (not "") so sync_system clears it
+        limits_settings['state_colors'][event[:state_name].to_s] = event[:color]&.to_s
         Store.hset("#{scope}__current_limits_settings", field, JSON.generate(limits_settings, allow_nan: true))
 
       when :LIMITS_SET
@@ -148,9 +319,13 @@ module OpenC3
         raise "Invalid limits event type '#{event[:type]}'"
       end
 
-      # Write to all active db_shards so each decom microservice can read limits events inline
+      return unless publish
+
+      # Write to all active db_shards so each decom microservice can read limits events inline.
+      # Only LIMITS_CHANGE events are frequent enough to need the cache. The rest change
+      # decom limits so they must reach a decom on a db_shard that was just added.
       msg_hash = { event: JSON.generate(event, allow_nan: true) }
-      _active_db_shards(scope: scope).each do |db_shard|
+      _active_db_shards(scope: scope, use_cache: event[:type] == :LIMITS_CHANGE).each do |db_shard|
         Topic.write_topic("#{scope}__openc3_limits_events", msg_hash, '*', 1000, db_shard: db_shard)
       end
     end
@@ -229,6 +404,13 @@ module OpenC3
           end
         end
       end
+
+      # Removing the target removes its groups so a reinstalled target, or a new
+      # group with the same name, doesn't start disabled
+      unless packet_name
+        groups = Store.hkeys("#{scope}__limits_group_settings").select { |group| group.start_with?("#{target_name}__") }
+        Store.hdel("#{scope}__limits_group_settings", *groups) unless groups.empty?
+      end
     end
 
     # Removes a limits set from the limits_sets hash and from the
@@ -268,15 +450,20 @@ module OpenC3
     end
 
     # Reload all limits state from the store, used to recover from missed limits events
-    def self.resync_system(scope:)
+    # @param telemetry [Hash] Packets by target to update, default all in System
+    def self.resync_system(scope:, telemetry: nil)
       System.limits_set = current_set(scope: scope)
-      sync_system(scope: scope)
+      sync_system(scope: scope, telemetry: telemetry)
     end
 
     # Update the local System based on overall state
-    def self.sync_system(scope:)
+    # @param telemetry [Hash] Packets by target to update, default all in System.
+    #   Decom microservices sharing a process pass just their own targets because
+    #   disabling limits calls the target's limits change callback every time.
+    def self.sync_system(scope:, telemetry: nil)
       all_limits_settings = Store.hgetall("#{scope}__current_limits_settings")
-      telemetry = System.telemetry.all
+      telemetry ||= System.telemetry.all
+      disabled_fields = []
       all_limits_settings.each do |item, limits_settings|
         target_name, packet_name, item_name = item.split('__')
         target = telemetry[target_name]
@@ -294,6 +481,8 @@ module OpenC3
               next unless Hash === settings
               if limits_set == 'state_colors'
                 settings.each do |state_name, color|
+                  # Earlier versions saved a cleared color as "" so treat it as cleared
+                  color = nil if color.to_s.empty?
                   System.limits.set_state_color(target_name, packet_name, item_name, state_name, color)
                 end
                 next
@@ -309,11 +498,29 @@ module OpenC3
                 System.limits.enable(target_name, packet_name, item_name)
               else
                 System.limits.disable(target_name, packet_name, item_name)
+                disabled_fields << item
               end
             end
           end
         end
       end
+      clear_disabled_current_limits(disabled_fields, scope: scope)
+    end
+
+    # Clear any limits state left in current_limits for disabled items in one pass.
+    # Disabling an item only publishes a LIMITS_CHANGE (which clears its state) when
+    # the decom microservice has a local state for it. After a decom restart the local
+    # state is nil until the next packet, while current_limits can still hold the state
+    # from before the restart. An item disabled while the decom wasn't running is the same.
+    def self.clear_disabled_current_limits(fields, scope:)
+      return if fields.empty?
+
+      states = Store.hmget("#{scope}__current_limits", *fields)
+      updates = []
+      fields.each_with_index do |field, index|
+        updates.push(field, '') if states[index] and !states[index].empty?
+      end
+      Store.hmset("#{scope}__current_limits", *updates) unless updates.empty?
     end
 
     # Process a single limits event hash and update the local System accordingly.
@@ -358,7 +565,8 @@ module OpenC3
 
       when 'LIMITS_GROUP_ENABLE_STATE'
         enabled = ConfigParser.handle_true_false_nil(event['enabled'])
-        (limits_group_items(event['group_name'], scope: scope) || {}).each do |target_name, packets|
+        key = limits_group_event_key(event, scope: scope)
+        (limits_group_items(key, cascade: limits_group_event_cascade?(event), scope: scope) || {}).each do |target_name, packets|
           target = telemetry[target_name]
           next unless target
 
@@ -397,7 +605,10 @@ module OpenC3
         end
 
       when 'LIMITS_SET'
-        System.limits_set = event['set']
+        # Read the current set rather than the event's set. Decoms sharing a process
+        # share System.limits_set, so a decom still catching up on old events must
+        # not switch the others back to an obsolete set.
+        System.limits_set = current_set(scope: scope)
       end
     end
 

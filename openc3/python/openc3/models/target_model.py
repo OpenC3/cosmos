@@ -36,7 +36,7 @@ from openc3.utilities.store import Store
 # in the target are stored under the <SCOPE>__openc3cmd__<TARGET NAME> key and the
 # telemetry under the <SCOPE>__openc3tlm__<TARGET NAME> key. Any new limits sets
 # are merged into the <SCOPE>__limits_sets key as fields. Any new limits groups are
-# created under <SCOPE>__limits_groups with field name. These Redis key/fields are
+# created under <SCOPE>__limits_groups with field <TARGET NAME>__<GROUP NAME>. These Redis key/fields are
 # all removed when the undeploy method is called.
 class TargetModel(Model):
     PRIMARY_KEY = "openc3_targets"
@@ -48,6 +48,12 @@ class TargetModel(Model):
     packet_cache_lock = threading.Lock()
     sync_packet_count_data = {}
     sync_packet_count_time = None
+    # Decom microservices sharing a process (a MULTI or MULTIGROUP) share these counts
+    sync_packet_count_lock = threading.Lock()
+    # Targets decom'd in this process, whose counts each sync reads back
+    sync_packet_count_target_names: set[str] = set()
+    # Only one sync at a time so an older read back can't overwrite a newer one
+    sync_packet_count_in_progress = False
     sync_packet_count_delay_seconds = 1.0  # Sync packet counts every second
     stale_packet_keys_warned = set()  # Track stale keys already warned about
 
@@ -230,9 +236,20 @@ class TargetModel(Model):
             raise RuntimeError(f"Item(s) {', '.join(not_found)} does not exist")
         return found
 
-    # @return [List<String>] All the item names for every packet in a target
     @classmethod
     def all_item_names(cls, target_name: str, type: str = "TLM", scope: str = OPENC3_SCOPE) -> list[str]:
+        """Get the item names of every packet in a target which LATEST can resolve.
+
+        The generated LIMITS_GROUP packet is left out like in build_item_to_packet_map.
+
+        Args:
+            target_name: Name of the target.
+            type: Packet type, TLM or CMD.
+            scope: Scope of the target.
+
+        Returns:
+            The sorted item names.
+        """
         items = cls._store_for_target(target_name, scope).zrange(f"{scope}__openc3tlm__{target_name}__allitems", 0, -1)
         if not items:
             return cls.rebuild_target_allitems_list(target_name, type=type, scope=scope)
@@ -240,7 +257,19 @@ class TargetModel(Model):
 
     @classmethod
     def rebuild_target_allitems_list(cls, target_name: str, type: str = "TLM", scope: str = OPENC3_SCOPE) -> list[str]:
+        """Rebuild the sorted set of item names returned by all_item_names.
+
+        Args:
+            target_name: Name of the target.
+            type: Packet type, TLM or CMD.
+            scope: Scope of the target.
+
+        Returns:
+            The sorted item names.
+        """
         for packet in cls.packets(target_name, scope=scope):
+            if type.upper() == "TLM" and packet["packet_name"] == "LIMITS_GROUP":
+                continue
             for item in packet["items"]:
                 cls.add_to_target_allitems_list(target_name, item["name"], scope=scope)
         # return the new sorted set to let redis do the sorting
@@ -285,7 +314,11 @@ class TargetModel(Model):
     @classmethod
     def build_item_to_packet_map(cls, target_name: str, scope: str = OPENC3_SCOPE):
         item_map = {}
+        # LATEST never resolves to the generated LIMITS_GROUP packet. Its items are
+        # limits groups which can share a name with an item in another packet.
         for packet in cls.packets(target_name, scope=scope):
+            if packet["packet_name"] == "LIMITS_GROUP":
+                continue
             items = packet["items"]
             for item in items:
                 item_name = item["name"]
@@ -440,57 +473,97 @@ class TargetModel(Model):
             # Only sync every period (default 1 second) to avoid hammering Redis
             # This is a trade off between speed and accuracy
             # The packet count is eventually consistent
-            if cls.sync_packet_count_data.get(packet.target_name) is None:
-                cls.sync_packet_count_data[packet.target_name] = {}
-            if cls.sync_packet_count_data[packet.target_name].get(packet.packet_name) is None:
-                cls.sync_packet_count_data[packet.target_name][packet.packet_name] = 0
-            cls.sync_packet_count_data[packet.target_name][packet.packet_name] += 1
+            sync_data = None
+            sync_target_names: list[str] = []
+            with cls.sync_packet_count_lock:
+                cls.sync_packet_count_target_names.update(tlm_target_names)
+                if cls.sync_packet_count_data.get(packet.target_name) is None:
+                    cls.sync_packet_count_data[packet.target_name] = {}
+                if cls.sync_packet_count_data[packet.target_name].get(packet.packet_name) is None:
+                    cls.sync_packet_count_data[packet.target_name][packet.packet_name] = 0
+                cls.sync_packet_count_data[packet.target_name][packet.packet_name] += 1
 
-            # Ensures counters change between syncs
-            update_packet = System.telemetry.packet(packet.target_name, packet.packet_name)
-            update_packet.received_count += 1
-            packet.received_count = update_packet.received_count
+                # Ensures counters change between syncs
+                update_packet = System.telemetry.packet(packet.target_name, packet.packet_name)
+                update_packet.received_count += 1
+                packet.received_count = update_packet.received_count
 
-            # Check if we need to sync the packet counts
-            if (
-                cls.sync_packet_count_time is None
-                or (time.time() - cls.sync_packet_count_time) > cls.sync_packet_count_delay_seconds
-            ):
-                cls.sync_packet_count_time = time.time()
+                # Check if we need to sync the packet counts
+                if not cls.sync_packet_count_in_progress and (
+                    cls.sync_packet_count_time is None
+                    or (time.time() - cls.sync_packet_count_time) > cls.sync_packet_count_delay_seconds
+                ):
+                    cls.sync_packet_count_in_progress = True
+                    cls.sync_packet_count_time = time.time()
+                    sync_data = cls.sync_packet_count_data
+                    cls.sync_packet_count_data = {}
+                    # Every target in the process, since the other decoms skip the sync
+                    # while this one runs it (and the timer it reset)
+                    sync_target_names = list(dict.fromkeys([*sorted(cls.sync_packet_count_target_names), "UNKNOWN"]))
 
-                # Increment global counters for packets received
-                for (
-                    target_name,
-                    packet_data,
-                ) in cls.sync_packet_count_data.items():
-                    for packet_name, count in packet_data.items():
-                        TargetModel.increment_telemetry_count(target_name, packet_name, count, scope=scope)
-                cls.sync_packet_count_data = {}
+            if sync_data is not None:
+                cls._sync_and_read_back_packet_counts(sync_data, sync_target_names, scope)
 
-                # Get all the packet counts with the global counters
-                for target_name in tlm_target_names:
-                    for packet_name, count in TargetModel.get_all_telemetry_counts(target_name, scope=scope).items():
+    @classmethod
+    def _sync_and_read_back_packet_counts(
+        cls, sync_data: dict[str, dict[str, int]], target_names: list[str], scope: str
+    ) -> None:
+        """Write a batch to Redis and set every packet's received_count from the global counters.
+
+        Only one thread runs this at a time (see sync_packet_count_in_progress).
+
+        Args:
+            sync_data: Counts to add, by target and packet, detached from sync_packet_count_data.
+            target_names: Targets whose counts to read back.
+            scope: Scope of the targets.
+
+        Raises:
+            Exception: A Redis write failed. The unwritten counts are kept for the next sync.
+        """
+        try:
+            cls._write_packet_counts(sync_data, scope)
+
+            # Get all the packet counts with the global counters
+            counts = {}
+            for target_name in target_names:
+                counts[target_name] = TargetModel.get_all_telemetry_counts(target_name, scope=scope)
+            with cls.sync_packet_count_lock:
+                for target_name, packet_counts in counts.items():
+                    for packet_name, count in packet_counts.items():
+                        if isinstance(packet_name, bytes):
+                            packet_name = packet_name.decode()
                         try:
-                            update_packet = System.telemetry.packet(
-                                target_name, packet_name.decode() if isinstance(packet_name, bytes) else packet_name
-                            )
-                            update_packet.received_count = int(count)
+                            update_packet = System.telemetry.packet(target_name, packet_name)
+                            # Add the increments threads in this process queued since the flush
+                            # (e.g. UNKNOWN is shared) so the count doesn't go backwards
+                            pending = cls.sync_packet_count_data.get(target_name, {}).get(packet_name, 0)
+                            update_packet.received_count = int(count) + pending
                         except RuntimeError:
-                            key = f"{target_name} {packet_name.decode() if isinstance(packet_name, bytes) else packet_name}"
+                            key = f"{target_name} {packet_name}"
                             if key not in cls.stale_packet_keys_warned:
                                 cls.stale_packet_keys_warned.add(key)
                                 Logger.warn(f"Stale tlmcnt Redis key detected for unknown packet {key} - ignoring")
-                for packet_name, count in TargetModel.get_all_telemetry_counts("UNKNOWN", scope=scope).items():
-                    try:
-                        update_packet = System.telemetry.packet(
-                            "UNKNOWN", packet_name.decode() if isinstance(packet_name, bytes) else packet_name
-                        )
-                        update_packet.received_count = int(count)
-                    except RuntimeError:
-                        key = f"UNKNOWN {packet_name.decode() if isinstance(packet_name, bytes) else packet_name}"
-                        if key not in cls.stale_packet_keys_warned:
-                            cls.stale_packet_keys_warned.add(key)
-                            Logger.warn(f"Stale tlmcnt Redis key detected for unknown packet {key} - ignoring")
+        finally:
+            with cls.sync_packet_count_lock:
+                cls.sync_packet_count_in_progress = False
+
+    @classmethod
+    def _write_packet_counts(cls, sync_data, scope):
+        """Write a batch detached from sync_packet_count_data to Redis. Entries are
+        removed as they're written so if a write fails only the unwritten counts
+        are put back for the next sync."""
+        try:
+            for target_name, packet_data in sync_data.items():
+                for packet_name, count in packet_data.copy().items():
+                    TargetModel.increment_telemetry_count(target_name, packet_name, count, scope=scope)
+                    del packet_data[packet_name]
+        except Exception:
+            with cls.sync_packet_count_lock:
+                for target_name, packet_data in sync_data.items():
+                    pending = cls.sync_packet_count_data.setdefault(target_name, {})
+                    for packet_name, count in packet_data.items():
+                        pending[packet_name] = pending.get(packet_name, 0) + count
+            raise
 
     @classmethod
     def increment_command_count(cls, target_name: str, packet_name: str, count: int, scope: str = OPENC3_SCOPE):
@@ -585,6 +658,9 @@ class TargetModel(Model):
         shard=0,
         db_shard=0,
         stored_limits_mode="PROCESS",
+        microservice_group=None,
+        language=None,
+        shared_resource: str | None = None,
         scope: str = OPENC3_SCOPE,
     ):
         if target_microservices is None:
@@ -603,6 +679,9 @@ class TargetModel(Model):
         self.db_shard = int(db_shard) if db_shard is not None else 0
         mode = str(stored_limits_mode).upper() if stored_limits_mode else "PROCESS"
         self.stored_limits_mode = mode if mode in ("PROCESS", "LOG", "DISABLE") else "PROCESS"
+        self.microservice_group = microservice_group
+        self.language = language
+        self.shared_resource = shared_resource
         super().__init__(
             f"{scope}__{self.PRIMARY_KEY}",
             name=name,
@@ -630,9 +709,15 @@ class TargetModel(Model):
                     Logger.error(f"Invalid text present in {target_name} {packet_name} tlm packet")
                     raise e
                 json_hash = {}
+                # LATEST never resolves to the generated LIMITS_GROUP packet so its items
+                # (the limits group names) don't belong in the LATEST item list
+                add_to_allitems = packet_name != "LIMITS_GROUP"
                 for item in packet.sorted_items:
                     json_hash[item.name] = None
-                    TargetModel.add_to_target_allitems_list(target_name, item.name, scope=self.scope)
+                    if add_to_allitems:
+                        TargetModel.add_to_target_allitems_list(
+                            target_name, item.name, scope=self.scope or OPENC3_SCOPE
+                        )
                 # Use Store.hset directly instead of CvtModel.set to avoid circular dependency
                 db_shard_store.hset(
                     f"{self.scope}__tlm__{packet.target_name}",

@@ -14,6 +14,7 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import sys
 import tempfile
 import threading
@@ -64,8 +65,26 @@ class Microservice:
             if microservice:
                 MicroserviceStatusModel.set(microservice.as_json(), scope=microservice.scope)
 
+    @staticmethod
+    def exit_on_sigterm() -> None:
+        """Make SIGTERM exit normally so the atexit shutdown handlers run.
+
+        Kubernetes stops a microservice's pod with SIGTERM. Python's default
+        SIGTERM action ends the process without running atexit handlers, so
+        shutdown never ran and the microservice and interface status stayed
+        RUNNING and CONNECTED. Ruby runs at_exit on SIGTERM so it doesn't
+        need this. Only replaces the default handler, and only from the main
+        thread (the only one that can set signal handlers).
+        """
+        if threading.current_thread() is not threading.main_thread():
+            return
+        if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
+            return
+        signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(128 + signum))
+
     @classmethod
     def class_run(cls, name=None):
+        cls.exit_on_sigterm()
         microservice = None
         if name is None:
             name = os.environ.get("OPENC3_MICROSERVICE_NAME")
@@ -148,9 +167,7 @@ class Microservice:
         if self.target_names is None:
             self.target_names = []
         if not is_plugin:
-            System.setup_targets(
-                self.target_names, self.temp_dir, scope=self.scope, descriptions=self.load_descriptions()
-            )
+            self.setup_system()
 
         # Use atexit to shutdown cleanly no matter how we die
         atexit.register(self.shutdown)
@@ -231,6 +248,12 @@ class Microservice:
     # use them override this to return False to reduce memory.
     def load_descriptions(self):
         return True
+
+    # Set up System for this microservice's targets (an empty System if it has
+    # none). System is one per process and the first setup decides which
+    # targets it has, so subclasses that set it up later override this.
+    def setup_system(self):
+        System.setup_targets(self.target_names, self.temp_dir, scope=self.scope, descriptions=self.load_descriptions())
 
     def shutdown(self, state="STOPPED"):
         if self.shutdown_complete:

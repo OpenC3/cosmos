@@ -75,6 +75,20 @@ For step by step instructions see our [COSMOS Upgrade](https://youtu.be/Z3o1RACK
 </TabItem>
 </Tabs>
 
+The upgrade runs the upgrade script from the version you're installing, then makes every COSMOS file in your project match that release. It leaves your own files alone: `plugins/`, `custom/`, `compose.override.yaml` and `.env.local`. Any edits you made to COSMOS files such as `compose.yaml`, `.env` or `compose.override.example.yaml` are replaced, which is why customizations belong in [`compose.override.yaml`](/docs/configuration/compose) and [`.env.local`](/docs/configuration/environment#envlocal). Add `--preview` to see the changes without applying them.
+
+:::warning[Upgrading from 7.3.0 through 7.5.1 deletes compose.override.yaml]
+Releases 7.3.0 through 7.5.1 shipped the example override as `compose.override.yaml` itself. Later releases ship it as `compose.override.example.yaml` so that `compose.override.yaml` is only ever yours. The upgrade script in those older releases doesn't skip `compose.override.yaml`, so the first upgrade past 7.5.1 deletes it. If you edited and committed it, restore it before committing the upgrade:
+
+```sh
+git checkout HEAD -- compose.override.yaml
+```
+
+If you never edited it, there's nothing to restore. Later upgrades leave the file alone.
+:::
+
+When a release moves a setting out of a file the upgrade replaces, the upgrade carries your value forward before replacing the file and prints anything you still need to do, marked `ACTION NEEDED`. With `--preview` it only reports. For example, COSMOS Enterprise 7.6.0 builds Grafana's `grafana.ini` and data source into its image: the upgrade moves a changed Grafana client secret into `.env.local` and prints other changed Grafana settings as lines for `compose.override.yaml`. Upgrade scripts from 7.5.1 and earlier don't run this step, so the first `openc3.sh run` after the upgrade runs it instead.
+
 3. Run the new COSMOS version
 
 <Tabs groupId="platform">
@@ -386,6 +400,12 @@ COSMOS 7.0 renamed the Python `Secrets.getClient()` class method to `Secrets.get
 Update Python code to call `Secrets.get_client()`. Ruby code is unaffected: `Secrets.getClient` and `Bucket.getClient` still work, and starting with 7.5 Ruby also accepts `Secrets.get_client` and `Bucket.get_client` so the same names work in both languages.
 
 If you've updated your plugin but still see errors about `getClient`, an older copy of your plugin code is probably still being loaded. Check the Admin Console Plugins tab for a previous version of the plugin that is still installed, and check the `shared` Python packages in the Admin Console Packages tab for an old copy of your plugin's Python package that COSMOS 6 installed.
+
+#### WebSocket token in the URL is deprecated
+
+Clients older than COSMOS 7.2.0 authenticate their WebSocket connection (`/openc3-api/cable` and `/script-api/cable`) with an `authorization` query parameter. Since 7.2.0 the token is sent in each channel subscription instead, so it doesn't end up in proxy logs. The query parameter still works, but the API logs a deprecation warning each time a client uses it, and COSMOS 8 will remove it. Until those clients are upgraded, their token appears in the URL that the Traefik access log records.
+
+If you see this warning, upgrade the `openc3` Ruby gem or Python package your scripts use to 7.2.0 or later, and rebuild any custom tool plugin against `@openc3/js-common` 7.2.0 or later.
 
 ### Troubleshooting
 
