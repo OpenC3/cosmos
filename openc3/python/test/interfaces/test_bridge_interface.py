@@ -10,6 +10,7 @@
 # if purchased from OpenC3, Inc.
 
 import asyncio
+import json
 import sys
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -119,3 +120,62 @@ class TestBridgeInterface(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBridgeInterfaceDeviceOpen(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        mock_redis(self)
+        self.interface = BridgeInterface("BRIDGE")
+        self.interface.name = "INT"
+        self.interface._loop = asyncio.get_running_loop()
+        self.interface._host_status_event = asyncio.Event()
+
+    def host_status(self, desired, state="DISCONNECTED", **extra):
+        """Deliver a host status line through the control-channel reader."""
+        line = json.dumps({"type": "status", "status": {"state": state, "desired": desired, **extra}})
+
+        class Recv:
+            def __init__(self):
+                self.chunks = [line.encode() + b"\n", b""]
+
+            async def read(self, _n):
+                return self.chunks.pop(0)
+
+        return self.interface._ctrl_read_status(Recv())
+
+    async def test_returns_once_the_host_reports_the_device_open(self):
+        self.interface.device_open_timeout = 5.0
+        wait = asyncio.create_task(self.interface._await_device_open())
+        await self.host_status(True)
+        await asyncio.sleep(0)
+        self.assertFalse(wait.done())
+        await self.host_status(True, "CONNECTED")
+        await asyncio.wait_for(wait, 1)
+
+    async def test_raises_with_the_host_error_when_the_open_fails(self):
+        self.interface.device_open_timeout = 5.0
+        wait = asyncio.create_task(self.interface._await_device_open())
+        await self.host_status(True)
+        await self.host_status(False, error="ImportError: no module named hid")
+        with self.assertRaisesRegex(RuntimeError, "host failed to open device: ImportError: no module named hid"):
+            await asyncio.wait_for(wait, 1)
+        # Not connected yet, so the control reader must not treat this as a drop
+        self.assertFalse(self.interface._connected)
+
+    async def test_stale_parked_status_is_not_a_failure_and_slow_opens_fall_back(self):
+        self.interface.device_open_timeout = 0.05
+        # Parked status from before the host accepted this attempt
+        await self.host_status(False, error="old error")
+        self.interface._host_attempt_seen = False
+        await asyncio.wait_for(self.interface._await_device_open(), 1)
+
+    async def test_zero_timeout_skips_the_wait(self):
+        self.interface.set_option("DEVICE_OPEN_TIMEOUT", ["0"])
+        self.assertEqual(self.interface.device_open_timeout, 0.0)
+        self.interface._host_attempt_seen = True
+        self.interface._host_status = {"state": "DISCONNECTED", "desired": False}
+        await asyncio.wait_for(self.interface._await_device_open(), 1)
+
+    def test_device_open_timeout_option(self):
+        self.interface.set_option("device_open_timeout", ["4.5"])
+        self.assertEqual(self.interface.device_open_timeout, 4.5)
