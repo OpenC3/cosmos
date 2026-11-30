@@ -17,6 +17,7 @@
 
 require 'openc3/models/model'
 require 'openc3/models/db_sharded_model'
+require 'openc3/utilities/db_shard_resolver'
 
 module OpenC3
   class MicroserviceStatusModel < Model
@@ -31,18 +32,12 @@ module OpenC3
 
     # Look up db_shard from the corresponding MicroserviceModel.
     def self._lookup_db_shard(name, scope:) # NOSONAR
-      json = Store.hget('openc3_microservices', name)
-      json ? (JSON.parse(json, allow_nan: true, create_additions: true)['db_shard'] || 0).to_i : 0
+      DbShardResolver.lookup(:microservice, name) || 0
     end
 
     # Collect all unique db_shard values from MicroserviceModels.
     def self._collect_db_shards(scope:)
-      db_shards = Set.new([0])
-      Store.hgetall('openc3_microservices').each do |name, json|
-        next if scope and name.split("__")[0] != scope
-        db_shards << (JSON.parse(json, allow_nan: true, create_additions: true)['db_shard'] || 0).to_i
-      end
-      db_shards
+      DbShardResolver.active_db_shards(['openc3_microservices'], name_prefix: scope ? "#{scope}__" : nil)
     end
 
     # NOTE: The following three class methods are used by the ModelController

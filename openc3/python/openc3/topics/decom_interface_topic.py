@@ -11,26 +11,47 @@
 
 import json
 import time
+from typing import TYPE_CHECKING, Any
 
 from openc3.config.config_parser import ConfigParser
 from openc3.environment import OPENC3_SCOPE
 from openc3.topics.topic import Topic
 from openc3.utilities.json import JsonDecoder, JsonEncoder
-from openc3.utilities.store import Store
+
+
+if TYPE_CHECKING:
+    from openc3.api.api_types import ValueType
 
 
 class DecomInterfaceTopic(Topic):
     @classmethod
     def build_cmd(
         cls,
-        target_name,
-        cmd_name,
-        cmd_params,
-        range_check,
-        raw,
-        timeout=5,
-        scope=OPENC3_SCOPE,
-    ):
+        target_name: str,
+        cmd_name: str,
+        cmd_params: dict[str, Any],
+        range_check: bool,
+        raw: bool,
+        timeout: float = 5,
+        scope: str = OPENC3_SCOPE,
+    ) -> dict[str, Any]:
+        """Ask the target's decom microservice to build a command and wait for it.
+
+        Args:
+            target_name: Target name.
+            cmd_name: Command name.
+            cmd_params: Parameter names mapped to values.
+            range_check: Whether to range check the parameters.
+            raw: Whether the parameter values are raw.
+            timeout: Seconds to wait for the ack.
+            scope: Scope name.
+
+        Returns:
+            The built command's fields with the buffer under "buffer".
+
+        Raises:
+            RuntimeError: If the build fails or isn't acked before the timeout.
+        """
         data = {}
         data["target_name"] = target_name.upper()
         data["cmd_name"] = cmd_name.upper()
@@ -40,19 +61,17 @@ class DecomInterfaceTopic(Topic):
         # DecomMicroservice is listening to the DECOMINTERFACE topic and is responsible
         # for actually building the command. This was deliberate to allow this to work
         # with or without an interface.
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
         ack_topic = f"{{{scope}__ACKCMD}}TARGET__{target_name}"
-        Topic.update_topic_offsets([ack_topic], db_shard=db_shard)
+        Topic.update_topic_offsets([ack_topic])
         decom_id = Topic.write_topic(
             f"{scope}__DECOMINTERFACE__{{{target_name}}}",
             {"build_cmd": json.dumps(data, cls=JsonEncoder)},
             "*",
             100,
-            db_shard=db_shard,
         )
         start_time = time.time()
         while (time.time() - start_time) < timeout:
-            for _topic, _msg_id, msg_hash, _redis in Topic.read_topics([ack_topic], db_shard=db_shard):
+            for _topic, _msg_id, msg_hash, _redis in Topic.read_topics([ack_topic]):
                 if msg_hash[b"id"] == decom_id:
                     if msg_hash[b"result"] == b"SUCCESS":
                         msg_hash = {k.decode(): v.decode() for (k, v) in msg_hash.items()}
@@ -65,37 +84,50 @@ class DecomInterfaceTopic(Topic):
     @classmethod
     def inject_tlm(
         cls,
-        target_name,
-        packet_name,
-        item_hash=None,
-        type="CONVERTED",
-        stored=False,
-        timeout=5,
-        scope=OPENC3_SCOPE,
-        received_time=None,
-    ):
+        target_name: str,
+        packet_name: str,
+        item_hash: dict[str, Any] | None = None,
+        type: "ValueType" = "CONVERTED",
+        stored: bool = False,
+        timeout: float = 5,
+        scope: str = OPENC3_SCOPE,
+        received_time: int | None = None,
+    ) -> None:
+        """Ask the target's decom microservice to inject a telemetry packet and wait for it.
+
+        Args:
+            target_name: Target name.
+            packet_name: Packet name.
+            item_hash: Item names mapped to the values to change.
+            type: Value type of the item_hash values.
+            stored: Whether to flag the packet as stored (historical) telemetry.
+            timeout: Seconds to wait for the ack.
+            scope: Scope name.
+            received_time: Received time in nanoseconds since the Unix epoch, None for now.
+
+        Raises:
+            RuntimeError: If the inject fails or isn't acked before the timeout.
+        """
         data = {}
         data["target_name"] = target_name.upper()
         data["packet_name"] = packet_name.upper()
         data["item_hash"] = item_hash
         data["type"] = type
 
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
         data["stored"] = stored
         if received_time is not None:
             data["received_time"] = received_time
         ack_topic = f"{{{scope}__ACKCMD}}TARGET__{target_name}"
-        Topic.update_topic_offsets([ack_topic], db_shard=db_shard)
+        Topic.update_topic_offsets([ack_topic])
         decom_id = Topic.write_topic(
             f"{scope}__DECOMINTERFACE__{{{target_name}}}",
             {"inject_tlm": json.dumps(data)},
             "*",
             100,
-            db_shard=db_shard,
         )
         start_time = time.time()
         while (time.time() - start_time) < timeout:
-            for _topic, _msg_id, msg_hash, _redis in Topic.read_topics([ack_topic], db_shard=db_shard):
+            for _topic, _msg_id, msg_hash, _redis in Topic.read_topics([ack_topic]):
                 if msg_hash[b"id"] == decom_id:
                     if msg_hash[b"result"] == b"SUCCESS":
                         return
@@ -104,25 +136,41 @@ class DecomInterfaceTopic(Topic):
         raise RuntimeError(f"Timeout of {timeout}s waiting for cmd ack. Does target '{target_name}' exist?")
 
     @classmethod
-    def get_tlm_buffer(cls, target_name, packet_name, timeout=5, scope=OPENC3_SCOPE):
+    def get_tlm_buffer(
+        cls, target_name: str, packet_name: str, timeout: float = 5, scope: str = OPENC3_SCOPE
+    ) -> dict[str, Any]:
+        """Ask the target's decom microservice for a packet's most recent buffer.
+
+        The decom microservice has the most recent packets including subpackets.
+
+        Args:
+            target_name: Target name.
+            packet_name: Packet name.
+            timeout: Seconds to wait for the ack.
+            scope: Scope name.
+
+        Returns:
+            The packet's fields with the buffer under "buffer".
+
+        Raises:
+            RuntimeError: If the request fails or isn't acked before the timeout.
+        """
         data = {}
         data["target_name"] = target_name.upper()
         data["packet_name"] = packet_name.upper()
         # DecomMicroservice is listening to the DECOMINTERFACE topic and has
         # the most recent decommed packets including subpackets
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
         ack_topic = f"{{{scope}__ACKCMD}}TARGET__{target_name}"
-        Topic.update_topic_offsets([ack_topic], db_shard=db_shard)
+        Topic.update_topic_offsets([ack_topic])
         decom_id = Topic.write_topic(
             f"{scope}__DECOMINTERFACE__{{{target_name}}}",
             {"get_tlm_buffer": json.dumps(data, cls=JsonEncoder)},
             "*",
             100,
-            db_shard=db_shard,
         )
         start_time = time.time()
         while (time.time() - start_time) < timeout:
-            for _topic, _msg_id, msg_hash, _redis in Topic.read_topics([ack_topic], db_shard=db_shard):
+            for _topic, _msg_id, msg_hash, _redis in Topic.read_topics([ack_topic]):
                 if msg_hash[b"id"] == decom_id:
                     if msg_hash[b"result"] == b"SUCCESS":
                         msg_hash = {k.decode(): v.decode() for (k, v) in msg_hash.items()}

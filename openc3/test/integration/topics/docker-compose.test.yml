@@ -1,0 +1,30 @@
+# Copyright 2026 OpenC3, Inc.
+# All Rights Reserved.
+#
+# Two Valkey servers acting as db_shard 0 and db_shard 1 for the topic routing
+# integration tests and benchmarks. Each stands in for both the Redis and the
+# ephemeral Redis of its db_shard.
+#
+# Usage: docker compose -f docker-compose.test.yml up -d --wait
+#        Run tests and benchmarks (see README)
+#        docker compose -f docker-compose.test.yml down
+
+x-valkey: &valkey
+  image: valkey/valkey:${VALKEY_VERSION:-9.2.0-trixie}
+  # No persistence so runs don't affect each other
+  command: ["valkey-server", "--save", "", "--appendonly", "no"]
+  healthcheck:
+    test: ["CMD", "valkey-cli", "ping"]
+    interval: 2s
+    timeout: 2s
+    retries: 10
+
+services:
+  valkey-shard0:
+    <<: *valkey
+    ports:
+      - "127.0.0.1:6390:6379"
+  valkey-shard1:
+    <<: *valkey
+    ports:
+      - "127.0.0.1:6391:6379"

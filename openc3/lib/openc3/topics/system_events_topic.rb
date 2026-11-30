@@ -20,17 +20,12 @@ module OpenC3
     # Collect all unique target and interface db_shards. Interfaces read system
     # events on their own db_shard which may not have any targets on it.
     def self._active_db_shards
-      db_shards = Set.new([0])
       # Iterate all scopes to find all target and interface db_shards
+      keys = []
       ['*__openc3_targets', '*__openc3_interfaces'].each do |match|
-        Store.scan_each(match: match, type: 'hash') do |key|
-          Store.hgetall(key).each do |_name, json|
-            parsed = JSON.parse(json, allow_nan: true, create_additions: true)
-            db_shards << (parsed['db_shard'] || 0).to_i
-          end
-        end
+        Store.scan_each(match: match, type: 'hash') { |key| keys << key }
       end
-      db_shards
+      DbShardResolver.active_db_shards(keys)
     end
 
     def self.update_topic_offsets()
