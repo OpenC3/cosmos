@@ -14,6 +14,53 @@ The COSMOS front end provides multiple ways to send commands. They can come from
 
 ![Command Processing Diagram](/img/cmd-processing.svg)
 
+## Command Flow
+
+Every command passes a series of checks before it reaches the target. Some checks treat manual and scripted commands differently:
+
+- **Manual** commands are sent by a person from a tool, such as [Command Sender](../tools/cmd-sender) or a button on a [Telemetry Viewer](../tools/tlm-viewer) screen.
+- **Scripted** commands are sent by a running script, for example a `cmd()` call in [Script Runner](../tools/script-runner).
+
+Each tab below adds one layer to the flow, starting with the checks every COSMOS install runs. The Roles, Command Authority, and Critical Commanding layers are only in COSMOS Enterprise.
+
+<Tabs groupId="command-flow">
+<TabItem value="basic" label="Basic flow">
+
+Every command, in Core or Enterprise: the sender must be logged in, the command can't be DISABLED, and its values must be in range.
+
+<CommandFlow layer={0} />
+
+</TabItem>
+<TabItem value="hazardous" label="+ Hazardous">
+
+[HAZARDOUS](#hazardous) commands, and commands sent with a HAZARDOUS [STATE](#state) value, ask the sender to confirm before they're sent. Command Sender also asks when range checks are ignored or parameter conversions are disabled. [RESTRICTED](#restricted) commands don't prompt.
+
+<CommandFlow layer={1} />
+
+</TabItem>
+<TabItem value="roles" label="+ Roles">
+
+Enterprise checks the user's roles and permissions before anything else.
+
+<CommandFlow layer={2} />
+
+</TabItem>
+<TabItem value="authority" label="+ Command Authority">
+
+With [Command Authority](#command-authority-enterprise) enabled for the scope, only the user holding a target's authority can send it manual commands or start scripts that live under it.
+
+<CommandFlow layer={3} />
+
+</TabItem>
+<TabItem value="critical" label="+ Critical Commanding">
+
+With [Critical Commanding](#critical-commanding-enterprise) on, some commands wait until other users approve them. Which ones depends on the mode and on whether the command is manual.
+
+<CommandFlow layer={4} />
+
+</TabItem>
+</Tabs>
+
 ## Command Definition Files
 
 Command definition files define the command packets that can be sent to COSMOS targets. One large file can be used to define the command packets, or multiple files can be used at the user's discretion. Command definition files are placed in the target's cmd_tlm directory and are processed alphabetically. Therefore if you have some command files that depend on others, e.g. they override or extend existing commands, they must be named last. The easiest way to do this is to add an extension to an existing file name. For example, if you already have cmd.txt you can create cmd_override.txt for commands that depends on the definitions in cmd.txt. Also note that due to the way the [ASCII Table](http://www.asciitable.com/) is structured, files beginning with capital letters are processed before lower case letters.
