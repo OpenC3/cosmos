@@ -302,12 +302,12 @@ export default function CommandFlow({ layer = 0 }) {
 
       <div className={styles.spine}>
         <div className={clsx(styles.laneHead, styles.laneLeft)}>
-          Manual
+          <span>Manual</span>
           <small>Command Sender, screens, other tools</small>
         </div>
         <div className={styles.laneHead} />
         <div className={styles.laneHead}>
-          Scripted
+          <span>Scripted</span>
           <small>Commands from a running script</small>
         </div>
 
