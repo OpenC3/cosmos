@@ -80,7 +80,13 @@ class TestRouterTopicRouteCommand(unittest.TestCase):
     def test_raises_if_an_unidentified_command_has_more_than_one_possible_target(self):
         packet = Packet(None, None)
         packet.buffer = b"\x01\x02"
-        with self.assertRaisesRegex(RuntimeError, "No route for command"):
+        with self.assertRaisesRegex(RuntimeError, "No route for command: UNKNOWN UNKNOWN"):
+            RouterTopic.route_command(packet, ["INST", "INST2"], scope="DEFAULT")
+
+    def test_no_route_error_names_the_known_packet_name(self):
+        packet = Packet(None, "ABORT")
+        packet.buffer = b"\x01\x02"
+        with self.assertRaisesRegex(RuntimeError, "No route for command: UNKNOWN ABORT"):
             RouterTopic.route_command(packet, ["INST", "INST2"], scope="DEFAULT")
 
 

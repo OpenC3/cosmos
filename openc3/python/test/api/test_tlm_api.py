@@ -573,6 +573,17 @@ class TestTlmApi(unittest.TestCase):
         output = get_tlm_buffer("INST Health_Status")
         self.assertEqual(output["buffer"][0:4], buffer)
 
+    def test_get_tlm_buffer_returns_a_subpacket_buffer_from_the_decom_microservice(self):
+        # DecomInterfaceTopic.get_tlm_buffer already decodes the keys to str
+        msg_hash = {"target_name": "INST", "packet_name": "HEALTH_STATUS", "buffer": b"\x01\x02", "stored": False}
+        with (
+            patch("openc3.api.tlm_api.TargetModel.packet", return_value={"subpacket": True}),
+            patch("openc3.api.tlm_api.DecomInterfaceTopic.get_tlm_buffer", return_value=msg_hash) as get_buffer,
+        ):
+            output = get_tlm_buffer("INST", "HEALTH_STATUS", timeout=2)
+        get_buffer.assert_called_once_with("INST", "HEALTH_STATUS", timeout=2, scope="DEFAULT")
+        self.assertEqual(output, msg_hash)
+
     def test_get_tlm_buffer_returns_none_for_no_current_packet(self):
         output = get_tlm_buffer("INST", "MECH")
         self.assertIsNone(output)

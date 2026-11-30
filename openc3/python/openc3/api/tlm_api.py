@@ -345,8 +345,8 @@ def get_tlm_buffer(*args: str, scope: str = OPENC3_SCOPE, timeout: float = 5) ->
     authorize(permission="tlm", target_name=target_name, packet_name=packet_name, scope=scope)
     model = TargetModel.packet(target_name, packet_name, scope=scope)
     if model.get("subpacket"):
-        msg_hash = DecomInterfaceTopic.get_tlm_buffer(target_name, packet_name, timeout=timeout, scope=scope)
-        return {k.decode(): v for (k, v) in msg_hash.items()}
+        # DecomInterfaceTopic.get_tlm_buffer already decodes the keys
+        return DecomInterfaceTopic.get_tlm_buffer(target_name, packet_name, timeout=timeout, scope=scope)
     else:
         topic = f"{scope}__TELEMETRY__{{{target_name}}}__{packet_name}"
         db_shard = Store.db_shard_for_target(target_name, scope=scope)
