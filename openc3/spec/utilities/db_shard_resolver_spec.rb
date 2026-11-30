@@ -130,6 +130,20 @@ module OpenC3
         expect(DbShardResolver.for_target('INST')).to eql 1
       end
 
+      it "doesn't cache a failed lookup but keeps using the last db_shard it found" do
+        monotonic(1000.0)
+        set_target_db_shard('INST', 2)
+        expect(DbShardResolver.for_target('INST')).to eql 2
+        monotonic(1000.0 + DbShardResolver::CACHE_TIMEOUT + 1)
+        allow(DbShardResolver).to receive(:lookup).and_raise(RuntimeError, 'Redis down')
+        expect(DbShardResolver.for_target('INST')).to eql 2
+        expect(DbShardResolver.for_target('INST2')).to eql 0
+        # The next call looks it up again
+        allow(DbShardResolver).to receive(:lookup).and_call_original
+        set_target_db_shard('INST2', 1)
+        expect(DbShardResolver.for_target('INST2')).to eql 1
+      end
+
       it "drops one target with clear_target" do
         set_target_db_shard('INST', 1)
         set_target_db_shard('INST2', 1)

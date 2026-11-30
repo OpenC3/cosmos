@@ -84,7 +84,8 @@ class DbShardResolver:
             scope: Scope name.
 
         Returns:
-            The target's db_shard. 0 for a missing or unknown target, or if the lookup fails.
+            The target's db_shard. 0 for a missing or unknown target. If the lookup
+            fails, the last db_shard found (or 0), which isn't cached.
         """
         if not target_name:
             return 0
@@ -96,7 +97,9 @@ class DbShardResolver:
         try:
             db_shard = cls.lookup("target", target_name, scope=scope) or 0
         except Exception:
-            db_shard = 0
+            # Don't cache a failed lookup. Keep using the last db_shard found and
+            # look it up again on the next call.
+            return cached[0] if cached else 0
         with cls._lock:
             cls._target_cache[cache_key] = (db_shard, now + cls.CACHE_TIMEOUT)
         return db_shard

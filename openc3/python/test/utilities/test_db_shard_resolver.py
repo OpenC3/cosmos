@@ -141,6 +141,18 @@ class TestDbShardResolverLookups(unittest.TestCase):
         with monotonic(1000.0 + DbShardResolver.CACHE_TIMEOUT + 1):
             self.assertEqual(DbShardResolver.for_target("INST"), 1)
 
+    def test_for_target_doesnt_cache_a_failed_lookup_but_keeps_the_last_db_shard(self):
+        set_target_db_shard("INST", 2)
+        with monotonic(1000.0):
+            self.assertEqual(DbShardResolver.for_target("INST"), 2)
+        with monotonic(1000.0 + DbShardResolver.CACHE_TIMEOUT + 1):
+            with patch.object(DbShardResolver, "lookup", side_effect=RuntimeError("Redis down")):
+                self.assertEqual(DbShardResolver.for_target("INST"), 2)
+                self.assertEqual(DbShardResolver.for_target("INST2"), 0)
+            # The next call looks it up again
+            set_target_db_shard("INST2", 1)
+            self.assertEqual(DbShardResolver.for_target("INST2"), 1)
+
     def test_clear_target_drops_one_target(self):
         set_target_db_shard("INST", 1)
         set_target_db_shard("INST2", 1)

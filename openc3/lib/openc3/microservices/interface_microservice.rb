@@ -493,7 +493,9 @@ module OpenC3
 
           if msg_hash['shutdown']
             @logger.info "#{@router.name}: Shutdown requested"
-            RouterTopic.clear_topics(RouterTopic.topics(@router, scope: @scope), non_target_db_shard: @db_shard)
+            # Only clear the router's own command topic. Its targets' TELEMETRY
+            # topics are still being read by the log and decom microservices.
+            RouterTopic.clear_topics([topic], db_shard: @db_shard)
             return
           end
           if msg_hash['connect']

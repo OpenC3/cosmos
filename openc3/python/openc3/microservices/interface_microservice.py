@@ -604,9 +604,9 @@ class RouterTlmHandlerThread:
 
                 if msg_hash.get(b"shutdown"):
                     self.logger.info(f"{self.router.name}: Shutdown requested")
-                    RouterTopic.clear_topics(
-                        RouterTopic.topics(self.router, scope=self.scope), non_target_db_shard=self.db_shard
-                    )
+                    # Only clear the router's own command topic. Its targets' TELEMETRY
+                    # topics are still being read by the log and decom microservices.
+                    RouterTopic.clear_topics([topic], db_shard=self.db_shard)
                     result = "SHUTDOWN"
                 elif msg_hash.get(b"connect"):
                     self.logger.info(f"{self.router.name}: Connect requested")

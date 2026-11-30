@@ -62,8 +62,9 @@ module OpenC3
     class << self
       # @param target_name [String|nil] Target name
       # @param scope [String] Scope name
-      # @return [Integer] The target's db_shard. 0 for a nil or unknown target,
-      #   or if the lookup fails. The result is cached for CACHE_TIMEOUT.
+      # @return [Integer] The target's db_shard. 0 for a nil or unknown target.
+      #   The result is cached for CACHE_TIMEOUT. If the lookup fails, the last
+      #   db_shard found (or 0), which isn't cached.
       def for_target(target_name, scope: 'DEFAULT')
         return 0 unless target_name
 
@@ -261,13 +262,14 @@ module OpenC3
       end
 
       def _target_lookup(cache_key, target_name, scope, now)
-        begin
-          db_shard = lookup(:target, target_name, scope: scope) || 0
-        rescue
-          db_shard = 0
-        end
+        db_shard = lookup(:target, target_name, scope: scope) || 0
         @mutex.synchronize { @target_cache[cache_key] = [db_shard, now + CACHE_TIMEOUT] }
         db_shard
+      rescue
+        # Don't cache a failed lookup. Keep using the last db_shard found and
+        # look it up again on the next call.
+        cached = @target_cache[cache_key]
+        cached ? cached[0] : 0
       end
 
       def _parse_route(topic)
