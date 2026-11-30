@@ -119,8 +119,8 @@ module OpenC3
     end
 
     # Bundles the wheels a plugin's uv.lock pins into <project_dir>/WHEELS_DIR,
-    # replacing any earlier bundle. When offline_install is off, removes the
-    # directory instead so a stale bundle never ships.
+    # replacing any earlier bundle. When offline_install is off, bundles nothing
+    # and warns if a python_wheels/ is left over, since the gemspec packages it.
     #
     # uv picks the wheels: for each target it installs the exported, hashed
     # requirements into a scratch directory, which evaluates environment markers
@@ -140,8 +140,8 @@ module OpenC3
       settings = config(project_dir)
       unless settings[:offline_install]
         if File.exist?(wheels_dir)
-          out.puts "Removing #{WHEELS_DIR}/: offline_install is not set in [tool.openc3]"
-          FileUtils.rm_rf(wheels_dir)
+          out.puts "Warning: #{WHEELS_DIR}/ exists but pyproject.toml does not set [tool.openc3] offline_install = true. " \
+                   "The gem will include these wheels, but COSMOS won't use them. Delete #{WHEELS_DIR}/ to leave them out."
         end
         return []
       end

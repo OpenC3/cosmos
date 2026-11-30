@@ -403,13 +403,15 @@ module OpenC3
         expect { PythonWheelBundle.build(plugin, out: StringIO.new) }.to raise_error(PythonWheelBundle::Error, /x86_64-pc-windows-msvc.*fakenative/m)
       end
 
-      it "removes bundled wheels when offline_install is off" do
+      it "warns about and keeps leftover wheels when offline_install is off" do
         plugin = locked_plugin("offline_install = false\n")
         FileUtils.mkdir_p(File.join(plugin, 'python_wheels'))
         File.write(File.join(plugin, 'python_wheels', PURE), 'stale')
+        out = StringIO.new
 
-        expect(PythonWheelBundle.build(plugin, out: StringIO.new)).to eql []
-        expect(File.exist?(File.join(plugin, 'python_wheels'))).to be false
+        expect(PythonWheelBundle.build(plugin, out: out)).to eql []
+        expect(out.string).to include("python_wheels/ exists but pyproject.toml does not set [tool.openc3] offline_install = true")
+        expect(File.exist?(File.join(plugin, 'python_wheels', PURE))).to be true
       end
 
       describe "verify" do

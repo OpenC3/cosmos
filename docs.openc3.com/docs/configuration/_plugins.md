@@ -156,12 +156,12 @@ Versions already in `uv.lock` stay as they are unless `pyproject.toml` no longer
 A plugin generated before COSMOS supported `offline_install` needs a few files updated before it can bundle wheels. Compare with a newly generated plugin (`openc3.sh cli generate plugin NAME --python`) if yours has drifted from the template.
 
 1. List the Python dependencies in `pyproject.toml`. A plugin with only a `requirements.txt` must move them to the `dependencies` list in `[project]`, because `offline_install` is read from `pyproject.toml` and the wheels are bundled from `uv.lock`. Then add the `[tool.openc3]` table shown above.
-1. In the `Rakefile`, run `openc3cli bundlewheels` before `gem build`:
+1. In the `Rakefile`, run `openc3cli bundlewheels` before `gem build`. Run it only when `offline_install` is `true`, so the plugin still builds with a COSMOS version that has no `bundlewheels`:
 
    ```ruby
    # Bundle the locked Python wheels into python_wheels/ when pyproject.toml sets
-   # [tool.openc3] offline_install, so the gem installs on an air-gapped COSMOS.
-   if File.exist?('pyproject.toml')
+   # [tool.openc3] offline_install = true, so the gem installs on an air-gapped COSMOS.
+   if File.exist?('pyproject.toml') && File.read('pyproject.toml').match?(/^[^#\n]*offline_install\s*=\s*true\b/)
      sh('openc3cli bundlewheels')
    end
 

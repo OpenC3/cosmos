@@ -181,16 +181,41 @@ jobs:
           gem_files() {
             tar -xOf "$1" data.tar.gz | tar -tzf -
           }
+          # Runs a command in the COSMOS image with the plugin directory as the
+          # working directory. 'openc3.sh cli' only runs openc3cli.
+          in_image() {
+            docker compose --env-file ../.env -f ../compose.yaml \
+              run --rm --no-deps -v "$PWD:/openc3/local:z" -w /openc3/local -e VERSION="$1" \
+              openc3-cosmos-cmd-tlm-api sh -c "$2"
+          }
+          # 'rake build' with an openc3cli from before bundlewheels existed,
+          # which rejects any task it doesn't know
+          OLD_CLI_BUILD='mkdir -p /tmp/oldcli && printf "#!/bin/sh\necho \"Unknown task: \$1\"\nexit 1\n" > /tmp/oldcli/openc3cli && chmod +x /tmp/oldcli/openc3cli && PATH=/tmp/oldcli:$PATH rake build'
           ./openc3.sh cli generate plugin cli-offline --python
           cd openc3-cosmos-cli-offline
           ### OFF BY DEFAULT ###
-          # The Rakefile runs bundlewheels for every python plugin, so one that
-          # doesn't opt in must still build, with no wheels in the gem
+          # A python plugin that doesn't opt in builds with no wheels in the gem
           ../openc3.sh cli rake build VERSION=1.0.0
           ! gem_files openc3-cosmos-cli-offline-1.0.0.gem | grep python_wheels/ || exit 1
           # verifywheels reports such a gem and exits non-zero
           ! ../openc3.sh cli verifywheels openc3-cosmos-cli-offline-1.0.0.gem > verify_off.txt 2>&1 || exit 1
           tee /dev/tty < verify_off.txt | grep -F "does not set [tool.openc3] offline_install"
+          ### OLDER OPENC3CLI ###
+          # The Rakefile runs bundlewheels only for offline_install = true, so a
+          # plugin that doesn't opt in still builds where openc3cli predates it
+          in_image 1.0.0 "$OLD_CLI_BUILD"
+          sed -i 's/^# offline_install = true/offline_install = false/' pyproject.toml
+          in_image 1.0.0 "$OLD_CLI_BUILD"
+          # A leftover bundle is kept and packaged, with a warning
+          mkdir -p python_wheels && touch python_wheels/leftover.whl
+          in_image 1.0.0 "$OLD_CLI_BUILD" | tee /dev/tty | tr -d '\r' > leftover.txt
+          grep -F "python_wheels/ exists but pyproject.toml does not set [tool.openc3] offline_install = true" leftover.txt
+          gem_files openc3-cosmos-cli-offline-1.0.0.gem | grep -x "python_wheels/leftover.whl"
+          rm -rf python_wheels
+          # Opting in needs bundlewheels, so that build fails and says why
+          sed -i 's/^offline_install = false/offline_install = true/' pyproject.toml
+          ! in_image 1.0.0 "$OLD_CLI_BUILD" > old_cli.txt 2>&1 || exit 1
+          tee /dev/tty < old_cli.txt | grep -F "This openc3cli can't bundle wheels for offline_install"
           ### NO LOCK ###
           # The Playwright fixture sets offline_install and depends only on
           # pycowsay, a single 4 KB pure Python wheel
@@ -223,12 +248,9 @@ jobs:
           ### GEM WITHOUT WHEELS ###
           # A gem built without the Rakefile, so without bundlewheels, sets
           # offline_install but has no python_wheels/. Installing it would
-          # need an index, so validation rejects it. 'openc3.sh cli' only runs
-          # openc3cli, so run gem build in the same container directly.
+          # need an index, so validation rejects it.
           rm -rf python_wheels
-          docker compose --env-file ../.env -f ../compose.yaml -f ../compose.override.yaml \
-            run --rm --no-deps -v "$PWD:/openc3/local:z" -w /openc3/local -e VERSION=1.0.3 \
-            openc3-cosmos-cmd-tlm-api gem build openc3-cosmos-cli-offline.gemspec
+          in_image 1.0.3 "gem build openc3-cosmos-cli-offline.gemspec"
           ! gem_files openc3-cosmos-cli-offline-1.0.3.gem | grep python_wheels/ || exit 1
           ! ../openc3.sh cli validate openc3-cosmos-cli-offline-1.0.3.gem > no_wheels.txt 2>&1 || exit 1
           tee /dev/tty < no_wheels.txt | grep -F "has no python_wheels/"

@@ -579,7 +579,7 @@ See [Offline installs with bundled wheels](/docs/configuration/plugins#offline-i
 
 <span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
 
-Bundles a Python plugin's locked dependencies into `python_wheels/` so the plugin gem installs on a COSMOS that can't reach a package index. It runs only when the plugin's `pyproject.toml` sets `offline_install = true` in `[tool.openc3]`. Otherwise it removes any leftover `python_wheels/` directory so a stale bundle isn't packaged. `PLUGIN_DIR` defaults to the current directory.
+Bundles a Python plugin's locked dependencies into `python_wheels/` so the plugin gem installs on a COSMOS that can't reach a package index. It runs only when the plugin's `pyproject.toml` sets `offline_install = true` in `[tool.openc3]`. Otherwise it bundles nothing, and warns if a `python_wheels/` directory is left over, because the gem would still package those wheels. `PLUGIN_DIR` defaults to the current directory.
 
 The Rakefile generated with the plugin runs this before `gem build`, so you normally run it through `rake build`:
 
