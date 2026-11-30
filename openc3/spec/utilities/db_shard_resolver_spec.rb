@@ -65,6 +65,28 @@ module OpenC3
         expect(DbShardResolver.route(:symbol)).to be_nil
       end
 
+      it "doesn't route malformed target topics" do
+        expect(DbShardResolver.route('DEFAULT__DECOM__{}__PKT')).to be_nil
+        expect(DbShardResolver.route('DEFAULT__DECOM__{INST}PKT')).to be_nil
+        expect(DbShardResolver.route('DEFAULT__DECOM__{INST')).to be_nil
+        expect(DbShardResolver.route('DEFAULT__DECOM__{IN{ST}__PKT')).to be_nil
+        expect(DbShardResolver.route('DEFAULT__X}__{INST}__PKT')).to be_nil
+        expect(DbShardResolver.route('DEF{AULT__DECOM__{INST}__PKT')).to be_nil
+        expect(DbShardResolver.route('__DECOM__{INST}__PKT')).to be_nil
+        expect(DbShardResolver.route('DEFAULT{INST}')).to be_nil
+      end
+
+      it "parses long topic names in linear time" do
+        # The old regex had two lazy runs of the same characters. Ruby 3.2+
+        # caches regex backtracking so it stayed linear here, but Python's re
+        # took minutes on this. The parsing matches Python so test it here too.
+        topic = 'A__' * 100_000
+        start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        expect(DbShardResolver.send(:_parse_route, topic)).to be_nil
+        expect(DbShardResolver.send(:_parse_route, "#{topic}{INST}")).to eql [:target, 'A', 'INST']
+        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - start).to be < 1
+      end
+
       it "only parses each topic once" do
         allow(DbShardResolver).to receive(:_parse_route).and_call_original
         topic = 'DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS'

@@ -12,6 +12,7 @@
 # Matches spec/utilities/db_shard_resolver_spec.rb
 
 import json
+import time
 import unittest
 from unittest.mock import patch
 
@@ -73,6 +74,28 @@ class TestDbShardResolverRoute(unittest.TestCase):
             b"DEFAULT__DECOM__{INST}__PKT",
         ):
             self.assertIsNone(DbShardResolver.route(topic), topic)
+
+    def test_doesnt_route_malformed_target_topics(self):
+        for topic in (
+            "DEFAULT__DECOM__{}__PKT",
+            "DEFAULT__DECOM__{INST}PKT",
+            "DEFAULT__DECOM__{INST",
+            "DEFAULT__DECOM__{IN{ST}__PKT",
+            "DEFAULT__X}__{INST}__PKT",
+            "DEF{AULT__DECOM__{INST}__PKT",
+            "__DECOM__{INST}__PKT",
+            "DEFAULT{INST}",
+        ):
+            self.assertIsNone(DbShardResolver.route(topic), topic)
+
+    def test_parses_long_topic_names_in_linear_time(self):
+        # The old regex had two lazy runs of the same characters, which
+        # backtracked quadratically: this 300k character name took minutes.
+        topic = "A__" * 100_000
+        start = time.monotonic()
+        self.assertIsNone(DbShardResolver._parse_route(topic))
+        self.assertEqual(DbShardResolver._parse_route(topic + "{INST}"), ("target", "A", "INST"))
+        self.assertLess(time.monotonic() - start, 1)
 
     def test_only_parses_each_topic_once(self):
         with patch.object(DbShardResolver, "_parse_route", wraps=DbShardResolver._parse_route) as parse:

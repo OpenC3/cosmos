@@ -51,9 +51,6 @@ module OpenC3
 
     # {SCOPE__CMD}TARGET__INST or {SCOPE__ACKCMD}INTERFACE__INST_INT
     CMD_TOPIC_REGEX = /\A\{([^{}]+?)__(?:ACK)?CMD\}(TARGET|INTERFACE|ROUTER)__(.+)\z/
-    # SCOPE__TELEMETRY__{INST}__HEALTH_STATUS or SCOPE__DECOMINTERFACE__{INST}
-    # [^{}] (not .) keeps this linear: names never contain braces
-    TARGET_TOPIC_REGEX = /\A([^{}]+?)__[^{}]*?\{([^{}]+)\}(?:__|\z)/
     MICROSERVICE_TOPIC_PREFIX = 'MICROSERVICE__'.freeze
 
     @mutex = Mutex.new
@@ -286,8 +283,29 @@ module OpenC3
           name = topic[MICROSERVICE_TOPIC_PREFIX.length..-1]
           return name.empty? ? nil : [:microservice, nil, name].freeze
         end
-        match = TARGET_TOPIC_REGEX.match(topic)
-        match ? [:target, match[1], match[2]].freeze : nil
+        _parse_target_route(topic)
+      end
+
+      # Parses SCOPE__TELEMETRY__{INST}__HEALTH_STATUS or SCOPE__DECOMINTERFACE__{INST}.
+      # Plain string scanning (not a regex) keeps this linear for any topic name.
+      # The scope is everything before the first __ and the target is the first
+      # {hash tag}, which must be followed by __ or end the topic.
+      def _parse_target_route(topic)
+        scope, separator, rest = topic.partition('__')
+        return nil if scope.empty? or separator.empty? or scope.include?('{') or scope.include?('}')
+
+        open_index = rest.index('{')
+        return nil unless open_index
+
+        close_index = rest.index('}', open_index + 1)
+        return nil if close_index.nil? or rest[0...open_index].include?('}')
+
+        target = rest[(open_index + 1)...close_index]
+        after = rest[(close_index + 1)..]
+        return nil if target.empty? or target.include?('{')
+        return nil unless after.empty? or after.start_with?('__')
+
+        [:target, scope, target].freeze
       end
     end
   end

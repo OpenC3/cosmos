@@ -393,7 +393,7 @@ class Topic(metaclass=TopicMeta):
         # a single XREAD does. Otherwise a db_shard's offsets would be taken only when
         # it's first read and messages written while waiting on the others would be skipped.
         if not offsets:
-            for group_db_shard, (group_topics, _) in list(groups.items()):
+            for group_db_shard, (group_topics, _) in groups.items():
                 group_offsets = EphemeralStore.instance(db_shard=group_db_shard).update_topic_offsets(group_topics)
                 groups[group_db_shard] = (group_topics, group_offsets)
         timeout_per_db_shard = DbShardResolver.split_timeout_ms(timeout_ms, len(groups))

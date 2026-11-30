@@ -67,9 +67,6 @@ class DbShardResolver:
 
     # {SCOPE__CMD}TARGET__INST or {SCOPE__ACKCMD}INTERFACE__INST_INT
     CMD_TOPIC_REGEX = re.compile(r"\{([^{}]+?)__(?:ACK)?CMD\}(TARGET|INTERFACE|ROUTER)__(.+)\Z", re.DOTALL)
-    # SCOPE__TELEMETRY__{INST}__HEALTH_STATUS or SCOPE__DECOMINTERFACE__{INST}
-    # [^{}] (not .) keeps this linear: names never contain braces
-    TARGET_TOPIC_REGEX = re.compile(r"([^{}]+?)__[^{}]*?\{([^{}]+)\}(?:__|\Z)")
     MICROSERVICE_TOPIC_PREFIX = "MICROSERVICE__"
 
     _lock = threading.Lock()
@@ -382,5 +379,35 @@ class DbShardResolver:
         if topic.startswith(cls.MICROSERVICE_TOPIC_PREFIX):
             name = topic[len(cls.MICROSERVICE_TOPIC_PREFIX) :]
             return ("microservice", None, name) if name else None
-        match = cls.TARGET_TOPIC_REGEX.match(topic)
-        return ("target", match.group(1), match.group(2)) if match else None
+        return cls._parse_target_route(topic)
+
+    @staticmethod
+    def _parse_target_route(topic: str) -> Route | None:
+        """Parse SCOPE__TELEMETRY__{INST}__HEALTH_STATUS or SCOPE__DECOMINTERFACE__{INST}.
+
+        Plain string scanning (not a regex) keeps this linear for any topic name.
+        The scope is everything before the first __ and the target is the first
+        {hash tag}, which must be followed by __ or end the topic.
+
+        Args:
+            topic: Topic (stream) name.
+
+        Returns:
+            ("target", scope, target) or None.
+        """
+        scope, separator, rest = topic.partition("__")
+        if not scope or not separator or "{" in scope or "}" in scope:
+            return None
+        open_index = rest.find("{")
+        if open_index < 0:
+            return None
+        close_index = rest.find("}", open_index + 1)
+        if close_index < 0 or "}" in rest[:open_index]:
+            return None
+        target = rest[open_index + 1 : close_index]
+        after = rest[close_index + 1 :]
+        if not target or "{" in target:
+            return None
+        if after and not after.startswith("__"):
+            return None
+        return ("target", scope, target)

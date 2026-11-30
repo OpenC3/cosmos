@@ -27,11 +27,17 @@ module OpenC3
       mock_redis_db_shards()
       set_target_db_shard('INST', 1)
       set_target_db_shard('INST2', 2)
-      Thread.current[:topic_offsets] = nil
+      clear_topic_offsets()
     end
 
     after(:each) do
-      Thread.current[:topic_offsets] = nil
+      clear_topic_offsets()
+    end
+
+    # Store#read_topics keeps each thread's last read offsets in Thread.current
+    # so they have to be cleared there between examples
+    def clear_topic_offsets
+      Thread.current[:topic_offsets] = nil # NOSONAR
     end
 
     def shard(db_shard)

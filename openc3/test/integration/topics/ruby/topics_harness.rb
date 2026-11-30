@@ -68,7 +68,9 @@ module TopicsHarness
   def self.reset
     PORTS.each_index { |db_shard| OpenC3::Store.instance(db_shard: db_shard).flushall }
     clear_caches
-    Thread.current[:topic_offsets] = nil
+    # Store#read_topics keeps each thread's last read offsets in Thread.current.
+    # This has to work against refs without a Store method to clear them.
+    Thread.current[:topic_offsets] = nil # NOSONAR
   end
 
   def self.clear_caches
