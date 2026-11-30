@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 780" width="1000" height="780" role="img" aria-labelledby="title desc">
+  <title id="title">COSMOS network security</title>
+  <desc id="desc">A firewall separates the public network from the private network. On the private network, users' browsers connect over HTTPS to the host computer running COSMOS. The host holds the files mounted into the containers: the TLS certificate and key, cacert.pem with the trusted certificate authorities, the Valkey users.acl, compose.yaml, and .env. Inside the Docker network, Traefik is the only service published to the host, on ports 2900 and 2943, and TLS ends there. Traefik routes requests to Keycloak, which stores its data in PostgreSQL (both Enterprise only), to the COSMOS APIs, and to the buckets for the web app files. The COSMOS APIs and the operator, which runs the microservices, use the data stores: Buckets (Versitygw), Valkey, and QuestDB.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #1e293b; text-anchor: middle; }
+      .card { fill: #ffffff; stroke: #475569; stroke-width: 1.5; }
+      .card-ent { fill: #ffffff; stroke: #047857; stroke-width: 2; }
+      .file { fill: #ffffff; stroke: #475569; stroke-width: 1.5; }
+      .fold { fill: #e2e8f0; stroke: #475569; stroke-width: 1.5; stroke-linejoin: round; }
+      .store { fill: #f8fafc; stroke: #475569; stroke-width: 1.5; }
+      .name { font-size: 14px; font-weight: 600; }
+      .sub { font-size: 12px; fill: #475569; }
+      .ent { font-size: 12px; font-weight: 600; fill: #047857; }
+      .net-public { fill: #f8fafc; stroke: #94a3b8; stroke-width: 1.5; }
+      .net-private { fill: #f1f5f9; stroke: #64748b; stroke-width: 1.5; }
+      .host { fill: #ffffff; stroke: #475569; stroke-width: 1.5; }
+      .group-core { fill: #eff6ff; stroke: #1d4ed8; stroke-width: 1.5; }
+      .group-data { fill: #ffffff; stroke: #64748b; stroke-width: 1.5; stroke-dasharray: 6 4; }
+      .tab { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; fill: #ffffff; }
+      .link { fill: none; stroke: #475569; stroke-width: 1.75; }
+      .label { font-size: 12px; fill: #334155; }
+      .screen { fill: #ffffff; stroke: #475569; stroke-width: 1.5; }
+      .glass { fill: #dbeafe; }
+      .brick { fill: #b91c1c; stroke: #ffffff; stroke-width: 1.5; }
+    </style>
+  </defs>
+
+  <rect width="1000" height="780" rx="12" fill="#ffffff"/>
+
+  <!-- Public network -->
+  <rect class="net-public" x="20" y="24" width="960" height="740" rx="12"/>
+  <rect x="34" y="13" width="150" height="22" rx="11" fill="#64748b"/>
+  <text class="tab" x="109" y="28">PUBLIC NETWORK</text>
+
+  <!-- Private network -->
+  <rect class="net-private" x="70" y="76" width="890" height="670" rx="12"/>
+  <rect x="96" y="65" width="160" height="22" rx="11" fill="#475569"/>
+  <text class="tab" x="176" y="80">PRIVATE NETWORK</text>
+
+  <!-- Firewall on the private network boundary -->
+  <g>
+    <rect class="brick" x="48" y="130" width="22" height="12"/>
+    <rect class="brick" x="70" y="130" width="22" height="12"/>
+    <rect class="brick" x="42" y="142" width="17" height="12"/>
+    <rect class="brick" x="59" y="142" width="22" height="12"/>
+    <rect class="brick" x="81" y="142" width="17" height="12"/>
+    <rect class="brick" x="48" y="154" width="22" height="12"/>
+    <rect class="brick" x="70" y="154" width="22" height="12"/>
+    <rect class="brick" x="42" y="166" width="17" height="12"/>
+    <rect class="brick" x="59" y="166" width="22" height="12"/>
+    <rect class="brick" x="81" y="166" width="17" height="12"/>
+    <rect x="36" y="184" width="68" height="20" rx="4" fill="#f8fafc"/>
+    <text class="name" x="70" y="198">Firewall</text>
+  </g>
+
+  <!-- User computers -->
+  <g>
+    <rect class="screen" x="105" y="282" width="70" height="46" rx="4"/>
+    <rect class="glass" x="111" y="288" width="58" height="34" rx="2"/>
+    <path class="link" d="M140,328 V340 M122,342 H158"/>
+    <text class="name" x="140" y="362">User computer</text>
+    <text class="sub" x="140" y="378">Browser</text>
+  </g>
+  <g>
+    <rect class="screen" x="105" y="432" width="70" height="46" rx="4"/>
+    <rect class="glass" x="111" y="438" width="58" height="34" rx="2"/>
+    <path class="link" d="M140,478 V490 M122,492 H158"/>
+    <text class="name" x="140" y="512">User computer</text>
+    <text class="sub" x="140" y="528">Browser</text>
+  </g>
+  <g>
+    <rect class="screen" x="105" y="582" width="70" height="46" rx="4"/>
+    <rect class="glass" x="111" y="588" width="58" height="34" rx="2"/>
+    <path class="link" d="M140,628 V640 M122,642 H158"/>
+    <text class="name" x="140" y="662">User computer</text>
+    <text class="sub" x="140" y="678">Browser</text>
+  </g>
+
+  <!-- Host computer -->
+  <rect class="host" x="255" y="124" width="690" height="606" rx="12"/>
+  <rect x="281" y="113" width="150" height="22" rx="11" fill="#475569"/>
+  <text class="tab" x="356" y="128">HOST COMPUTER</text>
+
+  <!-- Files on the host -->
+  <path class="file" d="M280,152 H388 L402,166 V210 H280 Z"/>
+  <path class="fold" d="M388,152 V166 H402"/>
+  <text class="name" x="341" y="180">TLS cert</text>
+  <text class="sub" x="341" y="198">cert.crt · cert.key</text>
+
+  <path class="file" d="M412,152 H520 L534,166 V210 H412 Z"/>
+  <path class="fold" d="M520,152 V166 H534"/>
+  <text class="name" x="473" y="180">cacert.pem</text>
+  <text class="sub" x="473" y="198">Trusted CAs</text>
+
+  <path class="file" d="M544,152 H652 L666,166 V210 H544 Z"/>
+  <path class="fold" d="M652,152 V166 H666"/>
+  <text class="name" x="605" y="180">users.acl</text>
+  <text class="sub" x="605" y="198">Valkey users</text>
+
+  <path class="file" d="M676,152 H784 L798,166 V210 H676 Z"/>
+  <path class="fold" d="M784,152 V166 H798"/>
+  <text class="name" x="737" y="180">compose.yaml</text>
+  <text class="sub" x="737" y="198">Services</text>
+
+  <path class="file" d="M808,152 H916 L930,166 V210 H808 Z"/>
+  <path class="fold" d="M916,152 V166 H930"/>
+  <text class="name" x="869" y="180">.env</text>
+  <text class="sub" x="869" y="198">Settings</text>
+
+  <text class="label" x="605" y="232">Mounted into the containers</text>
+
+  <!-- Docker network -->
+  <rect class="group-core" x="285" y="256" width="640" height="454" rx="12"/>
+  <rect x="311" y="245" width="160" height="22" rx="11" fill="#1d4ed8"/>
+  <text class="tab" x="391" y="260">DOCKER NETWORK</text>
+
+  <!-- Users to Traefik -->
+  <path class="link" d="M175,305 H232 V450 H303" marker-end="url(#arrow)"/>
+  <path class="link" d="M175,470 H303" marker-end="url(#arrow)"/>
+  <path class="link" d="M175,605 H232 V490 H303" marker-end="url(#arrow)"/>
+  <text class="label" x="207" y="462">HTTPS</text>
+
+  <!-- Traefik -->
+  <rect class="card" x="305" y="410" width="140" height="120" rx="8"/>
+  <text class="name" x="375" y="440">Traefik</text>
+  <text class="sub" x="375" y="460">Reverse proxy</text>
+  <text class="sub" x="375" y="478">TLS ends here</text>
+  <text class="sub" x="375" y="496">Only published</text>
+  <text class="sub" x="375" y="512">ports: 2900, 2943</text>
+
+  <!-- Keycloak and PostgreSQL (Enterprise) -->
+  <path class="link" d="M375,410 V320 H488" marker-end="url(#arrow)"/>
+  <rect class="card-ent" x="490" y="288" width="170" height="64" rx="8"/>
+  <text class="name" x="575" y="314">Keycloak</text>
+  <text class="ent" x="575" y="333">Enterprise only</text>
+  <path class="link" d="M660,320 H713" marker-end="url(#arrow)"/>
+  <rect class="card-ent" x="715" y="288" width="190" height="64" rx="8"/>
+  <text class="name" x="810" y="314">PostgreSQL</text>
+  <text class="ent" x="810" y="333">Enterprise only</text>
+
+  <!-- Traefik serves the web app files from the buckets -->
+  <path class="link" d="M415,410 V384 H860 V422" marker-end="url(#arrow)"/>
+  <text class="label" x="575" y="377">Web app files</text>
+
+  <!-- COSMOS APIs and operator -->
+  <path class="link" d="M445,470 H488" marker-end="url(#arrow)"/>
+  <rect class="card" x="490" y="438" width="170" height="64" rx="8"/>
+  <text class="name" x="575" y="465">COSMOS APIs</text>
+  <text class="sub" x="575" y="483">Cmd/tlm · Script</text>
+
+  <rect class="card" x="490" y="598" width="170" height="64" rx="8"/>
+  <text class="name" x="575" y="625">Operator</text>
+  <text class="sub" x="575" y="643">Runs microservices</text>
+
+  <path class="link" d="M660,470 H703" marker-end="url(#arrow)"/>
+  <path class="link" d="M660,630 H703" marker-end="url(#arrow)"/>
+
+  <!-- Data stores -->
+  <rect class="group-data" x="705" y="404" width="210" height="282" rx="12"/>
+  <rect x="719" y="393" width="118" height="22" rx="11" fill="#64748b"/>
+  <text class="tab" x="778" y="408">DATA STORES</text>
+
+  <path class="store" d="M735,432 V480 A75,8 0 0,0 885,480 V432"/>
+  <ellipse class="store" cx="810" cy="432" rx="75" ry="8"/>
+  <text class="name" x="810" y="458">Buckets</text>
+  <text class="sub" x="810" y="474">Versitygw (S3)</text>
+
+  <path class="store" d="M735,512 V560 A75,8 0 0,0 885,560 V512"/>
+  <ellipse class="store" cx="810" cy="512" rx="75" ry="8"/>
+  <text class="name" x="810" y="538">Valkey</text>
+  <text class="sub" x="810" y="554">Redis compatible</text>
+
+  <path class="store" d="M735,592 V640 A75,8 0 0,0 885,640 V592"/>
+  <ellipse class="store" cx="810" cy="592" rx="75" ry="8"/>
+  <text class="name" x="810" y="618">QuestDB</text>
+  <text class="sub" x="810" y="634">Time series</text>
+</svg>

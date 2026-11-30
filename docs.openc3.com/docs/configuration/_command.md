@@ -12,7 +12,7 @@ sidebar_custom_props:
 
 The COSMOS front end provides multiple ways to send commands. They can come from a script (e.g. in [Script Runner](../tools/script-runner)), a tool like [Command Sender](../tools/cmd-sender), or just generally through an API call. These requests will go to the CmdTlmApi Server to start the flow through the rest of the COSMOS architecture and out to the target as follows:
 
-![Command Processing Diagram](/img/cmd-processing.png)
+![Command Processing Diagram](/img/cmd-processing.svg)
 
 ## Command Definition Files
 
