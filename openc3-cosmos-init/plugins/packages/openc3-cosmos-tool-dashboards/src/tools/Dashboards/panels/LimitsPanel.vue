@@ -82,9 +82,11 @@
 <script setup>
 import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Cable, OpenC3Api } from '@openc3/js-common/services'
+import { OutOfLimitsSync } from '@openc3/vue-common/util'
 import StatusSymbol from '../components/StatusSymbol.vue'
 import { panelProps, usePanel } from './panelBase'
 import { baseKey, itemKey } from '../composables/tlmPoller'
+import { applyLimitsEvent, resetEntries } from './limitsEntries'
 import { formatTelemetry } from '../composables/format'
 import { dependOn } from '../composables/dependOn'
 import { LEVEL_LABELS, limitsReason, stateToLevel } from '../status'
@@ -122,6 +124,7 @@ const now = computed(() => {
 const api = new OpenC3Api()
 const socket = cable || new Cable()
 let subscription = null
+let sync = null
 let clock = null
 // Bumped by start and stop, so a seed or subscription still loading
 // from an earlier start is dropped
@@ -189,21 +192,23 @@ onUnmounted(() => {
   if (!cable) socket.disconnect()
 })
 
-// Load what's out of limits now and follow the event stream. The seed
-// and the stream are independent; setEntry keeps the earliest known time.
+// Load what's out of limits now and follow the event stream. Events that
+// arrive while loading are applied after it, and the list is loaded again
+// if the stream trimmed events before they were sent.
 function start() {
   const current = ++generation
-  api
-    .get_out_of_limits()
-    .then((items) => {
-      if (current !== generation) return
-      for (const [targetName, packetName, itemName, state] of items) {
-        setEntry(targetName, packetName, itemName, state, null)
-      }
-    })
-    .catch((error) => {
+  const currentSync = new OutOfLimitsSync({
+    load: () => api.get_out_of_limits(),
+    reset: (items) => {
+      entries.value = resetEntries(entries.value, items)
+    },
+    apply: (event) => applyLimitsEvent(entries.value, event),
+    onError: (error) => {
       console.error('Dashboards limits panel failed to load:', error)
-    })
+    },
+  })
+  sync = currentSync
+  currentSync.reload()
   socket
     .createSubscription(
       'LimitsEventsChannel',
@@ -212,7 +217,7 @@ function start() {
         received: (messages) => {
           if (current !== generation) return
           socket.recordPing()
-          handleMessages(messages)
+          currentSync.handleMessages(messages)
         },
       },
       { history_count: HISTORY_COUNT },
@@ -228,48 +233,14 @@ function start() {
 
 function stop() {
   generation++
+  sync?.stop()
+  sync = null
   subscription?.unsubscribe()
   subscription = null
 }
 
 function durationOf(row) {
   return row.since ? formatDuration(now.value - row.since) : ''
-}
-
-function setEntry(targetName, packetName, itemName, state, since) {
-  const key = baseKey({ targetName, packetName, itemName })
-  const out = state && (state.startsWith('RED') || state.startsWith('YELLOW'))
-  if (!out) {
-    delete entries.value[key]
-    return
-  }
-  const existing = entries.value[key]
-  entries.value[key] = {
-    targetName,
-    packetName,
-    itemName,
-    state,
-    // Keep the original time while the item stays out of limits
-    since:
-      existing && existing.state === state && existing.since
-        ? existing.since
-        : since,
-  }
-}
-
-function handleMessages(messages) {
-  for (const json of messages) {
-    const message = JSON.parse(json.event)
-    // The channel also sends LIMITS_SETTINGS and LIMITS_SET messages
-    if (message.type !== 'LIMITS_CHANGE' || message.suppress_stored) continue
-    setEntry(
-      message.target_name,
-      message.packet_name,
-      message.item_name,
-      message.new_limits_state,
-      Math.floor(message.time_nsec / 1_000_000),
-    )
-  }
 }
 
 function formatDuration(ms) {
