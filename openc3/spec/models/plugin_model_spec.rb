@@ -1584,12 +1584,10 @@ module OpenC3
         expect(plugin_model['needs_dependencies']).to eql false
       end
 
-      # lib/ sets needs_dependencies, but there is no venv to build. Admin must
-      # not then offer Migrate to UV, which could never clear it.
-      it "does not offer Migrate to UV for a ruby plugin with a lib folder" do
+      def stub_ruby_lib_gem
         stub_s3_client
 
-        expect(GemModel).to receive(:get).and_return("my_plugin.gem")
+        allow(GemModel).to receive(:get).and_return("my_plugin.gem")
         gem = double("gem")
         expect(gem).to receive(:extract_files) do |path|
           File.open("#{path}/plugin.txt", 'w') { |f| f.puts "" }
@@ -1597,14 +1595,29 @@ module OpenC3
         end
         expect(Gem::Package).to receive(:new).and_return(gem)
         allow(gem).to receive(:spec).and_return(gem_spec_double)
-        expect(GemModel).to receive(:install).and_return(nil)
+        allow(GemModel).to receive(:install).and_return(nil)
         expect(Open3).to_not receive(:capture2e)
+      end
+
+      # lib/ sets needs_dependencies, but there is no venv to build. Admin must
+      # not then offer Migrate to UV, which could never clear it.
+      it "does not offer Migrate to UV for a ruby plugin with a lib folder" do
+        stub_ruby_lib_gem
 
         result = PluginModel.install_phase2({ "name" => "name", "variables" => {}, "plugin_txt_lines" => [] }, scope: "DEFAULT")
         expect(result['needs_dependencies']).to eql true
 
         model = PluginModel.get_model(name: result['name'], scope: "DEFAULT")
         expect(model.needs_uv_migration?).to be false
+      end
+
+      # cli validate runs install_phase2 as a dry run, which must not write to /gems
+      it "writes no .uv_managed marker for a ruby plugin with a lib folder when validating" do
+        stub_ruby_lib_gem
+
+        result = PluginModel.install_phase2({ "name" => "name", "variables" => {}, "plugin_txt_lines" => [] }, scope: "DEFAULT", validate_only: true)
+        expect(result['needs_dependencies']).to eql true
+        expect(Dir.children(@venvs_dir)).to be_empty
       end
 
       context "with python dependencies" do
@@ -1707,7 +1720,11 @@ module OpenC3
           expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", anything).and_return(["uv failed", failure_status])
           expect(Open3).to receive(:capture2e).with("/openc3/bin/pipinstall", "--default-index", anything, anything).and_return(["pip ok", success_status])
 
-          expect(install_plugin['needs_dependencies']).to eql true
+          result = install_plugin
+          expect(result['needs_dependencies']).to eql true
+          # Its packages went to the shared folder, so Admin must keep offering
+          # Migrate to UV: install_phase2 marks only plugins with no Python files
+          expect(PluginModel.get_model(name: result['name'], scope: "DEFAULT").needs_uv_migration?).to be true
         end
 
         it "skips UV and uses pipinstall when OPENC3_USE_UV is 'false'" do
@@ -1716,7 +1733,10 @@ module OpenC3
           # Should go straight to pipinstall
           expect(Open3).to receive(:capture2e).with("/openc3/bin/pipinstall", "--default-index", anything, "-r", anything).and_return(["pip ok", success_status])
 
-          expect(install_plugin['needs_dependencies']).to eql true
+          result = install_plugin
+          expect(result['needs_dependencies']).to eql true
+          # Same as a failed uv install: the shared install leaves it to migrate
+          expect(PluginModel.get_model(name: result['name'], scope: "DEFAULT").needs_uv_migration?).to be true
         end
 
         # Every other example here matches the index with `anything`, so without
