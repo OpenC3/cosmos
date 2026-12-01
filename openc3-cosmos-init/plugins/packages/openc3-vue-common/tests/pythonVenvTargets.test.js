@@ -4,8 +4,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   SHARED_VENV,
+  conflictsForTarget,
   parsePackageFilename,
   systemPackageConflicts,
+  uploadPlan,
+  uploadPluginParam,
   wheelInstallTargets,
 } from '../src/tools/admin/tabs/pythonVenvTargets.js'
 
@@ -15,7 +18,10 @@ import {
 test('offers no choice when the only keys are the cache and shared folder', () => {
   // A seeded cache used to open the venv dialog with nothing to pick
   assert.deepEqual(
-    wheelInstallTargets({ cached: ['numpy-2.4.6'], shared: ['requests-2.34.2'] }),
+    wheelInstallTargets({
+      cached: ['numpy-2.4.6'],
+      shared: ['requests-2.34.2'],
+    }),
     [],
   )
   assert.deepEqual(wheelInstallTargets({ cached: ['numpy-2.4.6'] }), [])
@@ -42,10 +48,10 @@ test('offers the shared folder even when it has no packages yet', () => {
 })
 
 test('parses wheel and sdist file names to canonical name and version', () => {
-  assert.deepEqual(
-    parsePackageFilename('Requests-2.34.2-py3-none-any.whl'),
-    ['requests', '2.34.2'],
-  )
+  assert.deepEqual(parsePackageFilename('Requests-2.34.2-py3-none-any.whl'), [
+    'requests',
+    '2.34.2',
+  ])
   assert.deepEqual(
     parsePackageFilename('my_custom.lib-1.0.0-1-py3-none-any (1).whl'),
     ['my-custom-lib', '1.0.0'],
@@ -89,4 +95,50 @@ test('flags uploads the system venv already has, with both versions', () => {
     systemPackageConflicts(['requests-2.34.2-py3-none-any.whl'], undefined),
     [],
   )
+})
+
+const SYSTEM = ['numpy-2.4.6', 'requests-2.32.3']
+const REQUESTS_WHEEL = 'requests-2.34.2-py3-none-any.whl'
+const NEW_WHEEL = 'aioshelly-13.0.0-py3-none-any.whl'
+const VENVS = { cached: ['numpy-2.4.6'], DEFAULT__demo__0: [] }
+
+test('uploads a wheel straight to shared with no plugin venvs and no system conflict', () => {
+  const plan = uploadPlan([NEW_WHEEL], { cached: ['numpy-2.4.6'] }, SYSTEM)
+  assert.equal(plan.open, false)
+  assert.deepEqual(plan.conflicts, [])
+})
+
+test('never asks about a gem-only upload', () => {
+  assert.equal(uploadPlan(['my-plugin-1.0.0.gem'], VENVS, SYSTEM).open, false)
+})
+
+test('opens with shared preselected to warn when there are no plugin venvs', () => {
+  const plan = uploadPlan([REQUESTS_WHEEL], {}, SYSTEM)
+  assert.equal(plan.open, true)
+  assert.deepEqual(plan.targets, [SHARED_VENV])
+  assert.equal(plan.selected, SHARED_VENV)
+  assert.deepEqual(
+    plan.conflicts.map((c) => [c.name, c.systemVersion, c.version]),
+    [['requests', '2.32.3', '2.34.2']],
+  )
+})
+
+test('asks for a target, with no preselection, when plugin venvs exist', () => {
+  const plan = uploadPlan([NEW_WHEEL, 'my-plugin-1.0.0.gem'], VENVS, SYSTEM)
+  assert.equal(plan.open, true)
+  assert.deepEqual(plan.targets, ['DEFAULT__demo__0', SHARED_VENV])
+  assert.equal(plan.selected, null)
+})
+
+test('warns about a system conflict only while shared is the target', () => {
+  const { conflicts } = uploadPlan([REQUESTS_WHEEL], VENVS, SYSTEM)
+  assert.equal(conflicts.length, 1)
+  assert.deepEqual(conflictsForTarget(SHARED_VENV, conflicts), conflicts)
+  assert.deepEqual(conflictsForTarget('DEFAULT__demo__0', conflicts), [])
+  assert.deepEqual(conflictsForTarget(null, conflicts), [])
+})
+
+test('sends no plugin param for shared, so the server installs into the shared folder', () => {
+  assert.equal(uploadPluginParam(SHARED_VENV), null)
+  assert.equal(uploadPluginParam('DEFAULT__demo__0'), 'DEFAULT__demo__0')
 })

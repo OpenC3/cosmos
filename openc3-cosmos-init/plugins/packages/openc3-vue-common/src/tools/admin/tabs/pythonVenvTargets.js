@@ -67,3 +67,35 @@ export function systemPackageConflicts(fileNames, systemPackages) {
     return [{ file, name, version, systemVersion: system.get(name) }]
   })
 }
+
+// How the Packages tab handles an upload of +fileNames+:
+// - open: whether to show the venv dialog. It asks when there is a real choice
+//   (plugin venvs exist), or to warn that a wheel bound for the shared folder
+//   can't upgrade a system package. Otherwise the upload goes straight to shared.
+// - targets: the dialog's options; shared alone when there are no plugin venvs
+// - selected: the preselected target, or null to make the user pick
+// - conflicts: systemPackageConflicts for the uploaded Python packages
+export function uploadPlan(fileNames, python, systemPackages) {
+  const wheels = fileNames.filter((name) => !name.endsWith('.gem'))
+  const venvTargets = wheelInstallTargets(python)
+  const conflicts = systemPackageConflicts(wheels, systemPackages)
+  const choice = venvTargets.length > 0
+  return {
+    open: wheels.length > 0 && (choice || conflicts.length > 0),
+    targets: choice ? venvTargets : [SHARED_VENV],
+    selected: choice ? null : SHARED_VENV,
+    conflicts,
+  }
+}
+
+// The conflicts to warn about while +target+ is selected. Only the shared
+// folder loses to the system venv; a plugin venv comes before it on PYTHONPATH.
+export function conflictsForTarget(target, conflicts) {
+  return target === SHARED_VENV ? conflicts : []
+}
+
+// The plugin param an upload sends for +target+. The shared folder is the
+// install target when none is sent.
+export function uploadPluginParam(target) {
+  return target === SHARED_VENV ? null : target
+}

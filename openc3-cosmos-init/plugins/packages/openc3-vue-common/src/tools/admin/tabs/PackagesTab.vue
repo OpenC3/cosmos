@@ -199,8 +199,10 @@ import { TimeFilters } from '@/util'
 import {
   CACHED_VENV,
   SHARED_VENV,
+  conflictsForTarget,
   pluginVenvNames,
-  systemPackageConflicts,
+  uploadPlan,
+  uploadPluginParam,
   wheelInstallTargets,
 } from './pythonVenvTargets.js'
 
@@ -229,21 +231,15 @@ export default {
       selectedPlugin: null,
       pendingFiles: null,
       pendingConflicts: [],
+      dialogTargets: [],
     }
   },
   computed: {
     pythonVenvOptions() {
       return wheelInstallTargets(this.python)
     },
-    // The dialog also opens with no plugin venvs, to warn about a system
-    // package, and then the shared folder is the only target
-    dialogTargets() {
-      return this.pythonVenvOptions.length > 0
-        ? this.pythonVenvOptions
-        : [SHARED_VENV]
-    },
     sharedConflicts() {
-      return this.selectedPlugin === SHARED_VENV ? this.pendingConflicts : []
+      return conflictsForTarget(this.selectedPlugin, this.pendingConflicts)
     },
     // e.g. "requests 2.32.3 (uploading 2.34.2)"
     sharedConflictSummary() {
@@ -319,20 +315,16 @@ export default {
     fileChange(event) {
       const files = event.target.files
       if (files.length > 0) {
-        const wheels = [...files]
-          .map((f) => f.name)
-          .filter((name) => !name.endsWith('.gem'))
-        this.pendingConflicts = systemPackageConflicts(
-          wheels,
+        const plan = uploadPlan(
+          [...files].map((f) => f.name),
+          this.python,
           this.systemPackages,
         )
-        // Ask when there is a real choice, or to warn that an upload into the
-        // shared folder can't upgrade a system package. Otherwise the wheel
-        // goes to the shared folder.
-        const choice = this.pythonVenvOptions.length > 0
-        if (wheels.length > 0 && (choice || this.pendingConflicts.length > 0)) {
+        if (plan.open) {
           this.pendingFiles = files
-          this.selectedPlugin = choice ? null : SHARED_VENV
+          this.pendingConflicts = plan.conflicts
+          this.dialogTargets = plan.targets
+          this.selectedPlugin = plan.selected
           this.showPluginSelect = true
         } else {
           this.uploadFiles(files)
@@ -377,9 +369,7 @@ export default {
     },
     confirmPluginInstall() {
       const files = this.pendingFiles
-      // The shared folder is the install target when no plugin is sent
-      const plugin =
-        this.selectedPlugin === SHARED_VENV ? null : this.selectedPlugin
+      const plugin = uploadPluginParam(this.selectedPlugin)
       this.showPluginSelect = false
       this.pendingFiles = null
       this.pendingConflicts = []
