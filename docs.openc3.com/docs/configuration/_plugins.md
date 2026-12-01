@@ -83,7 +83,7 @@ System Python packages (those shipped in the COSMOS Docker image) are pre-seeded
 
 COSMOS tries these installs in order and stops at the first one that succeeds:
 
-1. **Per-plugin venv.** COSMOS runs uv to install into the plugin's own venv, unless the [`OPENC3_USE_UV`](environment.md#common-variables) environment variable is `false` or `uv` is not on `PATH`.
+1. **Per-plugin venv.** COSMOS runs uv to install into the plugin's own venv, unless the [`OPENC3_USE_UV`](environment.md#common-variables) environment variable is `false`.
 2. **Shared folder.** If step 1 failed or was skipped, COSMOS installs the dependencies into the shared `/gems/python_packages` folder, which is on the `PYTHONPATH` of scripts and plugin microservices. It logs a warning first when step 1 failed. If the shared install fails, COSMOS retries it once with `--no-index`. A plugin built with [`offline_install`](#offline-installs-with-bundled-wheels) skips this step: the shared install would need a package index, so COSMOS logs an error instead.
 
 If both fail, COSMOS logs a warning and finishes installing the plugin, so its non-Python parts still work.
