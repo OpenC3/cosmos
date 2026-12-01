@@ -218,7 +218,7 @@ module OpenC3
       return answer
     end
 
-    def prompt(string, text_color: nil, background_color: nil, font_size: nil, font_family: nil, details: nil, bucket_file: nil)
+    def prompt(string, details: nil, bucket_file: nil)
       print "#{string}: "
       print "Details: #{details}\n" if details
       print "Bucket file: #{bucket_file}\n" if bucket_file
