@@ -14,7 +14,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from openc3.script import open_bucket_dialog, open_file_dialog, open_files_dialog, prompt_for_critical_cmd
+from openc3.script import open_bucket_dialog, open_file_dialog, open_files_dialog, prompt, prompt_for_critical_cmd
 
 
 class TestOpenBucketDialog(unittest.TestCase):
@@ -36,6 +36,15 @@ class TestOpenBucketDialog(unittest.TestCase):
         # Hint text should mention both kwargs to the user.
         self.assertIn("config/DEFAULT/targets/INST2/procedures/", output)
         self.assertIn(".py", output)
+
+
+class TestPrompt(unittest.TestCase):
+    def test_accepts_bucket_file_kwarg(self):
+        buf = io.StringIO()
+        with patch("builtins.input", return_value="Ok"), redirect_stdout(buf):
+            result = prompt("Review", bucket_file="config/DEFAULT/targets_modified/INST/dump.csv")
+        self.assertEqual(result, "Ok")
+        self.assertIn("config/DEFAULT/targets_modified/INST/dump.csv", buf.getvalue())
 
 
 class TestOpenFileDialogs(unittest.TestCase):

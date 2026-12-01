@@ -119,6 +119,7 @@ const languages = [
       `puts "${label}:#{${v}} #{${v}.class}"`,
     types: { int: 'Integer', float: 'Float', string: 'String' },
     multiOut: 'Multiple input: ["abc123", "ghi789"]',
+    kwarg: (name: string, value: string) => `${name}: ${value}`,
   },
   {
     name: 'python',
@@ -134,6 +135,7 @@ const languages = [
       `print(f"${label}:{${v}} {type(${v}).__name__}")`,
     types: { int: 'int', float: 'float', string: 'str' },
     multiOut: "Multiple input: ['abc123', 'ghi789']",
+    kwarg: (name: string, value: string) => `${name}=${value}`,
   },
 ]
 const cancelCases = [
@@ -343,6 +345,36 @@ ${L.typed('string', 'value')}`,
             await expect(page.locator('.v-dialog')).toContainText('Continue?', {
               timeout: 20000,
             })
+            await page.locator('.v-dialog >> button:has-text("Ok")').click()
+          },
+          'Ok',
+        )
+      })
+
+      test('prompt displays a bucket file preformatted', async ({
+        page,
+        utils,
+      }) => {
+        // One file per language since the tests run in parallel
+        const file = `INST/tmp/prompt_bucket_file_${L.name}.txt`
+        const bucketFile = `config/DEFAULT/targets_modified/${file}`
+        await scriptWithDialogCompletes(
+          page,
+          `put_target_file("${file}", "line 1\\n    indented line 2\\n")
+value = prompt("Review file", ${L.kwarg('bucket_file', `"${bucketFile}"`)})
+delete_target_file("${file}")
+${L.print('value')}`,
+          async () => {
+            await expect(page.locator('.v-dialog')).toContainText(
+              'Review file',
+              { timeout: 20000 },
+            )
+            const content = page.locator('[data-test=prompt-bucket-file]')
+            await expect(content).toBeVisible()
+            // Leading whitespace and newlines are kept exactly
+            expect(await content.textContent()).toBe(
+              'line 1\n    indented line 2\n',
+            )
             await page.locator('.v-dialog >> button:has-text("Ok")').click()
           },
           'Ok',
