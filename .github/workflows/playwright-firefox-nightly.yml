@@ -90,7 +90,8 @@ jobs:
           path: |
             playwright/openc3-cosmos-pw-test
             playwright/openc3-cosmos-pw-group
-          key: pw-test-plugin-${{ hashFiles('openc3/templates/plugin/**', 'openc3/templates/target/**', 'openc3/lib/openc3/utilities/cli_generator.rb', 'playwright/playwright.sh', 'playwright/fixtures/pw-group-plugin.txt') }}
+            playwright/openc3-cosmos-pw-offline
+          key: pw-test-plugin-${{ hashFiles('openc3/templates/plugin/**', 'openc3/templates/target/**', 'openc3/lib/openc3/utilities/cli_generator.rb', 'playwright/playwright.sh', 'playwright/fixtures/**') }}
       - name: Build plugin
         if: steps.pw_test_plugin.outputs.cache-hit != 'true'
         shell: 'script -q -e -c "bash {0}"'
