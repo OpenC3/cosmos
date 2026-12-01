@@ -300,32 +300,35 @@ module OpenC3
       result
     end
 
-    # Yield the directory name and .venv path of each plugin venv in +scope+,
-    # including a partial one, so Admin shows what a failed install left.
+    # Yield the directory name and .venv path of each finished plugin venv in
+    # +scope+. A venv uvinstall didn't finish is skipped: scripts and
+    # microservices never use it, so packages listed or uploaded there would
+    # have no effect.
     def self.each_scope_venv(scope)
       return unless File.directory?(PLUGIN_VENVS_DIR)
 
-      prefix = PythonVenv.scope_prefix(scope)
       Dir.glob("#{PLUGIN_VENVS_DIR}/*/").each do |plugin_dir|
         plugin_name = File.basename(plugin_dir)
-        next unless plugin_name.start_with?(prefix)
+        next unless PythonVenv.scope_venv_name?(plugin_name, scope)
 
-        venv_dir = File.join(plugin_dir, '.venv')
-        next unless File.directory?(venv_dir)
-
-        yield plugin_name, venv_dir
+        venv_dir = PythonVenv.complete_venv(plugin_name)
+        yield plugin_name, venv_dir if venv_dir
       end
     end
     private_class_method :each_scope_venv
 
     # The .venv path for a plugin venv named by the client. The name must be one
     # PythonVenv.venv_name could have built for this scope, which keeps it
-    # inside PLUGIN_VENVS_DIR and out of other scopes' venvs.
+    # inside PLUGIN_VENVS_DIR and out of other scopes' venvs, and the venv must
+    # be one uvinstall finished, the only kind a plugin uses.
     def self.plugin_venv_dir(plugin, scope:)
       plugin = plugin.to_s
       raise "Plugin '#{plugin}' is not a python venv in scope #{scope}" unless PythonVenv.scope_venv_name?(plugin, scope)
 
-      PythonVenv.venv_dir(plugin)
+      venv_dir = PythonVenv.complete_venv(plugin)
+      raise "Plugin venv '#{plugin}' was not finished by its install, so the plugin does not use it" unless venv_dir
+
+      venv_dir
     end
     private_class_method :plugin_venv_dir
 

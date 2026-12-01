@@ -153,6 +153,20 @@ module OpenC3
         expect(result).to be_nil
       end
 
+      # Scope "DEFAULT_" is valid, and its venvs start with "DEFAULT__" too
+      it "rejects a temporary script venv belonging to a scope that ends in '_'" do
+        expect(File).not_to receive(:directory?)
+
+        result = PythonVenv.configure_for_script(
+          {},
+          name: "__TEMP__/test.py",
+          scope: "DEFAULT",
+          python_venv: "DEFAULT___demo"
+        )
+
+        expect(result).to be_nil
+      end
+
       it "checks target metadata when a temporary script has no supplied venv" do
         allow(TargetModel).to receive(:get).with(name: "__TEMP__", scope: "DEFAULT").and_return(nil)
 
@@ -264,7 +278,7 @@ module OpenC3
           .and_return(["", ok])
         expect(Logger).to receive(:warn).with(/would shadow the system library/)
 
-        expect(PythonVenv.purge_reserved_packages(venv)).to eq(['openc3'])
+        expect(PythonVenv.purge_reserved_packages(venv)).to be true
       end
 
       it "does nothing when the plugin venv has no reserved package" do
@@ -272,10 +286,10 @@ module OpenC3
           .and_return(["", fail_status])
         expect(Open3).not_to receive(:capture2e).with('uv', 'pip', 'uninstall', any_args)
 
-        expect(PythonVenv.purge_reserved_packages(venv)).to eq([])
+        expect(PythonVenv.purge_reserved_packages(venv)).to be true
       end
 
-      it "reports the package as not purged when the uninstall fails" do
+      it "reports the venv as not clean when the uninstall fails" do
         allow(Open3).to receive(:capture2e).with('uv', 'pip', 'show', '--python', venv, 'openc3')
           .and_return(["openc3 9.9.9", ok])
         allow(Open3).to receive(:capture2e).with('uv', 'pip', 'uninstall', '--python', venv, 'openc3')
@@ -283,21 +297,53 @@ module OpenC3
         allow(Logger).to receive(:warn)
         expect(Logger).to receive(:error).with(/Failed to remove 'openc3'/)
 
-        expect(PythonVenv.purge_reserved_packages(venv)).to eq([])
+        expect(PythonVenv.purge_reserved_packages(venv)).to be false
       end
 
-      it "returns an empty list for a nil or blank venv" do
+      it "has nothing to purge for a nil or blank venv" do
         expect(Open3).not_to receive(:capture2e)
 
-        expect(PythonVenv.purge_reserved_packages(nil)).to eq([])
-        expect(PythonVenv.purge_reserved_packages("")).to eq([])
+        expect(PythonVenv.purge_reserved_packages(nil)).to be true
+        expect(PythonVenv.purge_reserved_packages("")).to be true
       end
 
-      it "logs and returns empty when uv is unavailable" do
+      it "logs and reports the venv as not clean when uv is unavailable" do
         allow(Open3).to receive(:capture2e).and_raise(Errno::ENOENT.new('uv'))
         expect(Logger).to receive(:error).with(/Could not purge reserved packages/)
 
-        expect(PythonVenv.purge_reserved_packages(venv)).to eq([])
+        expect(PythonVenv.purge_reserved_packages(venv)).to be false
+      end
+    end
+
+    describe ".purge_plugin_venv" do
+      around(:each) do |example|
+        Dir.mktmpdir do |venvs_dir|
+          @venvs_dir = venvs_dir
+          example.run
+        end
+      end
+
+      before(:each) do
+        stub_const("OpenC3::PythonVenv::PLUGIN_VENVS_DIR", @venvs_dir)
+        FileUtils.mkdir_p(File.join(@venvs_dir, "DEFAULT__demo", ".venv"))
+        FileUtils.touch(File.join(@venvs_dir, "DEFAULT__demo", ".uv_managed"))
+      end
+
+      it "keeps a clean venv in use" do
+        expect(PythonVenv).to receive(:purge_reserved_packages).with(File.join(@venvs_dir, "DEFAULT__demo", ".venv")).and_return(true)
+
+        expect(PythonVenv.purge_plugin_venv("DEFAULT__demo")).to eq(File.join(@venvs_dir, "DEFAULT__demo", ".venv"))
+        expect(PythonVenv.plugin_venv_path(scope: "DEFAULT", plugin_name: "demo")).to eq(File.join(@venvs_dir, "DEFAULT__demo", ".venv"))
+      end
+
+      # A plugin-supplied openc3 that stays would shadow the system library, so
+      # the venv must stop being used
+      it "takes the venv out of use when a reserved package stays" do
+        allow(PythonVenv).to receive(:purge_reserved_packages).and_return(false)
+        expect(Logger).to receive(:error).with(/still has a reserved package/)
+
+        expect(PythonVenv.purge_plugin_venv("DEFAULT__demo")).to be_nil
+        expect(PythonVenv.plugin_venv_path(scope: "DEFAULT", plugin_name: "demo")).to be_nil
       end
     end
 
@@ -318,6 +364,14 @@ module OpenC3
         expect(PythonVenv.scope_venv_name?("DEFAULT__", "DEFAULT")).to be false
         expect(PythonVenv.scope_venv_name?("DEFAULT__../OTHER__demo", "DEFAULT")).to be false
         expect(PythonVenv.scope_venv_name?("DEFAULT__*", "DEFAULT")).to be false
+      end
+
+      # ScopeModel allows one trailing '_', so scope "DEFAULT_" names its venvs
+      # "DEFAULT___<plugin>", which also starts with "DEFAULT__"
+      it "keeps a scope ending in '_' and the scope without it apart" do
+        expect(PythonVenv.scope_venv_name?("DEFAULT___demo", "DEFAULT")).to be false
+        expect(PythonVenv.scope_venv_name?("DEFAULT___demo", "DEFAULT_")).to be true
+        expect(PythonVenv.scope_venv_name?("DEFAULT__demo", "DEFAULT_")).to be false
       end
     end
 

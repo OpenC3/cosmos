@@ -697,11 +697,13 @@ module OpenC3
               uv_args = [plugin_venv_name, gem_path] + pypi_args
               output, status = Open3.capture2e(*uvinstall_command(offline_wheels), *uv_args)
               puts output
-              if status.success?
-                # A plugin that declares openc3 itself would shadow the system
-                # library once its site-packages goes on PYTHONPATH, so drop it
-                # here rather than let the wrong client reach a running script.
-                PythonVenv.purge_reserved_packages(PythonVenv.venv_dir(plugin_venv_name))
+              # A plugin that declares openc3 itself would shadow the system
+              # library once its site-packages goes on PYTHONPATH, so drop it
+              # here rather than let the wrong client reach a running script.
+              # If it can't be dropped, the venv is not used and the install
+              # falls back like a failed uvinstall.
+              if status.success? && PythonVenv.purge_plugin_venv(plugin_venv_name)
+                Logger.info "Installed python packages into per-plugin venv '#{plugin_venv_name}'"
               elsif offline_wheels
                 # The shared pipinstall resolves against an index, which an
                 # offline_install deployment does not have, so it would only
@@ -1472,10 +1474,10 @@ module OpenC3
         uv_args = [plugin_venv_name, gem_path] + pypi_args
         output, status = Open3.capture2e(*self.class.uvinstall_command(offline_wheels), *uv_args)
         puts output
-        if status.success?
-          # Same reason as install_phase2: a plugin-supplied openc3 would
-          # shadow the system library once this venv goes on PYTHONPATH.
-          PythonVenv.purge_reserved_packages(PythonVenv.venv_dir(plugin_venv_name))
+        # Same reason as install_phase2: a plugin-supplied openc3 would shadow
+        # the system library once this venv goes on PYTHONPATH. If it can't be
+        # removed, the venv is not used, so the migration did not succeed.
+        if status.success? && PythonVenv.purge_plugin_venv(plugin_venv_name)
           Logger.info("Successfully migrated plugin '#{@name}' to per-plugin UV venv")
           return true
         else

@@ -39,7 +39,9 @@ module OpenC3
     # @param plugins [Hash{String => Array<String>, nil}, nil] plugin name to the
     #   packages in its venv; a nil value is a plugin directory with no .venv,
     #   and nil in place of the hash is no plugin venvs directory at all
-    def stub_plugin_venvs(plugins)
+    # @param partial [Array<String>] plugins whose .venv has no .uv_managed
+    #   marker, which uvinstall writes only once the install finishes
+    def stub_plugin_venvs(plugins, partial = [])
       if plugins.nil?
         allow(File).to receive(:directory?).with(PythonPackageModel::PLUGIN_VENVS_DIR).and_return(false)
         return
@@ -49,9 +51,11 @@ module OpenC3
       allow(Dir).to receive(:glob).with("#{PythonPackageModel::PLUGIN_VENVS_DIR}/*/").and_return(
         plugins.keys.map { |name| "/gems/plugin_venvs/#{name}/" }
       )
+      allow(File).to receive(:exist?).and_call_original
       plugins.each do |name, packages|
         venv = "/gems/plugin_venvs/#{name}/.venv"
         allow(File).to receive(:directory?).with(venv).and_return(!packages.nil?)
+        allow(File).to receive(:exist?).with("/gems/plugin_venvs/#{name}/.uv_managed").and_return(!partial.include?(name))
         allow(PythonPackageModel).to receive(:packages_in_venv).with(venv).and_return(packages) if packages
       end
     end
@@ -138,6 +142,26 @@ module OpenC3
 
         result = PythonPackageModel.names(scope: "DEFAULT")
         expect(result).not_to have_key("DEFAULT__incomplete")
+      end
+
+      # Scripts and microservices never use a venv uvinstall didn't finish, so
+      # Admin must not offer it as an upload target
+      it "skips a venv that uvinstall did not finish" do
+        stub_plugin_venvs({ "DEFAULT__demo" => ["numpy-2.0.0"], "DEFAULT__partial" => ["numpy-2.0.0"] },
+                          ["DEFAULT__partial"])
+        allow(PythonPackageModel).to receive(:shared_venv_packages).and_return([])
+
+        expect(PythonPackageModel.names(scope: "DEFAULT").keys).to eq(["DEFAULT__demo"])
+      end
+
+      # Scope "DEFAULT_" is valid, and its venvs ("DEFAULT___demo") also start
+      # with scope "DEFAULT"'s "DEFAULT__" prefix
+      it "keeps a scope ending in '_' and the scope without it apart" do
+        stub_plugin_venvs("DEFAULT__demo" => ["numpy-2.0.0"], "DEFAULT___demo" => ["boto3-1.28.0"])
+        allow(PythonPackageModel).to receive(:shared_venv_packages).and_return([])
+
+        expect(PythonPackageModel.names(scope: "DEFAULT").keys).to eq(["DEFAULT__demo"])
+        expect(PythonPackageModel.names(scope: "DEFAULT_").keys).to eq(["DEFAULT___demo"])
       end
     end
 
@@ -369,6 +393,9 @@ module OpenC3
 
     describe ".put" do
       before(:each) do
+        # DEFAULT__demo is a venv uvinstall finished
+        allow(PythonVenv).to receive(:complete_venv).and_call_original
+        allow(PythonVenv).to receive(:complete_venv).with("DEFAULT__demo").and_return("/gems/plugin_venvs/DEFAULT__demo/.venv")
         @temp_dir = Dir.mktmpdir
         allow(ENV).to receive(:fetch).and_call_original
         allow(ENV).to receive(:fetch).with('PYTHONUSERBASE').and_return(@temp_dir)
@@ -432,6 +459,9 @@ module OpenC3
 
     describe ".install" do
       before(:each) do
+        # DEFAULT__demo is a venv uvinstall finished
+        allow(PythonVenv).to receive(:complete_venv).and_call_original
+        allow(PythonVenv).to receive(:complete_venv).with("DEFAULT__demo").and_return("/gems/plugin_venvs/DEFAULT__demo/.venv")
         @temp_dir = Dir.mktmpdir
         allow(ENV).to receive(:[]).and_call_original
         allow(ENV).to receive(:[]).with('PYTHONUSERBASE').and_return(@temp_dir)
@@ -466,7 +496,7 @@ module OpenC3
 
       # The plugin name comes from the client, so a user in one scope must not
       # be able to install into another scope's venv, or outside PLUGIN_VENVS_DIR.
-      ["OTHER__demo", "../DEFAULT__demo", "DEFAULT__demo/../../x"].each do |plugin|
+      ["OTHER__demo", "DEFAULT___demo", "../DEFAULT__demo", "DEFAULT__demo/../../x"].each do |plugin|
         it "rejects plugin venv #{plugin.inspect} for scope DEFAULT" do
           allow(PythonPackageModel).to receive(:get_setting).and_raise("no redis")
           pkg_file = File.join(@temp_dir, "my_lib-1.0.0.tar.gz")
@@ -476,6 +506,19 @@ module OpenC3
           expect { PythonPackageModel.install(pkg_file, scope: "DEFAULT", plugin: plugin) }
             .to raise_error(/not a python venv in scope DEFAULT/)
         end
+      end
+
+      # A package installed there would have no effect: scripts and
+      # microservices never use a venv uvinstall didn't finish
+      it "rejects a plugin venv that uvinstall did not finish" do
+        allow(PythonPackageModel).to receive(:get_setting).and_raise("no redis")
+        allow(PythonVenv).to receive(:complete_venv).with("DEFAULT__partial").and_return(nil)
+        pkg_file = File.join(@temp_dir, "my_lib-1.0.0.tar.gz")
+        File.write(pkg_file, "fake")
+        expect(OpenC3::ProcessManager).not_to receive(:instance)
+
+        expect { PythonPackageModel.install(pkg_file, scope: "DEFAULT", plugin: "DEFAULT__partial") }
+          .to raise_error(/was not finished by its install/)
       end
 
       it "passes empty env hash when plugin is nil" do
@@ -555,6 +598,9 @@ module OpenC3
 
     describe ".destroy" do
       before(:each) do
+        # DEFAULT__demo is a venv uvinstall finished
+        allow(PythonVenv).to receive(:complete_venv).and_call_original
+        allow(PythonVenv).to receive(:complete_venv).with("DEFAULT__demo").and_return("/gems/plugin_venvs/DEFAULT__demo/.venv")
         allow(OpenC3::Logger).to receive(:info)
       end
 
@@ -572,6 +618,8 @@ module OpenC3
         expect(OpenC3::ProcessManager).not_to receive(:instance)
 
         expect { PythonPackageModel.destroy("my-package-1.0.0", scope: "DEFAULT", plugin: "OTHER__demo") }
+          .to raise_error(/not a python venv in scope DEFAULT/)
+        expect { PythonPackageModel.destroy("my-package-1.0.0", scope: "DEFAULT", plugin: "DEFAULT___demo") }
           .to raise_error(/not a python venv in scope DEFAULT/)
       end
 

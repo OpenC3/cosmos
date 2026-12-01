@@ -11,6 +11,7 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+require 'fileutils'
 require 'open3'
 require 'openc3/models/target_model'
 require 'openc3/utilities/target_file'
@@ -71,27 +72,42 @@ module OpenC3
     end
 
     # Remove any RESERVED_PACKAGES a plugin installed into its own venv.
-    # Returns the names that were removed so callers can report them.
+    # Returns true when the venv is left with none of them, and false when one
+    # could not be removed or the check itself failed.
     def self.purge_reserved_packages(venv_dir)
-      return [] if venv_dir.nil? || venv_dir.empty?
+      return true if venv_dir.nil? || venv_dir.empty?
 
-      purged = []
+      clean = true
       RESERVED_PACKAGES.each do |package|
         next unless package_installed?(venv_dir, package)
 
         Logger.warn("Plugin venv #{venv_dir} declares '#{package}', which would shadow the " \
                     "system library. Removing it; the plugin will use the system #{package}.")
         _output, status = Open3.capture2e('uv', 'pip', 'uninstall', '--python', venv_dir, package)
-        if status.success?
-          purged << package
-        else
-          Logger.error("Failed to remove '#{package}' from plugin venv #{venv_dir}")
-        end
+        next if status.success?
+
+        Logger.error("Failed to remove '#{package}' from plugin venv #{venv_dir}")
+        clean = false
       end
-      purged
+      clean
     rescue => e
       Logger.error("Could not purge reserved packages from #{venv_dir}: #{e.message}")
-      []
+      false
+    end
+
+    # Purge RESERVED_PACKAGES from the plugin venv uvinstall just finished. If
+    # one stays, delete the venv's UV_MARKER so complete_venv rejects the venv
+    # and the plugin runs on the shared packages, where the system copy comes
+    # first. Returns the venv's .venv path when it is clean and still in use,
+    # or nil when it was taken out of use.
+    def self.purge_plugin_venv(venv_name)
+      venv = venv_dir(venv_name)
+      return venv if purge_reserved_packages(venv)
+
+      FileUtils.rm_f(marker_path(venv_name))
+      Logger.error("Plugin venv #{venv_name} still has a reserved package, so it is not used. " \
+                   "The plugin runs on the shared Python packages instead.")
+      nil
     end
 
     def self.package_installed?(venv_dir, package)
@@ -114,10 +130,18 @@ module OpenC3
     end
 
     # True when +name+ is a venv name venv_name could have built for +scope+.
-    # Use it to check a client-supplied name before turning it into a path.
+    # Use it to check a client-supplied name before turning it into a path,
+    # and to pick a scope's venvs out of PLUGIN_VENVS_DIR.
+    #
+    # A scope name can end in one '_' (ScopeModel bans only '__'), so the venvs
+    # of scope "A_", named "A___<plugin>", also start with scope "A"'s prefix.
+    # The character after the prefix is therefore never '_' for this scope.
+    # That hides a plugin whose sanitized name starts with '_' from these
+    # lists, which is far rarer than a scope ending in '_'.
     def self.scope_venv_name?(name, scope)
       prefix = scope_prefix(scope)
-      name == sanitize_name(name) && name.start_with?(prefix) && name.length > prefix.length
+      name == sanitize_name(name) && name.start_with?(prefix) &&
+        name.length > prefix.length && name[prefix.length] != '_'
     end
 
     # A plugin's venv root: holds .venv, UV_MARKER, and uvinstall's

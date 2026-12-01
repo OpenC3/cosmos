@@ -23,19 +23,25 @@ esac
 # and microservices put that venv's site-packages first on PYTHONPATH, so a
 # copy of openc3 pulled in as a dependency would shadow the system library.
 # The install runs in the background, so the purge happens here rather than in
-# Ruby the way PluginModel.install_phase2 does it.
+# Ruby the way PluginModel.install_phase2 does it. If a package can't be
+# removed, the venv's .uv_managed marker is deleted too, as
+# PythonVenv.purge_plugin_venv does, so the plugin stops using the venv.
 purge_reserved() {
     for PKG in ${PIPINSTALL_RESERVED_PACKAGES}; do
         if uv pip show --python "$VENV" "$PKG" > /dev/null 2>&1; then
             echo "Removing ${PKG} from ${VENV}: it would shadow the system library"
-            uv pip uninstall --python "$VENV" "$PKG"
+            if ! uv pip uninstall --python "$VENV" "$PKG"; then
+                echo "ERROR: could not remove ${PKG} from ${VENV}. The plugin no longer uses this venv and runs on the shared Python packages."
+                rm -f "$(dirname "$VENV")/.uv_managed"
+                return 1
+            fi
         fi
     done
 }
 
 succeed() {
+    purge_reserved || exit 1
     echo "$1"
-    purge_reserved
     exit 0
 }
 
@@ -81,4 +87,4 @@ if [ $? -ne 0 ]; then
     echo "ERROR: uv pip install failed"
     exit 1
 fi
-purge_reserved
+purge_reserved || exit 1

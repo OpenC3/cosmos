@@ -152,6 +152,24 @@ module OpenC3
         expect(uv_calls("pip uninstall")).to eq(["pip uninstall --python #{venv} openc3"])
       end
 
+      # A failed purge leaves openc3 in the venv, where it would shadow the
+      # system library, so the venv is taken out of use and the run fails
+      it "fails and unmarks the venv when a reserved package can't be removed" do
+        venv_base = File.join(@dir, "DEFAULT__demo")
+        FileUtils.mkdir_p(venv_base)
+        FileUtils.touch(File.join(venv_base, ".uv_managed"))
+
+        stdout, _stderr, status = capture_script("pipinstall", *DEFAULT_ARGS, File.join(@dir, "pkg.whl"),
+                                                 env: { "PIPINSTALL_VENV" => File.join(venv_base, ".venv"),
+                                                        "PIPINSTALL_RESERVED_PACKAGES" => "openc3",
+                                                        "UV_STUB_FAIL_ON" => "pip uninstall" })
+
+        expect(status.success?).to be false
+        expect(stdout).to include("ERROR: could not remove openc3")
+        expect(stdout).to_not include("Command succeeded")
+        expect(File.exist?(File.join(venv_base, ".uv_managed"))).to be false
+      end
+
       it "uninstalls nothing when PIPINSTALL_RESERVED_PACKAGES is unset" do
         expect(run_pipinstall(*DEFAULT_ARGS, File.join(@dir, "pkg.whl"))).to be true
 
@@ -178,6 +196,20 @@ module OpenC3
         run_uvinstall(gem_path, *MIRROR_ARGS)
 
         expect(only_uv_call("pip install")).to include("--no-sources")
+      end
+
+      # A reinstall changes .venv in place, so the marker from the last good
+      # install must not survive a failed one
+      it "removes the previous install's .uv_managed marker when a reinstall fails" do
+        marker = File.join(@dir, "venvs", "TEST__PLUGIN", ".uv_managed")
+        FileUtils.mkdir_p(File.dirname(marker))
+        FileUtils.touch(marker)
+        gem_path = gem_path_with("requirements.txt", "requests\n")
+
+        expect(run_script("uvinstall", "TEST__PLUGIN", gem_path, *DEFAULT_ARGS,
+                          env: { "UVINSTALL_VENV_ROOT" => File.join(@dir, "venvs"), "UV_STUB_FAIL_ON" => "pip install" })).to be false
+
+        expect(File.exist?(marker)).to be false
       end
 
       it "omits --no-sources at the public default index" do

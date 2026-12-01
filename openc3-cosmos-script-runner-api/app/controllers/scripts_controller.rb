@@ -67,6 +67,9 @@ class ScriptsController < ApplicationController
       prefix = OpenC3::PythonVenv.scope_prefix(scope)
       Dir.glob("#{venvs_dir}/#{prefix}*/").each do |plugin_dir|
         name = File.basename(plugin_dir)
+        # The glob also matches scope "<scope>_"'s venvs, so check the name too
+        next unless OpenC3::PythonVenv.scope_venv_name?(name, scope)
+
         # Only venvs whose uvinstall finished, the same ones scripts can run in
         venv = OpenC3::PythonVenv.complete_venv(name)
         result << { name: name, venv: venv } if venv
