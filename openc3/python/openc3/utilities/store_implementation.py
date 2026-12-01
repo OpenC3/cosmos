@@ -69,6 +69,7 @@ class StoreMeta(type):
             "all_shards_update_interval",
             "DEFAULT_UPDATE_INTERVAL",
             "db_shard_for_target",
+            "clear_db_shard_for_target",
             "_db_shard_cache",
             "_db_shard_cache_lock",
             "DB_SHARD_CACHE_TIMEOUT",
@@ -157,6 +158,27 @@ class Store(metaclass=StoreMeta):
             cls._db_shard_cache[cache_key] = (db_shard_val, now)
 
         return db_shard_val
+
+    @classmethod
+    def clear_db_shard_for_target(cls, target_name, scope="DEFAULT"):
+        """Drop a target's cached db_shard so the next db_shard_for_target reads it
+        from the store, e.g. after the target is reinstalled on another db_shard."""
+        with cls._db_shard_cache_lock:
+            cls._db_shard_cache.pop(f"{scope}__{target_name}", None)
+
+    def ensure_pool_size(self, pool_size: int) -> None:
+        """Grow the connection pool to at least pool_size connections.
+
+        A MULTI microservice calls this before starting its children because each
+        child holds a connection while it reads its topics, and a thread waits for
+        one when they are all in use. Connections are still only opened as needed.
+
+        Args:
+            pool_size: Minimum number of connections the pool allows.
+        """
+        with self.redis_pool.lock:
+            if self.redis_pool.pool_size < pool_size:
+                self.redis_pool.pool_size = pool_size
 
     # Delegate all unknown methods to redis through the @redis_pool
     def __getattr__(self, func):

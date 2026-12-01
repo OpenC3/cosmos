@@ -401,6 +401,9 @@ module OpenC3
 
       process_template("#{TEMPLATES_DIR}/plugin", binding) do |filename|
         filename.sub!("plugin.gemspec", "#{plugin_name}.gemspec")
+        # The template is ERB, not valid just syntax, so it can't be named
+        # justfile: just would load it from anywhere under templates/plugin
+        filename.sub!(/\Ajustfile\.erb\z/, "justfile")
         filename.sub!("lib/PACKAGE", "lib/#{package_name}")
         # Only python plugins get a pyproject.toml. Shipping one in every plugin
         # would make install_phase2 take the python dependency path (and build a
@@ -450,6 +453,35 @@ module OpenC3
       nil
     end
 
+    # Give a plugin gaining its first python target a pyproject.toml, the same
+    # one `generate plugin --python` writes, plus the lib/ package that its ty
+    # extra-paths points at. requirements.txt is deprecated, so it is never
+    # created; a legacy one is left in place with a warning rather than
+    # converted, because its pins may not survive an automatic move.
+    def self.add_python_dependency_file
+      return if File.exist?('pyproject.toml')
+
+      if File.exist?('requirements.txt')
+        puts "Warning: requirements.txt is deprecated for plugin python dependencies. " \
+             "Move them into pyproject.toml: https://docs.openc3.com/docs/configuration/plugins#phase-2-deploy"
+        return
+      end
+      gemspec_filename = Dir['*.gemspec'][0]
+      return unless gemspec_filename
+
+      plugin_name = File.basename(gemspec_filename, '.gemspec')
+      package_name = plugin_name.gsub(/[^a-z0-9]+/, '_')
+      pyproject = ERB.new(File.read("#{TEMPLATES_DIR}/plugin/pyproject.toml"), trim_mode: "-").result(binding)
+      File.write('pyproject.toml', pyproject)
+      init_path = "lib/#{package_name}/__init__.py"
+      unless File.exist?(init_path)
+        FileUtils.mkdir_p(File.dirname(init_path))
+        FileUtils.cp("#{TEMPLATES_DIR}/plugin/lib/PACKAGE/__init__.py", init_path)
+      end
+      write_python_version
+      puts "Created pyproject.toml. Add the plugin's python dependencies to it, then run `uv lock`."
+    end
+
     def self.generate_target(args)
       validate_language_inheriting_args!('target', args,
         example: ['cli generate target EXAMPLE --ruby', 'Creates: targets/EXAMPLE/'],
@@ -475,13 +507,7 @@ module OpenC3
       end
 
       if @@language == 'py'
-        # If we're using Python create a requirements.txt and list it in the gemspec
-        # However, don't write over an existing file they may have already created
-        unless File.exist?("requirements.txt")
-          File.open("requirements.txt", 'w') do |file|
-            file.puts "# Python dependencies"
-          end
-        end
+        add_python_dependency_file
         gemspec_filename = Dir['*.gemspec'][0]
         gemspec = File.read(gemspec_filename)
         # Older COSMOS versions wrote a singular python_dep_file block that never
@@ -500,9 +526,10 @@ module OpenC3
         unless gemspec.include?('python_dep_file') || gemspec.include?('pyproject.toml')
           gemspec.gsub!(/^ *s\.files = Dir\.glob.*\n/) do
             <<~RUBY.gsub(/^/, '  ')
-              # Prefer pyproject.toml (plus uv.lock if committed) over requirements.txt
+              # Prefer pyproject.toml (plus uv.lock if committed, and any wheels
+              # bundled for [tool.openc3] offline_install) over requirements.txt
               python_dep_files = if File.exist?('pyproject.toml')
-                ['pyproject.toml'] + Dir.glob('uv.lock')
+                ['pyproject.toml'] + Dir.glob('uv.lock') + Dir.glob('python_wheels/*')
               else
                 ['requirements.txt']
               end

@@ -132,13 +132,13 @@ class CvtModel(Model):
         pkt_hash = cls.get(target_name, packet_name, cache_timeout=0.0, scope=scope)
         match type:
             case "FORMATTED" | "WITH_UNITS":
-                pkt_hash[f"{item_name}__F"] = str(value)  # FORMATTED should always be a string
+                pkt_hash[f"{item_name}__F"] = "" if value is None else str(value)  # FORMATTED should always be a string
             case "CONVERTED":
                 pkt_hash[f"{item_name}__C"] = value
             case "RAW":
                 pkt_hash[item_name] = value
             case "ALL":
-                pkt_hash[f"{item_name}__F"] = str(value)  # FORMATTED should always be a string
+                pkt_hash[f"{item_name}__F"] = "" if value is None else str(value)  # FORMATTED should always be a string
                 pkt_hash[f"{item_name}__C"] = value
                 pkt_hash[item_name] = value
             case _:
@@ -256,7 +256,9 @@ class CvtModel(Model):
                         break  # We want the first value
                 # If we were able to find a value, try to get the limits state
                 if len(item_result) > 0 and item_result[0] is not None:
-                    if now - pkt_hash["RECEIVED_TIMESECONDS"] > stale_time:
+                    # LIMITS_GROUP packets are only published when a value changes so their
+                    # age says nothing about whether they are current. Never mark them stale.
+                    if packet_name != "LIMITS_GROUP" and now - pkt_hash["RECEIVED_TIMESECONDS"] > stale_time:
                         item_result.insert(1, "STALE")
                     else:
                         # The last key is simply the name (RAW) so we can append __L
@@ -318,13 +320,13 @@ class CvtModel(Model):
             case "ALL":
                 pkt_hash[item_name] = value
                 pkt_hash[f"{item_name}__C"] = value
-                pkt_hash[f"{item_name}__F"] = str(value)
+                pkt_hash[f"{item_name}__F"] = "" if value is None else str(value)
             case "RAW":
                 pkt_hash[item_name] = value
             case "CONVERTED":
                 pkt_hash[f"{item_name}__C"] = value
             case "FORMATTED" | "WITH_UNITS":
-                pkt_hash[f"{item_name}__F"] = str(value)  # Always a String
+                pkt_hash[f"{item_name}__F"] = "" if value is None else str(value)  # Always a String
             case _:
                 raise RuntimeError(f"Unknown type '{type}' for {target_name} {packet_name} {item_name} (override)")
         tgt_pkt_key = f"{scope}__tlm__{target_name}__{packet_name}"

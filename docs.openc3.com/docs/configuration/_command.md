@@ -12,7 +12,54 @@ sidebar_custom_props:
 
 The COSMOS front end provides multiple ways to send commands. They can come from a script (e.g. in [Script Runner](../tools/script-runner)), a tool like [Command Sender](../tools/cmd-sender), or just generally through an API call. These requests will go to the CmdTlmApi Server to start the flow through the rest of the COSMOS architecture and out to the target as follows:
 
-![Command Processing Diagram](/img/cmd-processing.png)
+![Command Processing Diagram](/img/cmd-processing.svg)
+
+## Command Flow
+
+Every command passes a series of checks before it reaches the target. Some checks treat manual and scripted commands differently:
+
+- **Manual** commands are sent by a person from a tool, such as [Command Sender](../tools/cmd-sender) or a button on a [Telemetry Viewer](../tools/tlm-viewer) screen.
+- **Scripted** commands are sent by a running script, for example a `cmd()` call in [Script Runner](../tools/script-runner).
+
+Each tab below adds one layer to the flow, starting with the checks every COSMOS install runs. The Roles, Command Authority, and Critical Commanding layers are only in COSMOS Enterprise.
+
+<Tabs groupId="command-flow">
+<TabItem value="basic" label="Basic flow">
+
+Every command, in Core or Enterprise: the sender must be logged in, the command can't be DISABLED, and its values must be in range.
+
+<CommandFlow layer={0} />
+
+</TabItem>
+<TabItem value="hazardous" label="+ Hazardous">
+
+[HAZARDOUS](#hazardous) commands, and commands sent with a HAZARDOUS [STATE](#state) value, ask the sender to confirm before they're sent. Command Sender also asks when range checks are ignored or parameter conversions are disabled. [RESTRICTED](#restricted) commands don't prompt.
+
+<CommandFlow layer={1} />
+
+</TabItem>
+<TabItem value="roles" label="+ Roles">
+
+Enterprise checks the user's roles and permissions before anything else.
+
+<CommandFlow layer={2} />
+
+</TabItem>
+<TabItem value="authority" label="+ Command Authority">
+
+With [Command Authority](#command-authority-enterprise) enabled for the scope, only the user holding a target's authority can send it manual commands or start scripts that live under it.
+
+<CommandFlow layer={3} />
+
+</TabItem>
+<TabItem value="critical" label="+ Critical Commanding">
+
+With [Critical Commanding](#critical-commanding-enterprise) on, some commands wait until other users approve them. Which ones depends on the mode and on whether the command is manual.
+
+<CommandFlow layer={4} />
+
+</TabItem>
+</Tabs>
 
 ## Command Definition Files
 
@@ -47,7 +94,7 @@ Command Authority can be enabled in the Admin Console under the Scopes tab and i
 
 ## Critical Commanding (Enterprise)
 
-Critical Commanding can be enabled in the Admin Console under the Scopes tab and is enabled scope wide. Critical commanding requires a different user to approve critical commands. When Critical Commanding mode is set to NORMAL, HAZARDOUS and RESTRICTED commands need approval. When Critical Commanding mode is set to ALL, all manual commands will require approval. OFF is the default, and disables Critical Commanding.
+Critical Commanding can be enabled in the Admin Console under the Scopes tab and is enabled scope wide. Critical commanding requires a different user to approve critical commands. When Critical Commanding mode is set to NORMAL, HAZARDOUS and RESTRICTED commands need approval, as do manual commands sent with range checks ignored or parameter conversions disabled (for example from Command Sender). Scripts that send with range checks ignored or conversions disabled, such as `cmd_no_range_check` or `cmd_raw`, don't need approval unless the command is HAZARDOUS or RESTRICTED. When Critical Commanding mode is set to ALL, all manual commands will require approval. OFF is the default, and disables Critical Commanding.
 
 When Critical Commanding is enabled, the Critical Cmd Approvers setting on the Scopes tab sets how many different users must approve each critical command before it is sent, from 1 to 10. The default is 1. The user who sent the command can't approve it, and each approver must be a different user. The approval dialog shows the number of approvals so far (for example 1/2) and stays open until enough users have approved or anyone rejects the command. Command History lists all approvers as a comma separated list. The setting applies to every critical command in the scope, and changing it doesn't affect commands that are already waiting for approval.
 

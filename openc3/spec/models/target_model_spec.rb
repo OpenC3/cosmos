@@ -1268,6 +1268,127 @@ module OpenC3
       end
     end
 
+    describe "limits groups" do
+      before(:each) do
+        @target_dir = File.join(SPEC_DIR, "install", "config", "targets")
+      end
+
+      it "stores the groups and the LIMITS_GROUP packet of the target which defines them" do
+        model = TargetModel.new(folder_name: "SYSTEM", name: "SYSTEM", scope: "DEFAULT", db_shard: 1)
+        model.create
+        model.update_store(System.new(["SYSTEM"], @target_dir))
+        expect(TargetModel.get(name: "SYSTEM", scope: "DEFAULT")["limits_groups"]).to eql %w(FIRST SECOND)
+        expect(Store.hkeys("DEFAULT__limits_groups").sort).to eql %w(SYSTEM__FIRST SYSTEM__SECOND)
+
+        db_shard1 = Store.instance(db_shard: 1)
+        packet = JSON.parse(db_shard1.hget("DEFAULT__openc3tlm__SYSTEM", "LIMITS_GROUP"))
+        expect(packet["virtual"]).to be true
+        expect(packet["hidden"]).to be_falsey
+        items = packet["items"].map { |item| item["name"] }
+        expect(items).to include("FIRST", "FIRST_ENABLED", "SECOND", "SECOND_ENABLED")
+        # The CVT is seeded like any packet so it can be read before it's published
+        expect(db_shard1.hexists("DEFAULT__tlm__SYSTEM", "LIMITS_GROUP")).to be true
+        # LATEST never resolves to LIMITS_GROUP
+        expect(TargetModel.get_item_to_packet_map("SYSTEM", scope: "DEFAULT")).to_not have_key("FIRST")
+      end
+
+      it "leaves the LIMITS_GROUP items out of the LATEST item list" do
+        model = TargetModel.new(folder_name: "SYSTEM", name: "SYSTEM", scope: "DEFAULT", db_shard: 1)
+        model.create
+        model.update_store(System.new(["SYSTEM"], @target_dir))
+        # LATEST can't resolve a limits group so listing one breaks get_tlm_available
+        items = TargetModel.all_item_names("SYSTEM", scope: "DEFAULT")
+        expect(items).to include("PACKET_TIMESECONDS")
+        expect(items).to_not include("FIRST", "FIRST_ENABLED", "SECOND", "SECOND_ENABLED")
+
+        # Rebuilding the list leaves them out too
+        Store.instance(db_shard: 1).del("DEFAULT__openc3tlm__SYSTEM__allitems")
+        items = TargetModel.all_item_names("SYSTEM", scope: "DEFAULT")
+        expect(items).to include("PACKET_TIMESECONDS")
+        expect(items).to_not include("FIRST", "FIRST_ENABLED", "SECOND", "SECOND_ENABLED")
+      end
+
+      it "fails for a target with a telemetry packet of its own named LIMITS_GROUP" do
+        Dir.mktmpdir do |dir|
+          FileUtils.cp_r(File.join(@target_dir, "SYSTEM"), dir)
+          File.write(File.join(dir, "SYSTEM", "cmd_tlm", "own_tlm.txt"), "TELEMETRY SYSTEM LIMITS_GROUP BIG_ENDIAN \"Mine\"\n  APPEND_ITEM MINE 8 UINT\n")
+          expect { System.new(["SYSTEM"], dir) }.to raise_error(/Telemetry packet name LIMITS_GROUP is reserved/)
+        end
+      end
+    end
+
+    describe "check_limits_groups" do
+      def build_system(groups, name = "INST")
+        double("System", limits: double("Limits", groups: { name => groups }))
+      end
+
+      def model(name = "INST")
+        TargetModel.new(folder_name: name, name: name, scope: "DEFAULT", plugin: 'PLUGIN')
+      end
+
+      def install_groups(target_name, groups)
+        TargetModel.new(folder_name: target_name, name: target_name, scope: "DEFAULT", plugin: 'OTHER', limits_groups: groups.keys).create
+        groups.each { |group, items| Store.hset("DEFAULT__limits_groups", "#{target_name}__#{group}", JSON.generate(items)) }
+      end
+
+      it "allows the same group name in different targets" do
+        install_groups("INST2", { "TEMPS" => [%w(INST2 HEALTH_STATUS TEMP1)] })
+        expect(Logger).not_to receive(:warn)
+        model.check_limits_groups(build_system({ "TEMPS" => [%w(INST HEALTH_STATUS TEMP1)] }))
+      end
+
+      it "skips the member of a group which contains itself" do
+        groups = { "TEMPS" => [%w(INST HEALTH_STATUS TEMP1), %w(INST LIMITS_GROUP TEMPS)] }
+        expect(Logger).to receive(:warn).with("LIMITS_GROUP INST TEMPS contains itself: INST TEMPS -> INST TEMPS. Skipping its member INST LIMITS_GROUP TEMPS since nested limits groups can't form a loop.")
+        model.check_limits_groups(build_system(groups))
+        expect(groups).to eql({ "TEMPS" => [%w(INST HEALTH_STATUS TEMP1)] })
+      end
+
+      it "skips the member of the target which closes a loop through groups of other targets" do
+        install_groups("INST2", { "B" => [%w(INST2 LIMITS_GROUP C)], "C" => [%w(INST LIMITS_GROUP A)] })
+        groups = { "A" => [%w(INST2 LIMITS_GROUP B), %w(INST HEALTH_STATUS TEMP1)] }
+        expect(Logger).to receive(:warn).with("LIMITS_GROUP INST A contains itself: INST A -> INST2 B -> INST2 C -> INST A. Skipping its member INST2 LIMITS_GROUP B since nested limits groups can't form a loop.")
+        model.check_limits_groups(build_system(groups))
+        expect(groups).to eql({ "A" => [%w(INST HEALTH_STATUS TEMP1)] })
+      end
+
+      it "skips one member per loop" do
+        # A -> B -> A and A -> C -> A each lose their last member of INST
+        groups = { "A" => [%w(INST LIMITS_GROUP B), %w(INST LIMITS_GROUP C)], "B" => [%w(INST LIMITS_GROUP A)], "C" => [%w(INST LIMITS_GROUP A)] }
+        warnings = []
+        allow(Logger).to receive(:warn) { |message| warnings << message }
+        model.check_limits_groups(build_system(groups))
+        expect(warnings.length).to eql 2
+        expect(groups).to eql({ "A" => [%w(INST LIMITS_GROUP B), %w(INST LIMITS_GROUP C)], "B" => [], "C" => [] })
+      end
+
+      it "only warns about a loop between groups of other targets" do
+        # Install never stores one but leave the other targets' groups alone if it's there
+        install_groups("INST2", { "B" => [%w(INST2 LIMITS_GROUP C)], "C" => [%w(INST2 LIMITS_GROUP B)] })
+        groups = { "A" => [%w(INST2 LIMITS_GROUP B)] }
+        expect(Logger).to receive(:warn).with(/LIMITS_GROUP INST2 C contains itself: INST2 B -> INST2 C -> INST2 B\. Nested limits groups can't form a loop\./)
+        model.check_limits_groups(build_system(groups))
+        expect(groups).to eql({ "A" => [%w(INST2 LIMITS_GROUP B)] })
+      end
+
+      it "replaces the target's own installed groups" do
+        # The old definition loops but the new one doesn't
+        install_groups("INST", { "A" => [%w(INST LIMITS_GROUP A)] })
+        expect(Logger).not_to receive(:warn)
+        model.check_limits_groups(build_system({ "A" => [%w(INST HEALTH_STATUS TEMP1)] }))
+      end
+
+      it "allows nesting, shared children and children which aren't installed yet" do
+        install_groups("INST2", { "THERMAL" => [%w(INST2 HEALTH_STATUS TEMP1)] })
+        groups = {
+          "SPACECRAFT" => [%w(INST2 LIMITS_GROUP THERMAL), %w(INST LIMITS_GROUP POWER), %w(INST LIMITS_GROUP LATER)],
+          "POWER" => [%w(INST2 LIMITS_GROUP THERMAL), %w(INST HEALTH_STATUS VOLTS)],
+        }
+        expect(Logger).not_to receive(:warn)
+        model.check_limits_groups(build_system(groups))
+      end
+    end
+
     describe "check_command_default_sizes" do
       def build_system(packet)
         packet_config = double("PacketConfig", telemetry: {}, commands: { "INST" => { "PKT" => packet } })
@@ -1315,8 +1436,9 @@ module OpenC3
         orig_keys << "openc3_microservices"
 
         umodel = double(MicroserviceModel)
-        expect(umodel).to receive(:destroy).exactly(10).times
-        expect(MicroserviceModel).to receive(:get_model).and_return(umodel).exactly(10).times
+        # MULTI, DECOM, COMMANDLOG, PACKETLOG, CLEANUP, and TSDB for each of the two targets
+        expect(umodel).to receive(:destroy).exactly(12).times
+        expect(MicroserviceModel).to receive(:get_model).and_return(umodel).exactly(12).times
         inst_model = TargetModel.new(folder_name: "INST", name: "INST", scope: "DEFAULT", plugin: "INST_PLUGIN")
         inst_model.create
         inst_model.deploy(@target_dir, {})
@@ -1481,6 +1603,8 @@ module OpenC3
         # Reset class-level sync state between tests
         TargetModel.class_variable_set(:@@sync_packet_count_data, {})
         TargetModel.class_variable_set(:@@sync_packet_count_time, nil)
+        TargetModel.class_variable_set(:@@sync_packet_count_target_names, Set.new)
+        TargetModel.class_variable_set(:@@sync_packet_count_in_progress, false)
         TargetModel.class_variable_set(:@@stale_packet_keys_warned, Set.new)
       end
 
@@ -1606,6 +1730,79 @@ module OpenC3
 
           expect(packet.received_count).to be > 0
         end
+
+        it "keeps the counts it couldn't write when a Redis write fails" do
+          health_status = System.telemetry.packet("INST", "HEALTH_STATUS")
+          adcs = System.telemetry.packet("INST", "ADCS")
+          TargetModel.class_variable_set(:@@sync_packet_count_data, { "INST" => { "HEALTH_STATUS" => 2 } })
+          calls = 0
+          allow(TargetModel).to receive(:increment_telemetry_count).and_wrap_original do |original, *args, **kwargs|
+            calls += 1
+            raise "Redis unavailable" if calls == 2
+            original.call(*args, **kwargs)
+          end
+          TargetModel.class_variable_set(:@@sync_packet_count_time, nil)
+          expect { TargetModel.sync_tlm_packet_counts(adcs, ["INST"], scope: "DEFAULT") }.to raise_error("Redis unavailable")
+          # HEALTH_STATUS was written so it isn't replayed, ADCS is kept for the next sync
+          expect(TargetModel.get_telemetry_count("INST", "HEALTH_STATUS", scope: "DEFAULT")).to eql 2
+          expect(TargetModel.class_variable_get(:@@sync_packet_count_data)).to eql({ "INST" => { "ADCS" => 1 } })
+
+          TargetModel.class_variable_set(:@@sync_packet_count_time, nil)
+          TargetModel.sync_tlm_packet_counts(health_status, ["INST"], scope: "DEFAULT")
+          expect(TargetModel.get_telemetry_count("INST", "HEALTH_STATUS", scope: "DEFAULT")).to eql 3
+          expect(TargetModel.get_telemetry_count("INST", "ADCS", scope: "DEFAULT")).to eql 1
+        end
+
+        it "includes counts queued by other threads when reading back the global counters" do
+          Store.hset("DEFAULT__TELEMETRYCNTS__{INST}", "HEALTH_STATUS", 10)
+          packet = System.telemetry.packet("INST", "ADCS")
+          allow(TargetModel).to receive(:get_all_telemetry_counts).and_wrap_original do |original, target_name, **kwargs|
+            # Another decom in the process queues a packet after the flush
+            TargetModel.class_variable_get(:@@sync_packet_count_data)["INST"] = { "HEALTH_STATUS" => 2 } if target_name == "INST"
+            original.call(target_name, **kwargs)
+          end
+          TargetModel.class_variable_set(:@@sync_packet_count_time, nil)
+          TargetModel.sync_tlm_packet_counts(packet, ["INST"], scope: "DEFAULT")
+          expect(System.telemetry.packet("INST", "HEALTH_STATUS").received_count).to eql 12
+        end
+
+        it "reads back the counts of every target decom'd in the process, not just the syncing decom's" do
+          # Another decom in the process (e.g. a MICROSERVICE_GROUP) handles SYSTEM,
+          # which has 5000 packets from before a restart
+          Store.hset("DEFAULT__TELEMETRYCNTS__{SYSTEM}", "META", 5000)
+          TargetModel.class_variable_set(:@@sync_packet_count_time, Time.now)
+          TargetModel.sync_tlm_packet_counts(System.telemetry.packet("SYSTEM", "META"), ["SYSTEM"], scope: "DEFAULT")
+          expect(System.telemetry.packet("SYSTEM", "META").received_count).to eql 1
+          # The INST decom wins the next sync
+          TargetModel.class_variable_set(:@@sync_packet_count_time, nil)
+          TargetModel.sync_tlm_packet_counts(System.telemetry.packet("INST", "ADCS"), ["INST"], scope: "DEFAULT")
+          expect(System.telemetry.packet("SYSTEM", "META").received_count).to eql 5001
+        end
+
+        it "doesn't start a sync while another one is reading back the counts" do
+          Store.hset("DEFAULT__TELEMETRYCNTS__{INST}", "HEALTH_STATUS", 10)
+          health_status = System.telemetry.packet("INST", "HEALTH_STATUS")
+          nested = false
+          allow(TargetModel).to receive(:get_all_telemetry_counts).and_wrap_original do |original, target_name, **kwargs|
+            counts = original.call(target_name, **kwargs)
+            if target_name == "INST" and !nested
+              nested = true
+              # Another decom's packet arrives after this read, once the sync period
+              # has passed again, before this sync applies what it read
+              TargetModel.class_variable_set(:@@sync_packet_count_time, nil)
+              TargetModel.sync_tlm_packet_counts(health_status, ["INST"], scope: "DEFAULT")
+            end
+            counts
+          end
+          TargetModel.class_variable_set(:@@sync_packet_count_time, nil)
+          TargetModel.sync_tlm_packet_counts(System.telemetry.packet("INST", "ADCS"), ["INST"], scope: "DEFAULT")
+          # 10 from Redis plus the one not written yet, not the 10 read before it
+          expect(health_status.received_count).to eql 11
+          TargetModel.class_variable_set(:@@sync_packet_count_time, nil)
+          TargetModel.sync_tlm_packet_counts(System.telemetry.packet("INST", "ADCS"), ["INST"], scope: "DEFAULT")
+          expect(TargetModel.get_telemetry_count("INST", "HEALTH_STATUS", scope: "DEFAULT")).to eql 11
+          expect(health_status.received_count).to eql 11
+        end
       end
     end
 
@@ -1659,7 +1856,7 @@ module OpenC3
         expect(TargetModel.packet_names("INST", type: :CMD, scope: "DEFAULT")).to include("ABORT")
         expect(TargetModel.packet_names("INST", type: :CMD, scope: "DEFAULT")).to_not include("STALE")
         # SYSTEM is still read from db_shard 0
-        expect(TargetModel.packet_names("SYSTEM", scope: "DEFAULT")).to eql %w(LIMITS_CHANGE META)
+        expect(TargetModel.packet_names("SYSTEM", scope: "DEFAULT")).to eql %w(LIMITS_CHANGE LIMITS_GROUP META)
       end
 
       it "set_packet writes to the target's db_shard" do
@@ -1765,6 +1962,49 @@ module OpenC3
         expect(@db_shard1.hexists("DEFAULT__tlm__INST", "HEALTH_STATUS")).to be false
         # SYSTEM on db_shard 0 is untouched
         expect(@db_shard0.exists?("DEFAULT__openc3tlm__SYSTEM")).to be true
+      end
+    end
+
+    describe "shared resource" do
+      before(:each) do
+        allow(Logger).to receive(:info)
+      end
+
+      def parse(model, *lines)
+        parser = ConfigParser.new
+        tf = nil
+        tf = Tempfile.new
+        lines.each { |line| tf.puts line }
+        tf.close
+        parser.parse_file(tf.path) do |keyword, params|
+          model.handle_config(parser, keyword, params)
+        end
+      ensure
+        tf&.unlink
+      end
+
+      it "parses SHARED_RESOURCE" do
+        model = TargetModel.new(folder_name: "TEST", name: "TEST", scope: "DEFAULT")
+        parse(model, "SHARED_RESOURCE chamber")
+        expect(model.shared_resource).to eql "CHAMBER"
+        expect(model.as_json['shared_resource']).to eql "CHAMBER"
+        expect { parse(model, "SHARED_RESOURCE bad name") }.to raise_error(ConfigParser::Error)
+      end
+
+      it "joins the shared resource when created" do
+        model = TargetModel.new(folder_name: "TEST", name: "TEST", shared_resource: "CHAMBER", scope: "DEFAULT")
+        model.create
+        record = SharedResourceModel.get("CHAMBER")
+        expect(record['members']['DEFAULT']).to eql [{ 'type' => 'TARGET', 'name' => 'TEST' }]
+        expect(SharedResourceModel).not_to receive(:add_member)
+        model.update
+      end
+
+      it "leaves the shared resource if the create fails" do
+        TargetModel.new(folder_name: "TEST", name: "TEST", scope: "DEFAULT").create
+        model = TargetModel.new(folder_name: "TEST", name: "TEST", shared_resource: "CHAMBER", scope: "DEFAULT")
+        expect { model.create }.to raise_error(/already exists/)
+        expect(SharedResourceModel.get("CHAMBER")).to be_nil
       end
     end
   end

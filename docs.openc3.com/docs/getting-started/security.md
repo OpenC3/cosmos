@@ -191,7 +191,7 @@ Using hashed passwords is recommended for production to avoid storing cleartext 
 | -------------- | ---------------------- | ----------------------------------------------------- |
 | `openc3`       | `openc3password`       | Main COSMOS service account with full keyspace access |
 | `scriptrunner` | `scriptrunnerpassword` | Limited access for Script Runner                      |
-| `admin`        | `admin`                | Optional admin account for Redis management           |
+| `admin`        | (disabled)             | Optional admin account for Redis management           |
 | `healthcheck`  | (no password)          | Health check user with minimal permissions            |
 | `default`      | (disabled)             | Default Redis user, disabled for security             |
 
@@ -202,11 +202,11 @@ Using hashed passwords is recommended for production to avoid storing cleartext 
 **scriptrunner**: Has restricted access to only:
 
 - Keys matching `running-script*`, `*script-locks`, `*script-breakpoints`, `*openc3_log_messages`
-- Channels for `_action_cable_internal`, `script-api:*`
+- Channels for `__anycable__`, `_action_cable_internal`, `script-api:*`
 
 This prevents user scripts from accessing or destroying other COSMOS data.
 
-**admin**: Has `@admin` permissions which includes the `ACL` command. This user is optional and can be disabled by changing `on` to `off` or removing the line entirely.
+**admin**: Has `@admin` permissions which includes the `ACL` command, so it can grant itself any other permission. This user is optional and ships disabled (`off`). Its shipped hash is for the password `adminpassword`, so to enable it, replace the hash with the hash of your own password (see [Changing Redis Passwords](#changing-redis-passwords)) and change `off` to `on`. Leave it disabled unless you need it.
 
 **healthcheck**: Used during container startup to verify Redis is available. Has no password and can only run the `ping` command (Enterprise also allows `info`).
 
@@ -233,7 +233,7 @@ The VersityGW credentials (`OPENC3_BUCKET_*`, `OPENC3_SR_BUCKET_*`) and `OPENC3_
 To confirm the containers will get your values, run `docker compose --env-file .env --env-file .env.local config | grep REDIS_PASSWORD`.
 :::
 
-Do not edit `.env` to change passwords. It is tracked by git, so edits cause merge conflicts on upgrade and can leak secrets into your repository. `compose.override.yaml` is also tracked and must not hold secrets either.
+Do not edit `.env` to change passwords. It belongs to COSMOS, so `openc3.sh upgrade` overwrites your edits, and it is tracked by git, so edits can leak secrets into your repository. You commit `compose.override.yaml` to git too, so it must not hold secrets either.
 
 Instead, create a `.env.local` file next to `.env`. It is gitignored, and `openc3.sh` loads it after `.env`, so any value you set there overrides the matching default in `.env`. `compose.yaml` already reads every secret via `${VAR}` interpolation, so setting the value in `.env.local` is all that is needed — no `compose.override.yaml` entry is required.
 
@@ -336,10 +336,10 @@ For production deployments:
 
 4. **Configure SSL/TLS** before exposing COSMOS to any network. See [SSL/TLS Configuration](../configuration/ssl-tls).
 
-5. **Disable or secure the Redis admin user** if not needed:
+5. **Keep the Redis admin user disabled** (the default) unless you need it. If you enable it, give it a new password first:
 
    ```
-   user admin off #hashvalue +@admin
+   user admin on #yournewhashvalue +@admin
    ```
 
 6. **Generate a unique SECRET_KEY_BASE** for each installation.

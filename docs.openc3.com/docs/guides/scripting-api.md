@@ -2076,7 +2076,7 @@ status = critical_cmd_status("2fa14183-3148-4399-9a74-a130257118f9") # => WAITIN
 
 ### critical_cmd_info
 
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.6.0</span>
 
 Returns the status of the critical command along with the users who have approved it and the number of approvals required. The number of approvals required is set by the scope's Critical Cmd Approvers setting when the command is created. Each approval must come from a different user, and the user who sent the command can't approve it.
 
@@ -2508,7 +2508,7 @@ cmd_authority_release_all()
 
 Command queues can be used to store commands prior to "releasing" them for execution. Commands are sent to queues via the `queue` keyword argument to the various `cmd` API calls. Queues can be in three different states: `HOLD`, `RELEASE`, and `DISABLE`. `HOLD` builds up a FIFO of commands as they are generated. `RELEASE` sends the commands to the interface for execution. `DISABLE` rejects all commands that are sent via the `cmd` API calls. Sending a command while a queue is in the `DISABLE` state will raise an exception and stop the script.
 
-By setting the environment variable `OPENC3_DEFAULT_QUEUE` you can create a "default" queue that all commands go to unless the script says otherwise. Set it on both the `openc3-cosmos-cmd-tlm-api` and `openc3-cosmos-init` services in `compose.override.yaml` (there is a commented-out example for each). The init container creates the queue in `RELEASE` mode so normal commanding still works. This adds delay to the command chain because every command flows through the queue instead of going directly to the interface.
+By setting the environment variable `OPENC3_DEFAULT_QUEUE` you can create a "default" queue that all commands go to unless the script says otherwise. Set it on both the `openc3-cosmos-cmd-tlm-api` and `openc3-cosmos-init` services in `compose.override.yaml` (`compose.override.example.yaml` has a commented-out example for each). The init container creates the queue in `RELEASE` mode so normal commanding still works. This adds delay to the command chain because every command flows through the queue instead of going directly to the interface.
 
 The `queue` keyword argument accepts three kinds of values. Note that not passing `queue` and passing `False` / `false` behave differently when `OPENC3_DEFAULT_QUEUE` is set:
 
@@ -3922,7 +3922,7 @@ check("INST HEALTH_STATUS COLLECTS == 10", type: :RAW)
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Injects a packet into the system as if it was received from an interface.
+Injects a packet into the system as if it was received from an interface. A target's LIMITS_GROUP packet is computed by COSMOS and can't be injected.
 
 When the item hash includes an item with a `VARIABLE_BIT_SIZE`, its length item is set automatically from the item's value. A value for that length item in the hash is ignored.
 
@@ -5049,6 +5049,32 @@ elapsed = wait_check_packet('INST', 'HEALTH_STATUS', 5, 10) # Wait for 5 INST HE
 
 These methods deal with handling telemetry limits.
 
+Each limits group is also published as telemetry in the LIMITS_GROUP packet of the target which defines the group. For a group named THERMAL defined by the INST target, `INST LIMITS_GROUP THERMAL` is the most severe limits state (GREEN, YELLOW or RED) of the group's members with limits enabled. It's BLUE only when every member which counts is BLUE, and DISABLED when limits are disabled on every member. `INST LIMITS_GROUP THERMAL_ENABLED` is TRUE when limits are enabled on every member, FALSE when they're disabled on every member, and PARTIAL otherwise, for example when a nested group is disabled. Read them with `tlm` and wait on them with `wait_check` like any other item. The LIMITS_GROUP packet is computed by COSMOS, so `set_tlm`, `inject_tlm` and `override_tlm` reject it. A packet name of LATEST never resolves to the LIMITS_GROUP packet, so always name the packet to read a group, as in `INST LIMITS_GROUP THERMAL`.
+
+Limits group names only need to be unique within the target which defines them, so two targets can each define a THERMAL group. The limits group methods take the target name and the group name. They also accept just the group name, as they always have, as long as only one target defines a group with that name.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Example">
+
+```python
+print(tlm("INST LIMITS_GROUP THERMAL"))  # BLUE, GREEN, YELLOW, RED or DISABLED
+wait_check("INST LIMITS_GROUP THERMAL != 'RED'", 30)
+check("INST LIMITS_GROUP THERMAL_ENABLED == 'TRUE'")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Example">
+
+```ruby
+puts tlm("INST LIMITS_GROUP THERMAL") # BLUE, GREEN, YELLOW, RED or DISABLED
+wait_check("INST LIMITS_GROUP THERMAL != 'RED'", 30)
+check("INST LIMITS_GROUP THERMAL_ENABLED == 'TRUE'")
+```
+
+</TabItem>
+</Tabs>
+
 ### limits_enabled?, limits_enabled
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
@@ -5197,12 +5223,15 @@ disable_limits("INST HEALTH_STATUS TEMP1")
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Enables limits monitoring on a set of telemetry items specified in a limits group.
+Enables limits monitoring on a set of telemetry items specified in a limits group. If the group contains nested groups, limits are enabled on every group and item below it. With cascade false only the group itself and the items directly in it are enabled, and its nested groups keep their own state.
+
+The target name and cascade parameters are available since 7.6.0. Without a target name the group name must only be defined by one target.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
 ```python
+enable_limits_group("<Target Name>", "<Limits Group Name>", cascade=<True or False>)
 enable_limits_group("<Limits Group Name>")
 ```
 
@@ -5211,21 +5240,27 @@ enable_limits_group("<Limits Group Name>")
 <TabItem value="ruby" label="Ruby Syntax">
 
 ```ruby
+enable_limits_group("<Target Name>", "<Limits Group Name>", cascade: <true or false>)
 enable_limits_group("<Limits Group Name>")
 ```
 
 </TabItem>
 </Tabs>
 
-| Parameter         | Description               |
-| ----------------- | ------------------------- |
-| Limits Group Name | Name of the limits group. |
+| Parameter         | Description                                                                                                                                                                  |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Target Name       | Name of the target which defines the limits group. Optional if only one target defines it.                                                                                   |
+| Limits Group Name | Name of the limits group.                                                                                                                                                    |
+| cascade           | Whether to also enable the nested groups (NESTED_LIMITS_GROUP) and their items. When false only the group itself and the items directly in it are enabled. Defaults to true. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
+enable_limits_group("INST", "SAFE_MODE")
 enable_limits_group("SAFE_MODE")
+# Only SYSTEM PAYLOAD itself and its own items, not its nested groups
+enable_limits_group("SYSTEM", "PAYLOAD", cascade=False)
 ```
 
 </TabItem>
@@ -5233,7 +5268,10 @@ enable_limits_group("SAFE_MODE")
 <TabItem value="ruby" label="Ruby Example">
 
 ```ruby
+enable_limits_group("INST", "SAFE_MODE")
 enable_limits_group("SAFE_MODE")
+# Only SYSTEM PAYLOAD itself and its own items, not its nested groups
+enable_limits_group("SYSTEM", "PAYLOAD", cascade: false)
 ```
 
 </TabItem>
@@ -5243,12 +5281,15 @@ enable_limits_group("SAFE_MODE")
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Disables limits monitoring on a set of telemetry items specified in a limits group.
+Disables limits monitoring on a set of telemetry items specified in a limits group. If the group contains nested groups, limits are disabled on every group and item below it. With cascade false only the group itself and the items directly in it are disabled, so the group is DISABLED and its parents ignore it while its nested groups keep checking limits.
+
+The target name and cascade parameters are available since 7.6.0. Without a target name the group name must only be defined by one target.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
 ```python
+disable_limits_group("<Target Name>", "<Limits Group Name>", cascade=<True or False>)
 disable_limits_group("<Limits Group Name>")
 ```
 
@@ -5257,21 +5298,27 @@ disable_limits_group("<Limits Group Name>")
 <TabItem value="ruby" label="Ruby Syntax">
 
 ```ruby
+disable_limits_group("<Target Name>", "<Limits Group Name>", cascade: <true or false>)
 disable_limits_group("<Limits Group Name>")
 ```
 
 </TabItem>
 </Tabs>
 
-| Parameter         | Description               |
-| ----------------- | ------------------------- |
-| Limits Group Name | Name of the limits group. |
+| Parameter         | Description                                                                                                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Target Name       | Name of the target which defines the limits group. Optional if only one target defines it.                                                                                     |
+| Limits Group Name | Name of the limits group.                                                                                                                                                      |
+| cascade           | Whether to also disable the nested groups (NESTED_LIMITS_GROUP) and their items. When false only the group itself and the items directly in it are disabled. Defaults to true. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
+disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
+# Only SYSTEM PAYLOAD itself and its own items, not its nested groups
+disable_limits_group("SYSTEM", "PAYLOAD", cascade=False)
 ```
 
 </TabItem>
@@ -5279,7 +5326,10 @@ disable_limits_group("SAFE_MODE")
 <TabItem value="ruby" label="Ruby Example">
 
 ```ruby
+disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
+# Only SYSTEM PAYLOAD itself and its own items, not its nested groups
+disable_limits_group("SYSTEM", "PAYLOAD", cascade: false)
 ```
 
 </TabItem>
@@ -5289,13 +5339,52 @@ disable_limits_group("SAFE_MODE")
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Returns the list of limits groups in the system.
+Returns the limits groups in the system keyed by group name with their members as `[target, packet, item]` lists. A nested group appears as the LIMITS_GROUP member of the target which defines it, so a group containing the INST group THERMAL lists `["INST", "LIMITS_GROUP", "THERMAL"]`.
+
+Pass a target name (available since 7.6.0) to only return the groups that target defines. Without a target name, a group name which more than one target defines is keyed `TARGET__GROUP` (like `INST__THERMAL`) for each target since the name alone doesn't identify the group.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Syntax">
+
+```python
+get_limits_groups("<Target Name (optional)>")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Syntax">
+
+```ruby
+get_limits_groups("<Target Name (optional)>")
+```
+
+</TabItem>
+</Tabs>
+
+| Parameter   | Description                                                                |
+| ----------- | -------------------------------------------------------------------------- |
+| Target Name | Name of the target whose limits groups to return. Defaults to all targets. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
 limits_groups = get_limits_groups()
+# INST and INST2 both define TEMPS, GROUND and PAYLOAD, and SYSTEM defines PAYLOAD, so each key includes the target
+print(limits_groups)  # =>
+# {'INST__TEMPS': [['INST', 'HEALTH_STATUS', 'TEMP1'], ['INST', 'HEALTH_STATUS', 'TEMP2'], ['INST', 'HEALTH_STATUS', 'TEMP3'], ['INST', 'HEALTH_STATUS', 'TEMP4']],
+#  'INST__GROUND': [['INST', 'HEALTH_STATUS', 'GROUND1STATUS'], ['INST', 'HEALTH_STATUS', 'GROUND2STATUS']],
+#  'INST__PAYLOAD': [['INST', 'LIMITS_GROUP', 'TEMPS'], ['INST', 'LIMITS_GROUP', 'GROUND']],
+#  'INST2__TEMPS': [['INST2', 'HEALTH_STATUS', 'TEMP1'], ['INST2', 'HEALTH_STATUS', 'TEMP2'], ['INST2', 'HEALTH_STATUS', 'TEMP3'], ['INST2', 'HEALTH_STATUS', 'TEMP4']],
+#  'INST2__GROUND': [['INST2', 'HEALTH_STATUS', 'GROUND1STATUS'], ['INST2', 'HEALTH_STATUS', 'GROUND2STATUS']],
+#  'INST2__PAYLOAD': [['INST2', 'LIMITS_GROUP', 'TEMPS'], ['INST2', 'LIMITS_GROUP', 'GROUND']],
+#  'SYSTEM__PAYLOAD': [['INST', 'LIMITS_GROUP', 'TEMPS'], ['INST', 'LIMITS_GROUP', 'GROUND'], ['INST2', 'LIMITS_GROUP', 'TEMPS'], ['INST2', 'LIMITS_GROUP', 'GROUND'], ['INST', 'HEALTH_STATUS', 'ZERO']]}
+
+inst_groups = get_limits_groups("INST")
+print(inst_groups)  # =>
+# {'TEMPS': [['INST', 'HEALTH_STATUS', 'TEMP1'], ['INST', 'HEALTH_STATUS', 'TEMP2'], ['INST', 'HEALTH_STATUS', 'TEMP3'], ['INST', 'HEALTH_STATUS', 'TEMP4']],
+#  'GROUND': [['INST', 'HEALTH_STATUS', 'GROUND1STATUS'], ['INST', 'HEALTH_STATUS', 'GROUND2STATUS']],
+#  'PAYLOAD': [['INST', 'LIMITS_GROUP', 'TEMPS'], ['INST', 'LIMITS_GROUP', 'GROUND']]}
 ```
 
 </TabItem>
@@ -5304,6 +5393,21 @@ limits_groups = get_limits_groups()
 
 ```ruby
 limits_groups = get_limits_groups()
+# INST and INST2 both define TEMPS, GROUND and PAYLOAD, and SYSTEM defines PAYLOAD, so each key includes the target
+puts limits_groups  # =>
+# {"INST__TEMPS"=>[["INST", "HEALTH_STATUS", "TEMP1"], ["INST", "HEALTH_STATUS", "TEMP2"], ["INST", "HEALTH_STATUS", "TEMP3"], ["INST", "HEALTH_STATUS", "TEMP4"]],
+#  "INST__GROUND"=>[["INST", "HEALTH_STATUS", "GROUND1STATUS"], ["INST", "HEALTH_STATUS", "GROUND2STATUS"]],
+#  "INST__PAYLOAD"=>[["INST", "LIMITS_GROUP", "TEMPS"], ["INST", "LIMITS_GROUP", "GROUND"]],
+#  "INST2__TEMPS"=>[["INST2", "HEALTH_STATUS", "TEMP1"], ["INST2", "HEALTH_STATUS", "TEMP2"], ["INST2", "HEALTH_STATUS", "TEMP3"], ["INST2", "HEALTH_STATUS", "TEMP4"]],
+#  "INST2__GROUND"=>[["INST2", "HEALTH_STATUS", "GROUND1STATUS"], ["INST2", "HEALTH_STATUS", "GROUND2STATUS"]],
+#  "INST2__PAYLOAD"=>[["INST2", "LIMITS_GROUP", "TEMPS"], ["INST2", "LIMITS_GROUP", "GROUND"]],
+#  "SYSTEM__PAYLOAD"=>[["INST", "LIMITS_GROUP", "TEMPS"], ["INST", "LIMITS_GROUP", "GROUND"], ["INST2", "LIMITS_GROUP", "TEMPS"], ["INST2", "LIMITS_GROUP", "GROUND"], ["INST", "HEALTH_STATUS", "ZERO"]]}
+
+inst_groups = get_limits_groups("INST")
+puts inst_groups  # =>
+# {"TEMPS"=>[["INST", "HEALTH_STATUS", "TEMP1"], ["INST", "HEALTH_STATUS", "TEMP2"], ["INST", "HEALTH_STATUS", "TEMP3"], ["INST", "HEALTH_STATUS", "TEMP4"]],
+#  "GROUND"=>[["INST", "HEALTH_STATUS", "GROUND1STATUS"], ["INST", "HEALTH_STATUS", "GROUND2STATUS"]],
+#  "PAYLOAD"=>[["INST", "LIMITS_GROUP", "TEMPS"], ["INST", "LIMITS_GROUP", "GROUND"]]}
 ```
 
 </TabItem>
@@ -5927,14 +6031,22 @@ plugin_get('openc3-cosmos-demo-6.0.3.pre.beta0.20250116214358.gem__2025011621453
 
 <span class="since-heading"><span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.12.0</span></span>
 
-List all the packages installed in COSMOS.
+List all the packages installed in COSMOS. Returns a hash (Ruby) or dict (Python) with two keys:
+
+- `ruby`: a list of the installed gem file names.
+- `python`: a hash or dict of package lists, keyed by where the packages are:
+  - `cached`: wheels in the UV download cache, including uploaded wheels. Omitted when the cache is empty.
+  - one key for each plugin venv, named after its folder under `/gems/plugin_venvs`, `<SCOPE>__<plugin name>` (see [how the folder is named](/docs/configuration/plugins#phase-2-deploy)).
+  - `shared`: packages in the shared `/gems/python_packages` folder. Omitted when it is empty.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
 package_list() # => {'ruby': ['openc3-cosmos-demo-6.0.3.pre.beta0.20250116214358.gem', ..., 'openc3-tool-base-6.0.3.pre.beta0.20250115195959.gem'],
-               #    'python': ['numpy-2.1.1', 'pip-24.0', 'setuptools-65.5.0']}
+               #    'python': {'cached': ['numpy-2.1.1', ..., 'requests-2.32.3'],
+               #               'DEFAULT__openc3-cosmos-demo-6_0_3_pre_beta0_20250116214358_gem__20250116214539': ['numpy-2.1.1'],
+               #               'shared': ['setuptools-65.5.0']}}
 ```
 
 </TabItem>
@@ -5943,7 +6055,9 @@ package_list() # => {'ruby': ['openc3-cosmos-demo-6.0.3.pre.beta0.20250116214358
 
 ```ruby
 package_list() # => {"ruby"=>["openc3-cosmos-demo-6.0.3.pre.beta0.20250116214358.gem", ..., "openc3-tool-base-6.0.3.pre.beta0.20250115195959.gem"],
-               #    "python"=>["numpy-2.1.1", "pip-24.0", "setuptools-65.5.0"]}
+               #    "python"=>{"cached"=>["numpy-2.1.1", ..., "requests-2.32.3"],
+               #               "DEFAULT__openc3-cosmos-demo-6_0_3_pre_beta0_20250116214358_gem__20250116214539"=>["numpy-2.1.1"],
+               #               "shared"=>["setuptools-65.5.0"]}}
 ```
 
 </TabItem>
@@ -7741,6 +7855,225 @@ router_details("INST_ROUTER")
 
 ```ruby
 router_details("INST_ROUTER")
+```
+
+</TabItem>
+</Tabs>
+
+## Shared Resources
+
+These methods manage shared resources: interfaces, routers, microservices, and targets defined in several scopes with the same [SHARED_RESOURCE](../configuration/plugins.md#shared-resources) name, which may only be active in one scope at a time.
+
+A shared resource record is a hash with the following keys:
+
+| Key          | Description                                                                                                             |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| name         | Name of the shared resource                                                                                             |
+| owner        | Scope the shared resource is active in, or nil / None if it isn't active in any scope                                  |
+| state        | ACTIVE, or RELEASING while the owner's microservices are being stopped before switching to another scope                |
+| to           | Scope the shared resource is switching to while RELEASING, or nil / None if it is being released                        |
+| waiting      | Microservices (name and operator shard) that must stop before a RELEASING switch completes                              |
+| members      | Hash of scope to the members (type and name) in that scope                                                              |
+| requested_at | When the RELEASING switch was requested                                                                                 |
+| updated_at   | When the record was last updated                                                                                        |
+
+### get_shared_resources
+
+<span class="badge badge--secondary since-heading">Since 7.6.0</span>
+
+Returns an array of the shared resources which have members in the current scope. Members in scopes you don't have system permission in are left out, but `owner` still shows which scope the resource is active in.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Syntax">
+
+```python
+get_shared_resources()
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Syntax">
+
+```ruby
+get_shared_resources()
+```
+
+</TabItem>
+</Tabs>
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Example">
+
+```python
+resources = get_shared_resources()
+for resource in resources:
+    print(f"{resource['name']} is active in {resource['owner']}")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Example">
+
+```ruby
+resources = get_shared_resources()
+resources.each do |resource|
+  puts "#{resource['name']} is active in #{resource['owner']}"
+end
+```
+
+</TabItem>
+</Tabs>
+
+### get_shared_resource
+
+<span class="badge badge--secondary since-heading">Since 7.6.0</span>
+
+Returns the shared resource record or nil / None if it doesn't exist or has no members in the current scope. Members in scopes you don't have system permission in are left out.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Syntax">
+
+```python
+get_shared_resource("<Shared Resource Name>")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Syntax">
+
+```ruby
+get_shared_resource("<Shared Resource Name>")
+```
+
+</TabItem>
+</Tabs>
+
+| Parameter            | Description                 |
+| -------------------- | --------------------------- |
+| Shared Resource Name | Name of the shared resource |
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Example">
+
+```python
+resource = get_shared_resource("THERMAL_VAC_CHAMBER")
+print(resource['owner'])  # 'DEFAULT'
+print(resource['state'])  # 'ACTIVE'
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Example">
+
+```ruby
+resource = get_shared_resource("THERMAL_VAC_CHAMBER")
+puts resource['owner'] # 'DEFAULT'
+puts resource['state'] # 'ACTIVE'
+```
+
+</TabItem>
+</Tabs>
+
+### switch_shared_resource
+
+<span class="badge badge--secondary since-heading">Since 7.6.0</span>
+
+Makes a shared resource active in a scope. The microservices of the resource's interfaces, routers, and microservices in the currently active scope are stopped first, then the ones in the new scope are started. Until the switch completes the resource is not active in either scope and the record's state is RELEASING. Requires admin permission in both the new scope and the currently active scope.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Syntax">
+
+```python
+switch_shared_resource("<Shared Resource Name>", "<To Scope (optional)>", force=False)
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Syntax">
+
+```ruby
+switch_shared_resource("<Shared Resource Name>", "<To Scope (optional)>", force: false)
+```
+
+</TabItem>
+</Tabs>
+
+| Parameter            | Description                                                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Shared Resource Name | Name of the shared resource                                                                                                                                                    |
+| To Scope             | Scope to make the resource active in. Defaults to the current scope.                                                                                                           |
+| force                | Complete the switch immediately without waiting for the currently active scope's microservices to stop. Only use this if the operator running them is down. Defaults to false. |
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Example">
+
+```python
+# Make the chamber active in the current scope
+switch_shared_resource("THERMAL_VAC_CHAMBER")
+# Wait for the switch to complete
+wait_expression("get_shared_resource('THERMAL_VAC_CHAMBER')['state'] == 'ACTIVE'", 60)
+# Make the chamber active in the TEST scope
+switch_shared_resource("THERMAL_VAC_CHAMBER", "TEST")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Example">
+
+```ruby
+# Make the chamber active in the current scope
+switch_shared_resource("THERMAL_VAC_CHAMBER")
+# Wait for the switch to complete
+wait_expression("get_shared_resource('THERMAL_VAC_CHAMBER')['state'] == 'ACTIVE'", 60)
+# Make the chamber active in the TEST scope
+switch_shared_resource("THERMAL_VAC_CHAMBER", "TEST")
+```
+
+</TabItem>
+</Tabs>
+
+### release_shared_resource
+
+<span class="badge badge--secondary since-heading">Since 7.6.0</span>
+
+Releases a shared resource so it is not active in any scope. Its microservices in the currently active scope are stopped. The resource stays inactive (even if a plugin is reinstalled) until it is switched to a scope with switch_shared_resource. Requires admin permission in the current scope and the currently active scope.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Syntax">
+
+```python
+release_shared_resource("<Shared Resource Name>", force=False)
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Syntax">
+
+```ruby
+release_shared_resource("<Shared Resource Name>", force: false)
+```
+
+</TabItem>
+</Tabs>
+
+| Parameter            | Description                                                                                                    |
+| -------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Shared Resource Name | Name of the shared resource                                                                                    |
+| force                | Release immediately without waiting for the currently active scope's microservices to stop. Defaults to false. |
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Example">
+
+```python
+release_shared_resource("THERMAL_VAC_CHAMBER")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Example">
+
+```ruby
+release_shared_resource("THERMAL_VAC_CHAMBER")
 ```
 
 </TabItem>
@@ -10627,7 +10960,7 @@ delete_timeline_activity(name, start, uuid, recurring: false)
 | name      | Name of the timeline                                                                                                                                                     |
 | start     | Start time of the activity. Time / datetime instance.                                                                                                                    |
 | uuid      | UUID of the activity, or the recurring group UUID (the activity's `recurring` `uuid`) when `recurring` is true                                                           |
-| recurring | Whether to also delete every activity in the same recurring group. `start` must be the start of an occurrence that still exists. Default is false. (Since _Coming Soon_) |
+| recurring | Whether to also delete every activity in the same recurring group. `start` must be the start of an occurrence that still exists. Default is false. (Since 7.6.0) |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
@@ -10693,7 +11026,7 @@ Return all the current COSMOS settings along with their values.
 ```python
 settings = get_all_settings() # =>
 # { 'version': {'name': 'version', 'data': '5.11.4-beta0', 'updated_at': 1698074299509456507},
-#   'pypi_url': {'name': 'pypi_url', 'data': 'https://pypi.org/simple', 'updated_at': 1698026776574347007},
+#   'pypi_url': {'name': 'pypi_url', 'data': 'https://pypi.org', 'updated_at': 1698026776574347007},
 #   'rubygems_url': {'name': 'rubygems_url', 'data': 'https://rubygems.org', 'updated_at': 1698026776574105465},
 #   'source_url': {'name': 'source_url', 'data': 'https://github.com/OpenC3/cosmos', 'updated_at': 1698026776573904132} }
 ```
@@ -10705,7 +11038,7 @@ settings = get_all_settings() # =>
 ```ruby
 settings = get_all_settings() # =>
 # { "version"=>{"name"=>"version", "data"=>"5.11.4-beta0", "updated_at"=>1698074299509456507},
-#   "pypi_url"=>{"name"=>"pypi_url", "data"=>"https://pypi.org/simple", "updated_at"=>1698026776574347007},
+#   "pypi_url"=>{"name"=>"pypi_url", "data"=>"https://pypi.org", "updated_at"=>1698026776574347007},
 #   "rubygems_url"=>{"name"=>"rubygems_url", "data"=>"https://rubygems.org", "updated_at"=>1698026776574105465},
 #   "source_url"=>{"name"=>"source_url", "data"=>"https://github.com/OpenC3/cosmos", "updated_at"=>1698026776573904132} }
 ```

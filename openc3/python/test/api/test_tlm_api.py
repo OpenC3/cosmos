@@ -573,6 +573,17 @@ class TestTlmApi(unittest.TestCase):
         output = get_tlm_buffer("INST Health_Status")
         self.assertEqual(output["buffer"][0:4], buffer)
 
+    def test_get_tlm_buffer_returns_a_subpacket_buffer_from_the_decom_microservice(self):
+        # DecomInterfaceTopic.get_tlm_buffer already decodes the keys to str
+        msg_hash = {"target_name": "INST", "packet_name": "HEALTH_STATUS", "buffer": b"\x01\x02", "stored": False}
+        with (
+            patch("openc3.api.tlm_api.TargetModel.packet", return_value={"subpacket": True}),
+            patch("openc3.api.tlm_api.DecomInterfaceTopic.get_tlm_buffer", return_value=msg_hash) as get_buffer,
+        ):
+            output = get_tlm_buffer("INST", "HEALTH_STATUS", timeout=2)
+        get_buffer.assert_called_once_with("INST", "HEALTH_STATUS", timeout=2, scope="DEFAULT")
+        self.assertEqual(output, msg_hash)
+
     def test_get_tlm_buffer_returns_none_for_no_current_packet(self):
         output = get_tlm_buffer("INST", "MECH")
         self.assertIsNone(output)
@@ -1119,6 +1130,53 @@ class TestTlmApi(unittest.TestCase):
             subscribe_packets([["INST", "latest"]])
         with self.assertRaisesRegex(RuntimeError, r"LATEST is not supported by inject_tlm\(\)"):
             inject_tlm("INST", "latest", {"TEMP1": 10})
+
+    def test_limits_group_cannot_be_written_for_a_target_which_defines_limits_groups(self):
+        # Ruby's TargetModel stores the names of the limits groups the target defines
+        Store.hset("DEFAULT__openc3_targets", "GRP", json.dumps({"name": "GRP", "limits_groups": ["TEMPS"]}))
+        with self.assertRaisesRegex(
+            RuntimeError, r"GRP LIMITS_GROUP is read-only and is not supported by inject_tlm\(\)"
+        ):
+            inject_tlm("grp", "limits_group", {"TEMPS": 0})
+        with self.assertRaisesRegex(RuntimeError, r"GRP LIMITS_GROUP is read-only and is not supported by set_tlm\(\)"):
+            set_tlm("GRP LIMITS_GROUP TEMPS = 0")
+        with self.assertRaisesRegex(
+            RuntimeError, r"GRP LIMITS_GROUP is read-only and is not supported by override_tlm\(\)"
+        ):
+            override_tlm("GRP LIMITS_GROUP TEMPS = 0")
+
+    def test_limits_group_is_never_chosen_by_latest(self):
+        # Ruby's TargetModel stores the names of the limits groups the target defines
+        Store.hset("DEFAULT__openc3_targets", "GRP", json.dumps({"name": "GRP", "limits_groups": ["TEMPS", "TEMP1"]}))
+        # The TEMP1 group shares its name with the TEMP1 item in STATUS
+        for packet_name, items in {"STATUS": ["TEMP1"], "LIMITS_GROUP": ["TEMPS", "TEMP1"]}.items():
+            packet = {"target_name": "GRP", "packet_name": packet_name, "items": [{"name": name} for name in items]}
+            Store.hset("DEFAULT__openc3tlm__GRP", packet_name, json.dumps(packet))
+        # LIMITS_GROUP was received most recently
+        CvtModel.set({"TEMP1": 1, "PACKET_TIMESECONDS": 1.0}, target_name="GRP", packet_name="STATUS", scope="DEFAULT")
+        limits_group = {"TEMPS": 0, "TEMP1": 0, "PACKET_TIMESECONDS": 2.0}
+        CvtModel.set(dict(limits_group), target_name="GRP", packet_name="LIMITS_GROUP", scope="DEFAULT")
+
+        with self.assertRaisesRegex(RuntimeError, "Item 'GRP LATEST TEMPS' does not exist"):
+            set_tlm("GRP LATEST TEMPS = 2")
+        with self.assertRaisesRegex(RuntimeError, "Item 'GRP LATEST TEMPS' does not exist"):
+            override_tlm("GRP LATEST TEMPS = 2")
+        self.assertEqual(tlm("GRP LATEST TEMP1"), 1)
+        set_tlm("GRP LATEST TEMP1 = 5")
+        override_tlm("GRP LATEST TEMP1 = 6")
+        self.assertEqual(CvtModel.get("GRP", "STATUS", scope="DEFAULT")["TEMP1__C"], 5)
+        self.assertEqual({override["packet_name"] for override in CvtModel.overrides(scope="DEFAULT")}, {"STATUS"})
+        self.assertEqual(CvtModel.get("GRP", "LIMITS_GROUP", scope="DEFAULT"), limits_group)
+
+    def test_limits_group_is_never_found_by_latest(self):
+        # LIMITS_GROUP is a reserved telemetry packet name so any such packet is the generated one
+        TargetModel(name="NOGRP", scope="DEFAULT").create()
+        packet = {"target_name": "NOGRP", "packet_name": "LIMITS_GROUP", "items": [{"name": "VALUE"}]}
+        Store.hset("DEFAULT__openc3tlm__NOGRP", "LIMITS_GROUP", json.dumps(packet))
+        with self.assertRaisesRegex(RuntimeError, "does not exist"):
+            tlm("NOGRP LATEST VALUE")
+        with self.assertRaisesRegex(RuntimeError, "read-only"):
+            inject_tlm("NOGRP", "LIMITS_GROUP", {"VALUE": 0})
 
     def test_get_tlm_values_accepts_the_limits_suffix_from_the_cvt(self):
         vals = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS"])

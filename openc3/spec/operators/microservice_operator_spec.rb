@@ -17,6 +17,7 @@
 
 require 'spec_helper'
 require 'openc3/operators/microservice_operator'
+require 'openc3/models/scope_model'
 require 'openc3/utilities/aws_bucket'
 
 # Override at_exit to do nothing for testing
@@ -448,6 +449,292 @@ module OpenC3
       #     expect(stdout.string).to match(/shutting down.*ruby.*while.rb/)
       #   end
       # end
+    end
+
+    describe "shared resources" do
+      before(:each) do
+        mock_redis()
+        allow(Logger).to receive(:info)
+        allow(Logger).to receive(:warn)
+        SharedResourceModel.clear_cache
+        @operator = MicroserviceOperator.new
+      end
+
+      def create_member(scope, name: 'INT', shard: 0)
+        model = MicroserviceModel.new(name: "#{scope}__INTERFACE__#{name}", cmd: %w(ruby interface_microservice.rb), shared_resource: 'CHAMBER', shard: shard, scope: scope)
+        model.create
+        model
+      end
+
+      def processes
+        @operator.instance_variable_get(:@processes)
+      end
+
+      def removed_processes
+        @operator.instance_variable_get(:@removed_processes)
+      end
+
+      # Simulate remove_old shutting down the removed processes
+      def shutdown_removed
+        @operator.instance_variable_set(:@removed_processes, {})
+      end
+
+      it "only spawns members in the active scope" do
+        create_member('DEFAULT')
+        create_member('OTHER')
+        @operator.update
+        expect(processes.keys).to eql ['DEFAULT__INTERFACE__INT']
+      end
+
+      it "doesn't spawn members of a missing shared resource" do
+        Store.hset('openc3_microservices', 'DEFAULT__INTERFACE__INT', JSON.generate({ 'cmd' => %w(ruby x.rb), 'shared_resource' => 'MISSING' }))
+        @operator.update
+        expect(processes).to be_empty
+      end
+
+      it "doesn't spawn a STOPPED member in the active scope" do
+        model = create_member('DEFAULT')
+        model.enabled = false
+        model.update
+        @operator.update
+        expect(processes).to be_empty
+      end
+
+      it "stops the old scope before starting the new scope" do
+        create_member('DEFAULT')
+        create_member('OTHER')
+        @operator.update
+        expect(processes.keys).to eql ['DEFAULT__INTERFACE__INT']
+
+        SharedResourceModel.switch('CHAMBER', to_scope: 'OTHER')
+        @operator.update
+        # Old scope removed but new scope not started yet
+        expect(processes).to be_empty
+        expect(removed_processes.keys).to eql ['DEFAULT__INTERFACE__INT']
+        expect(SharedResourceModel.get('CHAMBER')['state']).to eql 'RELEASING'
+
+        # Not acknowledged until remove_old has shut the process down
+        @operator.update
+        expect(SharedResourceModel.get('CHAMBER')['state']).to eql 'RELEASING'
+        expect(processes).to be_empty
+
+        shutdown_removed()
+        @operator.update
+        record = SharedResourceModel.get('CHAMBER')
+        expect(record['state']).to eql 'ACTIVE'
+        expect(record['owner']).to eql 'OTHER'
+        expect(processes.keys).to eql ['OTHER__INTERFACE__INT']
+      end
+
+      it "acknowledges members that were never running" do
+        model = create_member('DEFAULT')
+        model.enabled = false
+        model.update
+        create_member('OTHER')
+        @operator.update
+        SharedResourceModel.switch('CHAMBER', to_scope: 'OTHER')
+        @operator.update
+        expect(SharedResourceModel.get('CHAMBER')['owner']).to eql 'OTHER'
+        expect(processes.keys).to eql ['OTHER__INTERFACE__INT']
+      end
+
+      it "only acknowledges members on its own shard" do
+        create_member('DEFAULT', shard: 1)
+        create_member('OTHER')
+        SharedResourceModel.switch('CHAMBER', to_scope: 'OTHER')
+        # Shard 0 operator doesn't run DEFAULT__INTERFACE__INT so can't confirm it stopped
+        @operator.update
+        @operator.update
+        expect(SharedResourceModel.get('CHAMBER')['state']).to eql 'RELEASING'
+        expect(processes).to be_empty
+
+        shard1 = MicroserviceOperator.new
+        shard1.instance_variable_set(:@shard, 1)
+        shard1.update
+        expect(SharedResourceModel.get('CHAMBER')['owner']).to eql 'OTHER'
+        @operator.update
+        expect(processes.keys).to eql ['OTHER__INTERFACE__INT']
+      end
+
+      it "waits for a member removed during the handoff" do
+        default = create_member('DEFAULT')
+        create_member('OTHER')
+        @operator.update
+        SharedResourceModel.switch('CHAMBER', to_scope: 'OTHER')
+        default.destroy
+        expect(SharedResourceModel.get('CHAMBER')['state']).to eql 'RELEASING'
+        @operator.update
+        expect(removed_processes.keys).to eql ['DEFAULT__INTERFACE__INT']
+        expect(SharedResourceModel.get('CHAMBER')['state']).to eql 'RELEASING'
+        shutdown_removed()
+        @operator.update
+        expect(SharedResourceModel.get('CHAMBER')['owner']).to eql 'OTHER'
+        expect(processes.keys).to eql ['OTHER__INTERFACE__INT']
+      end
+    end
+
+    describe "disabled scopes" do
+      before(:each) do
+        mock_redis()
+        allow(Logger).to receive(:info)
+        SharedResourceModel.clear_cache
+        ScopeModel.new(name: 'DEFAULT').create
+        ScopeModel.new(name: 'OTHER').create
+        @operator = MicroserviceOperator.new
+      end
+
+      def create_microservice(name, scope, parent: nil, enabled: true, ignore_changes: nil)
+        model = MicroserviceModel.new(name: "#{scope}__#{name}", cmd: %w(ruby x.rb), parent: parent, enabled: enabled, ignore_changes: ignore_changes, scope: scope)
+        model.create
+        model
+      end
+
+      def set_scope_enabled(scope, enabled)
+        model = ScopeModel.get_model(name: scope)
+        model.enabled = enabled
+        model.update
+      end
+
+      def processes
+        @operator.instance_variable_get(:@processes)
+      end
+
+      def removed_processes
+        @operator.instance_variable_get(:@removed_processes)
+      end
+
+      it "doesn't spawn microservices in a disabled scope" do
+        set_scope_enabled('OTHER', false)
+        create_microservice('USER__MICRO', 'DEFAULT')
+        create_microservice('USER__MICRO', 'OTHER')
+        @operator.update
+        expect(processes.keys).to eql ['DEFAULT__USER__MICRO']
+      end
+
+      it "stops microservices when the scope is disabled and restarts them when enabled" do
+        create_microservice('USER__MICRO', 'OTHER')
+        create_microservice('USER__STOPPED', 'OTHER', enabled: false)
+        @operator.update
+        expect(processes.keys).to eql ['OTHER__USER__MICRO']
+
+        set_scope_enabled('OTHER', false)
+        @operator.update
+        expect(processes).to be_empty
+        expect(removed_processes.keys).to eql ['OTHER__USER__MICRO']
+        @operator.instance_variable_set(:@removed_processes, {})
+
+        set_scope_enabled('OTHER', true)
+        @operator.update
+        # A microservice stopped by the user stays stopped
+        expect(processes.keys).to eql ['OTHER__USER__MICRO']
+        expect(@operator.instance_variable_get(:@new_processes).keys).to eql ['OTHER__USER__MICRO']
+      end
+
+      it "doesn't spawn a disabled parent when its child changes" do
+        create_microservice('SCOPEMULTI__OTHER', 'OTHER')
+        child = create_microservice('USER__CHILD', 'OTHER', parent: 'OTHER__SCOPEMULTI__OTHER')
+        @operator.update
+        expect(processes.keys).to eql ['OTHER__SCOPEMULTI__OTHER']
+
+        set_scope_enabled('OTHER', false)
+        @operator.update
+        expect(processes).to be_empty
+        # Never started (start_new didn't run) so must not be left queued to start
+        expect(@operator.instance_variable_get(:@new_processes)).to be_empty
+        @operator.instance_variable_set(:@removed_processes, {})
+
+        # e.g. a plugin reinstalled in the disabled scope
+        child.options = [['NEW', 'OPTION']]
+        child.update
+        create_microservice('USER__CHILD2', 'OTHER', parent: 'OTHER__SCOPEMULTI__OTHER')
+        @operator.update
+        expect(processes).to be_empty
+        expect(@operator.instance_variable_get(:@changed_processes)).to be_empty
+        expect(@operator.instance_variable_get(:@new_processes)).to be_empty
+      end
+
+      it "doesn't spawn a disabled microservice whose config changed" do
+        model = create_microservice('USER__MICRO', 'OTHER', enabled: false)
+        @operator.update
+        expect(processes).to be_empty
+        model.options = [['NEW', 'OPTION']]
+        model.update
+        @operator.update
+        expect(processes).to be_empty
+      end
+
+      it "stops and restarts a microservice that ignores changes with its scope" do
+        # e.g. a TSDB microservice after a dynamic packet added its topics
+        model = create_microservice('TSDB__INST', 'OTHER', ignore_changes: true)
+        @operator.update
+        expect(processes.keys).to eql ['OTHER__TSDB__INST']
+        @operator.instance_variable_set(:@new_processes, {})
+
+        # Ordinary changes are still ignored
+        model.options = [['NEW', 'OPTION']]
+        model.update
+        @operator.update
+        expect(@operator.instance_variable_get(:@changed_processes)).to be_empty
+
+        set_scope_enabled('OTHER', false)
+        @operator.update
+        expect(processes).to be_empty
+        expect(removed_processes.keys).to eql ['OTHER__TSDB__INST']
+        @operator.instance_variable_set(:@removed_processes, {})
+
+        set_scope_enabled('OTHER', true)
+        @operator.update
+        expect(@operator.instance_variable_get(:@new_processes).keys).to eql ['OTHER__TSDB__INST']
+      end
+
+      it "keeps the last effective config when the disabled scope lookup fails" do
+        set_scope_enabled('OTHER', false)
+        create_microservice('USER__MICRO', 'OTHER')
+        @operator.update
+        expect(processes).to be_empty
+
+        # Re-enabled while Redis is failing
+        set_scope_enabled('OTHER', true)
+        allow(ScopeModel).to receive(:disabled_scopes).and_raise(RuntimeError, "Redis down")
+        expect { @operator.update }.to raise_error(RuntimeError, "Redis down")
+        allow(ScopeModel).to receive(:disabled_scopes).and_call_original
+
+        @operator.update
+        expect(processes.keys).to eql ['OTHER__USER__MICRO']
+        expect(@operator.instance_variable_get(:@new_processes).keys).to eql ['OTHER__USER__MICRO']
+        expect(removed_processes).to be_empty
+      end
+
+      it "doesn't remove a microservice it never started" do
+        set_scope_enabled('OTHER', false)
+        create_microservice('USER__MICRO', 'OTHER')
+        @operator.update
+        # Lookup fails before the scope's microservices are marked disabled
+        allow(ScopeModel).to receive(:disabled_scopes).and_raise(RuntimeError, "Redis down")
+        expect { @operator.update }.to raise_error(RuntimeError, "Redis down")
+        allow(ScopeModel).to receive(:disabled_scopes).and_call_original
+
+        @operator.update
+        expect(removed_processes).to be_empty
+        expect { @operator.remove_old }.not_to raise_error
+      end
+
+      it "starts a re-enabled parent once when its child changes in the same cycle" do
+        create_microservice('SCOPEMULTI__OTHER', 'OTHER')
+        child = create_microservice('USER__CHILD', 'OTHER', parent: 'OTHER__SCOPEMULTI__OTHER')
+        @operator.update
+        set_scope_enabled('OTHER', false)
+        @operator.update
+        @operator.instance_variable_set(:@removed_processes, {})
+
+        set_scope_enabled('OTHER', true)
+        child.options = [['NEW', 'OPTION']]
+        child.update
+        @operator.update
+        expect(@operator.instance_variable_get(:@new_processes).keys).to eql ['OTHER__SCOPEMULTI__OTHER']
+        # Queued in both it would be started twice, orphaning the first process
+        expect(@operator.instance_variable_get(:@changed_processes)).to be_empty
+      end
     end
 
     describe "redis error resilience" do

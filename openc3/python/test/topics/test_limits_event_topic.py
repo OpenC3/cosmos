@@ -18,6 +18,170 @@ from openc3.topics.topic import Topic
 from test.test_helper import *
 
 
+class TestLimitsEventTopicLimitsGroupItems(unittest.TestCase):
+    def setUp(self):
+        mock_redis(self)
+
+    def test_returns_none_for_an_undefined_group(self):
+        self.assertIsNone(LimitsEventTopic.limits_group_items("NOPE", scope="DEFAULT"))
+
+    def test_expands_nested_groups_of_any_target_into_their_items(self):
+        Store.hset(
+            "DEFAULT__limits_groups",
+            "SYS__SPACECRAFT",
+            json.dumps(
+                [
+                    ["INST", "LIMITS_GROUP", "THERMAL"],
+                    ["INST", "HEALTH_STATUS", "VOLTS"],
+                    ["SYS", "LIMITS_GROUP", "UNDEFINED"],
+                ]
+            ),
+        )
+        Store.hset(
+            "DEFAULT__limits_groups",
+            "INST__THERMAL",
+            json.dumps(
+                [
+                    ["INST", "HEALTH_STATUS", "TEMP1"],
+                    ["INST2", "HEALTH_STATUS", "TEMP2"],
+                    ["INST", "HEALTH_STATUS", "VOLTS"],
+                ]
+            ),
+        )
+        # Same group name in another target isn't the child
+        Store.hset("DEFAULT__limits_groups", "INST2__THERMAL", json.dumps([["INST2", "HEALTH_STATUS", "TEMP4"]]))
+        self.assertEqual(
+            LimitsEventTopic.limits_group_items("SYS__SPACECRAFT", scope="DEFAULT"),
+            {"INST": {"HEALTH_STATUS": ["TEMP1", "VOLTS"]}, "INST2": {"HEALTH_STATUS": ["TEMP2"]}},
+        )
+
+    def test_stops_at_cycles(self):
+        Store.hset(
+            "DEFAULT__limits_groups",
+            "INST__A",
+            json.dumps([["INST", "LIMITS_GROUP", "B"], ["INST", "HEALTH_STATUS", "TEMP1"]]),
+        )
+        Store.hset(
+            "DEFAULT__limits_groups",
+            "INST__B",
+            json.dumps([["INST", "LIMITS_GROUP", "A"], ["INST", "HEALTH_STATUS", "TEMP2"]]),
+        )
+        self.assertEqual(
+            LimitsEventTopic.limits_group_items("INST__A", scope="DEFAULT"),
+            {"INST": {"HEALTH_STATUS": ["TEMP2", "TEMP1"]}},
+        )
+
+    def test_skips_nested_groups_without_cascade(self):
+        Store.hset(
+            "DEFAULT__limits_groups",
+            "SYS__SPACECRAFT",
+            json.dumps([["INST", "LIMITS_GROUP", "THERMAL"], ["INST", "HEALTH_STATUS", "VOLTS"]]),
+        )
+        Store.hset("DEFAULT__limits_groups", "INST__THERMAL", json.dumps([["INST", "HEALTH_STATUS", "TEMP1"]]))
+        self.assertEqual(
+            LimitsEventTopic.limits_group_items("SYS__SPACECRAFT", scope="DEFAULT", cascade=False),
+            {"INST": {"HEALTH_STATUS": ["VOLTS"]}},
+        )
+        # A group of only nested groups has no items of its own
+        Store.hset("DEFAULT__limits_groups", "SYS__ALL", json.dumps([["SYS", "LIMITS_GROUP", "SPACECRAFT"]]))
+        self.assertEqual(LimitsEventTopic.limits_group_items("SYS__ALL", scope="DEFAULT", cascade=False), {})
+
+
+class TestLimitsEventTopicLimitsGroupKeys(unittest.TestCase):
+    def setUp(self):
+        mock_redis(self)
+
+    def test_returns_the_group_and_every_defined_group_below_it_with_cascade(self):
+        Store.hset(
+            "DEFAULT__limits_groups",
+            "SYS__ALL",
+            json.dumps(
+                [
+                    ["INST", "LIMITS_GROUP", "THERMAL"],
+                    ["SYS", "LIMITS_GROUP", "UNDEFINED"],
+                    ["INST", "HEALTH_STATUS", "TEMP1"],
+                ]
+            ),
+        )
+        Store.hset("DEFAULT__limits_groups", "INST__THERMAL", json.dumps([["INST", "LIMITS_GROUP", "INNER"]]))
+        Store.hset("DEFAULT__limits_groups", "INST__INNER", json.dumps([["INST", "HEALTH_STATUS", "TEMP2"]]))
+        self.assertEqual(
+            sorted(LimitsEventTopic.limits_group_keys("SYS__ALL", scope="DEFAULT")),
+            ["INST__INNER", "INST__THERMAL", "SYS__ALL"],
+        )
+        self.assertEqual(LimitsEventTopic.limits_group_keys("SYS__ALL", scope="DEFAULT", cascade=False), ["SYS__ALL"])
+        self.assertEqual(LimitsEventTopic.limits_group_keys("NOPE", scope="DEFAULT"), [])
+        self.assertEqual(LimitsEventTopic.limits_group_keys(None, scope="DEFAULT"), [])
+
+    def test_write_only_disables_the_group_itself_without_cascade_and_otherwise_clears_the_flags(self):
+        Store.hset("DEFAULT__limits_groups", "INST__THERMAL", json.dumps([["INST", "HEALTH_STATUS", "TEMP1"]]))
+        Store.hset("DEFAULT__limits_groups", "INST__ALL", json.dumps([["INST", "LIMITS_GROUP", "THERMAL"]]))
+        event = {
+            "type": "LIMITS_GROUP_ENABLE_STATE",
+            "target_name": "INST",
+            "group_name": "ALL",
+            "enabled": False,
+            "cascade": False,
+            "message": "TEST1",
+        }
+        LimitsEventTopic.write(event, scope="DEFAULT")
+        self.assertEqual(LimitsEventTopic.limits_group_settings("DEFAULT"), {"INST__ALL": {"enabled": False}})
+        # ALL has no items of its own
+        self.assertEqual(Store.hgetall("DEFAULT__current_limits_settings"), {})
+        LimitsEventTopic.write({**event, "enabled": True}, scope="DEFAULT")
+        self.assertEqual(LimitsEventTopic.limits_group_settings("DEFAULT"), {})
+
+        # With cascade every item below is disabled so the groups follow their
+        # members, and enabling one of them later shows in the groups
+        LimitsEventTopic.write(event, scope="DEFAULT")
+        LimitsEventTopic.write({**event, "group_name": "THERMAL"}, scope="DEFAULT")
+        self.assertEqual(sorted(LimitsEventTopic.limits_group_settings("DEFAULT")), ["INST__ALL", "INST__THERMAL"])
+        LimitsEventTopic.write({**event, "cascade": True}, scope="DEFAULT")
+        self.assertEqual(LimitsEventTopic.limits_group_settings("DEFAULT"), {})
+        settings = json.loads(Store.hget("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1"))
+        self.assertFalse(settings["enabled"])
+
+    def test_delete_removes_a_deleted_targets_group_flags(self):
+        Store.hset("DEFAULT__limits_group_settings", "INST__ALL", json.dumps({"enabled": False}))
+        Store.hset("DEFAULT__limits_group_settings", "INST2__ALL", json.dumps({"enabled": False}))
+        LimitsEventTopic.delete("INST", "HEALTH_STATUS", scope="DEFAULT")
+        self.assertEqual(sorted(LimitsEventTopic.limits_group_settings("DEFAULT")), ["INST2__ALL", "INST__ALL"])
+        LimitsEventTopic.delete("INST", scope="DEFAULT")
+        self.assertEqual(list(LimitsEventTopic.limits_group_settings("DEFAULT")), ["INST2__ALL"])
+
+
+class TestLimitsEventTopicFindLimitsGroup(unittest.TestCase):
+    def setUp(self):
+        mock_redis(self)
+        for key in ["INST__TEMPS", "INST2__TEMPS", "INST__POWER", "LEGACY"]:
+            Store.hset("DEFAULT__limits_groups", key, "[]")
+
+    def test_finds_a_group_by_target_and_name(self):
+        self.assertEqual(LimitsEventTopic.find_limits_group("inst2", "temps", "DEFAULT"), "INST2__TEMPS")
+        with self.assertRaisesRegex(RuntimeError, "LIMITS_GROUP INST2 POWER undefined"):
+            LimitsEventTopic.find_limits_group("INST2", "POWER", "DEFAULT")
+
+    def test_finds_a_group_by_a_name_only_one_target_defines(self):
+        self.assertEqual(LimitsEventTopic.find_limits_group(None, "power", "DEFAULT"), "INST__POWER")
+        self.assertEqual(LimitsEventTopic.find_limits_group(None, "LEGACY", "DEFAULT"), "LEGACY")
+        self.assertEqual(LimitsEventTopic.find_limits_group(None, "INST2__TEMPS", "DEFAULT"), "INST2__TEMPS")
+        with self.assertRaisesRegex(RuntimeError, "LIMITS_GROUP NOPE undefined"):
+            LimitsEventTopic.find_limits_group(None, "NOPE", "DEFAULT")
+        with self.assertRaisesRegex(RuntimeError, "LIMITS_GROUP TEMPS is defined by targets INST, INST2"):
+            LimitsEventTopic.find_limits_group(None, "TEMPS", "DEFAULT")
+
+    def test_splits_keys(self):
+        self.assertEqual(LimitsEventTopic.split_limits_group_key("INST__TEMPS"), ("INST", "TEMPS"))
+        self.assertEqual(LimitsEventTopic.split_limits_group_key("LEGACY"), (None, "LEGACY"))
+
+    def test_finds_the_group_of_an_event(self):
+        event = {"target_name": "INST2", "group_name": "TEMPS"}
+        self.assertEqual(LimitsEventTopic.limits_group_event_key(event, "DEFAULT"), "INST2__TEMPS")
+        self.assertEqual(LimitsEventTopic.limits_group_event_key({"group_name": "POWER"}, "DEFAULT"), "INST__POWER")
+        # Without a target the name is ambiguous
+        self.assertIsNone(LimitsEventTopic.limits_group_event_key({"group_name": "TEMPS"}, "DEFAULT"))
+
+
 class TestLimitsEventTopic(unittest.TestCase):
     def setUp(self):
         mock_redis(self)
@@ -243,6 +407,49 @@ class TestLimitsEventTopic(unittest.TestCase):
             },
         )
 
+    def test_clears_the_current_limits_state_of_items_a_limits_enable_state_event_disables(self):
+        # After a decom restart the item has no local state so disabling it can't publish a
+        # LIMITS_CHANGE, while current_limits still holds the state from before the restart
+        Store.hset("DEFAULT__current_limits", "TGT1__PKT1__ITEM1", "RED_LOW")
+        Store.hset("DEFAULT__current_limits", "TGT1__PKT1__ITEM2", "RED_LOW")
+        event = {
+            "type": "LIMITS_ENABLE_STATE",
+            "target_name": "TGT1",
+            "packet_name": "PKT1",
+            "item_name": "ITEM1",
+            "enabled": True,
+            "time_nsec": 123456789,
+            "message": "test",
+        }
+        LimitsEventTopic.write(event, scope="DEFAULT")
+        self.assertEqual(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM1"), b"RED_LOW")
+        event["enabled"] = False
+        LimitsEventTopic.write(event, scope="DEFAULT")
+        self.assertEqual(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM1"), b"")
+        self.assertEqual(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM2"), b"RED_LOW")
+
+    def test_clears_the_current_limits_state_of_items_a_limits_group_enable_state_event_disables(self):
+        Store.hset(
+            "DEFAULT__limits_groups", "GROUP", json.dumps([["TGT1", "PKT1", "ITEM1"], ["TGT2", "PKT1", "ITEM1"]])
+        )
+        Store.hset("DEFAULT__current_limits", "TGT1__PKT1__ITEM1", "RED_LOW")
+        Store.hset("DEFAULT__current_limits", "TGT2__PKT1__ITEM1", "YELLOW_HIGH")
+        Store.hset("DEFAULT__current_limits", "TGT1__PKT1__ITEM2", "RED_LOW")
+        event = {
+            "type": "LIMITS_GROUP_ENABLE_STATE",
+            "group_name": "GROUP",
+            "enabled": True,
+            "time_nsec": 123456789,
+            "message": "test",
+        }
+        LimitsEventTopic.write(event, scope="DEFAULT")
+        self.assertEqual(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM1"), b"RED_LOW")
+        event["enabled"] = False
+        LimitsEventTopic.write(event, scope="DEFAULT")
+        self.assertEqual(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM1"), b"")
+        self.assertEqual(Store.hget("DEFAULT__current_limits", "TGT2__PKT1__ITEM1"), b"")
+        self.assertEqual(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM2"), b"RED_LOW")
+
     def test_writes_and_reads_limits_set(self):
         set = LimitsEventTopic.current_set(scope="DEFAULT")
         self.assertEqual(set, "DEFAULT")
@@ -413,10 +620,94 @@ class TestLimitsEventTopic(unittest.TestCase):
         self.assertFalse(LimitsEventTopic.events_trimmed("0-0", "DEFAULT"))
         self.assertFalse(LimitsEventTopic.events_trimmed(None, "DEFAULT"))
 
+    def test_resync_system_reloads_the_limits_set_from_the_store(self):
+        Store.hset("DEFAULT__limits_sets", mapping={"DEFAULT": "true", "TVAC": "false"})
+        System.set_limits_set("TVAC", "DEFAULT")
+        LimitsEventTopic.resync_system("DEFAULT")
+        self.assertEqual(System.limits_set(), "DEFAULT")
+
+    def test_process_event_updates_the_limits_set(self):
+        self.assertEqual(System.limits_set(), "DEFAULT")
+        LimitsEventTopic.process_event({"type": "LIMITS_SET", "set": "TVAC"}, "DEFAULT")
+        self.assertEqual(System.limits_set(), "TVAC")
+
     def test_resync_system_reloads_item_settings_from_the_store(self):
         Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1", json.dumps({"enabled": False}))
         LimitsEventTopic.resync_system("DEFAULT")
         self.assertFalse(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP1"))
+
+    def test_write_with_publish_false_updates_the_store_without_writing_to_the_stream(self):
+        event = {
+            "type": "LIMITS_CHANGE",
+            "target_name": "TGT",
+            "packet_name": "PKT",
+            "item_name": "ITEM",
+            "old_limits_state": "GREEN",
+            "new_limits_state": "RED_HIGH",
+            "time_nsec": 123456789,
+            "message": "test",
+        }
+        LimitsEventTopic.write(event, scope="DEFAULT", publish=False)
+        self.assertEqual(Store.hget("DEFAULT__current_limits", "TGT__PKT__ITEM"), b"RED_HIGH")
+        self.assertEqual(LimitsEventTopic.read(0, scope="DEFAULT"), [])
+
+    def test_active_db_shards_caches_until_the_cache_times_out_or_is_cleared(self):
+        now = [1000.0]
+        target_reads = []
+
+        class CountingStore:
+            @staticmethod
+            def hgetall(key):
+                if key == "DEFAULT__openc3_targets":
+                    target_reads.append(key)
+                return Store.hgetall(key)
+
+        with (
+            patch("openc3.topics.limits_event_topic.time.monotonic", side_effect=lambda: now[0]),
+            patch("openc3.topics.limits_event_topic.Store", CountingStore),
+        ):
+            self.assertEqual(LimitsEventTopic._active_db_shards("DEFAULT"), {0})
+            set_target_db_shard("INST", 1)  # Clears the cache
+            self.assertEqual(LimitsEventTopic._active_db_shards("DEFAULT"), {0, 1})
+            Store.hset("DEFAULT__openc3_targets", "INST2", json.dumps({"name": "INST2", "db_shard": 2}))
+            now[0] += LimitsEventTopic.ACTIVE_DB_SHARDS_CACHE_TIMEOUT - 1
+            self.assertEqual(LimitsEventTopic._active_db_shards("DEFAULT"), {0, 1})  # Cached
+            now[0] += 2
+            self.assertEqual(LimitsEventTopic._active_db_shards("DEFAULT"), {0, 1, 2})
+            self.assertEqual(len(target_reads), 3)
+
+    def persist_disabled(self, *item_names):
+        for item_name in item_names:
+            Store.hset(
+                "DEFAULT__current_limits_settings",
+                f"INST__HEALTH_STATUS__{item_name}",
+                json.dumps({"enabled": False}),
+            )
+
+    def test_sync_system_only_calls_the_callback_for_items_with_a_limits_state_to_clear(self):
+        calls = []
+        System.telemetry.set_limits_change_callback(
+            lambda _packet, item, old_state, _value, _log: calls.append((item.name, old_state))
+        )
+        self.addCleanup(System.telemetry.set_limits_change_callback, None)
+        self.persist_disabled("TEMP1", "TEMP2")
+        System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits.state = "RED_LOW"
+
+        LimitsEventTopic.sync_system("DEFAULT")
+        self.assertEqual(calls, [("TEMP1", "RED_LOW")])
+        # Re-syncing items that are already disabled must not fire again
+        LimitsEventTopic.sync_system("DEFAULT")
+        self.assertEqual(calls, [("TEMP1", "RED_LOW")])
+
+    def test_sync_system_clears_the_current_limits_state_of_disabled_items(self):
+        self.persist_disabled("TEMP1", "TEMP2")
+        Store.hset("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP1", "RED_LOW")
+        Store.hset("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP3", "RED_HIGH")
+        LimitsEventTopic.sync_system("DEFAULT")
+        self.assertEqual(Store.hget("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP1"), b"")
+        self.assertFalse(Store.hexists("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP2"))
+        self.assertEqual(Store.hget("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP3"), b"RED_HIGH")
+        self.assertEqual(LimitsEventTopic.out_of_limits("DEFAULT"), [["INST", "HEALTH_STATUS", "TEMP3", "RED_HIGH"]])
 
     def test_resync_system_ignores_saved_numeric_settings_for_items_with_change_limits(self):
         limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
@@ -442,6 +733,36 @@ class TestLimitsEventTopic(unittest.TestCase):
         finally:
             limits.change_type = None
 
+    def test_resync_system_clears_a_state_color_that_was_cleared_with_a_limits_state_color_event(self):
+        item = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("GROUND1STATUS")
+        self.assertEqual(item.state_colors["CONNECTED"], "GREEN")
+        event = {
+            "type": "LIMITS_STATE_COLOR",
+            "target_name": "INST",
+            "packet_name": "HEALTH_STATUS",
+            "item_name": "GROUND1STATUS",
+            "state_name": "CONNECTED",
+            "color": None,
+            "time_nsec": 0,
+            "message": "Clearing color",
+        }
+        LimitsEventTopic.write(event, scope="DEFAULT")
+        settings = json.loads(Store.hget("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__GROUND1STATUS"))
+        self.assertEqual(settings["state_colors"], {"CONNECTED": None})
+        LimitsEventTopic.resync_system("DEFAULT")
+        self.assertNotIn("CONNECTED", item.state_colors)
+
+    def test_resync_system_treats_a_state_color_saved_as_an_empty_string_as_cleared(self):
+        # Earlier versions of the Ruby API saved a cleared color as "" which isn't a valid color
+        item = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("GROUND1STATUS")
+        Store.hset(
+            "DEFAULT__current_limits_settings",
+            "INST__HEALTH_STATUS__GROUND1STATUS",
+            json.dumps({"state_colors": {"CONNECTED": ""}}),
+        )
+        LimitsEventTopic.resync_system("DEFAULT")
+        self.assertNotIn("CONNECTED", item.state_colors)
+
     def test_sync_system_thread_body_applies_a_limits_group_enable_state_event(self):
         LimitsEventTopic.sync_system_thread_body(scope="DEFAULT")  # Set the stream offset
         Store.hset("DEFAULT__limits_groups", "FIRST", json.dumps([["INST", "HEALTH_STATUS", "TEMP1"]]))
@@ -454,6 +775,29 @@ class TestLimitsEventTopic(unittest.TestCase):
         LimitsEventTopic.write(event, scope="DEFAULT")
         LimitsEventTopic.sync_system_thread_body(scope="DEFAULT")
         self.assertFalse(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP1"))
+
+    def test_applies_a_limits_group_enable_state_event_without_cascade_to_the_groups_own_items(self):
+        Store.hset("DEFAULT__limits_groups", "INST__THERMAL", json.dumps([["INST", "HEALTH_STATUS", "TEMP1"]]))
+        Store.hset(
+            "DEFAULT__limits_groups",
+            "INST__ALL",
+            json.dumps([["INST", "LIMITS_GROUP", "THERMAL"], ["INST", "HEALTH_STATUS", "TEMP3"]]),
+        )
+        event = {
+            "type": "LIMITS_GROUP_ENABLE_STATE",
+            "target_name": "INST",
+            "group_name": "ALL",
+            "enabled": False,
+            "cascade": False,
+            "message": "TEST1",
+        }
+        LimitsEventTopic.write(event, scope="DEFAULT")
+        self.assertEqual(
+            list(Store.hgetall("DEFAULT__current_limits_settings").keys()), [b"INST__HEALTH_STATUS__TEMP3"]
+        )
+        LimitsEventTopic.process_event(json.loads(json.dumps(event)), scope="DEFAULT")
+        self.assertTrue(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP1"))
+        self.assertFalse(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP3"))
 
     def test_process_event_applies_the_rest_of_a_group_when_one_item_fails(self):
         original_disable = System.limits.disable
@@ -616,6 +960,44 @@ class TestLimitsEventTopic(unittest.TestCase):
             self.assertTrue(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP1"))
             self.assertTrue(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP3"))
 
+    def test_sync_limits_group_enable_state_with_and_without_cascade(self):
+        for method in ["sync_system", "sync_system_thread_body"]:
+            with self.subTest(method=method):
+                # Make initial call to set the stream offset so we don't miss anything
+                getattr(LimitsEventTopic, method)(scope="DEFAULT")
+                Store.hset("DEFAULT__limits_groups", "INST__THERMAL", json.dumps([["INST", "HEALTH_STATUS", "TEMP1"]]))
+                Store.hset(
+                    "DEFAULT__limits_groups",
+                    "INST__ALL",
+                    json.dumps([["INST", "LIMITS_GROUP", "THERMAL"], ["INST", "HEALTH_STATUS", "TEMP3"]]),
+                )
+                event = {
+                    "type": "LIMITS_GROUP_ENABLE_STATE",
+                    "target_name": "INST",
+                    "group_name": "ALL",
+                    "enabled": False,
+                    "message": "TEST1",
+                }
+                LimitsEventTopic.write(event, scope="DEFAULT")
+                getattr(LimitsEventTopic, method)(scope="DEFAULT")
+                self.assertFalse(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP1"))
+                self.assertFalse(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP3"))
+
+                LimitsEventTopic.write({**event, "enabled": True, "cascade": False}, scope="DEFAULT")
+                getattr(LimitsEventTopic, method)(scope="DEFAULT")
+                self.assertFalse(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP1"))
+                self.assertTrue(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP3"))
+                settings = {
+                    key.decode(): json.loads(value)["enabled"]
+                    for key, value in Store.hgetall("DEFAULT__current_limits_settings").items()
+                }
+                self.assertEqual(settings["INST__HEALTH_STATUS__TEMP1"], False)
+                self.assertEqual(settings["INST__HEALTH_STATUS__TEMP3"], True)
+
+                LimitsEventTopic.write({**event, "enabled": True, "cascade": True}, scope="DEFAULT")
+                getattr(LimitsEventTopic, method)(scope="DEFAULT")
+                self.assertTrue(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP1"))
+
 
 class TestLimitsEventTopicMultipleDbShards(unittest.TestCase):
     def setUp(self):
@@ -639,3 +1021,41 @@ class TestLimitsEventTopicMultipleDbShards(unittest.TestCase):
         self.assertEqual(shard_redis(0).xlen("DEFAULT__openc3_limits_events"), 1)
         self.assertEqual(shard_redis(1).xlen("DEFAULT__openc3_limits_events"), 1)
         self.assertFalse(shard_redis(2).exists("DEFAULT__openc3_limits_events"))
+
+    def test_only_uses_the_db_shards_cache_for_limits_change_events(self):
+        self.assertEqual(LimitsEventTopic._active_db_shards("DEFAULT"), {0, 1})  # Fills the cache
+        # Another process installs a target on a new db_shard, which can't clear this process's cache
+        Store.instance(db_shard=0).hset(
+            "DEFAULT__openc3_targets", "INST2", json.dumps({"name": "INST2", "db_shard": 2})
+        )
+
+        change = {
+            "type": "LIMITS_CHANGE",
+            "target_name": "INST",
+            "packet_name": "HEALTH_STATUS",
+            "item_name": "TEMP1",
+            "old_limits_state": "GREEN",
+            "new_limits_state": "RED_HIGH",
+            "time_nsec": 123456789,
+            "message": "test change",
+        }
+        LimitsEventTopic.write(change, scope="DEFAULT")
+        self.assertFalse(shard_redis(2).exists("DEFAULT__openc3_limits_events"))  # Cached
+
+        # Events that change decom limits must reach the decom on the new db_shard
+        enable = {
+            "type": "LIMITS_ENABLE_STATE",
+            "target_name": "INST",
+            "packet_name": "HEALTH_STATUS",
+            "item_name": "TEMP1",
+            "enabled": False,
+            "time_nsec": 123456789,
+            "message": "test enable",
+        }
+        LimitsEventTopic.write(enable, scope="DEFAULT")
+        self.assertEqual(shard_redis(2).xlen("DEFAULT__openc3_limits_events"), 1)
+
+        # The lookup refreshed the cache for later LIMITS_CHANGE events
+        LimitsEventTopic.write(change, scope="DEFAULT")
+        self.assertEqual(shard_redis(2).xlen("DEFAULT__openc3_limits_events"), 2)
+        self.assertEqual(shard_redis(0).xlen("DEFAULT__openc3_limits_events"), 3)

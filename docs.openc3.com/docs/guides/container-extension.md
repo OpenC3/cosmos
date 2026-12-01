@@ -24,7 +24,7 @@ Many dependencies don't need a custom image at all, because plugins can bring th
 | Dependency                                              | Recommended approach                                                                                                                                                                                                                                |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ruby gem                                                | Add it to your plugin's `.gemspec` with `s.add_runtime_dependency`. COSMOS installs it when the plugin is installed.                                                                                                                                |
-| Python package                                          | Add it to your plugin's `pyproject.toml` or `requirements.txt`. COSMOS installs it into a virtual environment for the plugin. See [Plugins](/docs/configuration/plugins).                                                                           |
+| Python package                                          | Add it to your plugin's `pyproject.toml` (`requirements.txt` is deprecated). COSMOS installs it into a virtual environment for the plugin. See [Plugins](/docs/configuration/plugins).                                                              |
 | Package mirror or proxy                                 | Change the **Rubygems URL** and **Pypi URL** settings in the Admin tool's Settings tab rather than baking a mirror into an image. `RUBYGEMS_URL` and `PYPI_URL` in `.env.local` only set the initial values of these settings on a new install.     |
 | OS package, binary, or SDK                              | **Custom image** (this guide)                                                                                                                                                                                                                       |
 | Node.js / npm at runtime                                | **Custom image** (this guide). Custom tools and widgets don't need this, because they are built before the plugin is installed.                                                                                                                     |
@@ -46,7 +46,7 @@ Most interface, router, and microservice runtime dependencies belong in `openc3-
 
 ## Writing the Dockerfile
 
-Create a directory for each image you extend in your COSMOS project, next to `compose.yaml`, e.g. `custom/openc3-operator/Dockerfile`:
+Create a directory for each image you extend under `custom/` in your COSMOS project, next to `compose.yaml`, e.g. `custom/openc3-operator/Dockerfile`. COSMOS upgrades never touch `custom/`, so keep your Dockerfiles there even if you commit them:
 
 ```dockerfile
 # Build arguments are passed in from compose.override.yaml so this always
