@@ -95,7 +95,36 @@ A version is `X.Y.Z`, optionally followed by a [PEP 440](https://peps.python.org
 
 Commit the change before you release. The plugin's Release workflow builds `PLUGIN_VERSION` when its version is left empty, and stops if the version you give doesn't match it.
 
-Plugins generated before this change have no `PLUGIN_VERSION` and still need `rake build VERSION=X.Y.Z`.
+Plugins generated before this change have no `PLUGIN_VERSION` and still need `rake build VERSION=X.Y.Z`. To give one a `PLUGIN_VERSION`, see the next section.
+
+### Moving an Existing Plugin to PLUGIN_VERSION
+
+<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+
+A plugin generated before `PLUGIN_VERSION` keeps working without changes. To move it over, take the new files from a plugin generated with the same name, in an empty directory outside the plugin:
+
+```bash
+% mkdir /tmp/fresh && cd /tmp/fresh
+% openc3.sh cli generate plugin demo --python   # or --ruby, same name as your plugin
+```
+
+Then, in your plugin:
+
+1. **Rakefile.** Replace it with the new `Rakefile`. If you added your own tasks, copy them across; the new file has no plugin-specific content, so it fits any plugin.
+2. **Gemspec.** Replace the `s.version = ...` line with the new gemspec's, which reads `PLUGIN_VERSION` from the `Rakefile`.
+3. **justfile** (if your plugin has one). Copy the new `build` and `version` recipes.
+4. **Release workflow** (if your plugin has one). In `.github/workflows/release.yml`, set the `version` input to `required: false`, so it can be left empty to release `PLUGIN_VERSION`.
+5. **Set the version.** Run `rake version` with the next version you will release:
+
+   ```bash
+   % openc3.sh cli rake version VERSION=1.3.0
+   ```
+
+   In a Python plugin this also writes the version into `pyproject.toml` and `uv.lock`, replacing the old placeholder `0.0.0`.
+
+6. Commit the changes, then build with `rake build` and no `VERSION`.
+
+If the plugin has released a semver prerelease such as `1.2.0-beta.3`, don't follow it with a PEP 440 alpha or beta of the same version. RubyGems sorts `1.2.0b4` and `1.2.0a1` before `1.2.0-beta.3`, so users and the App Store would see the older prerelease as newest. Go to `1.2.0rc1`, `1.2.0` or a later version such as `1.2.1b0` instead. All of those sort after it.
 
 ## IRB
 
