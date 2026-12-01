@@ -296,6 +296,8 @@ RSpec.describe ScriptsController, type: :controller do
       allow(Dir).to receive(:glob).with('/gems/plugin_venvs/DEFAULT__*/').and_return(
         ['/gems/plugin_venvs/DEFAULT__no_marker/']
       )
+      # A partial venv: uvinstall created .venv but never finished
+      allow(File).to receive(:directory?).with('/gems/plugin_venvs/DEFAULT__no_marker/.venv').and_return(true)
       allow(File).to receive(:exist?).with('/gems/plugin_venvs/DEFAULT__no_marker/.uv_managed').and_return(false)
 
       get :plugin_python_venvs, params: {scope: "DEFAULT"}

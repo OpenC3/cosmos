@@ -301,6 +301,34 @@ module OpenC3
       end
     end
 
+    describe ".venv_name" do
+      it "joins scope and plugin and sanitizes the result" do
+        expect(PythonVenv.venv_name(scope: "DEFAULT", plugin_name: "my-plugin-1.0.gem__0")).to eq("DEFAULT__my-plugin-1_0_gem__0")
+        expect(PythonVenv.venv_name(scope: "DEFAULT", plugin_name: "../x/*")).to eq("DEFAULT_____x__")
+      end
+    end
+
+    describe ".scope_venv_name?" do
+      it "accepts a name venv_name could build for the scope" do
+        expect(PythonVenv.scope_venv_name?("DEFAULT__demo", "DEFAULT")).to be true
+      end
+
+      it "rejects another scope's venv, the bare prefix, and unsanitized names" do
+        expect(PythonVenv.scope_venv_name?("OTHER__demo", "DEFAULT")).to be false
+        expect(PythonVenv.scope_venv_name?("DEFAULT__", "DEFAULT")).to be false
+        expect(PythonVenv.scope_venv_name?("DEFAULT__../OTHER__demo", "DEFAULT")).to be false
+        expect(PythonVenv.scope_venv_name?("DEFAULT__*", "DEFAULT")).to be false
+      end
+    end
+
+    describe "venv paths" do
+      it "puts .venv and the marker under the venv root" do
+        expect(PythonVenv.venv_root("DEFAULT__demo")).to eq("/gems/plugin_venvs/DEFAULT__demo")
+        expect(PythonVenv.venv_dir("DEFAULT__demo")).to eq("/gems/plugin_venvs/DEFAULT__demo/.venv")
+        expect(PythonVenv.marker_path("DEFAULT__demo")).to eq("/gems/plugin_venvs/DEFAULT__demo/.uv_managed")
+      end
+    end
+
     describe ".plugin_venv_path" do
       it "sanitizes the scope and plugin name" do
         expected_path = "/gems/plugin_venvs/MY_SCOPE__demo_plugin_1_0/.venv"

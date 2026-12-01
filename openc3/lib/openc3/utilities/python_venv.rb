@@ -19,6 +19,10 @@ module OpenC3
   module PythonVenv
     PLUGIN_VENVS_DIR = '/gems/plugin_venvs'
 
+    # uvinstall writes this into a plugin's venv root, next to .venv, once the
+    # install succeeds. A .venv without it is partial (see complete_venv).
+    UV_MARKER = '.uv_managed'
+
     # Shared user site-packages directory used by plugins that predate the
     # per-plugin UV venvs. Every caller that falls back off a plugin venv points
     # PYTHONUSERBASE here, so keep it in one place rather than repeating the
@@ -96,40 +100,75 @@ module OpenC3
     end
     private_class_method :package_installed?
 
+    # The folder name of a plugin's venv root under PLUGIN_VENVS_DIR,
+    # "<scope>__<plugin>", with every character outside [a-zA-Z0-9_-] replaced
+    # by '_'. The result has no path separators or glob metacharacters.
+    def self.venv_name(scope:, plugin_name:)
+      sanitize_name("#{scope}__#{plugin_name}")
+    end
+
+    # The prefix every venv name in +scope+ starts with. Matching on it keeps
+    # each scope's venvs private to that scope.
+    def self.scope_prefix(scope)
+      sanitize_name("#{scope}__")
+    end
+
+    # True when +name+ is a venv name venv_name could have built for +scope+.
+    # Use it to check a client-supplied name before turning it into a path.
+    def self.scope_venv_name?(name, scope)
+      prefix = scope_prefix(scope)
+      name == sanitize_name(name) && name.start_with?(prefix) && name.length > prefix.length
+    end
+
+    # A plugin's venv root: holds .venv, UV_MARKER, and uvinstall's
+    # pyproject.toml and uv.lock
+    def self.venv_root(venv_name)
+      File.join(PLUGIN_VENVS_DIR, venv_name)
+    end
+
+    def self.venv_dir(venv_name)
+      File.join(venv_root(venv_name), '.venv')
+    end
+
+    def self.marker_path(venv_name)
+      File.join(venv_root(venv_name), UV_MARKER)
+    end
+
     def self.plugin_venv_path(scope:, plugin_name:)
-      sanitized_name = "#{scope}__#{plugin_name}".tr('^a-zA-Z0-9_-', '_')
-      complete_venv(sanitized_name)
+      complete_venv(venv_name(scope: scope, plugin_name: plugin_name))
     end
 
     # The .venv under PLUGIN_VENVS_DIR/<venv_name>, or nil unless uvinstall
     # finished it. uvinstall creates .venv before it installs anything and
-    # writes .uv_managed only on success, so a venv without the marker is
+    # writes UV_MARKER only on success, so a venv without the marker is
     # partial. Putting it first on PYTHONPATH would shadow the shared packages
     # with whatever versions the failed install got in.
     def self.complete_venv(venv_name)
-      venv_base = File.join(PLUGIN_VENVS_DIR, venv_name)
-      candidate = File.join(venv_base, '.venv')
+      candidate = venv_dir(venv_name)
       return nil unless File.directory?(candidate)
-      return nil unless File.exist?(File.join(venv_base, '.uv_managed'))
+      return nil unless File.exist?(marker_path(venv_name))
 
       candidate
     end
-    private_class_method :complete_venv
+
+    def self.sanitize_name(name)
+      name.tr('^a-zA-Z0-9_-', '_')
+    end
+    private_class_method :sanitize_name
 
     def self.resolve_script_venv(name:, scope:, python_venv: nil)
       target_name = name.split('/')[0].to_s.upcase
       if target_name == TargetFile::TEMP_FOLDER && python_venv
-        # File.basename strips directory components; the tr() then whitelists the
-        # name down to the character set PluginModel.plugin_venv_name builds it
+        # File.basename strips directory components; the sanitize then
+        # whitelists the name down to the character set venv_name builds it
         # from. That leaves no path separators and no glob metacharacters, so
         # the value cannot escape PLUGIN_VENVS_DIR or widen the Dir.glob in
         # configure_environment.
-        safe_name = File.basename(python_venv.to_s).tr('^a-zA-Z0-9_-', '_')
+        safe_name = sanitize_name(File.basename(python_venv.to_s))
         # The venv name is client-supplied, so it must also be confined to the
-        # caller's scope. Venv directories are named "<scope>__<plugin>" by
-        # PluginModel.plugin_venv_name; without this check a user in one scope
-        # could name another scope's venv and run against its packages.
-        return nil unless safe_name.start_with?("#{scope}__".tr('^a-zA-Z0-9_-', '_'))
+        # caller's scope; without this check a user in one scope could name
+        # another scope's venv and run against its packages.
+        return nil unless scope_venv_name?(safe_name, scope)
 
         return complete_venv(safe_name)
       else

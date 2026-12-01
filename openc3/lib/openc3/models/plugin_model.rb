@@ -692,7 +692,7 @@ module OpenC3
               # ignore them and resolve against an index the deployment lacks.
               Logger.error "Plugin #{plugin_model.name} sets [tool.openc3] offline_install, which needs uv to install its bundled wheels, but OPENC3_USE_UV is 'false'. Plugin Python microservices may not function correctly."
             elsif uv_enabled
-              plugin_venv_name = plugin_venv_name(scope: scope, plugin_name: plugin_model.name)
+              plugin_venv_name = PythonVenv.venv_name(scope: scope, plugin_name: plugin_model.name)
               Logger.info "Installing python packages into per-plugin venv '#{plugin_venv_name}' with pypi_url=#{pypi_url}"
               uv_args = [plugin_venv_name, gem_path] + pypi_args
               output, status = Open3.capture2e(*uvinstall_command(offline_wheels), *uv_args)
@@ -701,7 +701,7 @@ module OpenC3
                 # A plugin that declares openc3 itself would shadow the system
                 # library once its site-packages goes on PYTHONPATH, so drop it
                 # here rather than let the wrong client reach a running script.
-                PythonVenv.purge_reserved_packages(File.join(PythonVenv::PLUGIN_VENVS_DIR, plugin_venv_name, '.venv'))
+                PythonVenv.purge_reserved_packages(PythonVenv.venv_dir(plugin_venv_name))
               elsif offline_wheels
                 # The shared pipinstall resolves against an index, which an
                 # offline_install deployment does not have, so it would only
@@ -1315,8 +1315,7 @@ module OpenC3
       # during install_phase2. This cleans up the .venv, pyproject.toml, uv.lock,
       # and .uv_managed marker so disk space is reclaimed on plugin uninstall.
       begin
-        plugin_venv_name = self.class.plugin_venv_name(scope: @scope, plugin_name: @name)
-        plugin_venv_path = File.join('/gems', 'plugin_venvs', plugin_venv_name)
+        plugin_venv_path = PythonVenv.venv_root(PythonVenv.venv_name(scope: @scope, plugin_name: @name))
         if File.directory?(plugin_venv_path)
           Logger.info("Removing per-plugin Python venv: #{plugin_venv_path}")
           FileUtils.rm_rf(plugin_venv_path)
@@ -1403,12 +1402,6 @@ module OpenC3
       [{ 'UVINSTALL_OFFLINE_WHEELS' => offline_wheels }, "/openc3/bin/uvinstall"]
     end
 
-    # Build a sanitized venv directory name from scope and plugin name.
-    # Replaces characters that are not alphanumeric, underscore, or hyphen with underscores.
-    def self.plugin_venv_name(scope:, plugin_name:)
-      "#{scope}__#{plugin_name}".tr('^a-zA-Z0-9_-', '_')
-    end
-
     # Check if this plugin needs migration to a per-plugin UV virtual environment.
     # Returns true if the plugin has Python dependencies but no .uv_managed marker exists.
     def needs_uv_migration?
@@ -1417,10 +1410,10 @@ module OpenC3
       !File.exist?(self.class.uv_marker_path(scope: @scope, plugin_name: @name))
     end
 
-    # Path of the .uv_managed marker uvinstall writes once a plugin venv is
-    # complete. PythonVenv.plugin_venv_path only uses a venv that has it.
+    # Path of the marker uvinstall writes once a plugin venv is complete.
+    # PythonVenv.plugin_venv_path only uses a venv that has it.
     def self.uv_marker_path(scope:, plugin_name:)
-      File.join(PythonVenv::PLUGIN_VENVS_DIR, plugin_venv_name(scope: scope, plugin_name: plugin_name), '.uv_managed')
+      PythonVenv.marker_path(PythonVenv.venv_name(scope: scope, plugin_name: plugin_name))
     end
 
     # Mark a plugin with no Python dependency files as migrated. It has no venv
@@ -1474,7 +1467,7 @@ module OpenC3
         pypi_args = self.class.build_pypi_args(pypi_url)
 
         # Run uvinstall for this plugin
-        plugin_venv_name = self.class.plugin_venv_name(scope: scope, plugin_name: @name)
+        plugin_venv_name = PythonVenv.venv_name(scope: scope, plugin_name: @name)
         Logger.info("Migrating plugin '#{@name}' to per-plugin UV venv '#{plugin_venv_name}'")
         uv_args = [plugin_venv_name, gem_path] + pypi_args
         output, status = Open3.capture2e(*self.class.uvinstall_command(offline_wheels), *uv_args)
@@ -1482,7 +1475,7 @@ module OpenC3
         if status.success?
           # Same reason as install_phase2: a plugin-supplied openc3 would
           # shadow the system library once this venv goes on PYTHONPATH.
-          PythonVenv.purge_reserved_packages(File.join(PythonVenv::PLUGIN_VENVS_DIR, plugin_venv_name, '.venv'))
+          PythonVenv.purge_reserved_packages(PythonVenv.venv_dir(plugin_venv_name))
           Logger.info("Successfully migrated plugin '#{@name}' to per-plugin UV venv")
           return true
         else

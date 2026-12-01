@@ -300,14 +300,12 @@ module OpenC3
       result
     end
 
-    # Yield the directory name and .venv path of each plugin venv in +scope+.
-    # Venv directories are named "<scope>__<plugin>" by
-    # PluginModel.plugin_venv_name, so the prefix keeps each scope's venvs to
-    # itself, the same way ScriptsController#plugin_python_venvs does.
+    # Yield the directory name and .venv path of each plugin venv in +scope+,
+    # including a partial one, so Admin shows what a failed install left.
     def self.each_scope_venv(scope)
       return unless File.directory?(PLUGIN_VENVS_DIR)
 
-      prefix = "#{scope}__".tr('^a-zA-Z0-9_-', '_')
+      prefix = PythonVenv.scope_prefix(scope)
       Dir.glob("#{PLUGIN_VENVS_DIR}/*/").each do |plugin_dir|
         plugin_name = File.basename(plugin_dir)
         next unless plugin_name.start_with?(prefix)
@@ -321,16 +319,13 @@ module OpenC3
     private_class_method :each_scope_venv
 
     # The .venv path for a plugin venv named by the client. The name must be one
-    # PluginModel.plugin_venv_name could have built for this scope, which keeps
-    # it inside PLUGIN_VENVS_DIR and out of other scopes' venvs.
+    # PythonVenv.venv_name could have built for this scope, which keeps it
+    # inside PLUGIN_VENVS_DIR and out of other scopes' venvs.
     def self.plugin_venv_dir(plugin, scope:)
       plugin = plugin.to_s
-      prefix = "#{scope}__".tr('^a-zA-Z0-9_-', '_')
-      unless plugin == plugin.tr('^a-zA-Z0-9_-', '_') && plugin.start_with?(prefix) && plugin.length > prefix.length
-        raise "Plugin '#{plugin}' is not a python venv in scope #{scope}"
-      end
+      raise "Plugin '#{plugin}' is not a python venv in scope #{scope}" unless PythonVenv.scope_venv_name?(plugin, scope)
 
-      "#{PLUGIN_VENVS_DIR}/#{plugin}/.venv"
+      PythonVenv.venv_dir(plugin)
     end
     private_class_method :plugin_venv_dir
 
