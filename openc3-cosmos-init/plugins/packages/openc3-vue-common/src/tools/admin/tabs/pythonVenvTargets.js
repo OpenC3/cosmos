@@ -38,10 +38,26 @@ export function canonicalPackageName(name) {
   return name.replace(/[-_.]+/g, '-').toLowerCase()
 }
 
+const PACKAGE_EXTENSIONS = ['.whl', '.tar.gz', '.zip']
+
+// Drops a browser's " (1)" duplicate suffix from before the extension. Plain
+// string operations rather than a regex: /\s*\(\d+\)/ restarts its whitespace
+// scan at every position, so a long run of spaces takes quadratic time.
+function stripDuplicateSuffix(filename) {
+  const lower = filename.toLowerCase()
+  const ext = PACKAGE_EXTENSIONS.find((extension) => lower.endsWith(extension))
+  if (!ext) return filename
+  const stem = filename.slice(0, -ext.length)
+  const open = stem.lastIndexOf('(')
+  if (open < 0 || !stem.endsWith(')')) return filename
+  if (!/^\d+$/.test(stem.slice(open + 1, -1))) return filename
+  return stem.slice(0, open).trimEnd() + filename.slice(stem.length)
+}
+
 // [canonical name, version] of an uploaded wheel or sdist, or null when the
 // file name is neither. Ignores a browser's " (1)" duplicate suffix.
 export function parsePackageFilename(filename) {
-  const clean = filename.replace(/\s*\(\d+\)(?=\.(whl|tar\.gz|zip)$)/i, '')
+  const clean = stripDuplicateSuffix(filename)
   // PEP 427: neither the name nor the version of a wheel contains '-'
   const match =
     clean.match(/^([^-]+)-([^-]+)-.+\.whl$/i) ??

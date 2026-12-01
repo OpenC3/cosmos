@@ -64,6 +64,27 @@ test('parses wheel and sdist file names to canonical name and version', () => {
   assert.equal(parsePackageFilename('notes.txt'), null)
 })
 
+test('strips only a numeric duplicate suffix before the extension', () => {
+  assert.deepEqual(parsePackageFilename('django-2fa-1.0  (12).TAR.GZ'), [
+    'django-2fa',
+    '1.0',
+  ])
+  assert.deepEqual(parsePackageFilename('foo-1.0 (2).zip'), ['foo', '1.0'])
+  assert.deepEqual(parsePackageFilename('foo-1.0 (beta).zip'), [
+    'foo',
+    '1.0 (beta)',
+  ])
+  assert.equal(parsePackageFilename('foo-1.0 (2).gem'), null)
+})
+
+test('parses a name with a long run of whitespace in linear time', () => {
+  // The old /\s*\(\d+\)/ suffix regex took about 5 s on this
+  const name = `a${' '.repeat(100_000)}x.whl`
+  const start = performance.now()
+  assert.equal(parsePackageFilename(name), null)
+  assert.ok(performance.now() - start < 500)
+})
+
 test('flags uploads the system venv already has, with both versions', () => {
   const system = ['numpy-2.4.6', 'python-dateutil-2.9.0', 'requests-2.32.3']
   assert.deepEqual(
