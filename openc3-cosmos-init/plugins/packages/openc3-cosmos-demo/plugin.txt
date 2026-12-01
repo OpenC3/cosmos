@@ -155,7 +155,7 @@ VARIABLE inst2_throughput_port 7780
 
 <% if include_example and include_example_int %>
   # This expression builds the correct hostname for Core or Enterprise in Kubernetes
-  <% example_host = ENV['KUBERNETES_SERVICE_HOST'] ? OpenC3::KubernetesName.service_name("#{scope}__USER__#{example_microservice_name}") : "openc3-operator" %>
+  <% example_host = ENV['KUBERNETES_SERVICE_HOST'] ? OpenC3::KubernetesName.service_name("#{scope}__USER__#{example_microservice_name.upcase}") : "openc3-operator" %>
   INTERFACE <%= example_int_name %> example_interface.rb <%= example_host %> <%= example_port %>
     MAP_TARGET <%= example_target_name %>
     DONT_CONNECT
@@ -168,7 +168,7 @@ VARIABLE inst2_throughput_port 7780
 
 <% if include_templated and include_templated_int %>
   # This expression builds the correct hostname for Core or Enterprise in Kubernetes
-  <% templated_host = ENV['KUBERNETES_SERVICE_HOST'] ? OpenC3::KubernetesName.service_name("#{scope}__USER__#{templated_microservice_name}") : "openc3-operator" %>
+  <% templated_host = ENV['KUBERNETES_SERVICE_HOST'] ? OpenC3::KubernetesName.service_name("#{scope}__USER__#{templated_microservice_name.upcase}") : "openc3-operator" %>
   INTERFACE <%= templated_int_name %> templated_interface.rb <%= templated_host %> <%= templated_port %> <%= templated_port %> 5.0 nil TEMPLATE 0xA 0xA
     MAP_TARGET <%= templated_target_name %>
     DONT_CONNECT

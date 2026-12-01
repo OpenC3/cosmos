@@ -92,8 +92,9 @@ class TestScopeModel(unittest.TestCase):
             ("1SAT", r"Invalid scope name: 1SAT \(must start with a letter\)"),
             ("_SAT", r"must start with a letter"),
         ]:
+            model = ScopeModel(name=name)
             with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, message):
-                ScopeModel(name=name).create()
+                model.create()
         ScopeModel(name="GOOD_SCOPE").create()
         self.assertIn("GOOD_SCOPE", ScopeModel.names())
 

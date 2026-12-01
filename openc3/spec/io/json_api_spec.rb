@@ -39,7 +39,16 @@ module OpenC3
         url = api._generate_url(microservice_name: 'A' * 48, prefix: '/api', port: 7777, scope: 'DEFAULT')
         expect(url).to eql "http://default-user-#{'a' * 33}-6355bb1e-service:7777/api"
         url = api._generate_url(microservice_name: 'My Api', prefix: '/api', port: 7777, scope: 'DEFAULT')
-        expect(url).to eql "http://#{KubernetesName.service_name('DEFAULT__USER__My Api')}:7777/api"
+        expect(url).to eql "http://#{KubernetesName.service_name('DEFAULT__USER__MY API')}:7777/api"
+      end
+
+      it 'connects to the service of the uppercase name the microservice is stored with' do
+        # MicroserviceModel.handle_config uppercases the name, and the hash in a
+        # hashed name depends on case
+        url = api._generate_url(microservice_name: 'a' * 48, prefix: '/api', port: 7777, scope: 'default')
+        expect(url).to eql "http://default-user-#{'a' * 33}-6355bb1e-service:7777/api"
+        url = api._generate_url(microservice_name: 'my.api', prefix: '/api', port: 7777, scope: 'DEFAULT')
+        expect(url).to eql "http://#{KubernetesName.service_name('DEFAULT__USER__MY.API')}:7777/api"
       end
 
       it 'treats a hostname as the microservice name' do

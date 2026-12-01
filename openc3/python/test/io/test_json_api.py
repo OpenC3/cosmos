@@ -43,7 +43,15 @@ class TestJsonApiUrlOnKubernetes:
         url = generate_url(microservice_name="A" * 48, prefix="/api", port=7777, scope="DEFAULT")
         assert url == f"http://default-user-{'a' * 33}-6355bb1e-service:7777/api"
         url = generate_url(microservice_name="My Api", prefix="/api", port=7777, scope="DEFAULT")
-        assert url == f"http://{service_name('DEFAULT__USER__My Api')}:7777/api"
+        assert url == f"http://{service_name('DEFAULT__USER__MY API')}:7777/api"
+
+    def test_connects_to_the_service_of_the_uppercase_name_the_microservice_is_stored_with(self):
+        # MicroserviceModel.handle_config uppercases the name, and the hash in a
+        # hashed name depends on case
+        url = generate_url(microservice_name="a" * 48, prefix="/api", port=7777, scope="default")
+        assert url == f"http://default-user-{'a' * 33}-6355bb1e-service:7777/api"
+        url = generate_url(microservice_name="my.api", prefix="/api", port=7777, scope="DEFAULT")
+        assert url == f"http://{service_name('DEFAULT__USER__MY.API')}:7777/api"
 
     def test_treats_a_hostname_as_the_microservice_name(self):
         url = generate_url(microservice_name="API", prefix="/api", port=7777, hostname="DEFAULT__USER__" + "A" * 48)

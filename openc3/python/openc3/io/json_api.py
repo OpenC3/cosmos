@@ -83,7 +83,9 @@ class JsonApi:
         else:
             if os.environ.get("KUBERNETES_SERVICE_HOST"):
                 if not hostname:
-                    hostname = f"{scope}__USER__{microservice_name}"
+                    # Uppercase like the name MicroserviceModel.handle_config stores, since
+                    # the hash in a hashed Kubernetes name depends on case
+                    hostname = f"{scope}__USER__{microservice_name}".upper()
                 return f"{schema}://{service_name(hostname)}:{int(port)}{prefix}"
             else:
                 if not hostname:

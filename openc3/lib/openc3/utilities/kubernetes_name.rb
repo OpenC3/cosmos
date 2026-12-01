@@ -60,7 +60,8 @@ module OpenC3
     def self.hashed_name(name, source)
       digest = Digest::SHA256.hexdigest(source)[0, 8]
       max_base_length = MAX_LENGTH - SERVICE_SUFFIX.length - digest.length - 1
-      base = name.gsub(/[^a-z0-9]+/, '-').sub(/\A[^a-z]+/, '')[0, max_base_length].sub(/-+\z/, '')
+      # The gsub leaves no repeated '-', so at most one is left to chomp
+      base = name.gsub(/[^a-z0-9]+/, '-').sub(/\A[^a-z]+/, '')[0, max_base_length].chomp('-')
       base = 'microservice' if base.empty?
       "#{base}-#{digest}"
     end

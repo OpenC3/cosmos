@@ -98,7 +98,7 @@ Sometimes you might want to have an INTERFACE connect to a microservice you are 
 The following code taken from our demo plugin provides an example of how to calculate the correct hostname across both Core and Enterprise versions of COSMOS in a plugin.txt file:
 
 ```
-  <% example_host = ENV['KUBERNETES_SERVICE_HOST'] ? OpenC3::KubernetesName.service_name("#{scope}__USER__#{example_microservice_name}") : "openc3-operator" %>
+  <% example_host = ENV['KUBERNETES_SERVICE_HOST'] ? OpenC3::KubernetesName.service_name("#{scope}__USER__#{example_microservice_name.upcase}") : "openc3-operator" %>
   INTERFACE <%= example_int_name %> example_interface.rb <%= example_host %> <%= example_port %>
     MAP_TARGET <%= example_target_name %>
 ```
