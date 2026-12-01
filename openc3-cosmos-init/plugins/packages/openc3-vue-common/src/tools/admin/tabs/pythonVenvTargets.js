@@ -32,3 +32,38 @@ export function wheelInstallTargets(python) {
   const venvs = pluginVenvNames(python)
   return venvs.length > 0 ? [...venvs, SHARED_VENV] : []
 }
+
+// PEP 503 canonical name, so "Foo_Bar", "foo.bar" and "foo-bar" compare equal
+export function canonicalPackageName(name) {
+  return name.replace(/[-_.]+/g, '-').toLowerCase()
+}
+
+// [canonical name, version] of an uploaded wheel or sdist, or null when the
+// file name is neither. Ignores a browser's " (1)" duplicate suffix.
+export function parsePackageFilename(filename) {
+  const clean = filename.replace(/\s*\(\d+\)(?=\.(whl|tar\.gz|zip)$)/i, '')
+  // PEP 427: neither the name nor the version of a wheel contains '-'
+  const match =
+    clean.match(/^([^-]+)-([^-]+)-.+\.whl$/i) ??
+    clean.match(/^(.+)-(\d[^-]*)\.(tar\.gz|zip)$/i)
+  return match ? [canonicalPackageName(match[1]), match[2]] : null
+}
+
+// Uploads that name a package the system venv already has, as
+// { file, name, version, systemVersion }. The system venv comes before the
+// shared folder on PYTHONPATH, so a copy installed into shared is never
+// imported: it can't upgrade or replace the system package.
+// systemPackages is the /openc3-api/packages/system list of "name-version".
+export function systemPackageConflicts(fileNames, systemPackages) {
+  const system = new Map()
+  for (const pkg of systemPackages ?? []) {
+    const match = pkg.match(/^(.+?)-(\d.*)$/)
+    system.set(canonicalPackageName(match ? match[1] : pkg), match?.[2])
+  }
+  return fileNames.flatMap((file) => {
+    const parsed = parsePackageFilename(file)
+    if (!parsed || !system.has(parsed[0])) return []
+    const [name, version] = parsed
+    return [{ file, name, version, systemVersion: system.get(name) }]
+  })
+}

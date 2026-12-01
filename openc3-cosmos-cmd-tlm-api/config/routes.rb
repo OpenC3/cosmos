@@ -44,6 +44,7 @@ Rails.application.routes.draw do
     post '/targets/:id/delete_modified', to: 'targets#delete_modified', id: /[^\/]+/
 
     get '/packages/trees', to: 'packages#trees' # Per-plugin Python dependency lists for Admin UI
+    get '/packages/system', to: 'packages#system_packages' # System venv packages for Admin UI
     resources :packages, only: [:index, :create]
     delete '/packages/:id', to: 'packages#destroy', id: /[^\/]+/
     post '/packages/:id/download', to: 'packages#download', id: /[^\/]+/

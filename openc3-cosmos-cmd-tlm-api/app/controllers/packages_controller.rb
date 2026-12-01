@@ -82,6 +82,16 @@ class PackagesController < ApplicationController
     render json: OpenC3::PythonPackageModel.trees(scope: params[:scope])
   end
 
+  # Return the packages in the system venv as "name-version" strings. The Admin
+  # Packages tab warns when an upload into the shared folder names one of
+  # these: the system venv comes first on PYTHONPATH, so the shared copy is
+  # never imported. Not named `system`, which would shadow Kernel#system.
+  def system_packages
+    return unless authorization('system')
+
+    render json: OpenC3::PythonPackageModel.system_venv_packages.sort
+  end
+
   def download
     return unless authorization('admin')
     begin

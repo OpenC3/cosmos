@@ -153,11 +153,26 @@
         <v-card-text>
           <v-select
             v-model="selectedPlugin"
-            :items="pythonVenvOptions"
+            :items="dialogTargets"
             label="Install into python venv"
             density="comfortable"
             data-test="python-venv-select"
           />
+          <v-alert
+            v-if="sharedConflicts.length > 0"
+            type="warning"
+            variant="tonal"
+            density="compact"
+            data-test="python-system-conflict"
+          >
+            The system environment already has {{ sharedConflictSummary }}.
+            System packages can't be upgraded or replaced from the shared
+            folder: the system environment comes first on the Python path, so
+            the shared copy is never imported.
+            <template v-if="pythonVenvOptions.length > 0">
+              Select a plugin venv to use the uploaded version.
+            </template>
+          </v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -185,6 +200,7 @@ import {
   CACHED_VENV,
   SHARED_VENV,
   pluginVenvNames,
+  systemPackageConflicts,
   wheelInstallTargets,
 } from './pythonVenvTargets.js'
 
@@ -204,6 +220,7 @@ export default {
       progress: 0,
       gems: [],
       python: {},
+      systemPackages: [],
       pythonTrees: {},
       expandedPlugins: {},
       processes: {},
@@ -211,11 +228,28 @@ export default {
       showPluginSelect: false,
       selectedPlugin: null,
       pendingFiles: null,
+      pendingConflicts: [],
     }
   },
   computed: {
     pythonVenvOptions() {
       return wheelInstallTargets(this.python)
+    },
+    // The dialog also opens with no plugin venvs, to warn about a system
+    // package, and then the shared folder is the only target
+    dialogTargets() {
+      return this.pythonVenvOptions.length > 0
+        ? this.pythonVenvOptions
+        : [SHARED_VENV]
+    },
+    sharedConflicts() {
+      return this.selectedPlugin === SHARED_VENV ? this.pendingConflicts : []
+    },
+    // e.g. "requests 2.32.3 (uploading 2.34.2)"
+    sharedConflictSummary() {
+      return this.sharedConflicts
+        .map((c) => `${c.name} ${c.systemVersion} (uploading ${c.version})`)
+        .join(', ')
     },
     orderedPluginNames() {
       const names = Object.keys(this.python)
@@ -253,6 +287,11 @@ export default {
           this.python = response.data.python
         })
         .catch(console.error)
+      Api.get('/openc3-api/packages/system')
+        .then((response) => {
+          this.systemPackages = response.data
+        })
+        .catch(console.error)
       Api.get('/openc3-api/packages/trees')
         .then((response) => {
           this.pythonTrees = response.data
@@ -280,12 +319,20 @@ export default {
     fileChange(event) {
       const files = event.target.files
       if (files.length > 0) {
-        const hasWheel = [...files].some((f) => !f.name.endsWith('.gem'))
-        // Ask only when there is a real choice. With no plugin venvs the
-        // wheel goes to the shared folder.
-        if (hasWheel && this.pythonVenvOptions.length > 0) {
+        const wheels = [...files]
+          .map((f) => f.name)
+          .filter((name) => !name.endsWith('.gem'))
+        this.pendingConflicts = systemPackageConflicts(
+          wheels,
+          this.systemPackages,
+        )
+        // Ask when there is a real choice, or to warn that an upload into the
+        // shared folder can't upgrade a system package. Otherwise the wheel
+        // goes to the shared folder.
+        const choice = this.pythonVenvOptions.length > 0
+        if (wheels.length > 0 && (choice || this.pendingConflicts.length > 0)) {
           this.pendingFiles = files
-          this.selectedPlugin = null
+          this.selectedPlugin = choice ? null : SHARED_VENV
           this.showPluginSelect = true
         } else {
           this.uploadFiles(files)
@@ -335,11 +382,13 @@ export default {
         this.selectedPlugin === SHARED_VENV ? null : this.selectedPlugin
       this.showPluginSelect = false
       this.pendingFiles = null
+      this.pendingConflicts = []
       this.uploadFiles(files, plugin)
     },
     cancelPluginSelect() {
       this.showPluginSelect = false
       this.pendingFiles = null
+      this.pendingConflicts = []
       this.selectedPlugin = null
       this.$refs.fileInput.value = ''
     },

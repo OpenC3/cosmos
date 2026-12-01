@@ -158,6 +158,21 @@ RSpec.describe PackagesController, type: :controller do
     end
   end
 
+  describe "GET system_packages" do
+    it "returns the sorted system venv packages" do
+      expect(OpenC3::PythonPackageModel).to receive(:system_venv_packages).and_return(["requests-2.32.3", "numpy-2.4.6"])
+
+      get :system_packages, params: { scope: "DEFAULT" }
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)).to eq(["numpy-2.4.6", "requests-2.32.3"])
+    end
+
+    it "returns nothing without authorization" do
+      get :system_packages
+      expect(response).to have_http_status(:unauthorized)
+    end
+  end
+
   describe "GET trees" do
     it "returns dependency trees from PythonPackageModel" do
       trees_data = { "DEFAULT__demo" => "Package    Version\n---------- -------\nnumpy      2.0.0" }

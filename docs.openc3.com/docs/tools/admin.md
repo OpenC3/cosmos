@@ -64,6 +64,8 @@ The Python packages section is organized into the following subsections:
   - plugins whose uv install failed and fell back to the shared folder (see [plugin Python dependencies](/docs/configuration/plugins#phase-2-deploy));
   - wheels installed with [`cli pkginstall`](/docs/getting-started/cli#pkginstall-and-pkguninstall) or the `package_install` script method, which always install here.
 
+  The shared folder can't upgrade or replace a package that is already in the system environment (`/openc3/python/.venv`). The system environment comes first on `PYTHONPATH`, so scripts and microservices keep importing the system version. The upload dialog warns when a wheel you install into the shared folder is one of these, and opens to show the warning even when there is no plugin venv to choose. To use a different version, install the wheel into a plugin venv, which comes before the system environment.
+
   Use the **Migrate to UV** button on the Plugins tab to move a plugin's dependencies into its own virtual environment.
 
 ![Packages](/img/admin/packages.png)
