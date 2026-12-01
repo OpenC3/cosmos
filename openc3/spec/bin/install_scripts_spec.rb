@@ -13,6 +13,7 @@
 
 require "spec_helper"
 require "tmpdir"
+require "open3"
 
 # openc3/bin/uvinstall and openc3/bin/pipinstall decide where --no-sources goes,
 # and that decision is not visible from Ruby: PypiUrl.build_args stops at
@@ -48,6 +49,8 @@ module OpenC3
       File.write(uv, <<~SH)
         #!/bin/sh
         echo "$@" >> "#{@uv_log}"
+        # Real uv writes its progress to stderr
+        echo "uv progress: $1 $2" >&2
         case "$*" in
             "${UV_STUB_FAIL_ON:-<none>}"*) exit 1 ;;
         esac
@@ -77,6 +80,44 @@ module OpenC3
     def run_script(script, *args, env: {})
       system({ "PATH" => @path }.merge(env), File.join(BIN_DIR, script), *args,
              out: File::NULL, err: File::NULL)
+    end
+
+    # Runs a script through sh, so the check-out file mode doesn't matter (the
+    # image copies bin/ with --chmod=777). Returns [stdout, stderr, status].
+    def capture_script(script, *args, env: {})
+      Open3.capture3({ "PATH" => @path }.merge(env), "sh", File.join(BIN_DIR, script), *args)
+    end
+
+    # ProcessManager shows stderr in its own section, so uv's progress there
+    # made a clean run look like it had errors
+    describe "output" do
+      let(:venv_env) { { "PIPINSTALL_VENV" => File.join(@dir, "venv") } }
+
+      it "sends pipinstall's uv progress to stdout, leaving stderr empty" do
+        stdout, stderr, status = capture_script("pipinstall", *DEFAULT_ARGS, File.join(@dir, "pkg.whl"), env: venv_env)
+
+        expect(status.success?).to be true
+        expect(stderr).to eq("")
+        expect(stdout).to include("uv progress: pip install")
+      end
+
+      it "sends pipuninstall's uv progress to stdout, leaving stderr empty" do
+        stdout, stderr, status = capture_script("pipuninstall", "requests", env: venv_env)
+
+        expect(status.success?).to be true
+        expect(stderr).to eq("")
+        expect(stdout).to include("uv progress: pip uninstall")
+      end
+
+      # With stderr merged, the exit code is what marks a failed uninstall
+      it "exits non-zero when pipuninstall fails" do
+        stdout, stderr, status = capture_script("pipuninstall", "requests",
+                                                env: venv_env.merge("UV_STUB_FAIL_ON" => "pip uninstall"))
+
+        expect(status.success?).to be false
+        expect(stderr).to eq("")
+        expect(stdout).to include("ERROR: uv pip uninstall failed")
+      end
     end
 
     describe "pipinstall" do

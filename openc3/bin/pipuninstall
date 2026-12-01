@@ -2,6 +2,11 @@
 # Uninstall a Python package from a venv. When PIPINSTALL_VENV is set (by
 # PythonPackageModel.destroy for per-plugin venvs), uninstall from that venv.
 # Otherwise fall back to the shared PYTHONUSERBASE.
+# uv writes its progress ("Resolved", "Installed", "+ pkg==1.0") to stderr.
+# ProcessManager shows stderr in its own section, so a clean run looked like
+# it had errors. Send it all to stdout, in order. Failures still show as a
+# non-zero exit code, which ProcessManager reports as Crashed.
+exec 2>&1
 VENV="${PIPINSTALL_VENV:-$PYTHONUSERBASE}"
 echo "uv pip uninstall $*"
 uv pip uninstall --python "$VENV" "$@"
@@ -9,4 +14,5 @@ if [ $? -eq 0 ]; then
     echo "Command succeeded"
 else
     echo "ERROR: uv pip uninstall failed"
+    exit 1
 fi
