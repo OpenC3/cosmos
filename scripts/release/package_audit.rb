@@ -142,12 +142,11 @@ base_pkgs = %w(@astrouxds/astro-web-components import-map-overrides pinia single
 # package.json (and downloads fresh when the existing file was deleted).
 check_tool_base('openc3-cosmos-init/plugins/packages/openc3-tool-base', base_pkgs, force: ENV['FORCE'] == '1')
 
+# The generator templates follow core's versions rather than being audited on
+# their own, so this has to run after update_outdated_pnpm / check_tool_base.
+sync_template_pnpm_versions
+
 File.open("openc3_package_report.txt", "w") do |file|
   file.write(summary_report)
   file.write(report)
 end
-
-# Commenting this out since the templates don't really need to be updated, and updates broke them over time
-# puts "\n\nYou can run the following, but check that the templates still work if you do:"
-# puts "cd openc3/templates/widget; pnpm install; pnpm update --interactive --latest; cd ../../.."
-# puts "cd openc3/templates/tool_vue; pnpm install; pnpm update --interactive --latest; cd ../../.."
