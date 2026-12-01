@@ -173,6 +173,17 @@
               Select a plugin venv to use the uploaded version.
             </template>
           </v-alert>
+          <v-alert
+            v-if="sharedUnchecked"
+            type="info"
+            variant="tonal"
+            density="compact"
+            data-test="python-system-unchecked"
+          >
+            The system package list didn't load, so this upload wasn't checked
+            against it. The shared folder can't upgrade or replace a package the
+            system environment already has.
+          </v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -222,7 +233,8 @@ export default {
       progress: 0,
       gems: [],
       python: {},
-      systemPackages: [],
+      // null until /openc3-api/packages/system loads
+      systemPackages: null,
       pythonTrees: {},
       expandedPlugins: {},
       processes: {},
@@ -231,6 +243,7 @@ export default {
       selectedPlugin: null,
       pendingFiles: null,
       pendingConflicts: [],
+      pendingUnchecked: false,
       dialogTargets: [],
     }
   },
@@ -240,6 +253,9 @@ export default {
     },
     sharedConflicts() {
       return conflictsForTarget(this.selectedPlugin, this.pendingConflicts)
+    },
+    sharedUnchecked() {
+      return this.pendingUnchecked && this.selectedPlugin === SHARED_VENV
     },
     // e.g. "requests 2.32.3 (uploading 2.34.2)"
     sharedConflictSummary() {
@@ -283,11 +299,7 @@ export default {
           this.python = response.data.python
         })
         .catch(console.error)
-      Api.get('/openc3-api/packages/system')
-        .then((response) => {
-          this.systemPackages = response.data
-        })
-        .catch(console.error)
+      this.loadSystemPackages()
       Api.get('/openc3-api/packages/trees')
         .then((response) => {
           this.pythonTrees = response.data
@@ -312,9 +324,22 @@ export default {
       this.progress = 0
       this.$refs.fileInput.click()
     },
-    fileChange(event) {
+    // Leaves systemPackages null when the request fails
+    loadSystemPackages() {
+      return Api.get('/openc3-api/packages/system')
+        .then((response) => {
+          this.systemPackages = response.data
+        })
+        .catch(console.error)
+    },
+    async fileChange(event) {
       const files = event.target.files
       if (files.length > 0) {
+        // A file picked before the list arrived, or after its request failed,
+        // must still be checked against the system packages
+        if (this.systemPackages === null) {
+          await this.loadSystemPackages()
+        }
         const plan = uploadPlan(
           [...files].map((f) => f.name),
           this.python,
@@ -323,6 +348,7 @@ export default {
         if (plan.open) {
           this.pendingFiles = files
           this.pendingConflicts = plan.conflicts
+          this.pendingUnchecked = plan.unchecked
           this.dialogTargets = plan.targets
           this.selectedPlugin = plan.selected
           this.showPluginSelect = true
@@ -373,12 +399,14 @@ export default {
       this.showPluginSelect = false
       this.pendingFiles = null
       this.pendingConflicts = []
+      this.pendingUnchecked = false
       this.uploadFiles(files, plugin)
     },
     cancelPluginSelect() {
       this.showPluginSelect = false
       this.pendingFiles = null
       this.pendingConflicts = []
+      this.pendingUnchecked = false
       this.selectedPlugin = null
       this.$refs.fileInput.value = ''
     },

@@ -75,16 +75,21 @@ export function systemPackageConflicts(fileNames, systemPackages) {
 // - targets: the dialog's options; shared alone when there are no plugin venvs
 // - selected: the preselected target, or null to make the user pick
 // - conflicts: systemPackageConflicts for the uploaded Python packages
+// - unchecked: the system package list isn't loaded (null), so the upload
+//   couldn't be checked. That opens the dialog too: unknown isn't the same as
+//   no conflicts.
 export function uploadPlan(fileNames, python, systemPackages) {
   const wheels = fileNames.filter((name) => !name.endsWith('.gem'))
   const venvTargets = wheelInstallTargets(python)
   const conflicts = systemPackageConflicts(wheels, systemPackages)
+  const unchecked = wheels.length > 0 && systemPackages == null
   const choice = venvTargets.length > 0
   return {
-    open: wheels.length > 0 && (choice || conflicts.length > 0),
+    open: wheels.length > 0 && (choice || conflicts.length > 0 || unchecked),
     targets: choice ? venvTargets : [SHARED_VENV],
     selected: choice ? null : SHARED_VENV,
     conflicts,
+    unchecked,
   }
 }
 

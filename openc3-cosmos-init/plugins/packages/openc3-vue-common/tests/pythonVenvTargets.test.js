@@ -142,3 +142,18 @@ test('sends no plugin param for shared, so the server installs into the shared f
   assert.equal(uploadPluginParam(SHARED_VENV), null)
   assert.equal(uploadPluginParam('DEFAULT__demo__0'), 'DEFAULT__demo__0')
 })
+
+test('opens the dialog when the system package list has not loaded', () => {
+  // Unknown is not the same as no conflicts, even with no plugin venvs
+  const plan = uploadPlan([NEW_WHEEL], {}, null)
+  assert.equal(plan.open, true)
+  assert.equal(plan.unchecked, true)
+  assert.equal(plan.selected, SHARED_VENV)
+  assert.deepEqual(plan.conflicts, [])
+  // Once it loads, the same upload needs no dialog
+  const loaded = uploadPlan([NEW_WHEEL], {}, SYSTEM)
+  assert.equal(loaded.open, false)
+  assert.equal(loaded.unchecked, false)
+  // A gem never needs the list
+  assert.equal(uploadPlan(['my-plugin-1.0.0.gem'], {}, null).open, false)
+})
