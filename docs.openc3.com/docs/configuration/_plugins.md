@@ -62,8 +62,8 @@ Once variables are set, COSMOS registers the plugin model in Redis and installs 
 
 Declare a plugin's Python dependencies in `pyproject.toml`. COSMOS also reads `requirements.txt`, but that format is deprecated:
 
-- **`pyproject.toml`** — With a `uv.lock`, COSMOS runs `uv sync --frozen`, which installs exactly the locked versions. Without a `uv.lock`, or if `uv sync --frozen` fails, COSMOS runs `uv pip install` and resolves against the `pypi_url` index. If that fails, for example because the `pyproject.toml` is not a buildable package, COSMOS compiles its declared dependencies into a requirements file and installs from that.
-- **`requirements.txt`** (deprecated) — COSMOS still installs it with `uv pip install -r requirements.txt` so that existing plugins keep working. Do not use it for new plugins. It has no lock file, so each install can resolve different versions. If a plugin ships both files and no `uv.lock`, COSMOS installs from `requirements.txt`. To move a plugin to `pyproject.toml`:
+- **`pyproject.toml`** — With a `uv.lock`, COSMOS runs `uv sync --frozen`, which installs exactly the locked versions. Without a `uv.lock`, or if `uv sync --frozen` fails, COSMOS runs `uv pip install` and resolves against the `pypi_url` index. If that fails, for example because the `pyproject.toml` is not a buildable package, COSMOS compiles its declared dependencies into a requirements file and installs from that. A plugin built with [`offline_install`](#offline-installs-with-bundled-wheels) installs from the wheels bundled in its gem instead.
+- **`requirements.txt`** (deprecated) — COSMOS still installs it with `uv pip install -r requirements.txt` so that existing plugins keep working. Do not use it for new plugins. It has no lock file, so each install can resolve different versions, and it cannot use [`offline_install`](#offline-installs-with-bundled-wheels). If a plugin ships both files and no `uv.lock`, COSMOS installs from `requirements.txt`. To move a plugin to `pyproject.toml`:
   1. Copy the `pyproject.toml` from a plugin generated with `openc3.sh cli generate plugin <NAME> --python`, and set its `name`.
   2. Run `uv add -r requirements.txt`, then `uv lock`.
   3. Delete `requirements.txt`, and check that the gemspec packages `pyproject.toml` and `uv.lock`.
@@ -84,7 +84,7 @@ System Python packages (those shipped in the COSMOS Docker image) are pre-seeded
 COSMOS tries these installs in order and stops at the first one that succeeds:
 
 1. **Per-plugin venv.** COSMOS runs uv to install into the plugin's own venv, unless the [`OPENC3_USE_UV`](environment.md#common-variables) environment variable is `false` or `uv` is not on `PATH`.
-2. **Shared folder.** If step 1 failed or was skipped, COSMOS installs the dependencies into the shared `/gems/python_packages` folder, which is on the `PYTHONPATH` of scripts and plugin microservices. It logs a warning first when step 1 failed. If the shared install fails, COSMOS retries it once with `--no-index`.
+2. **Shared folder.** If step 1 failed or was skipped, COSMOS installs the dependencies into the shared `/gems/python_packages` folder, which is on the `PYTHONPATH` of scripts and plugin microservices. It logs a warning first when step 1 failed. If the shared install fails, COSMOS retries it once with `--no-index`. A plugin built with [`offline_install`](#offline-installs-with-bundled-wheels) skips this step: the shared install would need a package index, so COSMOS logs an error instead.
 
 If both fail, COSMOS logs a warning and finishes installing the plugin, so its non-Python parts still work.
 
@@ -97,6 +97,101 @@ Dependencies are resolved against the `pypi_url` Admin Console setting, falling 
 This applies only to the paths where uv resolves — `requirements.txt` plugins, and `pyproject.toml` plugins with no `uv.lock`. A plugin shipping a `uv.lock` installs with `uv sync --frozen`, which reuses the registry and wheel URLs already recorded in that lock and never consults an index, so a locked plugin still downloads from whatever index its author locked against.
 
 Shipping a `uv.lock` is still recommended, including for air-gapped deployments. COSMOS first tries `uv sync --frozen` offline against its seeded package cache. If the URLs recorded in the lock are unreachable, for example because they point at public PyPI from an air-gapped network, COSMOS falls back to resolving the plugin's `pyproject.toml` against the configured `pypi_url` index, so the install still succeeds as long as that index serves the packages. This fallback ignores the versions pinned in `uv.lock`. To keep those pins in an air-gapped deployment, generate the lock against the same mirror, e.g. `uv lock --no-config --no-sources --default-index <mirror-url>`, so the recorded URLs point at an index the deployment can reach.
+
+#### Offline installs with bundled wheels
+
+<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+
+A deployment with no index at all can install a plugin's Python dependencies from wheels bundled inside the plugin gem. Opt in from the plugin's `pyproject.toml`:
+
+```toml
+[tool.openc3]
+offline_install = true
+# Optional. By default the wheels target the machine running the build.
+python_platforms = ["x86_64-manylinux_2_28", "aarch64-manylinux_2_28"]
+python_version = "3.13"
+```
+
+Bundling is opt-in because every wheel adds to the gem's size. A dependency such as `torch` can add gigabytes, so only enable it when the deployment can't reach PyPI or a mirror.
+
+When the plugin is built, the Rakefile runs [`cli bundlewheels`](/docs/getting-started/cli#bundle-wheels) before `gem build`. The build needs network access, and it:
+
+1. Fails unless `uv.lock` exists and matches `pyproject.toml` (`uv lock --check`).
+1. Lets uv choose the wheel for every locked runtime dependency on each target platform. uv evaluates environment markers and wheel tags for that platform.
+1. Downloads exactly those wheels from the URLs recorded in `uv.lock` into `python_wheels/` and checks each one against the sha256 in `uv.lock`. It also writes `python_wheels/SHA256SUMS`.
+1. Installs from `python_wheels/` alone, offline, for each target to prove the bundle is complete.
+
+If the build stops, the message names the fix:
+
+| Build error                                                                 | Fix                                                                                                                                                                                                                                                                                                             |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `offline_install requires a uv.lock`                                        | Run `openc3.sh cli lock` in the plugin directory.                                                                                                                                                                                                                                                               |
+| `uv.lock is out of date with pyproject.toml`                                | `pyproject.toml` changed after the last lock, for example a dependency was added by hand. Run `openc3.sh cli lock` to update `uv.lock`.                                                                                                                                                                         |
+| `Could not find a compatible wheel for every locked package for <platform>` | A dependency publishes no wheel for that platform or Python version (only a source distribution, or no build for that architecture). Pick a version that ships one, or drop that platform from `python_platforms`.                                                                                              |
+| `offline_install can only bundle packages locked from a package index`      | A dependency is locked from a URL, git repository or local path, for example `name @ https://...`. An offline install can only take wheels from the bundle for packages locked from an index, so publish the package to an index or a find-links directory, depend on it by name, and run `openc3.sh cli lock`. |
+| `Could not download ... HTTP 401` or `HTTP 403`                             | The index that serves the wheels requires credentials. The build downloads the locked wheels without credentials, so it can't bundle from such an index yet.                                                                                                                                                    |
+| `python_platforms also needs python_version`                                | Add `python_version`, set to the deployment's Python, such as `"3.13"`.                                                                                                                                                                                                                                         |
+| `python_version 3.10 is older than the plugin's requires-python`            | `uv.lock` only covers the Python versions `requires-python` in `[project]` allows. Set `python_version` to the deployment's Python, such as `"3.13"`.                                                                                                                                                           |
+| `python_version must be a Python version such as "3.13"`                    | Give a major and minor version, such as `"3.13"`.                                                                                                                                                                                                                                                               |
+| `python3 (3.11 or newer) is required to read .../pyproject.toml`            | The build ran outside the COSMOS image without a new enough Python. Install Python 3.11 or newer so `python3` is on `PATH`, or build with `openc3.sh cli rake build`.                                                                                                                                           |
+
+To create or update `uv.lock`, run [`openc3.sh cli lock`](/docs/getting-started/cli#lock) in the plugin directory. It runs uv in the COSMOS image, so you don't need uv installed. Add `--build VERSION` to rebuild the gem in the same step. Locking needs network access to the package index, just like the build. uv resolves against the index in the plugin's `[tool.uv]` settings, or else the `PYPI_URL` the COSMOS image was built with. If you do have [uv](https://docs.astral.sh/uv/getting-started/installation/) installed, `uv lock` and `uv add <package>` work as well.
+
+Building outside the COSMOS image, for example with a locally installed `rake build`, needs uv and `python3` 3.11 or newer on `PATH`. COSMOS uses `python3` to read `pyproject.toml`. `openc3.sh cli rake build` already has both.
+
+To check a built gem later, for example against a deployment's platform before shipping it, run [`cli verifywheels`](/docs/getting-started/cli#verify-wheels). It prints a per-target report of the wheel serving each package and its hash check.
+
+##### Updating dependencies
+
+To change a dependency, edit `pyproject.toml`, then lock and build the next version:
+
+```bash
+% openc3.sh cli lock --build 1.0.1
+```
+
+Versions already in `uv.lock` stay as they are unless `pyproject.toml` no longer allows them. To move to newer versions, add `--upgrade-package <name>` (repeatable) or `--upgrade` for every dependency. Then upgrade the plugin in the Admin Console [Plugins tab](/docs/tools/admin#plugins) with the new gem.
+
+##### Converting an existing plugin
+
+A plugin generated before COSMOS supported `offline_install` needs a few files updated before it can bundle wheels. Compare with a newly generated plugin (`openc3.sh cli generate plugin NAME --python`) if yours has drifted from the template.
+
+1. List the Python dependencies in `pyproject.toml`. A plugin with only a `requirements.txt` must move them to the `dependencies` list in `[project]`, because `offline_install` is read from `pyproject.toml` and the wheels are bundled from `uv.lock`. Then add the `[tool.openc3]` table shown above.
+1. In the `Rakefile`, run `openc3cli bundlewheels` before `gem build`. Run it only when `offline_install` is `true`, so the plugin still builds with a COSMOS version that has no `bundlewheels`:
+
+   ```ruby
+   # Bundle the locked Python wheels into python_wheels/ when pyproject.toml sets
+   # [tool.openc3] offline_install = true, so the gem installs on an air-gapped COSMOS.
+   if File.exist?('pyproject.toml') && File.read('pyproject.toml').match?(/^[^#\n]*offline_install\s*=\s*true\b/)
+     sh('openc3cli bundlewheels')
+   end
+
+   sh('gem', 'build', PLUGIN_NAME)
+   ```
+
+1. In the gemspec, package the lock and the wheels by adding them to `s.files`:
+
+   ```ruby
+   s.files = Dir.glob("{targets,lib,public,tools,microservices}/**/*") + %w(Rakefile README.md LICENSE.md plugin.txt) +
+     Dir.glob("{pyproject.toml,uv.lock}") + Dir.glob("python_wheels/*")
+   ```
+
+   Install rejects an `offline_install` gem that lacks `uv.lock` or `python_wheels/`.
+
+1. Add `python_wheels/` to `.gitignore`. The build recreates it each time.
+1. Lock and build, then check the gem against the COSMOS image:
+
+   ```bash
+   % openc3.sh cli lock --build 1.1.0
+   % openc3.sh cli verifywheels openc3-cosmos-my-plugin-1.1.0.gem
+   ```
+
+1. Upgrade the plugin in the Admin Console [Plugins tab](/docs/tools/admin#plugins) with the new gem. Its Python dependencies now install from the bundled wheels.
+
+The gem ships `uv.lock` next to the wheels, so security scanners that read `uv.lock` cover every bundled package, and the bundled versions are exactly the locked ones.
+
+At install, COSMOS rejects a gem that sets `offline_install` but has no `uv.lock` or `python_wheels/`. Otherwise it copies the wheels to `offline_wheels/` in the shared UV cache (`/gems/uv/offline_wheels`) and installs with `uv pip install --offline --no-index --find-links /gems/uv/offline_wheels --require-hashes`, using requirements exported from the gem's `uv.lock`. Because that directory doesn't change between installs, reinstalling or upgrading the plugin reuses the cached packages instead of unpacking them again. The wheel files stay there after the plugin is uninstalled, so they count against the `/gems` volume. Any wheel whose hash differs from the lock is rejected. A package missing from the bundle, or built for another platform or Python version, fails the install with uv's message naming it. COSMOS doesn't fall back to an index for these plugins, including when uv is unavailable (`OPENC3_USE_UV=false`). In that case it logs an error and installs nothing. A failed Python dependency install doesn't stop the plugin install: COSMOS logs the error and still deploys the plugin's targets, microservices and other components, without their Python dependencies. Check the install log in the Admin Console after installing an `offline_install` plugin. Installing the wheels also adds them to the shared UV cache, so they appear in the Cached section of the Admin Console [Packages tab](/docs/tools/admin#packages).
+
+Wheels with compiled code only install on the OS, CPU architecture and Python version they were built for. Pure-Python wheels install anywhere. Building with `openc3.sh cli rake build` runs the build in the COSMOS image, so the default target matches the deployment. When building on another machine, or for a deployment that runs more than one architecture, set `python_platforms` to uv's `--python-platform` names for the deployment and `python_version` to its Python version. `python_platforms` requires `python_version`; without it the wheels would match the build machine's Python.
 
 After installing dependencies, COSMOS parses `plugin.txt` again with [ERB](/docs/configuration/format#erb) variable substitution applied and deploys each component declared in the file: targets, interfaces, routers, microservices, tools, widgets, and script engines.
 

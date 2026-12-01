@@ -57,7 +57,7 @@ The Packages tab shows all the Ruby gems and Python packages installed in the sy
 
 The Python packages section is organized into the following subsections:
 
-- **Cached** — Python wheels available in the UV download cache. This includes system packages (copied from the COSMOS Docker image every time the init container starts, which adds only wheels the cache does not already have) plus any packages downloaded during plugin installs. This section shows what's available for installation without network access, which is useful for planning plugin installs in airgapped environments. Uploaded `.whl` files are listed here too, but plugin installs do not use them: an upload installs right away into the plugin venv you select in the upload dialog, or into the shared folder when the dialog does not appear. To install a plugin's dependencies without network access, set `pypi_url` to a reachable PyPI mirror.
+- **Cached** — Python wheels available in the UV download cache. This includes system packages (copied from the COSMOS Docker image every time the init container starts, which adds only wheels the cache does not already have) plus any packages downloaded during plugin installs. This section shows what's available for installation without network access, which is useful for planning plugin installs in airgapped environments. Uploaded `.whl` files are listed here too, but plugin installs do not use them: an upload installs right away into the plugin venv you select in the upload dialog, or into the shared folder when the dialog does not appear. To install a plugin's dependencies without network access, build the plugin with [`offline_install`](/docs/configuration/plugins#offline-installs-with-bundled-wheels) or set `pypi_url` to a reachable PyPI mirror.
 - **Plugin venvs** — Lists each installed plugin's isolated virtual environment and the packages installed in it. Each plugin gets its own venv at `/gems/plugin_venvs/<SCOPE>__<plugin name>/.venv` (see [how the folder is named](/docs/configuration/plugins#phase-2-deploy)), so different plugins can use different versions of the same package without conflicts.
 - **Shared** — Packages in the shared `/gems/python_packages` folder, which is on the `PYTHONPATH` of scripts and plugin microservices. This section appears only when that folder has packages. They come from:
   - plugins installed before the UV per-plugin virtual environment feature was added;
@@ -142,13 +142,13 @@ COSMOS includes several built-in color themes that change the look and feel of t
 
 The available themes are:
 
-| Theme | Description |
-|-------|-------------|
+| Theme           | Description                                 |
+| --------------- | ------------------------------------------- |
 | Astro (Default) | Standard Astro dark theme with blue accents |
-| Dark Cobalt | Neutral grey with cobalt blue accent |
-| Dark Indigo | Cool grey with indigo/purple accent |
-| Dark Slate | Blue-grey with teal/cyan accent |
-| Dark Emerald | Neutral grey with emerald green accent |
+| Dark Cobalt     | Neutral grey with cobalt blue accent        |
+| Dark Indigo     | Cool grey with indigo/purple accent         |
+| Dark Slate      | Blue-grey with teal/cyan accent             |
+| Dark Emerald    | Neutral grey with emerald green accent      |
 
 The selected theme is a system-wide setting that applies to all users. After saving, each user must refresh their browser to see the updated theme.
 
