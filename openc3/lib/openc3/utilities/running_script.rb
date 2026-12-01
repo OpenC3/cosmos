@@ -595,7 +595,7 @@ class RunningScript
           # who have the Keycloak offline_access role.
           raise "No offline access token for user '#{username}'. Scripts run with the user's Keycloak offline access token. " \
                 "An administrator must assign the 'offline_access' realm role to '#{username}' in Keycloak, " \
-                "then the user must log out of COSMOS and log back in."
+                "then the user must refresh the page."
         else
           raise "No authentication available for script"
         end
