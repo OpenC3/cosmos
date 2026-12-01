@@ -440,13 +440,25 @@ module OpenC3
 
       # The release workflow only ships X.Y.Z with an optional a/b/rc or
       # -prerelease suffix, so rake version accepts nothing it would refuse
-      ['one.two', '1.2', '1.2.0.beta1', '1.2.0+build'].each do |bad|
+      # Leading zeros are refused as semver refuses them, in the release numbers
+      # and in a numeric prerelease identifier
+      ['one.two', '1.2', '1.2.0.beta1', '1.2.0+build', '01.2.0', '1.02.0', '1.2.00', '1.2.0-beta.01',
+       '1.2.0-beta..1'].each do |bad|
         it "rejects #{bad}, which the release workflow would refuse" do
           run_gen(['plugin', 'test-plugin', '--ruby'])
           output, status = rake('version', "VERSION=#{bad}")
           expect(status.success?).to be false
           expect(output).to include("#{bad} can't be a plugin version")
           expect(plugin_version).to eql("'0.0.1b0'")
+        end
+      end
+
+      ['0.0.0', '10.20.30', '1.2.0b0', '1.2.0rc10', '1.2.0-beta', '1.2.0-beta.0', '1.2.0-0a.1'].each do |good|
+        it "accepts #{good}" do
+          run_gen(['plugin', 'test-plugin', '--ruby'])
+          output, status = rake('version', "VERSION=#{good}")
+          expect(status.success?).to be(true), output
+          expect(plugin_version).to eql("'#{good}'")
         end
       end
 

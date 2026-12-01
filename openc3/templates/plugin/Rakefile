@@ -13,11 +13,20 @@ OFFLINE_INSTALL = /^[^#\n]*(?:offline_install|\\[uU])[^#\n]*=\s*true\b/
 # The PLUGIN_VERSION line above, which `rake version` rewrites
 PLUGIN_VERSION_LINE = /^PLUGIN_VERSION\s*=.*$/
 
-# What the release workflow accepts: X.Y.Z with an optional PEP 440 a/b/rc
-# suffix (what uv writes) or a semver -prerelease. RubyGems treats any letter
-# as a prerelease, so it would sort 1.0.0.post1 before 1.0.0, and 1.0.0.dev0
-# after 1.0.0b0, so post and dev are refused.
-PLUGIN_VERSION_FORMAT = /\A\d+\.\d+\.\d+((a|b|rc)\d+|-[a-zA-Z0-9.-]+)?\z/
+# What the release workflow accepts: semver's X.Y.Z, then either the PEP 440
+# a/b/rc suffix uv writes or a semver -prerelease. Numbers take no leading
+# zeros, as in semver. RubyGems treats any letter as a prerelease, so it would
+# sort 1.0.0.post1 before 1.0.0, and 1.0.0.dev0 after 1.0.0b0, so post and dev
+# are refused below.
+PLUGIN_VERSION_FORMAT = /\A
+  (0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)
+  (
+    (a|b|rc)(0|[1-9]\d*)                                # 1.2.0b1
+  |
+    -(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)              # 1.2.0-beta.1
+     (\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*
+  )?
+\z/x
 
 desc 'Set the plugin version: rake version VERSION=X.Y.Z, or BUMP=major|minor|patch|stable|alpha|beta|rc with a pyproject.toml'
 task :version do
