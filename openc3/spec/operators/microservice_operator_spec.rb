@@ -88,6 +88,26 @@ module OpenC3
         expect(env['GEM_HOME']).to eq('/gems')
       end
 
+      it "falls back to shared python_packages when uvinstall left a partial venv" do
+        config = {
+          "env" => {},
+          "needs_dependencies" => true,
+          "plugin" => "my-plugin__0"
+        }
+        # uvinstall creates .venv before installing and writes .uv_managed only
+        # on success, so this venv is from a failed install
+        venv_dir = "/gems/plugin_venvs/DEFAULT__my-plugin__0/.venv"
+        allow(File).to receive(:directory?).with(venv_dir).and_return(true)
+        allow(File).to receive(:exist?).and_call_original
+        allow(File).to receive(:exist?).with(File.join(File.dirname(venv_dir), ".uv_managed")).and_return(false)
+
+        _cmd, _work_dir, env, _scope, _container = @operator.convert_microservice_to_process_definition("DEFAULT__TYPE__NAME", config)
+
+        expect(env['VIRTUAL_ENV']).to be_nil
+        expect(env['PYTHONUSERBASE']).to eq('/gems/python_packages')
+        expect(env['PYTHONPATH']).to eq(ENV.fetch('PYTHONPATH', nil))
+      end
+
       it "sets GEM_HOME, PYTHONUSERBASE, and PYTHONPATH to nil when needs_dependencies is false" do
         config = {
           "env" => {},
