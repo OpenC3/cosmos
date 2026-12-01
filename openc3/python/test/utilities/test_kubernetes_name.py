@@ -25,7 +25,8 @@ NAMES = [
         "default-timeline-test-recur-bb2dae30",
         "default-timeline-test-recur-bb2dae30-service",
     ),
-    ("1SAT__USER__API", "1sat-user-api", "sat-user-api-fb3d73f7-service"),
+    # A scope created before scopes had to start with a letter
+    ("1SAT__USER__API", "sat-user-api-b6a23938", "sat-user-api-b6a23938-service"),
     ("DEFAULT__USER__" + "A" * 48, "default-user-" + "a" * 48, "default-user-" + "a" * 33 + "-6355bb1e-service"),
     (
         "DEFAULT__USER__" + "A" * 60,
@@ -48,7 +49,7 @@ class TestKubernetesName(unittest.TestCase):
         for microservice_name in ["DEFAULT__TIMELINE__a.b/c:d", "9__USER__9", "_" * 70, "DEFAULT__USER__É"]:
             with self.subTest(microservice_name=microservice_name):
                 name = kubernetes_name(microservice_name)
-                self.assertRegex(name, r"\A[a-z0-9]([-a-z0-9]*[a-z0-9])?\Z")
+                self.assertRegex(name, r"\A[a-z]([-a-z0-9]*[a-z0-9])?\Z")
                 self.assertLessEqual(len(name), 63)
                 service = service_name(microservice_name)
                 self.assertRegex(service, r"\A[a-z]([-a-z0-9]*[a-z0-9])?\Z")

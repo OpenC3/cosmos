@@ -30,7 +30,7 @@ if ENV['OPENC3_OPERATOR_HOSTNAME']
   end
 else
   if ENV['KUBERNETES_SERVICE_HOST']
-    url = "http://#{microservice_name.downcase.gsub('__', '-').gsub('_', '-')}-service:#{port}"
+    url = "http://#{OpenC3::KubernetesName.service_name(microservice_name)}:#{port}"
   else
     url = "http://openc3-operator:#{port}"
   end
@@ -41,7 +41,7 @@ Note that this is the internal route to your microservice. Determining this rout
 
 OPENC3_OPERATOR_HOSTNAME is used to override the default service name for our regular docker compose operator of "openc3-operator". Usually this is not set.
 
-In OpenC3 Enterprise, KUBERNETES_SERVICE_HOST is used to detect if we are running in a Kubernetes environment (it will be set by Kubernetes), in which case the service is expected to have a Kubernetes service named scope-user-microservicename-service. For example, if you are using the DEFAULT scope and have a microservice named MYMICROSERVICE the service would be found at the hostname: default-user-mymicroservice-service. Double underscores or single underscores are replaced by a dash and the name is all lower case.
+In OpenC3 Enterprise, KUBERNETES_SERVICE_HOST is used to detect if we are running in a Kubernetes environment (it will be set by Kubernetes), in which case the service is expected to have a Kubernetes service named scope-user-microservicename-service. For example, if you are using the DEFAULT scope and have a microservice named MYMICROSERVICE the service would be found at the hostname: default-user-mymicroservice-service. Double underscores or single underscores are replaced by a dash and the name is all lower case. If the result isn't a valid Kubernetes name (for example the microservice name contains other characters, or the service name would be longer than 63 characters), COSMOS uses a shortened name ending in a hash instead. Use `OpenC3::KubernetesName.service_name` (Python: `openc3.utilities.kubernetes_name.service_name`) to get the name rather than building it yourself.
 
 [ROUTE_PREFIX](../configuration/plugins#route_prefix-1) is used to define the external route. The external route will take the form of http(s)://YOURCOSMOSDOMAIN:PORT/ROUTE_PREFIX. So for example, if you set the [ROUTE_PREFIX](../configuration/plugins#route_prefix-1) to /mymicroservice then on a default local installation, it could be reached at `http://localhost:2900/mymicroservice`. The `http://localhost:2900` part should be substituted by whatever domain you are accessing COSMOS at.
 
@@ -98,7 +98,7 @@ Sometimes you might want to have an INTERFACE connect to a microservice you are 
 The following code taken from our demo plugin provides an example of how to calculate the correct hostname across both Core and Enterprise versions of COSMOS in a plugin.txt file:
 
 ```
-  <% example_host = ENV['KUBERNETES_SERVICE_HOST'] ? "#{scope}-user-#{example_microservice_name.downcase.gsub('__', '-').gsub('_', '-')}-service" : "openc3-operator" %>
+  <% example_host = ENV['KUBERNETES_SERVICE_HOST'] ? OpenC3::KubernetesName.service_name("#{scope}__USER__#{example_microservice_name}") : "openc3-operator" %>
   INTERFACE <%= example_int_name %> example_interface.rb <%= example_host %> <%= example_port %>
     MAP_TARGET <%= example_target_name %>
 ```

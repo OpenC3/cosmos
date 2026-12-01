@@ -35,15 +35,16 @@ module OpenC3
       end
 
       it 'connects to the service a microservice with a name Kubernetes refuses is created with' do
-        url = api._generate_url(microservice_name: 'API', prefix: '/api', port: 7777, scope: '1SAT')
-        expect(url).to eql 'http://sat-user-api-fb3d73f7-service:7777/api'
+        # Too long for the service suffix
+        url = api._generate_url(microservice_name: 'A' * 48, prefix: '/api', port: 7777, scope: 'DEFAULT')
+        expect(url).to eql "http://default-user-#{'a' * 33}-6355bb1e-service:7777/api"
         url = api._generate_url(microservice_name: 'My Api', prefix: '/api', port: 7777, scope: 'DEFAULT')
         expect(url).to eql "http://#{KubernetesName.service_name('DEFAULT__USER__My Api')}:7777/api"
       end
 
       it 'treats a hostname as the microservice name' do
-        url = api._generate_url(microservice_name: 'API', prefix: '/api', port: 7777, hostname: '1SAT__USER__API')
-        expect(url).to eql 'http://sat-user-api-fb3d73f7-service:7777/api'
+        url = api._generate_url(microservice_name: 'API', prefix: '/api', port: 7777, hostname: "DEFAULT__USER__#{'A' * 48}")
+        expect(url).to eql "http://default-user-#{'a' * 33}-6355bb1e-service:7777/api"
       end
     end
 
@@ -58,10 +59,10 @@ module OpenC3
 
       it 'connects to the operator' do
         ENV.delete('OPENC3_OPERATOR_HOSTNAME')
-        url = api._generate_url(microservice_name: 'API', prefix: '/api', port: 7777, scope: '1SAT')
+        url = api._generate_url(microservice_name: 'API', prefix: '/api', port: 7777, scope: 'DEFAULT')
         expect(url).to eql 'http://openc3-operator:7777/api'
         ENV['OPENC3_OPERATOR_HOSTNAME'] = 'openc3-operator-1'
-        url = api._generate_url(microservice_name: 'API', prefix: '/api', port: 7777, scope: '1SAT')
+        url = api._generate_url(microservice_name: 'API', prefix: '/api', port: 7777, scope: 'DEFAULT')
         expect(url).to eql 'http://openc3-operator-1:7777/api'
       end
     end

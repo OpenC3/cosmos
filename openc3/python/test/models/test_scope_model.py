@@ -9,9 +9,11 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import json
 import unittest
 
 from openc3.models.scope_model import ScopeModel
+from openc3.utilities.store import Store
 from test.test_helper import mock_redis
 
 
@@ -81,3 +83,23 @@ class TestScopeModel(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "DEFAULT scope cannot be disabled"):
             model.update()
         self.assertTrue(ScopeModel.scope_enabled("DEFAULT"))
+
+    def test_raises_on_invalid_scope_names(self):
+        for name, message in [
+            ("INVALID:SCOPE", r"Invalid scope name: INVALID:SCOPE"),
+            ("GOOD\nBAD", r"Invalid scope name"),
+            ("BAD__SCOPE", r"double underscore not allowed"),
+            ("1SAT", r"Invalid scope name: 1SAT \(must start with a letter\)"),
+            ("_SAT", r"must start with a letter"),
+        ]:
+            with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, message):
+                ScopeModel(name=name).create()
+        ScopeModel(name="GOOD_SCOPE").create()
+        self.assertIn("GOOD_SCOPE", ScopeModel.names())
+
+    def test_still_updates_a_scope_created_before_names_had_to_start_with_a_letter(self):
+        Store.hset("openc3_scopes", "1SAT", json.dumps({"name": "1SAT"}))
+        model = ScopeModel.get_model("1SAT")
+        model.text_log_cycle_time = 100
+        model.update()
+        self.assertEqual(ScopeModel.get_model("1SAT").text_log_cycle_time, 100)

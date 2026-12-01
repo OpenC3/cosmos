@@ -22,7 +22,8 @@ module OpenC3
     NAMES = [
       ['DEFAULT__INTERFACE__INST_INT', 'default-interface-inst-int', 'default-interface-inst-int-service'],
       ['DEFAULT__TIMELINE__Test Recur', 'default-timeline-test-recur-bb2dae30', 'default-timeline-test-recur-bb2dae30-service'],
-      ['1SAT__USER__API', '1sat-user-api', 'sat-user-api-fb3d73f7-service'],
+      # A scope created before scopes had to start with a letter
+      ['1SAT__USER__API', 'sat-user-api-b6a23938', 'sat-user-api-b6a23938-service'],
       ["DEFAULT__USER__#{'A' * 48}", "default-user-#{'a' * 48}", "default-user-#{'a' * 33}-6355bb1e-service"],
       ["DEFAULT__USER__#{'A' * 60}", "default-user-#{'a' * 33}-a2454b2b", "default-user-#{'a' * 33}-a2454b2b-service"],
       ['DEFAULT__TIMELINE__-Edge-', 'default-timeline-edge-0ee7f077', 'default-timeline-edge-0ee7f077-service'],
@@ -39,7 +40,7 @@ module OpenC3
     it 'only makes names Kubernetes accepts' do
       ['DEFAULT__TIMELINE__a.b/c:d', '9__USER__9', "#{'_' * 70}", 'DEFAULT__USER__É'].each do |microservice_name|
         name = KubernetesName.kubernetes_name(microservice_name)
-        expect(name).to match(/\A[a-z0-9]([-a-z0-9]*[a-z0-9])?\z/)
+        expect(name).to match(/\A[a-z]([-a-z0-9]*[a-z0-9])?\z/)
         expect(name.length).to be <= 63
         service = KubernetesName.service_name(microservice_name)
         expect(service).to match(/\A[a-z]([-a-z0-9]*[a-z0-9])?\z/)

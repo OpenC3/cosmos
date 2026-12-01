@@ -18,6 +18,7 @@
 require 'openc3/models/microservice_model'
 require 'openc3/models/shared_resource_model'
 require 'openc3/models/scope_model'
+require 'openc3/utilities/kubernetes_name'
 
 class MicroservicesController < ModelController
   def initialize
@@ -130,7 +131,7 @@ class MicroservicesController < ModelController
           end
         else
           if ENV['KUBERNETES_SERVICE_HOST']
-            url = "http://#{microservice_name.downcase.gsub('__', '-').gsub('_', '-')}-service:#{port}"
+            url = "http://#{OpenC3::KubernetesName.service_name(microservice_name)}:#{port}"
           else
             url = "http://openc3-operator:#{port}"
           end

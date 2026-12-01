@@ -19,11 +19,10 @@ module OpenC3
   # service (JsonApi), must use these so the names agree. The Python
   # openc3.utilities.kubernetes_name must produce exactly the same names.
   module KubernetesName
-    # Deployment and container names and label values must be DNS-1123 labels:
-    # lowercase alphanumerics and '-', starting and ending with an alphanumeric
-    DNS_LABEL_REGEX = /\A[a-z0-9]([-a-z0-9]*[a-z0-9])?\z/
-    # Service names must be DNS-1035 labels, which also must start with a letter
-    SERVICE_NAME_REGEX = /\A[a-z]([-a-z0-9]*[a-z0-9])?\z/
+    # Kubernetes names must be DNS labels: lowercase alphanumerics and '-',
+    # ending with an alphanumeric. Service names must also start with a letter,
+    # which every microservice name does since it starts with its scope.
+    NAME_REGEX = /\A[a-z]([-a-z0-9]*[a-z0-9])?\z/
     MAX_LENGTH = 63
     SERVICE_SUFFIX = '-service'.freeze
 
@@ -37,30 +36,27 @@ module OpenC3
     # @return [String] e.g. default-user-api
     def self.kubernetes_name(microservice_name)
       name = microservice_name.downcase(:ascii).gsub('__', '-').tr('_', '-')
-      return name if name.length <= MAX_LENGTH && name.match?(DNS_LABEL_REGEX)
+      return name if name.length <= MAX_LENGTH && name.match?(NAME_REGEX)
 
       hashed_name(name, microservice_name)
     end
 
-    # The name of the service exposing a microservice's ports. A name Kubernetes
-    # accepts keeps the "<kubernetes_name>-service" it has always had. Otherwise,
-    # e.g. a scope starting with a digit or a kubernetes_name too long for the
-    # suffix, it gets a valid hashed name.
+    # The name of the service exposing a microservice's ports:
+    # "<kubernetes_name>-service", with the kubernetes_name hashed if it is too
+    # long to take the suffix.
     #
     # @param microservice_name [String] e.g. DEFAULT__USER__API
     # @return [String] e.g. default-user-api-service
     def self.service_name(microservice_name)
-      kube_name = kubernetes_name(microservice_name)
-      name = "#{kube_name}#{SERVICE_SUFFIX}"
-      return name if name.length <= MAX_LENGTH && name.match?(SERVICE_NAME_REGEX)
-
-      "#{hashed_name(kube_name, kube_name)}#{SERVICE_SUFFIX}"
+      name = kubernetes_name(microservice_name)
+      name = hashed_name(name, name) if name.length + SERVICE_SUFFIX.length > MAX_LENGTH
+      "#{name}#{SERVICE_SUFFIX}"
     end
 
     # A valid name, short enough to take SERVICE_SUFFIX, made from name by
-    # replacing the characters Kubernetes refuses. It starts with a letter so it
-    # is valid for every kind of object, and ends with a hash of source so names
-    # that differed only in refused or truncated characters stay distinct.
+    # replacing the characters Kubernetes refuses. It starts with a letter, even
+    # for scopes created before that was required, and ends with a hash of source
+    # so names that differed only in refused or truncated characters stay distinct.
     def self.hashed_name(name, source)
       digest = Digest::SHA256.hexdigest(source)[0, 8]
       max_base_length = MAX_LENGTH - SERVICE_SUFFIX.length - digest.length - 1
