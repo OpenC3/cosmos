@@ -13,6 +13,7 @@
 
 require 'openc3/io/json_api_object'
 require 'openc3/utilities/authentication'
+require 'openc3/utilities/kubernetes_name'
 
 module OpenC3
   class JsonApi
@@ -42,8 +43,7 @@ module OpenC3
       else
         if ENV['KUBERNETES_SERVICE_HOST']
           hostname = "#{scope}__USER__#{microservice_name}" unless hostname
-          hostname = hostname.downcase.gsub("__", "-").gsub("_", "-")
-          return "#{schema}://#{hostname}-service:#{port.to_i}#{prefix}"
+          return "#{schema}://#{KubernetesName.service_name(hostname)}:#{port.to_i}#{prefix}"
         else
           hostname = 'openc3-operator' unless hostname
           return "#{schema}://#{hostname}:#{port.to_i}#{prefix}"
