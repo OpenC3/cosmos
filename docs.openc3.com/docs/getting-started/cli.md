@@ -68,8 +68,34 @@ If you are having issues getting "argument completion" working for `openc3.sh` t
 You can execute rake tasks using `openc3.sh cli rake`. The most typical usage is to generate a plugin and then build it. For example:
 
 ```bash
-% openc3.sh cli rake build VERSION=1.0.0
+% openc3.sh cli rake build
 ```
+
+A generated plugin keeps its version in `PLUGIN_VERSION` at the top of its `Rakefile`, and `rake build` builds the gem at that version. `rake build VERSION=1.0.0` builds a different version once without changing any file.
+
+### Setting the Plugin Version
+
+<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+
+Change the version with `rake version` rather than by editing the `Rakefile`:
+
+```bash
+% openc3.sh cli rake version VERSION=1.2.0
+```
+
+In a Python plugin, `rake version` runs `uv version`, which writes the version into `pyproject.toml` and `uv.lock`, then copies it into `PLUGIN_VERSION`, so the three always match. A Python plugin can also bump the version with `BUMP` set to `major`, `minor`, `patch`, `stable`, `alpha`, `beta` or `rc`, comma separated to combine them:
+
+```bash
+% openc3.sh cli rake version BUMP=beta        # 0.0.1b0 -> 0.0.1b1
+% openc3.sh cli rake version BUMP=patch,beta  # 0.0.1b1 -> 0.0.2b1
+% openc3.sh cli rake version BUMP=stable      # 0.0.2b1 -> 0.0.2
+```
+
+uv writes versions in their [PEP 440](https://peps.python.org/pep-0440/) form, so `VERSION=1.2.0-beta.1` sets `1.2.0b1`. `rake version` rejects `post` and `dev` versions, because RubyGems sorts them differently than Python does. A Ruby plugin has no `pyproject.toml`, so it takes only `VERSION`.
+
+Commit the change before you release. The plugin's Release workflow builds `PLUGIN_VERSION` when its version is left empty, and stops if the version you give doesn't match it.
+
+Plugins generated before this change have no `PLUGIN_VERSION` and still need `rake build VERSION=X.Y.Z`.
 
 ## IRB
 

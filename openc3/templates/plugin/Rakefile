@@ -2,20 +2,65 @@ require 'open3'
 
 PLUGIN_NAME = Dir['*.gemspec'][0].split('.')[0..-2].join('.')
 
+# The plugin version. Change it with `rake version` rather than by hand, which
+# in a plugin with a pyproject.toml also updates pyproject.toml and uv.lock.
+PLUGIN_VERSION = '0.0.1b0'
+
 # Matches offline_install = true outside a comment, or a \u escape that could
 # spell the key. A missing key or `= false` means false, as it does in COSMOS.
 OFFLINE_INSTALL = /^[^#\n]*(?:offline_install|\\[uU])[^#\n]*=\s*true\b/
 
-task :require_version do
-  unless ENV['VERSION']
-    puts "VERSION is required: rake build VERSION=X.Y.Z"
-    exit 1
+# The PLUGIN_VERSION line above, which `rake version` rewrites
+PLUGIN_VERSION_LINE = /^PLUGIN_VERSION\s*=.*$/
+
+# What the release workflow accepts: X.Y.Z with an optional PEP 440 a/b/rc
+# suffix (what uv writes) or a semver -prerelease. RubyGems treats any letter
+# as a prerelease, so it would sort 1.0.0.post1 before 1.0.0, and 1.0.0.dev0
+# after 1.0.0b0, so post and dev are refused.
+PLUGIN_VERSION_FORMAT = /\A\d+\.\d+\.\d+((a|b|rc)\d+|-[a-zA-Z0-9.-]+)?\z/
+
+desc 'Set the plugin version: rake version VERSION=X.Y.Z, or BUMP=major|minor|patch|stable|alpha|beta|rc with a pyproject.toml'
+task :version do
+  if ENV['VERSION'].nil? == ENV['BUMP'].nil?
+    abort "Give VERSION=X.Y.Z or BUMP=major|minor|patch|stable|alpha|beta|rc, e.g. rake version BUMP=beta"
   end
+  rakefile = File.read(__FILE__)
+  abort "No PLUGIN_VERSION line in the Rakefile to set. Add PLUGIN_VERSION = 'X.Y.Z' near the top." unless rakefile.match?(PLUGIN_VERSION_LINE)
+
+  has_pyproject = File.exist?('pyproject.toml')
+  if has_pyproject
+    if ENV['VERSION']
+      uv_args = [ENV['VERSION']]
+    else
+      uv_args = ENV['BUMP'].split(',').flat_map { |bump| ['--bump', bump.strip] }
+    end
+    begin
+      new_version, status = Open3.capture2('uv', 'version', *uv_args, '--dry-run', '--short', '--no-sync')
+    rescue Errno::ENOENT
+      abort "rake version needs uv to update pyproject.toml and uv.lock. Run it in the COSMOS image " \
+            "with `openc3.sh cli rake version`, or install uv: https://docs.astral.sh/uv/"
+    end
+    abort "uv could not compute the new version" unless status.success?
+    new_version = new_version.strip
+  else
+    abort "BUMP needs a pyproject.toml, which uv bumps. Give VERSION=X.Y.Z instead." if ENV['BUMP']
+    new_version = ENV['VERSION']
+  end
+
+  if !new_version.match?(PLUGIN_VERSION_FORMAT) or new_version =~ /post|dev/i
+    abort "#{new_version} can't be a plugin version. Use X.Y.Z, optionally with an alpha, beta or rc suffix."
+  end
+  abort "uv version failed" if has_pyproject and !system('uv', 'version', *uv_args, '--no-sync')
+
+  File.write(__FILE__, rakefile.sub(PLUGIN_VERSION_LINE, "PLUGIN_VERSION = '#{new_version}'"))
+  puts "Plugin version is now #{new_version}"
 end
 
 # Note: The sh command is built into Rake:
 # https://rubydoc.info/gems/rake/FileUtils#sh-instance_method
-task :build => [:require_version] do
+desc "Build the gem at PLUGIN_VERSION, or VERSION=X.Y.Z for this build only"
+task :build do
+  version = ENV['VERSION'] || PLUGIN_VERSION
   _, platform, *_ = RUBY_PLATFORM.split("-")
   if platform == 'mswin32' or platform == 'mingw32'
     puts "Warning: Building gem on Windows will lose file permissions"
@@ -28,21 +73,8 @@ task :build => [:require_version] do
     end
   end
 
-  split_version = ENV['VERSION'].to_s.split('.')
-  major = split_version[0]
-  minor = split_version[1]
-  if ENV['VERSION'] =~ /[a-zA-Z]+/
-    # Prerelease version
-    remainder = split_version[2..-1].join(".")
-    remainder.gsub!('-', '.pre.') # Rubygems replaces dashes with .pre.
-    remainder_split = remainder.split('.')
-    patch = remainder_split[0]
-    other = remainder_split[1..-1].join('.')
-    gem_version = "#{major}.#{minor}.#{patch}.#{other}"
-  else
-    gem_version = ENV['VERSION']
-  end
-  gem_name = PLUGIN_NAME + '-' + gem_version + '.gem'
+  # RubyGems' own spelling of the version, e.g. 1.0.0-beta.1 is 1.0.0.pre.beta.1
+  gem_name = "#{PLUGIN_NAME}-#{Gem::Version.new(version)}.gem"
 
   # Bundle the locked Python wheels into python_wheels/ when pyproject.toml sets
   # [tool.openc3] offline_install = true, so the gem installs on an air-gapped
@@ -69,7 +101,8 @@ task :build => [:require_version] do
     end
   end
 
-  sh('gem', 'build', PLUGIN_NAME)
+  # The gemspec reads VERSION, falling back to PLUGIN_VERSION itself
+  sh({ 'VERSION' => version }, 'gem', 'build', PLUGIN_NAME)
   sh("openc3cli validate #{gem_name}") do |ok, status|
     if !ok && status.exitstatus == 127 # command not found
       puts "Install the openc3 gem to validate! (gem install openc3)"

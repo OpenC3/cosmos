@@ -283,7 +283,8 @@ module OpenC3
         run_gen(['plugin', 'test-plugin', '--python'])
         expect(File.exist?('justfile.erb')).to be false
         justfile = File.read('justfile')
-        expect(justfile).to include("build VERSION:\n    {{ openc3_sh }} cli rake build VERSION={{ VERSION }}")
+        expect(justfile).to include("build VERSION=\"\":\n    {{ openc3_sh }} cli rake build {{ if VERSION == \"\" { \"\" } else { \"VERSION=\" + VERSION } }}")
+        expect(justfile).to include("version VERSION_OR_BUMP:\n    {{ openc3_sh }} cli rake version {{ if VERSION_OR_BUMP =~ '^[0-9]' { \"VERSION=\" } else { \"BUMP=\" } }}{{ VERSION_OR_BUMP }}")
         expect(justfile).to include("lock *ARGS:\n    {{ openc3_sh }} cli lock {{ ARGS }}")
         expect(justfile).to include("verify GEM:\n    {{ openc3_sh }} cli verifywheels {{ GEM }}")
         expect(justfile).to include('just verify openc3-cosmos-test-plugin-1.0.0.gem')
@@ -295,7 +296,9 @@ module OpenC3
       it "generates a justfile without uv recipes for a ruby plugin" do
         run_gen(['plugin', 'test-plugin', '--ruby'])
         justfile = File.read('justfile')
-        expect(justfile).to include('{{ openc3_sh }} cli rake build VERSION={{ VERSION }}')
+        expect(justfile).to include('{{ openc3_sh }} cli rake build {{ if VERSION == "" { "" } else { "VERSION=" + VERSION } }}')
+        # A ruby plugin has no pyproject.toml for uv to bump, so only VERSION works
+        expect(justfile).to include("version VERSION:\n    {{ openc3_sh }} cli rake version VERSION={{ VERSION }}")
         expect(justfile).to_not include('uv')
         expect(justfile).to_not include('python_wheels')
         expect(justfile).to_not include('<%')
@@ -331,6 +334,182 @@ module OpenC3
       end
 
       include_examples 'standard help/arg behavior', 'plugin'
+    end
+
+    # The generated Rakefile holds the plugin version in PLUGIN_VERSION, and
+    # `rake version` changes it. These run the generated Rakefile for real, with
+    # fakes for uv and openc3cli first on PATH so no network or COSMOS is needed.
+    describe "generated plugin versioning" do
+      def fake_bin
+        bin = File.join(@temp_dir, 'fakebin')
+        FileUtils.mkdir_p(bin)
+        bin
+      end
+
+      # A fake uv that logs each call and, for --dry-run, reports uv_version as
+      # the version the bump would produce
+      def fake_uv(uv_version: '0.0.1b1', status: 0)
+        File.write(File.join(fake_bin, 'uv'), <<~SH)
+          #!/bin/sh
+          echo "$@" >> "#{@temp_dir}/uv.log"
+          case " $* " in
+            *" --dry-run "*) echo "#{uv_version}" ;;
+            *) ;; # The real bump's summary isn't read
+          esac
+          exit #{status}
+        SH
+        File.chmod(0o755, File.join(fake_bin, 'uv'))
+      end
+
+      def uv_calls
+        log = File.join(@temp_dir, 'uv.log')
+        File.exist?(log) ? File.readlines(log, chomp: true) : []
+      end
+
+      def rake(*args, path: "#{fake_bin}#{File::PATH_SEPARATOR}#{ENV['PATH']}")
+        Open3.capture2e({ 'PATH' => path }, RbConfig.ruby, Gem.bin_path('rake', 'rake'), *args)
+      end
+
+      def plugin_version
+        File.read('Rakefile')[/^PLUGIN_VERSION = (.*)$/, 1]
+      end
+
+      it "bumps a python plugin's version with uv and copies it into the Rakefile" do
+        run_gen(['plugin', 'test-plugin', '--python'])
+        fake_uv(uv_version: '0.0.1b1')
+        output, status = rake('version', 'BUMP=beta')
+        expect(status.success?).to be(true), output
+        expect(uv_calls).to eql(['version --bump beta --dry-run --short --no-sync', 'version --bump beta --no-sync'])
+        expect(plugin_version).to eql("'0.0.1b1'")
+      end
+
+      # uv normalizes to PEP 440, so the Rakefile gets uv's spelling, not the input's
+      it "sets a python plugin's version through uv" do
+        run_gen(['plugin', 'test-plugin', '--python'])
+        fake_uv(uv_version: '1.2.0rc1')
+        output, status = rake('version', 'VERSION=1.2.0-rc.1')
+        expect(status.success?).to be(true), output
+        expect(uv_calls).to eql(['version 1.2.0-rc.1 --dry-run --short --no-sync', 'version 1.2.0-rc.1 --no-sync'])
+        expect(plugin_version).to eql("'1.2.0rc1'")
+      end
+
+      # A ruby plugin has no pyproject.toml, so there is nothing for uv to update
+      it "sets a ruby plugin's version without uv" do
+        run_gen(['plugin', 'test-plugin', '--ruby'])
+        fake_uv
+        output, status = rake('version', 'VERSION=1.2.0')
+        expect(status.success?).to be(true), output
+        expect(uv_calls).to eql([])
+        expect(plugin_version).to eql("'1.2.0'")
+      end
+
+      it "rejects BUMP in a plugin without a pyproject.toml" do
+        run_gen(['plugin', 'test-plugin', '--ruby'])
+        output, status = rake('version', 'BUMP=patch')
+        expect(status.success?).to be false
+        expect(output).to include('BUMP needs a pyproject.toml')
+        expect(plugin_version).to eql("'0.0.1b0'")
+      end
+
+      it "needs exactly one of VERSION and BUMP" do
+        run_gen(['plugin', 'test-plugin', '--python'])
+        fake_uv
+        [[], ['VERSION=1.0.0', 'BUMP=patch']].each do |args|
+          output, status = rake('version', *args)
+          expect(status.success?).to be false
+          expect(output).to include('Give VERSION=X.Y.Z or BUMP=')
+        end
+        expect(uv_calls).to eql([])
+        expect(plugin_version).to eql("'0.0.1b0'")
+      end
+
+      # RubyGems sorts 1.0.0.post1 before 1.0.0 and 1.0.0.dev0 after 1.0.0b0, so
+      # the gem would not order the way uv does. The check runs on uv's dry run,
+      # before anything is written.
+      ['1.0.0.post1', '1.0.0.dev0'].each do |bad|
+        it "rejects a bump to #{bad} before changing anything" do
+          run_gen(['plugin', 'test-plugin', '--python'])
+          fake_uv(uv_version: bad)
+          output, status = rake('version', 'BUMP=post')
+          expect(status.success?).to be false
+          expect(output).to include("#{bad} can't be a plugin version")
+          expect(uv_calls).to eql(['version --bump post --dry-run --short --no-sync'])
+          expect(plugin_version).to eql("'0.0.1b0'")
+        end
+      end
+
+      # The release workflow only ships X.Y.Z with an optional a/b/rc or
+      # -prerelease suffix, so rake version accepts nothing it would refuse
+      ['one.two', '1.2', '1.2.0.beta1', '1.2.0+build'].each do |bad|
+        it "rejects #{bad}, which the release workflow would refuse" do
+          run_gen(['plugin', 'test-plugin', '--ruby'])
+          output, status = rake('version', "VERSION=#{bad}")
+          expect(status.success?).to be false
+          expect(output).to include("#{bad} can't be a plugin version")
+          expect(plugin_version).to eql("'0.0.1b0'")
+        end
+      end
+
+      it "finds PLUGIN_VERSION however it is spaced" do
+        run_gen(['plugin', 'test-plugin', '--ruby'])
+        File.write('Rakefile', File.read('Rakefile').sub(/^PLUGIN_VERSION = .*$/, 'PLUGIN_VERSION="0.0.1b0"'))
+        output, status = rake('version', 'VERSION=1.0.0')
+        expect(status.success?).to be(true), output
+        expect(plugin_version).to eql("'1.0.0'")
+      end
+
+      # uv would otherwise update pyproject.toml and uv.lock with nowhere to
+      # copy the version, leaving the three out of step
+      it "changes nothing when the Rakefile has no PLUGIN_VERSION" do
+        run_gen(['plugin', 'test-plugin', '--python'])
+        fake_uv
+        File.write('Rakefile', File.read('Rakefile').sub(/^PLUGIN_VERSION = .*$/, ''))
+        output, status = rake('version', 'BUMP=beta')
+        expect(status.success?).to be false
+        expect(output).to include('No PLUGIN_VERSION line in the Rakefile')
+        expect(uv_calls).to eql([])
+      end
+
+      it "says how to get uv when it isn't installed" do
+        run_gen(['plugin', 'test-plugin', '--python'])
+        output, status = rake('version', 'BUMP=beta', path: fake_bin)
+        expect(status.success?).to be false
+        expect(output).to include('rake version needs uv')
+        expect(plugin_version).to eql("'0.0.1b0'")
+      end
+
+      # Loaded in a subprocess: Gem::Specification.load caches by path, and the
+      # environment is the input under test
+      def gemspec_version(env = {})
+        output, status = Open3.capture2e(env, RbConfig.ruby, '-e', 'print Gem::Specification.load(ARGV[0]).version',
+                                         'openc3-cosmos-test-plugin.gemspec')
+        expect(status.success?).to be(true), output
+        output
+      end
+
+      it "versions the gem from the Rakefile's PLUGIN_VERSION, or VERSION when set" do
+        run_gen(['plugin', 'test-plugin', '--python'])
+        expect(gemspec_version('VERSION' => nil)).to eql('0.0.1b0')
+        expect(gemspec_version('VERSION' => '2.0.0')).to eql('2.0.0')
+        File.write('Rakefile', File.read('Rakefile').sub(/^PLUGIN_VERSION = .*$/, "PLUGIN_VERSION = '1.3.0rc2'"))
+        expect(gemspec_version('VERSION' => nil)).to eql('1.3.0rc2')
+      end
+
+      # The Rakefile names the gem it validates, so a name that doesn't match the
+      # one gem build writes fails validation. openc3cli here is the real one.
+      it "builds the gem at PLUGIN_VERSION, or VERSION when set, and validates it" do
+        run_gen(['plugin', 'test-plugin', '--ruby'])
+        [[[], '0.0.1b0'], [['VERSION=1.0.0-beta.1'], '1.0.0.pre.beta.1']].each do |args, gem_version|
+          output, status = rake('build', *args)
+          expect(status.success?).to be(true), output
+          expect(output).to include("Successfully validated openc3-cosmos-test-plugin-#{gem_version}.gem")
+        end
+      end
+
+      it "starts pyproject.toml at the same version as the Rakefile" do
+        run_gen(['plugin', 'test-plugin', '--python'])
+        expect(File.read('pyproject.toml')).to match(/^version = "0\.0\.1b0"$/)
+      end
     end
 
     describe "generate target" do
@@ -624,6 +803,14 @@ module OpenC3
           .to raise_error(SystemExit)
       end
 
+      # The plugin Rakefile already builds a frontend when package.json exists,
+      # and holds PLUGIN_VERSION, which the widget template's Rakefile lacks
+      it "keeps the plugin's Rakefile" do
+        rakefile = File.read('Rakefile')
+        run_gen(['widget', 'TestWidget'])
+        expect(File.read('Rakefile')).to eql(rakefile)
+      end
+
       it "prevents duplicate widget generation" do
         run_gen(['widget', 'TestWidget'])
         expect { run_gen(['widget', 'TestWidget']) }
@@ -651,6 +838,14 @@ module OpenC3
 
         plugin_txt = File.read('plugin.txt')
         expect(plugin_txt).to include('PANEL BATTERY')
+      end
+
+      # Same as for a widget: the plugin Rakefile builds the frontend and holds
+      # PLUGIN_VERSION
+      it "keeps the plugin's Rakefile" do
+        rakefile = File.read('Rakefile')
+        run_gen(['panel', 'BatteryPanel'])
+        expect(File.read('Rakefile')).to eql(rakefile)
       end
 
       it "adds a second panel to the existing build" do

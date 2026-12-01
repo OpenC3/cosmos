@@ -127,19 +127,48 @@ anything other than public PyPI, COSMOS ignores the plugin's own index settings 
 package published only to your private index must also be served by that index, or be locked in `uv.lock`.
 <% end -%>
 
+## Versioning
+
+The plugin version lives in `PLUGIN_VERSION` at the top of the `Rakefile`, and the gem is built at that version.
+Change it with `rake version` rather than by hand:
+
+```sh
+openc3.sh cli rake version VERSION=1.2.0
+```
+<% if @@language == 'py' -%>
+
+`rake version` runs `uv version`, which writes the new version into `pyproject.toml` and `uv.lock`, and then
+copies it into the `Rakefile`, so all three always agree. Instead of a version, give `BUMP` with `major`, `minor`,
+`patch`, `stable`, `alpha`, `beta` or `rc`, comma separated to combine them:
+
+```sh
+openc3.sh cli rake version BUMP=beta        # 0.0.1b0 -> 0.0.1b1
+openc3.sh cli rake version BUMP=patch,beta  # 0.0.1b1 -> 0.0.2b1
+openc3.sh cli rake version BUMP=stable      # 0.0.2b1 -> 0.0.2
+```
+
+uv writes versions in their [PEP 440](https://peps.python.org/pep-0440/) form, so `1.2.0-beta.1` becomes `1.2.0b1`.
+`post` and `dev` versions are rejected, because RubyGems would sort them in a different order than Python does.
+<% end -%>
+
+Commit the change, then release. The Release workflow builds the version in the `Rakefile` when you leave its
+version empty, and stops if you give a version that doesn't match it.
+
 ## Building non-tool / widget plugins
 
-1. <Path to COSMOS installation>/openc3.sh cli rake build VERSION=X.Y.Z (or openc3.bat for Windows)
-   - VERSION is required
+1. <Path to COSMOS installation>/openc3.sh cli rake build (or openc3.bat for Windows)
+   - The gem is built at the `Rakefile`'s `PLUGIN_VERSION`
+   - `rake build VERSION=X.Y.Z` builds a different version once, without changing any file
    - gem file will be built locally
 
-With [just](https://just.systems) installed, `just build X.Y.Z` runs the same command. Run `just` to list the
-other recipes in `justfile`. They expect `openc3.sh` one directory up; set `OPENC3_SH` to point elsewhere.
+With [just](https://just.systems) installed, `just build` runs the same command, and `just version 1.2.0` runs
+`rake version`. Run `just` to list the other recipes in `justfile`. They expect `openc3.sh` one directory up; set
+`OPENC3_SH` to point elsewhere.
 
 ## Building tool / widget plugins using a local Ruby/Node/pnpm/Rake Environment
 
 1. pnpm install --frozen-lockfile --ignore-scripts
-1. rake build VERSION=1.0.0
+1. rake build
 
 ## Building tool / widget plugins using Docker and the openc3-node container
 
@@ -158,7 +187,7 @@ docker run -it -v %cd%:/openc3/local -w /openc3/local docker.io/openc3inc/openc3
 ```
 
 1. pnpm install --frozen-lockfile --ignore-scripts
-1. rake build VERSION=1.0.0
+1. rake build
 
 ## Continuous integration
 
@@ -175,8 +204,9 @@ so the steps stay current without you updating anything here.
   doesn't build, or a microservice that won't start. The weekly run is what tells
   you a new COSMOS release broke this plugin. Once you add targets, list them in
   `expected_targets` so the install is verified against them.
-- **Release** - manual, from the Actions tab. Builds the gem, tags the commit and
-  creates a GitHub release. Publishing to the OpenC3 App Store and to RubyGems is
+- **Release** - manual, from the Actions tab. Builds the gem at the `Rakefile`'s
+  `PLUGIN_VERSION` (see [Versioning](#versioning)), tags the commit and creates a
+  GitHub release. Publishing to the OpenC3 App Store and to RubyGems is
   off until you add the matching secret and tick the box.
 
 Adding a tool or a widget needs no change to any of these. All three build a
