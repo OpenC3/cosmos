@@ -91,7 +91,7 @@ In a Python plugin, `rake version` runs `uv version`, which writes the version i
 % openc3.sh cli rake version BUMP=stable      # 0.0.2b1 -> 0.0.2
 ```
 
-uv writes versions in their [PEP 440](https://peps.python.org/pep-0440/) form, so `VERSION=1.2.0-beta.1` sets `1.2.0b1`. `rake version` rejects `post` and `dev` versions, because RubyGems sorts them differently than Python does. A Ruby plugin has no `pyproject.toml`, so it takes only `VERSION`.
+A version is `X.Y.Z`, optionally followed by a [PEP 440](https://peps.python.org/pep-0440/) prerelease: `1.2.0a1`, `1.2.0b1` or `1.2.0rc1`, with no leading zeros. Ruby plugins use this spelling too, because RubyGems stores a semver `1.2.0-beta.1` as `1.2.0.pre.beta.1`, which sorts after `1.2.0b2`, so a plugin mixing the two would order its prereleases wrong. In a Python plugin uv also accepts `VERSION=1.2.0-beta.1` and writes it as `1.2.0b1`. `post` and `dev` versions are rejected, because RubyGems sorts them before the release. A Ruby plugin has no `pyproject.toml`, so it takes only `VERSION`.
 
 Commit the change before you release. The plugin's Release workflow builds `PLUGIN_VERSION` when its version is left empty, and stops if the version you give doesn't match it.
 

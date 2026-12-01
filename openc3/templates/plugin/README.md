@@ -135,6 +135,10 @@ Change it with `rake version` rather than by hand:
 ```sh
 openc3.sh cli rake version VERSION=1.2.0
 ```
+
+A version is `X.Y.Z`, optionally followed by a [PEP 440](https://peps.python.org/pep-0440/) prerelease: `1.2.0a1`,
+`1.2.0b1` or `1.2.0rc1`. That is the spelling Python tooling writes, and every plugin uses it so that RubyGems sorts
+prereleases correctly: it would store a semver `1.2.0-beta.1` as `1.2.0.pre.beta.1`, which sorts after `1.2.0b2`.
 <% if @@language == 'py' -%>
 
 `rake version` runs `uv version`, which writes the new version into `pyproject.toml` and `uv.lock`, and then
@@ -147,8 +151,8 @@ openc3.sh cli rake version BUMP=patch,beta  # 0.0.1b1 -> 0.0.2b1
 openc3.sh cli rake version BUMP=stable      # 0.0.2b1 -> 0.0.2
 ```
 
-uv writes versions in their [PEP 440](https://peps.python.org/pep-0440/) form, so `1.2.0-beta.1` becomes `1.2.0b1`.
-`post` and `dev` versions are rejected, because RubyGems would sort them in a different order than Python does.
+uv also accepts a semver `VERSION=1.2.0-beta.1` and writes it as `1.2.0b1`. `post` and `dev` versions are
+rejected, because RubyGems would sort them in a different order than Python does.
 <% end -%>
 
 Commit the change, then release. The Release workflow builds the version in the `Rakefile` when you leave its

@@ -13,20 +13,12 @@ OFFLINE_INSTALL = /^[^#\n]*(?:offline_install|\\[uU])[^#\n]*=\s*true\b/
 # The PLUGIN_VERSION line above, which `rake version` rewrites
 PLUGIN_VERSION_LINE = /^PLUGIN_VERSION\s*=.*$/
 
-# What the release workflow accepts: semver's X.Y.Z, then either the PEP 440
-# a/b/rc suffix uv writes or a semver -prerelease. Numbers take no leading
-# zeros, as in semver. RubyGems treats any letter as a prerelease, so it would
-# sort 1.0.0.post1 before 1.0.0, and 1.0.0.dev0 after 1.0.0b0, so post and dev
-# are refused below.
-PLUGIN_VERSION_FORMAT = /\A
-  (0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)
-  (
-    (a|b|rc)(0|[1-9]\d*)                                # 1.2.0b1
-  |
-    -(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)              # 1.2.0-beta.1
-     (\.(0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*
-  )?
-\z/x
+# X.Y.Z, optionally followed by a PEP 440 prerelease (a1, b1 or rc1), with no
+# leading zeros. This is the spelling uv writes, and a ruby plugin uses it too:
+# RubyGems stores semver's 1.2.0-alpha.1 as 1.2.0.pre.alpha.1, which sorts after
+# 1.2.0b1, so a plugin mixing the two would order its prereleases wrong. post
+# and dev are left out because RubyGems sorts them before the release.
+PLUGIN_VERSION_FORMAT = /\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)((a|b|rc)(0|[1-9]\d*))?\z/
 
 desc 'Set the plugin version: rake version VERSION=X.Y.Z, or BUMP=major|minor|patch|stable|alpha|beta|rc with a pyproject.toml'
 task :version do
@@ -56,8 +48,9 @@ task :version do
     new_version = ENV['VERSION']
   end
 
-  if !new_version.match?(PLUGIN_VERSION_FORMAT) or new_version =~ /post|dev/i
-    abort "#{new_version} can't be a plugin version. Use X.Y.Z, optionally with an alpha, beta or rc suffix."
+  unless new_version.match?(PLUGIN_VERSION_FORMAT)
+    abort "#{new_version} can't be a plugin version. Use X.Y.Z, optionally followed by a PEP 440 " \
+          "prerelease: aN, bN or rcN, e.g. 1.2.0b1 rather than 1.2.0-beta.1."
   end
   abort "uv version failed" if has_pyproject and !system('uv', 'version', *uv_args, '--no-sync')
 

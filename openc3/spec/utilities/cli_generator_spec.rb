@@ -440,10 +440,8 @@ module OpenC3
 
       # The release workflow only ships X.Y.Z with an optional a/b/rc or
       # -prerelease suffix, so rake version accepts nothing it would refuse
-      # Leading zeros are refused as semver refuses them, in the release numbers
-      # and in a numeric prerelease identifier
-      ['one.two', '1.2', '1.2.0.beta1', '1.2.0+build', '01.2.0', '1.02.0', '1.2.00', '1.2.0-beta.01',
-       '1.2.0-beta..1'].each do |bad|
+      # Leading zeros are refused as semver refuses them
+      ['one.two', '1.2', '1.2.0.beta1', '1.2.0+build', '01.2.0', '1.02.0', '1.2.00', '1.2.0b01'].each do |bad|
         it "rejects #{bad}, which the release workflow would refuse" do
           run_gen(['plugin', 'test-plugin', '--ruby'])
           output, status = rake('version', "VERSION=#{bad}")
@@ -453,7 +451,21 @@ module OpenC3
         end
       end
 
-      ['0.0.0', '10.20.30', '1.2.0b0', '1.2.0rc10', '1.2.0-beta', '1.2.0-beta.0', '1.2.0-0a.1'].each do |good|
+      # RubyGems stores 1.2.0-alpha.1 as 1.2.0.pre.alpha.1, which sorts after
+      # 1.2.0b1, so a plugin mixing the spellings would order its prereleases
+      # wrong. uv only writes PEP 440, so a ruby plugin is held to it too.
+      ['1.2.0-beta.1', '1.2.0-rc.1', '1.2.0-alpha'].each do |semver|
+        it "rejects the semver prerelease #{semver} in a ruby plugin" do
+          run_gen(['plugin', 'test-plugin', '--ruby'])
+          output, status = rake('version', "VERSION=#{semver}")
+          expect(status.success?).to be false
+          expect(output).to include("#{semver} can't be a plugin version")
+          expect(output).to include('PEP 440')
+          expect(plugin_version).to eql("'0.0.1b0'")
+        end
+      end
+
+      ['0.0.0', '10.20.30', '1.2.0a1', '1.2.0b0', '1.2.0rc10'].each do |good|
         it "accepts #{good}" do
           run_gen(['plugin', 'test-plugin', '--ruby'])
           output, status = rake('version', "VERSION=#{good}")
