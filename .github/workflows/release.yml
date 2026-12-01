@@ -206,3 +206,28 @@ jobs:
       - uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c # v7.2.1
         with:
           commit_message: "[Github Action] Update version to ${{ github.event.inputs.next_version }}"
+      # Releases run from a release/* branch because main is protected and
+      # rejects the version commits. Open a PR to bring those commits back to
+      # main, or the _Coming Soon_ replacements and the next version never
+      # land there.
+      - name: Open a PR to merge the release branch back
+        if: ${{ github.ref_name != github.event.repository.default_branch }}
+        env:
+          GH_TOKEN: ${{ secrets.QA_PAT }}
+          RELEASE_BRANCH: ${{ github.ref_name }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          VERSION: ${{ github.event.inputs.version }}
+          NEXT_VERSION: ${{ github.event.inputs.next_version }}
+        run: |
+          existing=$(gh pr list --head "$RELEASE_BRANCH" --base "$BASE_BRANCH" --state open --json url --jq '.[0].url')
+          if [ -n "$existing" ]; then
+            echo "Merge-back PR already open: $existing"
+            exit 0
+          fi
+          gh pr create \
+            --head "$RELEASE_BRANCH" \
+            --base "$BASE_BRANCH" \
+            --title "chore(release): merge $RELEASE_BRANCH back to $BASE_BRANCH" \
+            --body "Brings the v$VERSION release commits back to \`$BASE_BRANCH\`: \`_Coming Soon_\` markers become $VERSION and the version moves to $NEXT_VERSION. Merge with a merge commit (not squash) so the \`v$VERSION\` tag stays reachable from \`$BASE_BRANCH\`.
+
+          Release notes: None"
