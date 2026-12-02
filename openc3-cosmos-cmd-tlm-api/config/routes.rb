@@ -306,5 +306,6 @@ Rails.application.routes.draw do
     post '/chat/stream', to: 'chat#stream'
     get '/chat/config', to: 'chat#config_show'
     post '/chat/config', to: 'chat#config_update'
+    post '/chat/models', to: 'chat#models'
   end
 end
