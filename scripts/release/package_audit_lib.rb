@@ -2245,6 +2245,83 @@ def bump_pnpm_dep(json_text, name, new_version)
   end
 end
 
+# The package.json templates `openc3cli generate tool/widget/panel` copies into
+# a user's plugin. They must stay on the versions COSMOS itself builds with: a
+# template that drifts behind breaks in ways nobody sees until a user generates
+# a plugin (eslint 10 with eslint-plugin-vue 9, two copies of astro, ...).
+TEMPLATE_PACKAGE_JSONS = %w[
+  openc3/templates/tool_vue/package.json
+  openc3/templates/widget/package.json
+  openc3/templates/panel/package.json
+].freeze
+
+# The pnpm workspace the templates follow.
+CORE_PNPM_WORKSPACE = 'openc3-cosmos-init/plugins'.freeze
+
+# Package name => the exact versions pinned across the core pnpm workspace
+# (root package.json and every packages/*/package.json). workspace: links and
+# anything that isn't a plain x.y.z (or ^x.y.z / ~x.y.z) are left out.
+def core_pnpm_versions(root_dir: ROOT_DIR)
+  versions = {}
+  Dir.glob(File.join(root_dir, CORE_PNPM_WORKSPACE, '{package.json,packages/*/package.json}')).each do |path|
+    data = JSON.parse(File.read(path))
+    %w[dependencies devDependencies].each do |section|
+      (data[section] || {}).each do |name, spec|
+        version = spec.sub(/\A[\^~]/, '')
+        next unless version.match?(/\A\d+\.\d+\.\d+\z/)
+
+        list = (versions[name] ||= [])
+        list << version unless list.include?(version)
+      end
+    end
+  end
+  versions
+end
+
+# Set every dependency in the template package.jsons to the version the core
+# pnpm workspace uses, keeping each template's ^ or ~ range marker. Run it
+# after update_outdated_pnpm: core's versions are then the ones just accepted,
+# so this needs no prompts of its own. The templates have no lockfile and
+# their package.json is ERB, so they can't be audited with pnpm in place.
+#
+# @openc3/* packages are skipped (core links them with workspace:*);
+# openc3_set_versions.rb sets them in the templates at release time. A
+# dependency core doesn't use at all is reported for a manual update.
+def sync_template_pnpm_versions(root_dir: ROOT_DIR, paths: TEMPLATE_PACKAGE_JSONS)
+  puts "\nSyncing openc3/templates package.json versions with #{CORE_PNPM_WORKSPACE}:"
+  core = core_pnpm_versions(root_dir: root_dir)
+  updated = 0
+  paths.each do |rel_path|
+    path = File.join(root_dir, rel_path)
+    body = File.read(path)
+    data = JSON.parse(body) # The ERB tags are only inside string values
+    %w[dependencies devDependencies].each do |section|
+      (data[section] || {}).each do |name, spec|
+        next if name.start_with?('@openc3/')
+
+        versions = core[name]
+        if versions.nil?
+          puts "  WARN: #{rel_path}: #{name} #{spec} isn't used by #{CORE_PNPM_WORKSPACE}; update it by hand"
+          next
+        end
+        target = versions.max_by { |v| Gem::Version.new(v) }
+        if versions.length > 1
+          puts "  WARN: #{CORE_PNPM_WORKSPACE} pins #{name} at #{versions.join(', ')}; using #{target}"
+        end
+        current = spec.sub(/\A[\^~]/, '')
+        next if current == target
+
+        body = bump_pnpm_dep(body, name, target)
+        puts "  Updated #{name} #{current} -> #{target} in #{rel_path}"
+        updated += 1
+      end
+    end
+    File.write(path, body)
+  end
+  puts "  Templates already match core." if updated == 0
+  updated
+end
+
 # Effective pnpm `minimumReleaseAge` for the current working directory, in
 # minutes. Returns 0 if unset or non-numeric.
 def pnpm_min_release_age_minutes

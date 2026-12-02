@@ -16,6 +16,7 @@
 # if purchased from OpenC3, Inc.
 
 require 'argon2'
+require 'openssl'
 require 'securerandom'
 require 'openc3/utilities/store'
 
@@ -72,13 +73,24 @@ module OpenC3
       # Handle a service password - Generally only used by ScriptRunner
       # TODO: Replace this with temporary service tokens
       service_password = ENV.fetch('OPENC3_SERVICE_PASSWORD', nil)
-      return true if service_password and service_password == token
+      return true if service_password and token.is_a?(String) and secure_compare(service_password, token)
 
       return false if service_only
 
       mode = no_password ? :token : :any
       return verify_no_service(token, mode: mode)
     end
+
+    # Compares two strings in constant time so the response time doesn't leak
+    # how much of a guess matched. Hashing both first makes them equal length,
+    # which fixed_length_secure_compare requires, and hides the secret's length.
+    # @param secret [String] the expected value
+    # @param guess [String] the value to check
+    # @return [Boolean] whether the strings are equal
+    def self.secure_compare(secret, guess)
+      OpenSSL.fixed_length_secure_compare(OpenSSL::Digest::SHA256.digest(secret), OpenSSL::Digest::SHA256.digest(guess))
+    end
+    private_class_method :secure_compare
 
     # Checks whether the provided token is a valid user password or session token.
     # @param token [String] the plaintext password or session token to check (required)

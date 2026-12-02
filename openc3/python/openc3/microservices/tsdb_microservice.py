@@ -72,14 +72,26 @@ class TsdbMicroservice(Microservice):
         self.questdb.connect_ingest()
         self.questdb.connect_query()
 
-        # Build the tables
+        # Build the tables. The operator can stop the process while this is
+        # still running (a PYMULTIGROUP creates its children one at a time), and
+        # shutdown closes the QuestDB client, so stop quietly once shut down.
         for topic in self.topics:
+            if self.cancel_thread:
+                break
             topic_parts = topic.split("__")
             target_name = topic_parts[2].strip("{}")
             packet_name = topic_parts[3]
             if target_name == "UNKNOWN":
                 continue
-            self._create_table(target_name, packet_name, topic)
+            try:
+                self._create_table(target_name, packet_name, topic)
+            except Exception:
+                if self.cancel_thread:
+                    break
+                raise
+        if self.cancel_thread:
+            # Shutdown may have run before there was a client for it to close
+            self.questdb.close()
 
         # Setup first trim time
         self.next_trim_time_ms = int(time.time() * 1000) + self.TRIM_KEEP_MS
@@ -297,6 +309,9 @@ class TsdbMicroservice(Microservice):
     def shutdown(self):
         """Graceful shutdown."""
         super().shutdown()
+        # Shutdown can run before __init__ creates the client
+        if getattr(self, "questdb", None) is None:
+            return
         try:
             self.questdb.flush()
         except QuestDBError as error:

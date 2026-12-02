@@ -243,6 +243,7 @@ import {
 } from '@openc3/js-common/services'
 import WidgetComponents from '@/widgets/WidgetComponents'
 import { AGING_UPDATES } from '@/widgets/VWidget'
+import { SerialUpdater } from '@/util/serialUpdater'
 import EditScreenDialog from './EditScreenDialog.vue'
 
 const MAX_ERRORS = 20
@@ -401,6 +402,7 @@ export default {
       screenValues: {},
       updateCounter: 0,
       updater: null,
+      closed: false,
       screenId: uniqueId('openc3-screen_'),
       tlmAvailableTimeout: null,
     }
@@ -458,6 +460,8 @@ export default {
           // The play button restarts the updater
           clearInterval(this.updater)
           this.updater = null
+          // Drop the realtime poll still running, if any
+          this.poller.reset()
         }
       },
     },
@@ -469,6 +473,9 @@ export default {
             clearInterval(this.updater)
             this.updater = null
           }
+          // Drop the poll still running, if any, so it doesn't overwrite the
+          // frozen values
+          this.poller.reset()
         } else if (this.playbackMode === 'realtime') {
           // Resume updates when unfrozen
           this.updateRefreshInterval()
@@ -510,6 +517,17 @@ export default {
     // reactive, nothing renders from it.
     this.unchangedCounts = {}
     this.api = new OpenC3Api()
+    // One realtime get_tlm_values at a time so a slow server (e.g. LATEST
+    // items on a large target) doesn't get a new request every polling period.
+    // An update asked for meanwhile, like the poll after the screen's items
+    // change, runs once the current one ends.
+    // Checked again before a queued update, which can come due after the
+    // screen was frozen, switched to playback or closed.
+    this.poller = new SerialUpdater((isStale) => this.fetchValues(isStale), {
+      queue: true,
+      canRun: () =>
+        !this.frozen && this.playbackMode === 'realtime' && !this.closed,
+    })
     this.configParser = new ConfigParserService()
     this.parseDefinition()
     this.screenKey = Math.floor(Math.random() * 1000000)
@@ -531,6 +549,8 @@ export default {
     }
   },
   unmounted() {
+    this.closed = true
+    this.poller.reset()
     if (this.updater != null) {
       clearInterval(this.updater)
       this.updater = null
@@ -1120,13 +1140,30 @@ export default {
       if (this.frozen) {
         return
       }
+      // Playback asks for a different time on every step, and showing each
+      // as it arrives keeps the display moving even when the historical
+      // lookup takes longer than a step
+      if (this.playbackMode === 'playback') {
+        void this.fetchValues() // Handles its own errors
+        return
+      }
+      void this.poller.run() // fetchValues handles its own errors
+    },
+    // isStale() is true once the poller has been reset, e.g. by freezing the
+    // screen, meaning this request's values are no longer wanted
+    fetchValues: function (isStale = () => false) {
+      // Frozen screens show saved values
+      if (this.frozen) {
+        return
+      }
       // Only pass the dateTime if we're in playback mode, null means realtime
       let dateTime =
         this.playbackMode === 'playback' ? this.playbackDateTime : null
-      if (this.actualScreenItems.length !== 0) {
-        this.api
+      const items = this.actualScreenItems
+      if (items.length !== 0) {
+        return this.api
           .get_tlm_values(
-            this.actualScreenItems,
+            items,
             this.staleTime,
             this.cacheTimeout,
             dateTime,
@@ -1137,6 +1174,17 @@ export default {
             { 'Ignore-Errors': '403' },
           )
           .then((data) => {
+            // The items changed while this was running. Their update is
+            // queued behind this one, so drop these values. Also drop them if
+            // the screen was frozen or closed meanwhile.
+            if (
+              items !== this.actualScreenItems ||
+              isStale() ||
+              this.frozen ||
+              this.closed
+            ) {
+              return
+            }
             if (data && data.length > 0) {
               this.updateValues(data)
               // Clear the errors from this poll on a successful fetch, but not
@@ -1146,6 +1194,9 @@ export default {
             }
           })
           .catch((error) => {
+            if (isStale() || this.closed) {
+              return
+            }
             // Note: OpenC3Api rejects with an Error built from the server
             // response so the message is the useful part. JSON.stringify on an
             // Error returns '{}' because its fields aren't enumerable.

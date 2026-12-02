@@ -49,3 +49,4 @@ export {
 } from './settingsCache'
 export { runButtonScript } from './buttonScriptSandbox'
 export { OutOfLimitsSync } from './outOfLimitsSync'
+export { SerialUpdater } from './serialUpdater'

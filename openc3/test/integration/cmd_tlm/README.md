@@ -26,7 +26,10 @@ By default this writes `generated/targets/BIG/cmd_tlm/{tlm.txt,cmd.txt,limits_gr
 
 States are named `S0`, `S1`, and so on, with values counting up from 0.
 `--tlm-item1-states` and `--cmd-param1-states` change the size of the one
-large state list.
+large state list. The exception is each packet's ID item or parameter, which
+gets one state named after its packet (`PKT7` or `CMD7`) with the packet's ID
+as its value, so every command passes validation with its default OPCODE. The
+rest of the ID's share of the states goes to the next item or parameter.
 
 The defaults are sized so the installed plugin fits in a 16 GB Docker VM. Each
 of the target's microservices loads the whole definition (about 1.1 KB per

@@ -657,6 +657,73 @@ module OpenC3
         tf.unlink
       end
 
+      # The XTCE schema default for IntegerDataEncoding/@encoding is "unsigned"
+      it "treats an IntegerDataEncoding without an encoding attribute as unsigned" do
+        tf = telemetry_file("TGT") do |file|
+          file.puts "<xtce:ParameterTypeSet>"
+          file.puts "  <xtce:IntegerParameterType name=\"ID_Type\">"
+          file.puts "    <xtce:IntegerDataEncoding sizeInBits=\"4\"/>"
+          file.puts "  </xtce:IntegerParameterType>"
+          file.puts "  <xtce:IntegerParameterType name=\"PAD_Type\" signed=\"true\">"
+          file.puts "    <xtce:IntegerDataEncoding sizeInBits=\"4\"/>"
+          file.puts "  </xtce:IntegerParameterType>"
+          file.puts "  <xtce:IntegerParameterType name=\"VALUE_Type\">"
+          file.puts "    <xtce:IntegerDataEncoding sizeInBits=\"16\"/>"
+          file.puts "  </xtce:IntegerParameterType>"
+          file.puts "  <xtce:IntegerParameterType name=\"SIGNED_Type\">"
+          file.puts "    <xtce:IntegerDataEncoding sizeInBits=\"8\" encoding=\"twosComplement\"/>"
+          file.puts "  </xtce:IntegerParameterType>"
+          file.puts "  <xtce:IntegerParameterType name=\"RAW_SIGNED_Type\" signed=\"false\">"
+          file.puts "    <xtce:IntegerDataEncoding sizeInBits=\"8\" encoding=\"twosComplement\"/>"
+          file.puts "  </xtce:IntegerParameterType>"
+          file.puts "</xtce:ParameterTypeSet>"
+          file.puts "<xtce:ParameterSet>"
+          file.puts "  <xtce:Parameter name=\"PKT_ID\" parameterTypeRef=\"ID_Type\"/>"
+          file.puts "  <xtce:Parameter name=\"PAD\" parameterTypeRef=\"PAD_Type\"/>"
+          file.puts "  <xtce:Parameter name=\"VALUE\" parameterTypeRef=\"VALUE_Type\"/>"
+          file.puts "  <xtce:Parameter name=\"SIGNED\" parameterTypeRef=\"SIGNED_Type\"/>"
+          file.puts "  <xtce:Parameter name=\"RAW_SIGNED\" parameterTypeRef=\"RAW_SIGNED_Type\"/>"
+          file.puts "</xtce:ParameterSet>"
+          file.puts "<xtce:ContainerSet>"
+          file.puts "  <xtce:SequenceContainer name=\"HEADER\" abstract=\"true\">"
+          file.puts "    <xtce:EntryList>"
+          file.puts "      <xtce:ParameterRefEntry parameterRef=\"PKT_ID\"/>"
+          file.puts "      <xtce:ParameterRefEntry parameterRef=\"PAD\"/>"
+          file.puts "    </xtce:EntryList>"
+          file.puts "  </xtce:SequenceContainer>"
+          file.puts "  <xtce:SequenceContainer name=\"STATUS\">"
+          file.puts "    <xtce:EntryList>"
+          file.puts "      <xtce:ParameterRefEntry parameterRef=\"VALUE\"/>"
+          file.puts "      <xtce:ParameterRefEntry parameterRef=\"SIGNED\"/>"
+          file.puts "      <xtce:ParameterRefEntry parameterRef=\"RAW_SIGNED\"/>"
+          file.puts "    </xtce:EntryList>"
+          file.puts "    <xtce:BaseContainer containerRef=\"HEADER\">"
+          file.puts "      <xtce:RestrictionCriteria>"
+          file.puts "        <xtce:Comparison parameterRef=\"PKT_ID\" value=\"15\"/>"
+          file.puts "      </xtce:RestrictionCriteria>"
+          file.puts "    </xtce:BaseContainer>"
+          file.puts "  </xtce:SequenceContainer>"
+          file.puts "</xtce:ContainerSet>"
+        end
+
+        @pc.process_file(tf.path, 'TGT')
+        packet = @pc.telemetry['TGT']['STATUS']
+        expect(packet.get_item('PKT_ID').data_type).to eql :UINT
+        # signed describes the engineering value, the encoding describes the raw bits
+        expect(packet.get_item('PAD').data_type).to eql :UINT
+        expect(packet.get_item('VALUE').data_type).to eql :UINT
+        expect(packet.get_item('SIGNED').data_type).to eql :INT
+        # An explicit encoding wins over signed="false" (the engineering value)
+        expect(packet.get_item('RAW_SIGNED').data_type).to eql :INT
+
+        buffer = ["F00001FFFE"].pack('H*')
+        expect(packet.read('PKT_ID', :RAW, buffer)).to eql 15
+        expect(packet.read('SIGNED', :RAW, buffer)).to eql(-1)
+        expect(packet.read('RAW_SIGNED', :RAW, buffer)).to eql(-2)
+        expect(packet.identify?(buffer)).to be true
+        tf.unlink
+      end
+
       it "processes boolean telemetry" do
         tf = telemetry_file("TGT") do |file|
           file.puts "<xtce:ParameterTypeSet>"
@@ -712,11 +779,11 @@ module OpenC3
         expect(packet.get_item('A').states).to eql({ "NO" => "0", "YES" => "1" })
         expect(packet.get_item('B').bit_offset).to eql 8
         expect(packet.get_item('B').bit_size).to eql 16
-        expect(packet.get_item('B').data_type).to eql :INT
+        expect(packet.get_item('B').data_type).to eql :UINT
         expect(packet.get_item('B').states).to eql({ "FALSE" => 0, "TRUE" => 1 })
         expect(packet.get_item('C').bit_offset).to eql 24
         expect(packet.get_item('C').bit_size).to eql 8
-        expect(packet.get_item('C').data_type).to eql :INT
+        expect(packet.get_item('C').data_type).to eql :UINT
         expect(packet.get_item('B').states).to eql({ "FALSE" => 0, "TRUE" => 1 })
         tf.unlink
       end

@@ -113,7 +113,7 @@ class RouterTopic(Topic):
                 target_name = packet.target_name
             packet_name = "UNKNOWN"
             if packet.packet_name is not None:
-                packet = packet.packet_name
+                packet_name = packet.packet_name
             raise RuntimeError(f"No route for command: {target_name} {packet_name}")
 
     @classmethod
