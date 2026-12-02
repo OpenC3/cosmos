@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 
 # Modified by OpenC3, Inc.
-# All changes Copyright 2025, OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
 # All Rights Reserved
 #
 # This file may also be used under the terms of a commercial license
@@ -19,13 +19,15 @@
   <div>
     <!-- Dialog for adding a new component to a tab -->
     <!-- width chosen to fit target-packet-item-chooser at full width -->
+    <!-- scrollable keeps the Create button on screen as packets are added -->
     <v-dialog
       v-model="show"
       persistent
+      scrollable
       width="1200"
       @keydown.esc="cancelAddComponent"
     >
-      <v-card>
+      <v-card class="add-component-card">
         <v-toolbar height="24">
           <v-spacer />
           <span> Configure Component </span>
@@ -269,3 +271,13 @@ export default {
   },
 }
 </script>
+
+<style scoped>
+/* tool-base sets overflow: initial on every v-card
+   (openc3-tool-base/src/assets/stylesheets/layout/_overrides.scss), which
+   stops the card shrinking to fit the scrollable dialog. Without this the
+   card grows past the window and the card text never scrolls. */
+.add-component-card {
+  min-height: 0;
+}
+</style>

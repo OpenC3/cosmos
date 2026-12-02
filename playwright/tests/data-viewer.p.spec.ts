@@ -557,6 +557,103 @@ test('displays event message format', async ({ page, utils }) => {
     )
 })
 
+// Open the add component dialog with the COSMOS Item Table selected
+async function chooseItemTable(page) {
+  await page.locator('[data-test="new-tab"]').click()
+  await page.locator('[data-test="select-component"]').click()
+  await page.getByText('COSMOS Item Table').click()
+  await expect(
+    page.locator('.v-list-item-title').getByText('COSMOS Item Table'),
+  ).not.toBeVisible()
+}
+
+async function addItems(page, utils, items: string[]) {
+  for (const item of items) {
+    await utils.selectTargetPacketItem('INST', 'HEALTH_STATUS', item)
+    await page.locator('button:has-text("Add Item")').click()
+  }
+}
+
+test('keeps the create button visible with many items', async ({
+  page,
+  utils,
+}) => {
+  // A short window so a handful of items overflows the dialog
+  await page.setViewportSize({ width: 1600, height: 600 })
+  await chooseItemTable(page)
+  await addItems(page, utils, [
+    'TEMP1',
+    'TEMP2',
+    'TEMP3',
+    'TEMP4',
+    'GROUND1STATUS',
+    'GROUND2STATUS',
+    'CCSDSVER',
+    'CCSDSTYPE',
+  ])
+  await expect(page.locator('[data-test=add-component]')).toBeInViewport()
+  await page.locator('[data-test=add-component]').click()
+  await expect(page.locator('[data-test=item-table]')).toBeVisible()
+})
+
+test('displays items in a table', async ({ page, utils }) => {
+  await page.locator('[data-test="data-viewer-file"]').click()
+  await page.getByText('Reset Configuration').click()
+
+  await chooseItemTable(page)
+  await addItems(page, utils, ['TEMP1', 'TEMP2'])
+  await page.locator('[data-test=add-component]').click()
+  await page.locator('[data-test="start-button"]').click()
+
+  const table = page.locator('[data-test=item-table]')
+  await expect(table.locator('thead th')).toHaveText([
+    'PACKET TIME',
+    'TEMP1',
+    'TEMP2',
+  ])
+  // Each row is: PACKET TIME | TEMP1 | TEMP2
+  const row = table.locator('tr.v-data-table__tr').first()
+  await expect(row.locator('td').nth(0)).toHaveText(
+    /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/,
+  )
+  await expect(row.locator('td').nth(1)).toHaveText(/.*\.\d{3} C/)
+  await expect(row.locator('td').nth(2)).toHaveText(/.*\.\d{3} C/)
+  // A new row is added for each packet
+  await expect
+    .poll(() => table.locator('tr.v-data-table__tr').count())
+    .toBeGreaterThan(1)
+})
+
+test('displays only changed items in a table', async ({ page, utils }) => {
+  await page.locator('[data-test="data-viewer-file"]').click()
+  await page.getByText('Reset Configuration').click()
+
+  await chooseItemTable(page)
+  // CCSDSVER is always 0 which also checks that falsy values are displayed
+  await page.locator('[data-test=add-packet-value-type]').click()
+  await page.getByRole('option', { name: 'RAW', exact: true }).click()
+  await addItems(page, utils, ['CCSDSVER'])
+  await page.locator('[data-test=add-component]').click()
+  await page.locator('[data-test="start-button"]').click()
+
+  // Every packet is shown until only changes is turned on
+  const rows = page.locator('[data-test=item-table] tr.v-data-table__tr')
+  await expect(rows.first().locator('td').nth(1)).toHaveText('0')
+  await expect.poll(() => rows.count()).toBeGreaterThan(2)
+
+  // Turning on only changes also hides the rows already in the table.
+  // The value never changes so only the first packet is shown.
+  await page.locator('[data-test=item-table-only-changes] input').check()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first().locator('td').nth(1)).toHaveText('0')
+  await utils.sleep(3000) // HEALTH_STATUS arrives at 1Hz
+  await expect(rows).toHaveCount(1)
+
+  // Turning off only changes shows every packet again
+  await page.locator('[data-test=item-table-only-changes] input').uncheck()
+  await expect.poll(() => rows.count()).toBeGreaterThan(4)
+})
+
 // TODO: Additional testing to cover the following:
 // - Multiple tabs, packet vs items
 // - Multiple tabs with the same packet, then delete a tab and verify the other continues

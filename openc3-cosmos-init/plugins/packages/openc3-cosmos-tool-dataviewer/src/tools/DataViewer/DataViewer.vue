@@ -269,6 +269,8 @@ import DynamicComponent from '@/tools/DataViewer/DynamicComponent'
 // Import the built-in DataViewer components
 import DumpComponent from '@/tools/DataViewer/DumpComponent'
 import EventMessageComponent from '@/tools/DataViewer/EventMessageComponent'
+import ItemTableComponent from '@/tools/DataViewer/ItemTableComponent'
+import { itemKey } from '@/tools/DataViewer/itemKey'
 import ValueComponent from '@/tools/DataViewer/ValueComponent'
 
 export default {
@@ -280,6 +282,7 @@ export default {
     DynamicComponent,
     DumpComponent,
     EventMessageComponent,
+    ItemTableComponent,
     ValueComponent,
     TopBar,
   },
@@ -307,6 +310,11 @@ export default {
           value: 'EventMessageComponent',
           items: true,
           array: true,
+        },
+        {
+          label: 'COSMOS Item Table',
+          value: 'ItemTableComponent',
+          items: true,
         },
       ],
       counter: 0,
@@ -541,6 +549,10 @@ export default {
         this.warning = true
       }
       this.running = true
+      // Clear any per-run state like ItemTableComponent's last values
+      this.config.tabs.forEach((tab) => {
+        this.$refs[tab.ref]?.[0]?.reset?.()
+      })
       this.addToSubscription()
     },
     stop: function () {
@@ -714,7 +726,8 @@ export default {
               newItem['__received_time'] = item['__received_time']
               let found = false
               keys.forEach((key) => {
-                if (item[key]) {
+                // Check for undefined since 0, false and '' are valid values
+                if (item[key] !== undefined) {
                   found = true
                   newItem[key] = item[key]
                 }
@@ -770,17 +783,7 @@ export default {
       if (packet.mode === 'DECOM') key += `__${packet.valueType}`
       return key
     },
-    itemKey: function (item) {
-      let key = item.mode + '__'
-      if (item.cmdOrTlm === 'TLM') {
-        key += 'TLM'
-      } else {
-        key += 'CMD'
-      }
-      key += `__${item.targetName}__${item.packetName}__${item.itemName}`
-      if (item.mode === 'DECOM') key += `__${item.valueType}`
-      return key
-    },
+    itemKey,
     // Maybe combine subscriptionKey with itemSubscriptionKey
     subscriptionKey: function (packet) {
       const cmdOrTlm = packet.cmdOrTlm.toUpperCase()
