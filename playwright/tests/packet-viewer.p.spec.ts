@@ -732,6 +732,45 @@ test('searches items despite typos', async ({ page }) => {
   await expect(page.locator('tr:has(td div:text-is("TEMP1"))')).toHaveCount(0)
 })
 
+test('lists the item whose full name is typed first', async ({ page }) => {
+  await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
+  await expect(
+    page.locator('tr:has(td div:text-is("TEMP1_MEGA"))'),
+  ).toBeVisible()
+
+  // Names containing TEMP1 still show, but not TEMP2, which is only a typo
+  // away
+  await page.locator('[data-test="search"] input').fill('temp1')
+  await expect(
+    page
+      .locator('tr:has(td:nth-child(2))')
+      .nth(0)
+      .locator('td div:text-is("TEMP1")'),
+  ).toBeVisible()
+  await expect(
+    page.locator('tr:has(td div:text-is("TEMP1_MEGA"))'),
+  ).toBeVisible()
+  await expect(page.locator('tr:has(td div:text-is("TEMP2"))')).toHaveCount(0)
+})
+
+test('allows typos only when nothing matches as typed', async ({ page }) => {
+  await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
+  await expect(
+    page.locator('tr:has(td div:text-is("TEMP1_MEGA"))'),
+  ).toBeVisible()
+
+  // TEMP1HIGH and TEMP1_MEGA are each a typo away from temp1m, but
+  // TEMP1MAX, TEMP1MIN and TEMP1MEAN contain it as typed
+  await page.locator('[data-test="search"] input').fill('temp1m')
+  await expect(page.locator('tr:has(td div:text-is("TEMP1MAX"))')).toBeVisible()
+  await expect
+    .poll(() => page.locator('tr:has(td:nth-child(2))').count())
+    .toEqual(3)
+  await expect(page.locator('tr:has(td div:text-is("TEMP1HIGH"))')).toHaveCount(
+    0,
+  )
+})
+
 test('searches item names rather than values', async ({ page }) => {
   await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
   const row = page.locator('tr:has(td div:text-is("GROUND1STATUS"))')
