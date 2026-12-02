@@ -138,7 +138,7 @@
 
 <script setup>
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
-import _ from 'lodash'
+import debounce from 'lodash/debounce'
 import { useDownloadFile } from '@openc3/vue-common/composables'
 import { itemKey } from '@/tools/DataViewer/itemKey'
 
@@ -183,7 +183,7 @@ const filterText = ref(null)
 const search = ref(null)
 watch(
   filterText,
-  _.debounce((val) => (search.value = val), 300),
+  debounce((val) => (search.value = val), 300),
 )
 // Last value seen for each item, used by "Only show changes"
 let lastValues = {}
