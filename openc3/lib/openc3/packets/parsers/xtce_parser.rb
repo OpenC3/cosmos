@@ -211,6 +211,7 @@ module OpenC3
         end
         @current_type.xtce_encoding = 'IntegerDataEncoding'
         @current_type.signed = 'false'
+        @current_type.encoding = 'unsigned'
         return false # Already recursed
 
       when 'EnumeratedParameterType', 'EnumeratedArgumentType',
@@ -401,6 +402,14 @@ module OpenC3
           @current_type[att.name] = att.value
         end
         @current_type.sizeInBits = 8 unless element.attributes['sizeInBits']
+        # The XTCE schema default for IntegerDataEncoding/@encoding is 'unsigned'.
+        # The encoding describes the raw bits, which is what the COSMOS data type
+        # represents, so it decides INT vs UINT regardless of the type's signed attribute.
+        # StringDataEncoding also has an encoding attribute (e.g. UTF-8) so only
+        # apply this default to integers.
+        if element.name == 'IntegerDataEncoding' && !element.attributes['encoding']
+          @current_type.encoding = 'unsigned'
+        end
 
         case element.attributes['byteOrder'].to_s
         when 'mostSignificantByteFirst'
@@ -664,7 +673,13 @@ module OpenC3
       data_type = nil
       case type.xtce_encoding
       when 'IntegerDataEncoding'
-        if type.signed == 'false' || type.encoding == 'unsigned'
+        # The COSMOS data type describes the raw bits, which is what the XTCE
+        # encoding describes. The signed attribute describes the engineering
+        # value, so only fall back to it when there is no encoding, e.g. an
+        # IntegerParameterType without an IntegerDataEncoding.
+        if type.encoding
+          data_type = (type.encoding == 'unsigned') ? :UINT : :INT
+        elsif type.signed == 'false'
           data_type = :UINT
         else
           data_type = :INT
