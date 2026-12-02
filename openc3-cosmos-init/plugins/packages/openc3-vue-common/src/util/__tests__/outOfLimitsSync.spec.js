@@ -11,7 +11,7 @@
 # if purchased from OpenC3, Inc.
 */
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OutOfLimitsSync } from '../outOfLimitsSync'
 
 function message(event) {
@@ -51,7 +51,9 @@ function setup() {
       loads.push(load)
       return load.promise
     },
-    reset: (items) => calls.push(['reset', items]),
+    // A reload after missed events is marked so the list can be merged
+    reset: (items, { trimmed }) =>
+      calls.push([trimmed ? 'reset trimmed' : 'reset', items]),
     apply: (event) => calls.push(['apply', event.item_name || event.type]),
     onError,
   })
@@ -59,6 +61,10 @@ function setup() {
 }
 
 describe('OutOfLimitsSync', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('applies events when not loading', () => {
     const { sync, loads, calls } = setup()
     sync.handleMessages([change('A', 'RED'), message({ type: 'LIMITS_SET' })])
@@ -80,7 +86,7 @@ describe('OutOfLimitsSync', () => {
     await vi.waitFor(() => expect(calls.length).toBe(4))
     expect(calls).toEqual([
       ['apply', 'A'],
-      ['reset', [['TGT', 'PKT', 'X', 'RED']]],
+      ['reset trimmed', [['TGT', 'PKT', 'X', 'RED']]],
       ['apply', 'B'],
       ['apply', 'C'],
     ])
@@ -115,7 +121,7 @@ describe('OutOfLimitsSync', () => {
     loads[1].resolve([['TGT', 'PKT', 'Y', 'RED']])
     await vi.waitFor(() => expect(calls.length).toBe(3))
     expect(calls.slice(1)).toEqual([
-      ['reset', [['TGT', 'PKT', 'Y', 'RED']]],
+      ['reset trimmed', [['TGT', 'PKT', 'Y', 'RED']]],
       ['apply', 'A'],
     ])
   })
@@ -145,6 +151,74 @@ describe('OutOfLimitsSync', () => {
     await done
     expect(onError).toHaveBeenCalledWith(error)
     expect(calls).toEqual([['apply', 'A']])
+    sync.stop()
+  })
+
+  it('retries a failed load with backoff until it succeeds', async () => {
+    vi.useFakeTimers()
+    const { sync, loads, calls, onError } = setup()
+    sync.handleMessages([TRIMMED])
+    loads[0].reject(new Error('down'))
+    await vi.advanceTimersByTimeAsync(999)
+    expect(loads.length).toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(loads.length).toBe(2)
+
+    // The next wait is longer
+    loads[1].reject(new Error('still down'))
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(loads.length).toBe(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(loads.length).toBe(3)
+    expect(onError).toHaveBeenCalledTimes(2)
+
+    // A retry is still a reload after missed events
+    loads[2].resolve([['TGT', 'PKT', 'X', 'RED']])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toEqual([['reset trimmed', [['TGT', 'PKT', 'X', 'RED']]]])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(loads.length).toBe(3)
+  })
+
+  it('starts the backoff over after a load succeeds', async () => {
+    vi.useFakeTimers()
+    const { sync, loads } = setup()
+    sync.reload()
+    loads[0].reject(new Error('down'))
+    await vi.advanceTimersByTimeAsync(1000)
+    loads[1].resolve([])
+    await vi.advanceTimersByTimeAsync(0)
+    sync.reload()
+    loads[2].reject(new Error('down'))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(loads.length).toBe(4)
+  })
+
+  it('keeps a full reload when events are trimmed before its retry', async () => {
+    vi.useFakeTimers()
+    const { sync, loads, calls } = setup()
+    sync.reload()
+    loads[0].reject(new Error('down'))
+    await vi.advanceTimersByTimeAsync(0)
+    // The retry is waiting, so this loads now instead
+    sync.handleMessages([TRIMMED])
+    expect(loads.length).toBe(2)
+    loads[1].resolve([])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls).toEqual([['reset', []]])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(loads.length).toBe(2)
+  })
+
+  it('cancels a scheduled retry when stopped', async () => {
+    vi.useFakeTimers()
+    const { sync, loads } = setup()
+    sync.reload()
+    loads[0].reject(new Error('down'))
+    await vi.advanceTimersByTimeAsync(0)
+    sync.stop()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(loads.length).toBe(1)
   })
 
   it('drops a reload in progress when stopped', async () => {

@@ -12,7 +12,12 @@
 */
 
 import { describe, expect, it } from 'vitest'
-import { findItem, isIgnored, overallState } from '../limitsItems'
+import {
+  findItem,
+  isIgnored,
+  mergeOutOfLimits,
+  overallState,
+} from '../limitsItems'
 
 function row(key, limitsState) {
   return { key, limitsState }
@@ -66,5 +71,62 @@ describe('overallState', () => {
     const items = [row('A__B__TEMP1', 'RED'), row('A__B__TEMP10', 'YELLOW')]
     expect(overallState(items, ['A__B__TEMP1'])).toBe('YELLOW')
     expect(overallState(items, ['A__B'])).toBe('GREEN')
+  })
+})
+
+describe('mergeOutOfLimits', () => {
+  // A new row from a get_out_of_limits item, stamped with the reload time
+  function newRow(item) {
+    return { key: item.slice(0, 3).join('__'), limitsState: item[3], new: true }
+  }
+
+  it('keeps rows for items back in limits so the operator can review them', () => {
+    const rows = [
+      { key: 'A__B__TEMP1', limitsState: 'RED', timestamp: 't1' },
+      { key: 'A__B__TEMP2', limitsState: 'GREEN_HIGH', timestamp: 't2' },
+    ]
+    expect(mergeOutOfLimits(rows, [], [], newRow)).toEqual([
+      { key: 'A__B__TEMP1', limitsState: 'GREEN', timestamp: 't1' },
+      { key: 'A__B__TEMP2', limitsState: 'GREEN_HIGH', timestamp: 't2' },
+    ])
+  })
+
+  it('updates the state of rows still out of limits and keeps their time', () => {
+    const rows = [
+      { key: 'A__B__TEMP1', limitsState: 'YELLOW', timestamp: 't1' },
+    ]
+    expect(
+      mergeOutOfLimits(rows, [['A', 'B', 'TEMP1', 'RED_LOW']], [], newRow),
+    ).toEqual([{ key: 'A__B__TEMP1', limitsState: 'RED_LOW', timestamp: 't1' }])
+  })
+
+  it('adds rows for items newly out of limits', () => {
+    const rows = [{ key: 'A__B__TEMP1', limitsState: 'RED', timestamp: 't1' }]
+    expect(
+      mergeOutOfLimits(
+        rows,
+        [
+          ['A', 'B', 'TEMP1', 'RED'],
+          ['A', 'B', 'TEMP10', 'YELLOW'],
+        ],
+        [],
+        newRow,
+      ),
+    ).toEqual([
+      { key: 'A__B__TEMP1', limitsState: 'RED', timestamp: 't1' },
+      { key: 'A__B__TEMP10', limitsState: 'YELLOW', new: true },
+    ])
+  })
+
+  it('leaves out ignored items', () => {
+    const rows = [{ key: 'A__B__TEMP1', limitsState: 'RED', timestamp: 't1' }]
+    const loaded = [
+      ['A', 'B', 'TEMP1', 'RED'],
+      ['A', 'C', 'TEMP2', 'RED'],
+    ]
+    expect(mergeOutOfLimits(rows, loaded, ['A__B__TEMP1'], newRow)).toEqual([
+      { key: 'A__C__TEMP2', limitsState: 'RED', new: true },
+    ])
+    expect(mergeOutOfLimits(rows, loaded, ['A__C'], newRow)).toEqual(rows)
   })
 })

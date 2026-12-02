@@ -35,3 +35,30 @@ export function overallState(items, ignored) {
   }
   return overall
 }
+
+// Merges a reload after missed limits events (get_out_of_limits items) into
+// the rows. Rows stay until the operator hides them, so a row whose item is
+// back in limits is kept and shown GREEN, and a row keeps the time it was
+// added. newRow(item) makes the row for an item that has none.
+export function mergeOutOfLimits(rows, loaded, ignored, newRow) {
+  const loadedByKey = new Map()
+  for (const item of loaded) {
+    const key = item.slice(0, 3).join('__')
+    if (!isIgnored(ignored, key)) loadedByKey.set(key, item)
+  }
+  const merged = []
+  for (const row of rows) {
+    if (isIgnored(ignored, row.key)) continue
+    const item = loadedByKey.get(row.key)
+    if (item) {
+      merged.push({ ...row, limitsState: item[3] })
+      loadedByKey.delete(row.key)
+    } else if (/RED|YELLOW/.test(row.limitsState ?? '')) {
+      merged.push({ ...row, limitsState: 'GREEN' })
+    } else {
+      merged.push(row)
+    }
+  }
+  for (const item of loadedByKey.values()) merged.push(newRow(item))
+  return merged
+}

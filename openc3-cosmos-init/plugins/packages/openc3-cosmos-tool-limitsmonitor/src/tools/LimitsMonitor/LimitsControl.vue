@@ -207,7 +207,12 @@
 import { Cable, OpenC3Api } from '@openc3/js-common/services'
 import { OutOfLimitsSync, TimeFilters } from '@openc3/vue-common/util'
 import { ValueWidget, ValuelimitsbarWidget } from '@openc3/vue-common/widgets'
-import { findItem, isIgnored, overallState } from './limitsItems'
+import {
+  findItem,
+  isIgnored,
+  mergeOutOfLimits,
+  overallState,
+} from './limitsItems'
 
 export default {
   components: {
@@ -321,7 +326,20 @@ export default {
     // Reloads the list when the channel missed limits events
     this.outOfLimitsSync = new OutOfLimitsSync({
       load: () => this.api.get_out_of_limits(),
-      reset: (items) => this.setOutOfLimits(items),
+      reset: (items, { trimmed }) => {
+        if (trimmed) {
+          // Keep the rows the operator hasn't hidden, like events do
+          this.items = mergeOutOfLimits(
+            this.items,
+            items,
+            this.ignored,
+            this.newItem,
+          )
+          this.calcOverallState()
+        } else {
+          this.setOutOfLimits(items)
+        }
+      },
       apply: (event) => this.handleEvent(event),
     })
     // Value is passed in as the list of ignored items
@@ -408,22 +426,20 @@ export default {
       this.outOfLimitsSync.reload()
     },
     setOutOfLimits(items) {
-      const newItems = []
-      for (const item of items) {
-        const key = item.slice(0, 3).join('__')
-        if (isIgnored(this.ignored, key)) {
-          continue
-        }
-        newItems.push({
-          key,
-          parameters: [item[0], item[1], this.escapeBrackets(item[2])],
-          timestamp: this.formatDateTime(new Date(), this.timeZone),
-          limitsState: item[3],
-          limits: !(item[3] == 'YELLOW' || item[3] == 'RED'),
-        })
-      }
-      this.items = newItems
+      this.items = items
+        .filter((item) => !isIgnored(this.ignored, item.slice(0, 3).join('__')))
+        .map(this.newItem)
       this.calcOverallState()
+    },
+    // The row for a get_out_of_limits item: [target, packet, item, state]
+    newItem(item) {
+      return {
+        key: item.slice(0, 3).join('__'),
+        parameters: [item[0], item[1], this.escapeBrackets(item[2])],
+        timestamp: this.formatDateTime(new Date(), this.timeZone),
+        limitsState: item[3],
+        limits: !(item[3] == 'YELLOW' || item[3] == 'RED'),
+      }
     },
     calcOverallState() {
       this.overallState = overallState(this.items, this.ignored)
