@@ -303,7 +303,7 @@ module OpenC3
       when 'SizeInBits'
         xtce_recurse_element(element) do |block_element|
           if block_element.name == 'FixedValue'
-            @current_type.sizeInBits = Integer(block_element.text)
+            @current_type.sizeInBits = xtce_integer(block_element.text)
             false
           else
             true
@@ -373,7 +373,7 @@ module OpenC3
 
       when 'Enumeration'
         @current_type.states ||= {}
-        @current_type.states[element['label']] = Integer(element['value'])
+        @current_type.states[element['label']] = xtce_integer(element['value'])
 
       when 'Encoding'
         if element.attributes['units']
@@ -490,7 +490,7 @@ module OpenC3
         # item's name when an alias restored the original.
         parameter = @parameters[element['parameterRef']]
         item = @current_packet.get_item(parameter ? cosmos_item_name(parameter) : element['parameterRef'])
-        item.id_value = Integer(element['value'])
+        item.id_value = xtce_comparison_value(item, element)
         if @current_cmd_or_tlm == PacketConfig::COMMAND
           item.default = item.id_value
         end
@@ -520,7 +520,7 @@ module OpenC3
           item.id_value = item.states[value.to_s.upcase]
           item.default = item.id_value
         else
-          item.id_value = Integer(value)
+          item.id_value = xtce_integer(value)
           item.default = item.id_value
         end
         @current_packet.update_id_items(item)
@@ -533,6 +533,40 @@ module OpenC3
       return true # Recurse further
     end
 
+    # The raw ID value a Comparison sets. useCalibratedValue defaults to true, which makes
+    # the value an enumeration label for an enumerated parameter. A value that isn't a
+    # label is read as a raw integer, which is what older COSMOS exports wrote.
+    def xtce_comparison_value(item, element)
+      value = element['value'].to_s
+      use_calibrated = element['useCalibratedValue'].to_s.downcase != 'false'
+      if use_calibrated && item.states&.key?(value.upcase)
+        return item.states[value.upcase]
+      end
+
+      begin
+        xtce_integer(value)
+      rescue ArgumentError
+        if use_calibrated
+          raise ArgumentError, "Comparison value '#{value}' for #{item.name} is not a state of #{item.name} or an integer"
+        else
+          raise ArgumentError, "Comparison value '#{value}' for #{item.name} is not an integer (useCalibratedValue is false)"
+        end
+      end
+    end
+
+    # XTCE integers are base 10 unless prefixed by 0x, 0o, or 0b. Ruby's Integer() would
+    # read a leading zero as octal. Values already converted (e.g. a default sizeInBits)
+    # pass through.
+    def xtce_integer(value)
+      return value if value.is_a?(Integer)
+
+      if value.to_s.strip.match?(/\A[+-]?0[xob]/i)
+        Integer(value)
+      else
+        Integer(value, 10)
+      end
+    end
+
     # The COSMOS name of a parameter / argument: its alias when the XTCE name had to
     # differ from it, otherwise the XTCE name itself
     def cosmos_item_name(object)
@@ -543,7 +577,7 @@ module OpenC3
       reference_location, bit_offset = xtce_handle_location_in_container_in_bits(element)
       object, type, data_type, array_type = get_object_types(element)
       item_name = cosmos_item_name(object)
-      bit_size = Integer(type.sizeInBits)
+      bit_size = xtce_integer(type.sizeInBits)
       if array_type
         array_bit_size = process_array_type(element, bit_size)
       else
@@ -702,12 +736,12 @@ module OpenC3
       # Need to set min, max, and default
       if data_type == :INT || data_type == :UINT
         if data_type == :INT
-          item.range = (-(2**(Integer(type.sizeInBits) - 1)))..((2**(Integer(type.sizeInBits) - 1)) - 1)
+          item.range = (-(2**(xtce_integer(type.sizeInBits) - 1)))..((2**(xtce_integer(type.sizeInBits) - 1)) - 1)
         else
-          item.range = 0..((2**Integer(type.sizeInBits)) - 1)
+          item.range = 0..((2**xtce_integer(type.sizeInBits)) - 1)
         end
         if type.minInclusive && type.maxInclusive
-          item.range = Integer(type.minInclusive)..Integer(type.maxInclusive)
+          item.range = xtce_integer(type.minInclusive)..xtce_integer(type.maxInclusive)
         end
         if item.array_size
           item.default = []
@@ -716,11 +750,11 @@ module OpenC3
           if item.states && item.states[type.initialValue.to_s.upcase]
             item.default = Integer(item.states[type.initialValue.to_s.upcase])
           else
-            item.default = Integer(type.initialValue) if type.initialValue
+            item.default = xtce_integer(type.initialValue) if type.initialValue
           end
         end
       elsif data_type == :FLOAT
-        if Integer(type.sizeInBits) == 32
+        if xtce_integer(type.sizeInBits) == 32
           item.range = -3.402823e38..3.402823e38
         else
           item.range = -Float::MAX..Float::MAX
@@ -857,7 +891,7 @@ module OpenC3
         if child_element.name == 'LocationInContainerInBits'
           child_element.children.each do |child_element2|
             if child_element2.name == 'FixedValue'
-              return [child_element['referenceLocation'], Integer(child_element2.text)]
+              return [child_element['referenceLocation'], xtce_integer(child_element2.text)]
             end
           end
         end
