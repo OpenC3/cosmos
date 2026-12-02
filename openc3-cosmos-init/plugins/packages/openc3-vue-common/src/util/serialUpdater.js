@@ -60,7 +60,7 @@ export class SerialUpdater {
       this.pending = false
       return this.running ?? Promise.resolve()
     }
-    if (this.running) {
+    if (this.busy) {
       if (this.queue) {
         this.pending = true
       }

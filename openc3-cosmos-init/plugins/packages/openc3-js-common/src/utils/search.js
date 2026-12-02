@@ -241,7 +241,7 @@ const tokenizedSearch = function (items, query, key) {
     })
   }
   return matched
-    .sort((a, b) => b.named - a.named || compareRanked(a, b))
+    .toSorted((a, b) => b.named - a.named || compareRanked(a, b))
     .map((ranked) => ranked.item)
 }
 

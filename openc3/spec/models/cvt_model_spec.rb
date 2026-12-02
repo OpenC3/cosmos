@@ -40,6 +40,8 @@ module OpenC3
       mock_redis()
       setup_system()
       local_s3()
+      # Packets cached by one example would otherwise be read by the next
+      CvtModel.class_variable_get(:@@packet_cache).clear
     end
 
     after(:all) do
