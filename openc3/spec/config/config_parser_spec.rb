@@ -79,6 +79,18 @@ module OpenC3
         tf.unlink
       end
 
+      it "lets ERB build Kubernetes service names" do
+        tf = Tempfile.new('unittest')
+        tf.puts "HOST <%= OpenC3::KubernetesName.service_name('DEFAULT__USER__API') %>"
+        tf.close
+
+        @cp.parse_file(tf.path) do |keyword, params|
+          expect(keyword).to eql "HOST"
+          expect(params[0]).to eql "default-user-api-service"
+        end
+        tf.unlink
+      end
+
       it "ignores commented out ERB syntax" do
         tf = Tempfile.new('unittest')
         tf.puts "# KEYWORD <%= raise 'boom' %>"
