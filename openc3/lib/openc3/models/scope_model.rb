@@ -184,9 +184,13 @@ module OpenC3
 
     def create(update: false, force: false, queued: false)
       # Ensure there are no "." in the scope name - prevents gems accidentally becoming scope names
-      raise "Invalid scope name: #{@name}" if !/^[a-zA-Z0-9_-]+$/.match?(@name)
+      raise "Invalid scope name: #{@name}" if !/\A[a-zA-Z0-9_-]+\z/.match?(@name)
       # Double underscore is the COSMOS separator used to build microservice and topic names
       raise "Invalid scope name: #{@name} (double underscore not allowed)" if @name.include?("__")
+      # Microservice names start with the scope and Kubernetes names must start
+      # with a letter. Scopes created before this was required can still be updated.
+      raise "Invalid scope name: #{@name} (must start with a letter)" if !update and !/\A[a-zA-Z]/.match?(@name)
+
       @name = @name.upcase
       @scope = @name # Ensure @scope matches @name
       # DEFAULT runs the cluster wide microservices (NOSCOPE logging, periodic, etc)

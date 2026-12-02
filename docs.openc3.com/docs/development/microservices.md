@@ -175,6 +175,15 @@ matching how Ruby gems automatically include every gem's `lib/` in
 glob to your specific gem (e.g.
 `/gems/gems/openc3-cosmos-my-plugin-*/lib`).
 
+`/gems/gems` holds the unpacked contents of each installed gem, one
+`<gem-name>-<version>` folder per gem. When a plugin is installed or upgraded,
+COSMOS uninstalls the other versions of that gem, unless an installed plugin in
+any scope still uses them. If old versions of your gem pile up, check that its
+file name keeps the version after the last hyphen (see
+[Upgrading an Installed Plugin](/docs/getting-started/cli#upgrading-an-installed-plugin)).
+Remove plugins with the Admin Plugins tab or `cli unload` rather than deleting
+folders under `/gems/gems` by hand.
+
 This must run **before** any `from foo import bar` statements that pull from a
 plugin `lib/` folder, otherwise the import raises `ModuleNotFoundError`. If you
 hand-write a Python microservice (rather than using the generator), add the

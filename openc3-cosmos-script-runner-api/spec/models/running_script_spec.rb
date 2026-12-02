@@ -157,6 +157,26 @@ RSpec.describe RunningScript, type: :model do
       expect(OpenC3::ScriptStatusModel.count(scope: "DEFAULT", type: "running")).to eq(0)
     end
 
+    [
+      ["has never stored an offline access token", nil],
+      ["has an offline access model without a token", :empty_model],
+    ].each do |description, model_kind|
+      it "explains how to get an offline access token if the user #{description}" do
+        # Enterprise doesn't give script runner a service password, so the user's
+        # offline access token is the only way a script can authenticate
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with('OPENC3_SERVICE_PASSWORD').and_return(nil)
+        model = model_kind == :empty_model ? double("model", offline_access_token: nil) : nil
+        allow(OpenC3::OfflineAccessModel).to receive(:get_model).with(name: "testuser", scope: "DEFAULT").and_return(model)
+
+        expect {
+          RunningScript.spawn("DEFAULT", "script.rb", nil, false, nil, "Test User", "testuser")
+        }.to raise_error(RuntimeError, /No offline access token for user 'testuser'.*'offline_access' realm role/)
+
+        expect(OpenC3::ScriptStatusModel.count(scope: "DEFAULT", type: "running")).to eq(0)
+      end
+    end
+
     it "propagates the error cleanly if failure occurs before script status is created" do
       # Simulate mkdir_p failing before the ScriptStatusModel is created
       allow(FileUtils).to receive(:mkdir_p).and_raise(Errno::EACCES.new("Permission denied"))
