@@ -29,7 +29,7 @@ import Widget from './Widget'
 
 export default {
   mixins: [Widget],
-  emits: ['addItem', 'deleteItem'],
+  emits: ['addItem'],
   data() {
     return {
       width: 160, // px
@@ -62,9 +62,6 @@ export default {
 
     this.width = this.setWidth(this.parameters[6], 'px', this.width)
     this.height = this.setHeight(this.parameters[7], 'px', this.height)
-  },
-  unmounted() {
-    this.$emit('deleteItem', this.valueId)
   },
   methods: {
     calcPosition() {

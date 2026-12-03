@@ -97,8 +97,7 @@ export default {
 
     this.$emit('addItem', this.valueId)
   },
-  destroyed() {
-    this.$emit('deleteItem', this.valueId)
+  unmounted() {
     clearInterval(this.currentSetRefreshInterval)
   },
   methods: {

@@ -148,7 +148,6 @@
             :screen-values="screenValues"
             :screen-time-zone="timeZone"
             @add-item="addItem"
-            @delete-item="deleteItem"
             @open="open"
             @close="close"
             @close-all="closeAll"
@@ -187,7 +186,6 @@
         :screen-values="screenValues"
         :screen-time-zone="timeZone"
         @add-item="addItem"
-        @delete-item="deleteItem"
         @open="open"
         @close="close"
         @close-all="closeAll"
@@ -1379,11 +1377,6 @@ export default {
       } else {
         this.screenValues[valueId] = [null, null, 0]
       }
-      this.debouncedUpdateTlmAvailable()
-    },
-    deleteItem: function (valueId) {
-      let index = this.screenItems.indexOf(valueId)
-      this.screenItems.splice(index, 1)
       this.debouncedUpdateTlmAvailable()
     },
     // Get current screen values for saving (used by notebooks)
