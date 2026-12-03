@@ -85,7 +85,7 @@
               flat
               autofocus
               clearable
-              label="Screen Name (without .txt)"
+              label="Screen Name (without .txt, use / for subdirectories)"
               :rules="[rules.required]"
               :error-messages="error"
               data-test="new-screen-name"
@@ -159,6 +159,16 @@ export default {
     error: function () {
       if (this.newScreenName && this.newScreenName.match(/\*$/)) {
         return `${this.newScreenName} is not a valid filename. Must not end in '*'.`
+      }
+      // A '/' puts the screen in a subdirectory of screens/ (sub/foo) so each
+      // part must be a real name: no empty, '.' or '..' parts
+      if (
+        this.newScreenName &&
+        this.newScreenName
+          .split('/')
+          .some((part) => part === '' || part === '.' || part === '..')
+      ) {
+        return `${this.newScreenName} is not a valid filename. Use '/' only between subdirectory and screen names.`
       }
       return null
     },

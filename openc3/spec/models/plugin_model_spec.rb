@@ -1409,6 +1409,22 @@ module OpenC3
         expect { PluginModel.install_phase2({"name" => "name", "variables" => {}, "plugin_txt_lines" => []}, scope: "DEFAULT") }.to raise_error(/Screen filenames must be lowercase/)
       end
 
+      it "raises on non-lowercase screen subdirectory names" do
+        stub_s3_client
+
+        expect(GemModel).to receive(:get).and_return("my_plugin.gem")
+        gem = double("gem")
+        expect(gem).to receive(:extract_files) do |path|
+          FileUtils.mkdir_p(File.join(path, 'targets', 'INST', 'screens', 'Sub'))
+          File.open("#{path}/targets/INST/screens/Sub/screen.txt", 'w') do |file|
+            file.puts "SCREEN"
+          end
+        end
+        expect(Gem::Package).to receive(:new).and_return(gem)
+        expect(GemModel).to receive(:install).and_return(nil)
+        expect { PluginModel.install_phase2({ "name" => "name", "variables" => {}, "plugin_txt_lines" => [] }, scope: "DEFAULT") }.to raise_error(/Invalid screen filename: .*Sub\/screen.txt/)
+      end
+
       it "raise on unknown keywords" do
         stub_s3_client
 

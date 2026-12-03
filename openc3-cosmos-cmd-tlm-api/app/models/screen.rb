@@ -30,25 +30,40 @@ class Screen < OpenC3::TargetFile
       filename = strip_modified(path) # Don't differentiate modified - TODO: Should we?
       next unless File.extname(filename) == ".txt"
       next if File.basename(filename, ".txt")[0] == '_' # underscore filenames are partials
-      target = filename.split('/')[0]
+      parts = filename.split('/')
+      # Screens live in TARGET/screens/, optionally nested in subdirectories
+      # (TARGET/screens/sub/foo.txt). A 'screens' folder elsewhere in the
+      # target isn't a screen location.
+      next unless parts[1] == 'screens' and parts.length >= 3
+
+      target = parts[0]
       next unless installed_targets.include?(target)
       screens << filename
     end
     screens
   end
 
+  # Screen names are the path relative to TARGET/screens/ without the .txt
+  # extension, e.g. 'FOO' or 'SUB/FOO' for TARGET/screens/sub/foo.txt
   def self.find(scope, target, screen)
-    name = strip_modified(screen).downcase # Remove '*' that indicates modified - Filenames are lowercase
-    body(scope, "#{target}/screens/#{name}.txt")
+    name = strip_modified(screen) # Remove '*' that indicates modified
+    body(scope, screen_path(target, name))
   end
 
   def self.create(scope, target, screen, text)
-    name = "#{target}/screens/#{screen.downcase}.txt"
-    super(scope, name, text)
+    super(scope, screen_path(target, screen), text)
   end
 
   def self.destroy(scope, target, screen)
+    super(scope, screen_path(target, screen))
+  end
+
+  # Filenames are lowercase. Validate here, not only in TargetFile.create and
+  # destroy, because body doesn't check and a nested name could otherwise
+  # contain '..' or empty segments.
+  def self.screen_path(target, screen)
     name = "#{target}/screens/#{screen.downcase}.txt"
-    super(scope, name)
+    validate_name(name)
+    name
   end
 end

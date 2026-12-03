@@ -54,6 +54,28 @@ RSpec.describe ScreensController, :type => :controller do
       post :create, params: { scope: 'DEFAULT', target: 'INST', screen: 'TEST', text: 'SCREEN' }
       expect(response).to have_http_status(:ok)
     end
+
+    it "creates a screen in a subdirectory" do
+      expect(Screen).to receive(:create).with('DEFAULT', 'INST', 'SUB/TEST', 'SCREEN').and_return(true)
+      post :create, params: { scope: 'DEFAULT', target: 'INST', screen: 'SUB/TEST', text: 'SCREEN' }
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "rejects a screen outside the screens folder" do
+      expect(OpenC3::TargetFile).not_to receive(:create)
+      ['../TEST', 'SUB/../../TEST', '/TEST', 'SUB//TEST'].each do |screen|
+        post :create, params: { scope: 'DEFAULT', target: 'INST', screen: screen, text: 'SCREEN' }
+        expect(response).to have_http_status(:bad_request)
+      end
+    end
+
+    it "rejects a slash in the target" do
+      expect(Screen).not_to receive(:create)
+      post :create, params: { scope: 'DEFAULT', target: 'INST/screens', screen: 'TEST', text: 'SCREEN' }
+      expect(response).to have_http_status(:bad_request)
+      ret = JSON.parse(response.body, allow_nan: true, create_additions: true)
+      expect(ret['message']).to match(/Invalid target/)
+    end
   end
 
   describe "index" do
@@ -107,12 +129,33 @@ RSpec.describe ScreensController, :type => :controller do
       expect(response).to have_http_status(:ok)
       expect(response.body).to eql 'SCREEN'
     end
+
+    it "returns a screen in a subdirectory" do
+      expect(Screen).to receive(:find).with('DEFAULT', 'INST', 'SUB/TEST').and_return("SCREEN")
+      get :show, params: { scope: 'DEFAULT', target: 'INST', screen: 'SUB/TEST' }
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to eql 'SCREEN'
+    end
+
+    it "rejects a screen outside the screens folder" do
+      expect(OpenC3::TargetFile).not_to receive(:body)
+      ['../TEST', 'SUB/../../TEST', '/TEST', 'SUB//TEST'].each do |screen|
+        get :show, params: { scope: 'DEFAULT', target: 'INST', screen: screen }
+        expect(response).to have_http_status(:bad_request)
+      end
+    end
   end
 
   describe "destroy" do
     it "returns ok" do
       allow(Screen).to receive(:destroy).and_return(nil)
       delete :destroy, params: { scope: 'DEFAULT', target: 'INST', screen: 'TEST' }
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "deletes a screen in a subdirectory" do
+      expect(Screen).to receive(:destroy).with('DEFAULT', 'INST', 'SUB/TEST').and_return(true)
+      delete :destroy, params: { scope: 'DEFAULT', target: 'INST', screen: 'SUB/TEST' }
       expect(response).to have_http_status(:ok)
     end
 

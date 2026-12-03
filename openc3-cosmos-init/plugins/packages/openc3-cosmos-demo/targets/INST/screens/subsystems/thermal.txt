@@ -1,0 +1,14 @@
+# Screens can be organized in subdirectories of screens/. This screen is
+# named SUBSYSTEMS/THERMAL in Telemetry Viewer and scripts, e.g.
+# display_screen("INST", "SUBSYSTEMS/THERMAL")
+SCREEN AUTO AUTO 0.5
+
+VERTICAL
+  TITLE "<%= target_name %> Thermal Subsystem"
+
+  # Partials are relative to this screen, so this is subsystems/_temps.txt
+  <%= render "_temps.txt" %>
+
+  # and this is the _footer.txt in the screens directory above
+  <%= render "../_footer.txt" %>
+END

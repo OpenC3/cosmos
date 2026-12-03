@@ -302,11 +302,19 @@ export default {
     Api.get('/openc3-api/screens')
       .then((response) => {
         response.data.forEach((filename) => {
+          // TARGET/screens/foo.txt or TARGET/screens/sub/foo.txt (with a
+          // trailing '*' if modified). The screen name is the path under
+          // screens/ without the extension, e.g. FOO or SUB/FOO
           let parts = filename.split('/')
           if (this.screens[parts[0]] === undefined) {
             this.screens[parts[0]] = []
           }
-          this.screens[parts[0]].push(parts[2].split('.')[0].toUpperCase())
+          const name = parts
+            .slice(2)
+            .join('/')
+            .replace(/\.txt\*?$/, '')
+            .toUpperCase()
+          this.screens[parts[0]].push(name)
         })
         // Select the first target and screen as an optimization
         this.selectedTarget = Object.keys(this.screens)[0]
