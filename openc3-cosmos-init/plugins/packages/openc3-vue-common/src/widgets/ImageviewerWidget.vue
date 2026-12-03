@@ -26,7 +26,7 @@ import Widget from './Widget'
 
 export default {
   mixins: [Widget],
-  emits: ['addItem', 'deleteItem'],
+  emits: ['addItem'],
   data: function () {
     return {
       valueId: null,
@@ -46,9 +46,6 @@ export default {
     // Future breaking change would be to put the type as 4th and format as fifth
     this.valueId = `${this.parameters[0]}__${this.parameters[1]}__${this.parameters[2]}__CONVERTED`
     this.$emit('addItem', this.valueId)
-  },
-  unmounted: function () {
-    this.$emit('deleteItem', this.valueId)
   },
 }
 </script>

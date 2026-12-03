@@ -34,7 +34,7 @@ export default {
       default: null,
     },
   },
-  emits: ['addItem', 'deleteItem', 'open'],
+  emits: ['addItem', 'open'],
   data: function () {
     return {
       valueId: null,
@@ -110,11 +110,6 @@ export default {
           break
         }
       }
-    })
-  },
-  unmounted: function () {
-    this.items.forEach((item) => {
-      this.$emit('deleteItem', item)
     })
   },
   methods: {
