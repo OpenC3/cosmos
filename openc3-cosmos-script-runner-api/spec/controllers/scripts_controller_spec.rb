@@ -559,6 +559,46 @@ RSpec.describe ScriptsController, type: :controller do
       expect(json).to_not have_key("suites")
     end
 
+    it "does not lock the script for a script_view user lacking script_edit" do
+      script_content = "puts 'Hello World'"
+
+      # A read-only viewer can open a script but must not take the edit lock,
+      # or other users would see the script as locked by someone who can't edit it.
+      allow(controller).to receive(:authorize) do |args|
+        raise OpenC3::ForbiddenError.new("script_edit required") if args[:permission] == 'script_edit'
+
+        'authorized_user'
+      end
+      expect(Script).to receive(:body).with("DEFAULT", "INST/procedures/test.rb").and_return(script_content)
+      expect(Script).to receive(:locked?).with("DEFAULT", "INST/procedures/test.rb").and_return(false)
+      expect(Script).not_to receive(:lock)
+      expect(Script).to receive(:get_breakpoints).with("DEFAULT", "INST/procedures/test.rb").and_return([])
+
+      get :body, params: { scope: "DEFAULT", name: "INST/procedures/test.rb" }
+
+      expect(response).to have_http_status(:ok)
+      json = JSON.parse(response.body)
+      expect(json["contents"]).to eq(script_content)
+      expect(json["locked"]).to eq(false)
+    end
+
+    it "reports the lock holder to a script_view user lacking script_edit" do
+      allow(controller).to receive(:authorize) do |args|
+        raise OpenC3::ForbiddenError.new("script_edit required") if args[:permission] == 'script_edit'
+
+        'authorized_user'
+      end
+      expect(Script).to receive(:body).with("DEFAULT", "INST/procedures/test.rb").and_return("puts 'Hello World'")
+      expect(Script).to receive(:locked?).with("DEFAULT", "INST/procedures/test.rb").and_return("editor_user")
+      expect(Script).not_to receive(:lock)
+      expect(Script).to receive(:get_breakpoints).with("DEFAULT", "INST/procedures/test.rb").and_return([])
+
+      get :body, params: { scope: "DEFAULT", name: "INST/procedures/test.rb" }
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)["locked"]).to eq("editor_user")
+    end
+
     it "returns not found when script does not exist" do
       expect(Script).to receive(:body).with("DEFAULT", "INST/procedures/nonexistent.rb").and_return(nil)
       get :body, params: {scope: "DEFAULT", name: "INST/procedures/nonexistent.rb"}
