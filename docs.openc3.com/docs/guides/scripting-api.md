@@ -3482,11 +3482,13 @@ values = get_tlm_values(<Items>, stale_time: 30, cache_timeout: 0.1, start_time:
 | stale_time    | Time in seconds from now that data will be marked stale. Default is 30.                                                                                                                                                           |
 | cache_timeout | Time in seconds to cache the current value table lookup. Default is 0.1.                                                                                                                                                          |
 | start_time    | Optional ISO 8601 time string, such as `"2026-12-03T00:00:00Z"`. If given, values are read from the time series database instead of the current value table.                                                                      |
-| end_time      | Optional ISO 8601 time string. If not given, the last row recorded before `start_time` is returned. If given, every row from `start_time` up to `end_time` is returned.                                                           |
+| end_time      | Optional ISO 8601 time string. If not given, the last row recorded before `start_time` is returned. If given, rows from `start_time` up to, but not including, `end_time` are returned. See below for how rows are chosen.        |
 
-The result has one `[value, limits_state]` pair for each requested item, in the same order as `items`. The limits state is the item's limits state, such as `GREEN` or `RED_LOW`, or `None` (`nil` in Ruby) if the item has no limits. An item in a packet that hasn't been received yet returns `[None, None]` (`[nil, nil]` in Ruby). A target, packet, or item that doesn't exist raises an error.
+The result has one `[value, limits_state]` pair for each requested item, in the same order as `items`. The limits state is the item's limits state, such as `GREEN` or `RED_LOW`, or `None` (`nil` in Ruby) if the item has no limits. If the packet was last received more than `stale_time` seconds ago, the limits state is `STALE`, even for an item without limits. An item in a packet that hasn't been received yet returns `[None, None]` (`[nil, nil]` in Ruby). A target or packet that doesn't exist raises an error. An item that doesn't exist in a packet returns `[None, None]` instead of raising, so check item names with [get_tlm_available](#get_tlm_available) if you aren't sure of them.
 
-With `start_time`, the time series database returns a limits state only for items that end in `__LIMITS` (for example `INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS`). Without `end_time`, the result has the same shape as a current value lookup. With `end_time`, the result is a list of rows, each a list of `[value, limits_state]` pairs; if the range holds only one row, that row is returned on its own. If the time series database has no data for the query, the result is empty: `{}` in Python and Ruby.
+With `start_time`, pass the items through [get_tlm_available](#get_tlm_available) first. It replaces each value type with one the time series database has, and adds `__LIMITS` to items that have limits. The time series database returns a limits state only for items that end in `__LIMITS`. Without `end_time`, the result has the same shape as a current value lookup. With `end_time`, the result is a list of rows, each a list of `[value, limits_state]` pairs; if the range holds only one row, that row is returned on its own. If the time series database has no data for the query, the result is empty: `{}` in Python and Ruby.
+
+In a range lookup, the packet of the first item sets the rows: there is one row each time that packet was received in the range. Every other item shows its latest value at or before that row's time, which can be from before `start_time`. Changes to other packets between those times don't add rows.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
@@ -3496,7 +3498,8 @@ values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED", "INST__HEALTH_
 print(values) # [[-100.0, 'RED_LOW'], [0, None]] (TEMP1 is -100.0 and RED_LOW, TEMP2 is 0 with no limits state)
 
 # Last value recorded before a time, read from the time series database
-values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS"], start_time="2026-12-03T00:00:00Z")
+items = get_tlm_available(["INST__HEALTH_STATUS__TEMP1__CONVERTED"]) # ['INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS']
+values = get_tlm_values(items, start_time="2026-12-03T00:00:00Z")
 if values:
     print(values) # [[-100.0, 'RED_LOW']]
 else:
@@ -3512,7 +3515,8 @@ values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED", "INST__HEALTH_
 puts values.inspect # [[-100.0, :RED_LOW], [0, nil]] (TEMP1 is -100.0 and RED_LOW, TEMP2 is 0 with no limits state)
 
 # Last value recorded before a time, read from the time series database
-values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS"], start_time: "2026-12-03T00:00:00Z")
+items = get_tlm_available(["INST__HEALTH_STATUS__TEMP1__CONVERTED"]) # ["INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS"]
+values = get_tlm_values(items, start_time: "2026-12-03T00:00:00Z")
 if values.empty?
   puts "No data recorded before that time"
 else
