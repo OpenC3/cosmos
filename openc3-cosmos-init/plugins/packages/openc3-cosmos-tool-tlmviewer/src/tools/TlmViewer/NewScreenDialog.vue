@@ -243,9 +243,11 @@ export default {
         return
       }
       this.newScreenSaving = true
+      // Send the name as typed so a new subdirectory keeps its case. The
+      // filename is lowercased on save and the name is shown in uppercase.
       this.$emit(
         'success',
-        this.newScreenName.toUpperCase(),
+        this.newScreenName,
         this.selectedPacketName,
         this.selectedTarget,
       )

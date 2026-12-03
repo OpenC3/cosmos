@@ -51,6 +51,7 @@ RSpec.describe ScreensController, :type => :controller do
       expect(s3).to receive(:put_object)
       expect(s3).to receive(:wait_until)
       allow(Aws::S3::Client).to receive(:new).and_return(s3)
+      allow(Screen).to receive(:target_screen_files).and_return([])
       post :create, params: { scope: 'DEFAULT', target: 'INST', screen: 'TEST', text: 'SCREEN' }
       expect(response).to have_http_status(:ok)
     end
@@ -63,7 +64,7 @@ RSpec.describe ScreensController, :type => :controller do
 
     it "rejects a screen outside the screens folder" do
       expect(OpenC3::TargetFile).not_to receive(:create)
-      ['../TEST', 'SUB/../../TEST', '/TEST', 'SUB//TEST'].each do |screen|
+      ['../TEST', 'SUB/../../TEST', '/TEST', 'SUB//TEST', 'SUB/'].each do |screen|
         post :create, params: { scope: 'DEFAULT', target: 'INST', screen: screen, text: 'SCREEN' }
         expect(response).to have_http_status(:bad_request)
       end

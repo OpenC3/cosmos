@@ -1393,36 +1393,29 @@ module OpenC3
     end
 
     describe "self.install_phase2 errors" do
-      it "raises on non-lowercase screen file names" do
+      it "warns about non-lowercase screen names but still installs" do
         stub_s3_client
 
         expect(GemModel).to receive(:get).and_return("my_plugin.gem")
         gem = double("gem")
         expect(gem).to receive(:extract_files) do |path|
-          Dir.mkdir(File.join(path, 'screens'))
-          File.open("#{path}/screens/SCREEN.txt", 'w') do |file|
-            file.puts "SCREEN"
+          FileUtils.mkdir_p(File.join(path, 'targets', 'INST', 'screens', 'MyDir'))
+          ['SCREEN.txt', 'MyDir/Screen.txt', 'lower.txt'].each do |name|
+            File.open("#{path}/targets/INST/screens/#{name}", 'w') do |file|
+              file.puts "SCREEN"
+            end
           end
         end
         expect(Gem::Package).to receive(:new).and_return(gem)
         expect(GemModel).to receive(:install).and_return(nil)
-        expect { PluginModel.install_phase2({"name" => "name", "variables" => {}, "plugin_txt_lines" => []}, scope: "DEFAULT") }.to raise_error(/Screen filenames must be lowercase/)
-      end
-
-      it "raises on non-lowercase screen subdirectory names" do
-        stub_s3_client
-
-        expect(GemModel).to receive(:get).and_return("my_plugin.gem")
-        gem = double("gem")
-        expect(gem).to receive(:extract_files) do |path|
-          FileUtils.mkdir_p(File.join(path, 'targets', 'INST', 'screens', 'Sub'))
-          File.open("#{path}/targets/INST/screens/Sub/screen.txt", 'w') do |file|
-            file.puts "SCREEN"
-          end
-        end
-        expect(Gem::Package).to receive(:new).and_return(gem)
-        expect(GemModel).to receive(:install).and_return(nil)
-        expect { PluginModel.install_phase2({ "name" => "name", "variables" => {}, "plugin_txt_lines" => [] }, scope: "DEFAULT") }.to raise_error(/Invalid screen filename: .*Sub\/screen.txt/)
+        allow(Logger).to receive(:warn)
+        expect(Logger).to receive(:warn).with(/Screen SCREEN.txt is not lowercase/, scope: "DEFAULT")
+        expect(Logger).to receive(:warn).with(%r{Screen MyDir/Screen.txt is not lowercase}, scope: "DEFAULT")
+        expect(Logger).not_to receive(:warn).with(/lower.txt/, anything)
+        # Reading the gem spec comes after the screen check, so reaching it
+        # shows the install went on
+        expect(gem).to receive(:spec).and_raise("past the screen check")
+        expect { PluginModel.install_phase2({ "name" => "name", "variables" => {}, "plugin_txt_lines" => [] }, scope: "DEFAULT") }.to raise_error("past the screen check")
       end
 
       it "raise on unknown keywords" do

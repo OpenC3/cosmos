@@ -403,14 +403,17 @@ export default {
         },
       }).then((response) => {
         this.newScreenDialog = false
+        // Screen names are shown in uppercase and looked up without regard
+        // to case, like the names from the screen list
+        const name = screenName.toUpperCase()
         if (this.screens[targetName] === undefined) {
           this.screens[targetName] = []
         }
-        this.screens[targetName].push(screenName)
+        this.screens[targetName].push(name)
         this.screens[targetName].sort()
         this.selectedTarget = targetName
-        this.selectedScreen = screenName
-        this.showScreen(targetName, screenName)
+        this.selectedScreen = name
+        this.showScreen(targetName, name)
       })
     },
     showScreen(target, screen) {

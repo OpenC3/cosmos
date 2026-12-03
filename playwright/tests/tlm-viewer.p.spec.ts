@@ -554,10 +554,12 @@ test('creates and deletes a screen in a subdirectory', async ({
     )
     await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled()
   }
-  const screen = `SUBDIR${Math.floor(Math.random() * 10000)}/NESTED/SCREEN`
-  await page
-    .locator('[data-test="new-screen-name"] input')
-    .fill(screen.toLowerCase())
+  // The subdirectories keep the case typed here (SubDir1234/Nested/screen.txt)
+  // while the screen name is shown in uppercase and found without regard to
+  // case when it's shown, reloaded, and deleted
+  const typed = `SubDir${Math.floor(Math.random() * 10000)}/Nested/Screen`
+  const screen = typed.toUpperCase()
+  await page.locator('[data-test="new-screen-name"] input').fill(typed)
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(
     page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
@@ -579,6 +581,59 @@ test('creates and deletes a screen in a subdirectory', async ({
   ).not.toBeVisible()
 
   // Deleted on the server, not just closed
+  await page.reload()
+  await page.locator('[data-test="select-target"]').click()
+  await page.getByRole('option', { name: 'INST2', exact: true }).click()
+  await page.locator('[data-test="select-screen"]').click()
+  await expect(
+    page.getByRole('option', { name: 'ADCS', exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('option', { name: screen, exact: true }),
+  ).toHaveCount(0)
+})
+
+// Lowercase screen files are recommended but any case works. Screens created
+// in Telemetry Viewer are always lowercase, so upload a mixed case one.
+test('displays and deletes a mixed case screen', async ({ page, utils }) => {
+  const id = Math.floor(Math.random() * 10000)
+  const label = `MIXED CASE SCREEN ${id}`
+  await page.goto(
+    '/tools/bucketexplorer/config%2FDEFAULT%2Ftargets_modified%2F',
+  )
+  await expect(page.locator('.v-app-bar')).toContainText('Bucket Explorer')
+  await expect(page.getByLabel('prepended action')).toBeVisible()
+  const [fileChooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByLabel('prepended action').click(),
+  ])
+  await fileChooser.setFiles({
+    name: 'Screen.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(`SCREEN AUTO AUTO 1.0\nLABEL "${label}"\n`),
+  })
+  await page
+    .locator('[data-test="upload-file-path"] input')
+    .fill(`DEFAULT/targets_modified/INST2/screens/MyDir${id}/Screen.txt`)
+  await page.locator('[data-test="upload-file-submit-btn"]').click()
+  await expect(
+    page.locator('[data-test="upload-file-submit-btn"]'),
+  ).toHaveCount(0)
+
+  // Shown in uppercase and found without regard to case
+  await page.goto('/tools/tlmviewer')
+  await expect(page.locator('.v-app-bar')).toContainText('Telemetry Viewer')
+  const screen = `MYDIR${id}/SCREEN`
+  await showScreen(page, utils, 'INST2', screen, false)
+  await expect(page.getByText(label)).toBeVisible()
+  await page.locator('[data-test=edit-screen-icon]').click()
+  await page.locator('[data-test=delete-screen-icon]').click()
+  await page.locator('button:has-text("Delete")').click()
+  await expect(
+    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+  ).not.toBeVisible()
+
+  // Deleted the mixed case file on the server
   await page.reload()
   await page.locator('[data-test="select-target"]').click()
   await page.getByRole('option', { name: 'INST2', exact: true }).click()
