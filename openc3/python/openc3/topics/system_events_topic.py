@@ -12,6 +12,7 @@
 import json
 
 from openc3.topics.topic import Topic
+from openc3.utilities.db_shard_resolver import DbShardResolver
 from openc3.utilities.store import Store
 
 
@@ -19,18 +20,21 @@ class SystemEventsTopic(Topic):
     PRIMARY_KEY = "OPENC3__SYSTEM__EVENTS"
 
     @classmethod
-    def _active_db_shards(cls):
-        """Collect all unique target and interface db_shards. Interfaces read system
-        events on their own db_shard which may not have any targets on it."""
-        db_shards = {0}
+    def _active_db_shards(cls) -> set[int]:
+        """Collect all unique target and interface db_shards.
+
+        Interfaces read system events on their own db_shard which may not have any
+        targets on it.
+
+        Returns:
+            The db_shards, always including 0.
+        """
         # Iterate all scopes to find all target and interface db_shards
+        keys = []
         for match in ("*__openc3_targets", "*__openc3_interfaces"):
             for key in Store.scan_iter(match=match, type="hash", count=100):
-                decoded_key = key.decode() if isinstance(key, bytes) else key
-                for _name, json_data in Store.hgetall(decoded_key).items():
-                    parsed = json.loads(json_data)
-                    db_shards.add(int(parsed.get("db_shard", 0) or 0))
-        return db_shards
+                keys.append(key.decode() if isinstance(key, bytes) else key)
+        return DbShardResolver.active_db_shards(keys)
 
     @classmethod
     def update_topic_offsets(cls):

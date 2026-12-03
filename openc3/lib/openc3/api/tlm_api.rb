@@ -234,8 +234,7 @@ module OpenC3
         return msg_hash
       else
         topic = "#{scope}__TELEMETRY__{#{target_name}}__#{packet_name}"
-        db_shard = Store.db_shard_for_target(target_name, scope: scope)
-        msg_id, msg_hash = Topic.get_newest_message(topic, db_shard: db_shard)
+        msg_id, msg_hash = Topic.get_newest_message(topic)
         if msg_id
           msg_hash['buffer'] = msg_hash['buffer'].b
           return msg_hash
@@ -477,8 +476,7 @@ module OpenC3
         _tlm_reject_latest(packet_name, 'subscribe_packets')
         authorize(permission: 'tlm', target_name: target_name, packet_name: packet_name, manual: manual, scope: scope, token: token)
         topic = "#{scope}__DECOM__{#{target_name}}__#{packet_name}"
-        db_shard = Store.db_shard_for_target(target_name, scope: scope)
-        id, = Topic.get_newest_message(topic, db_shard: db_shard)
+        id, = Topic.get_newest_message(topic)
         results[topic] = id ? id : '0-0'
       end
       results.to_a.join(SUBSCRIPTION_DELIMITER)
@@ -501,20 +499,8 @@ module OpenC3
       authorize(permission: 'tlm', manual: manual, scope: scope, token: token)
       # Split the list of topic, ID values and turn it into a hash for easy updates
       lookup = Hash[*id.split(SUBSCRIPTION_DELIMITER)]
-      # Group topics by db_shard for multi-shard support
-      db_shard_groups = {}
-      lookup.each do |topic, offset|
-        target_name = Topic.target_name_from_topic(topic)
-        db_shard = Store.db_shard_for_target(target_name, scope: scope)
-        db_shard_groups[db_shard] ||= { topics: [], offsets: [] }
-        db_shard_groups[db_shard][:topics] << topic
-        db_shard_groups[db_shard][:offsets] << offset
-      end
-      xread = {}
-      db_shard_groups.each do |db_shard, group|
-        result = Topic.read_topics(group[:topics], group[:offsets], nil, count, db_shard: db_shard) # Always don't block
-        xread.merge!(result) if result
-      end
+      # Topic reads each topic from its target's db_shard
+      xread = Topic.read_topics(lookup.keys, lookup.values, nil, count) || {} # Always don't block
       # Return the original ID and and empty array if we didn't get anything
       packets = []
       return [id, packets] if xread.empty?

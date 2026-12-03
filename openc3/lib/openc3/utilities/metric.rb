@@ -14,6 +14,7 @@
 # Note: This file has been completely reimplemented post version 5.3.0
 
 require 'openc3/models/metric_model'
+require 'openc3/utilities/db_shard_resolver'
 
 module OpenC3
   class Metric
@@ -50,10 +51,8 @@ module OpenC3
       if db_shard
         @db_shard = db_shard
       else
-        # Look up db_shard from MicroserviceModel
         begin
-          json = Store.hget('openc3_microservices', microservice)
-          @db_shard = json ? JSON.parse(json)['db_shard'].to_i : 0
+          @db_shard = DbShardResolver.for_microservice(microservice)
         rescue
           @db_shard = 0
         end

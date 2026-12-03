@@ -26,7 +26,7 @@ RSpec.describe StreamingThread, type: :model do
   describe "redis_thread_body" do
     it "reads with a count bounded by the batch size" do
       thread = StreamingThread.new(streaming_api, collection, 25)
-      expect(OpenC3::Topic).to receive(:read_topics).with([topic], ["0-0"], anything, 25, db_shard: 0).and_return({ topic => [["1-0", {}]] })
+      expect(OpenC3::Topic).to receive(:read_topics).with([topic], ["0-0"], 500, 25).and_return({ topic => [["1-0", {}]] })
       thread.redis_thread_body
     end
 
