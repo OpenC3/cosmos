@@ -100,8 +100,11 @@ class ScriptsController < ApplicationController
         plugin = OpenC3::TargetModel.plugin_version_label(name.split('/')[0], scope: scope)
         ::VersionStore.seed_initial_if_empty(scope: scope, name: name, body: file, plugin: plugin)
       end
+      # Users who can edit take the lock on open so no one else edits the script
+      # at the same time. Read-only users never take it, so they can view a
+      # script without locking out the people who can edit it.
       locked = Script.locked?(scope, name)
-      unless locked
+      if !locked and authorized?('script_edit')
         Script.lock(scope, name, username())
       end
       breakpoints = Script.get_breakpoints(scope, name)
