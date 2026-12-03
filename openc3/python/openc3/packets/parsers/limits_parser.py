@@ -66,8 +66,11 @@ class LimitsParser:
         first_set = item.limits.values is None
         self._initialize_limits_values(item)
         if not first_set:
-            self._ensure_consistency_with_other_sets(packet, item, warnings)
+            self._ensure_consistency_with_previous_set(packet, item, warnings)
 
+        # Remove first so a redefined set moves to the end, keeping the sets in
+        # the order they were last defined (see _ensure_consistency_with_previous_set)
+        item.limits.values.pop(limits_set, None)
         item.limits.values[limits_set] = values
         item.limits.enabled = enabled
         item.limits.persistence_setting = persistence
@@ -139,8 +142,11 @@ class LimitsParser:
         if item.limits.values is None:
             item.limits.values = {}
 
-    def _ensure_consistency_with_other_sets(self, packet: Any, item: Any, warnings: list[str]) -> None:
-        """Warn if this limits set's enable or persistence differs from the sets before it.
+    def _ensure_consistency_with_previous_set(self, packet: Any, item: Any, warnings: list[str]) -> None:
+        """Warn if this limits set's enable or persistence differs from the previous set's.
+
+        Every LIMITS line sets the item's single enabled and persistence setting, so
+        the current settings came from the most recently defined limits set.
 
         Args:
             packet: The packet containing the item
@@ -151,17 +157,9 @@ class LimitsParser:
         other_sets = [name for name in item.limits.values if name != limits_set]
         if not other_sets:
             return
+        previous_set = other_sets[-1]
 
-        if limits_set == "DEFAULT":
-            # Report the limits sets defined before DEFAULT as conflicting with it
-            limits_set = ", ".join(other_sets)
-            conflict = "DEFAULT"
-        elif "DEFAULT" in other_sets:
-            conflict = "DEFAULT"
-        else:
-            conflict = ", ".join(other_sets)
-
-        msg = f"TELEMETRY Item {packet.target_name} {packet.packet_name} {item.name} {limits_set} limits _TYPE_ setting conflict with {conflict}"
+        msg = f"TELEMETRY Item {packet.target_name} {packet.packet_name} {item.name} {limits_set} limits _TYPE_ setting conflict with {previous_set}"
         # XOR our setting with the items current setting
         # If it returns True then we have a mismatch and log the error
         if self._get_enabled() ^ item.limits.enabled:

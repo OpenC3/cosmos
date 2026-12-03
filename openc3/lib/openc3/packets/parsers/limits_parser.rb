@@ -66,8 +66,11 @@ module OpenC3
 
       first_set = item.limits.values.nil?
       initialize_limits_values(item)
-      ensure_consistency_with_other_sets(packet, item, warnings) unless first_set
+      ensure_consistency_with_previous_set(packet, item, warnings) unless first_set
 
+      # Delete first so a redefined set moves to the end, keeping the sets in
+      # the order they were last defined (see ensure_consistency_with_previous_set)
+      item.limits.values.delete(limits_set)
       item.limits.values[limits_set] = values
       item.limits.enabled = enabled
       item.limits.persistence_setting = persistence
@@ -141,22 +144,15 @@ module OpenC3
       item.limits.values = {} unless item.limits.values
     end
 
-    def ensure_consistency_with_other_sets(packet, item, warnings)
+    # Every LIMITS line sets the item's single enabled and persistence setting,
+    # so the current settings came from the most recently defined limits set.
+    # Warn if this limits set would change them.
+    def ensure_consistency_with_previous_set(packet, item, warnings)
       limits_set = get_limits_set()
-      other_sets = item.limits.values.keys - [limits_set]
-      return if other_sets.empty?
+      previous_set = (item.limits.values.keys - [limits_set]).last
+      return unless previous_set
 
-      if limits_set == :DEFAULT
-        # Report the limits sets defined before DEFAULT as conflicting with it
-        limits_set = other_sets.join(', ')
-        other_sets = 'DEFAULT'
-      elsif other_sets.include?(:DEFAULT)
-        other_sets = 'DEFAULT'
-      else
-        other_sets = other_sets.join(', ')
-      end
-
-      msg = "TELEMETRY Item #{packet.target_name} #{packet.packet_name} #{item.name} #{limits_set} limits _TYPE_ setting conflict with #{other_sets}"
+      msg = "TELEMETRY Item #{packet.target_name} #{packet.packet_name} #{item.name} #{limits_set} limits _TYPE_ setting conflict with #{previous_set}"
       # XOR our setting with the items current setting
       # If it returns true then we have a mismatch and log the error
       if get_enabled() ^ item.limits.enabled

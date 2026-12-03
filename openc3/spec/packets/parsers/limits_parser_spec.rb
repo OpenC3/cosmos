@@ -359,8 +359,43 @@ module OpenC3
         tf.puts '    LIMITS DEFAULT 1 ENABLED 1 2 6 7'
         tf.close
         @pc.process_file(tf.path, "TGT1")
-        expect(@pc.warnings.grep(/limits/)).to eql ["TELEMETRY Item TGT1 PKT1 ITEM1 TVAC limits persistence setting conflict with DEFAULT"]
+        expect(@pc.warnings.grep(/limits/)).to eql ["TELEMETRY Item TGT1 PKT1 ITEM1 DEFAULT limits persistence setting conflict with TVAC"]
         expect(@pc.telemetry["TGT1"]["PKT1"].items["ITEM1"].limits.persistence_setting).to eql 1
+        tf.unlink
+      end
+
+      it "names the previous limits set in the warning" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"'
+        tf.puts '  APPEND_ITEM item1 16 UINT "Item"'
+        tf.puts '    LIMITS DEFAULT 1 ENABLED 1 2 6 7'
+        tf.puts '    LIMITS TVAC 2 ENABLED 1 2 6 7'
+        # SAFE matches DEFAULT but the persistence is now TVAC's
+        tf.puts '    LIMITS SAFE 1 ENABLED 1 2 6 7'
+        tf.close
+        @pc.process_file(tf.path, "TGT1")
+        expect(@pc.warnings.grep(/limits/)).to eql [
+          "TELEMETRY Item TGT1 PKT1 ITEM1 TVAC limits persistence setting conflict with DEFAULT",
+          "TELEMETRY Item TGT1 PKT1 ITEM1 SAFE limits persistence setting conflict with TVAC",
+        ]
+        tf.unlink
+      end
+
+      it "names a redefined limits set as the previous set" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"'
+        tf.puts '  APPEND_ITEM item1 16 UINT "Item"'
+        tf.puts '    LIMITS DEFAULT 1 ENABLED 1 2 6 7'
+        tf.puts '    LIMITS TVAC 1 ENABLED 1 2 6 7'
+        tf.puts '    LIMITS DEFAULT 2 ENABLED 1 2 6 7'
+        # SAFE matches TVAC but the persistence is now the redefined DEFAULT's
+        tf.puts '    LIMITS SAFE 1 ENABLED 1 2 6 7'
+        tf.close
+        @pc.process_file(tf.path, "TGT1")
+        expect(@pc.warnings.grep(/limits/)).to eql [
+          "TELEMETRY Item TGT1 PKT1 ITEM1 DEFAULT limits persistence setting conflict with TVAC",
+          "TELEMETRY Item TGT1 PKT1 ITEM1 SAFE limits persistence setting conflict with DEFAULT",
+        ]
         tf.unlink
       end
 

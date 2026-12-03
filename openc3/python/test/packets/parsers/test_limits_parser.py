@@ -403,9 +403,44 @@ class TestLimitsParser(unittest.TestCase):
         )
         self.assertEqual(
             [warning for warning in self.pc.warnings if "limits" in warning],
-            ["TELEMETRY Item TGT1 PKT1 ITEM1 TVAC limits persistence setting conflict with DEFAULT"],
+            ["TELEMETRY Item TGT1 PKT1 ITEM1 DEFAULT limits persistence setting conflict with TVAC"],
         )
         self.assertEqual(self.pc.telemetry["TGT1"]["PKT1"].items["ITEM1"].limits.persistence_setting, 1)
+
+    def test_names_the_previous_limits_set_in_the_warning(self):
+        self.process_lines(
+            'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"',
+            '  APPEND_ITEM item1 16 UINT "Item"',
+            "    LIMITS DEFAULT 1 ENABLED 1 2 6 7",
+            "    LIMITS TVAC 2 ENABLED 1 2 6 7",
+            # SAFE matches DEFAULT but the persistence is now TVAC's
+            "    LIMITS SAFE 1 ENABLED 1 2 6 7",
+        )
+        self.assertEqual(
+            [warning for warning in self.pc.warnings if "limits" in warning],
+            [
+                "TELEMETRY Item TGT1 PKT1 ITEM1 TVAC limits persistence setting conflict with DEFAULT",
+                "TELEMETRY Item TGT1 PKT1 ITEM1 SAFE limits persistence setting conflict with TVAC",
+            ],
+        )
+
+    def test_names_a_redefined_limits_set_as_the_previous_set(self):
+        self.process_lines(
+            'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"',
+            '  APPEND_ITEM item1 16 UINT "Item"',
+            "    LIMITS DEFAULT 1 ENABLED 1 2 6 7",
+            "    LIMITS TVAC 1 ENABLED 1 2 6 7",
+            "    LIMITS DEFAULT 2 ENABLED 1 2 6 7",
+            # SAFE matches TVAC but the persistence is now the redefined DEFAULT's
+            "    LIMITS SAFE 1 ENABLED 1 2 6 7",
+        )
+        self.assertEqual(
+            [warning for warning in self.pc.warnings if "limits" in warning],
+            [
+                "TELEMETRY Item TGT1 PKT1 ITEM1 DEFAULT limits persistence setting conflict with TVAC",
+                "TELEMETRY Item TGT1 PKT1 ITEM1 SAFE limits persistence setting conflict with DEFAULT",
+            ],
+        )
 
 
 class TestLimitsParserUndefinedLimits(unittest.TestCase):
