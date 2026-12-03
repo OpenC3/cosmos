@@ -42,7 +42,7 @@
     "serve:standalone": "vite preview --mode standalone"
   },
   "dependencies": {
-    "@anycable/web": "1.1.1",
+    "@anycable/web": "1.1.2",
     "@astrouxds/astro-web-components": "8.0.1",
     "approx-string-match": "2.0.3",
     "axios": "1.21.1",
