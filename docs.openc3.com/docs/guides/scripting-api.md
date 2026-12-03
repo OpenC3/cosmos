@@ -3476,20 +3476,31 @@ values = get_tlm_values(<Items>, stale_time: 30, cache_timeout: 0.1, start_time:
 </TabItem>
 </Tabs>
 
-| Parameter     | Description                                                                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| items         | Array of strings of the form ['TGT__PKT__ITEM__TYPE', ... ]                                                                       |
-| stale_time    | Time in seconds from now that data will be marked stale. Default is 30.                                                           |
-| cache_timeout | Time in seconds to cache the current value table lookup. Default is 0.1.                                                          |
-| start_time    | Optional start of a historical query. If given, values are read from the time series database instead of the current value table. |
-| end_time      | Optional end of a historical query. If not given, the latest single row is returned.                                              |
+| Parameter     | Description                                                                                                                                                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| items         | Array of strings of the form ['TGT__PKT__ITEM__TYPE', ... ]. A `None` (Python) or `nil` (Ruby) entry, as returned by [get_tlm_available](#get_tlm_available) for an item that doesn't exist, returns `[None, None]` in its place. |
+| stale_time    | Time in seconds from now that data will be marked stale. Default is 30.                                                                                                                                                           |
+| cache_timeout | Time in seconds to cache the current value table lookup. Default is 0.1.                                                                                                                                                          |
+| start_time    | Optional ISO 8601 time string, such as `"2026-12-03T00:00:00Z"`. If given, values are read from the time series database instead of the current value table.                                                                      |
+| end_time      | Optional ISO 8601 time string. If not given, the last row recorded before `start_time` is returned. If given, every row from `start_time` up to `end_time` is returned.                                                           |
+
+The result has one `[value, limits_state]` pair for each requested item, in the same order as `items`. The limits state is the item's limits state, such as `GREEN` or `RED_LOW`, or `None` (`nil` in Ruby) if the item has no limits. An item in a packet that hasn't been received yet returns `[None, None]` (`[nil, nil]` in Ruby). A target, packet, or item that doesn't exist raises an error.
+
+With `start_time`, the time series database returns a limits state only for items that end in `__LIMITS` (for example `INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS`). Without `end_time`, the result has the same shape as a current value lookup. With `end_time`, the result is a list of rows, each a list of `[value, limits_state]` pairs; if the range holds only one row, that row is returned on its own. If the time series database has no data for the query, the result is empty: `{}` in Python and Ruby.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
 values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED", "INST__HEALTH_STATUS__TEMP2__RAW"])
-print(values) # [[-100.0, 'RED_LOW'], [0, None]]
+print(values) # [[-100.0, 'RED_LOW'], [0, None]] (TEMP1 is -100.0 and RED_LOW, TEMP2 is 0 with no limits state)
+
+# Last value recorded before a time, read from the time series database
+values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS"], start_time="2026-12-03T00:00:00Z")
+if values:
+    print(values) # [[-100.0, 'RED_LOW']]
+else:
+    print("No data recorded before that time")
 ```
 
 </TabItem>
@@ -3498,7 +3509,15 @@ print(values) # [[-100.0, 'RED_LOW'], [0, None]]
 
 ```ruby
 values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED", "INST__HEALTH_STATUS__TEMP2__RAW"])
-puts values.inspect # [[-100.0, :RED_LOW], [0, nil]]
+puts values.inspect # [[-100.0, :RED_LOW], [0, nil]] (TEMP1 is -100.0 and RED_LOW, TEMP2 is 0 with no limits state)
+
+# Last value recorded before a time, read from the time series database
+values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS"], start_time: "2026-12-03T00:00:00Z")
+if values.empty?
+  puts "No data recorded before that time"
+else
+  puts values.inspect # [[-100.0, "RED_LOW"]]
+end
 ```
 
 </TabItem>
