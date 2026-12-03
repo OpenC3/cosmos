@@ -222,8 +222,9 @@ module OpenC3
         limits['green_high'] = green_high if green_low && green_high
         item['limits'][limits_set] = limits
 
-        message = "Setting '#{target_name} #{name} #{item_name}' limits to #{red_low} #{yellow_low} #{yellow_high} #{red_high}"
-        message << " #{green_low} #{green_high}" if green_low && green_high
+        message = "Setting '#{target_name} #{name} #{item_name}' limits to red_low: #{red_low}, yellow_low: #{yellow_low}, " \
+                  "yellow_high: #{yellow_high}, red_high: #{red_high}"
+        message << ", green_low: #{green_low}, green_high: #{green_high}" if green_low && green_high
         message << " in set #{limits_set} with persistence #{persistence} as enabled #{enabled}"
         Logger.info(message, scope: scope)
 
