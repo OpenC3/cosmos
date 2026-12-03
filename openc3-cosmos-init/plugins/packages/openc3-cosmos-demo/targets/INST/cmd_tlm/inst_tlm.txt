@@ -137,6 +137,14 @@ TELEMETRY <%= target_name %> HEALTH_STATUS BIG_ENDIAN "Health and status from th
     UNITS CELSIUS C
     FORMAT_STRING "%0.3f"
     LIMITS DEFAULT 1 ENABLED NONE NONE 50.0 70.0
+  ITEM RED_ONLY 0 0 DERIVED "TEMP3 with only red limits (never yellow)"
+    GENERIC_READ_CONVERSION_START
+      packet.read('TEMP3')
+    GENERIC_READ_CONVERSION_END
+    CONVERTED_DATA 32 FLOAT
+    UNITS CELSIUS C
+    FORMAT_STRING "%0.3f"
+    LIMITS DEFAULT 1 ENABLED -20.0 NONE NONE 70.0
 
 TELEMETRY <%= target_name %> ADCS BIG_ENDIAN "Position and attitude data"
   META TYPE 'struct adcs'
