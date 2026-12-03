@@ -49,3 +49,8 @@ export {
 } from './settingsCache'
 export { runButtonScript } from './buttonScriptSandbox'
 export { SerialUpdater } from './serialUpdater'
+export {
+  fillLimitsForBar,
+  LIMITS_COLORS,
+  limitsDescription,
+} from './limitsDisplay'

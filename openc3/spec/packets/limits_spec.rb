@@ -216,6 +216,11 @@ module OpenC3
         expect(@limits.set("TGT1", "PKT1", "ITEM1", 1, 2, 3, 4, nil, nil, :TVAC)).to eql [:TVAC, 1, true, 1.0, 2.0, 3.0, 4.0, nil, nil]
       end
 
+      it "keeps undefined (nil) red and yellow limits" do
+        expect(@limits.set("TGT1", "PKT1", "ITEM1", nil, 2, 3, nil, nil, nil, :TVAC)).to eql [:TVAC, 1, true, nil, 2.0, 3.0, nil, nil, nil]
+        expect(@limits.set("TGT1", "PKT1", "ITEM1", nil, nil, 3, 4, nil, nil, :TVAC)).to eql [:TVAC, 1, true, nil, nil, 3.0, 4.0, nil, nil]
+      end
+
       it "handles green limits" do
         expect(@limits.set("TGT1", "PKT1", "ITEM1", 1, 2, 5, 6, 3, 4, nil)).to eql [:DEFAULT, 1, true, 1.0, 2.0, 5.0, 6.0, 3.0, 4.0]
       end

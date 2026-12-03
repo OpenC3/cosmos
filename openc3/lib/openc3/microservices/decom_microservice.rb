@@ -297,7 +297,10 @@ module OpenC3
             message += " (#{values[LIMITS_STATE_INDEX[item.limits.state]]})"
           elsif item.limits.state == :GREEN
             # If we're green we display the green range (YELLOW_LOW - YELLOW_HIGH)
-            message += " (#{values[1]} to #{values[2]})"
+            # falling back to red when yellow is undefined and infinity when both are
+            low = values[1] || values[0] || '-Infinity'
+            high = values[2] || values[3] || 'Infinity'
+            message += " (#{low} to #{high})"
           elsif item.limits.state == :BLUE
             # If we're blue we display the blue range (GREEN_LOW - GREEN_HIGH)
             message += " (#{values[4]} to #{values[5]})"

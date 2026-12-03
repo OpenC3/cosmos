@@ -445,8 +445,10 @@ class PacketItem(StructureItem):
         if limits:
             if limits.values:
                 for limits_set, limits_values in limits.values.items():
-                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} {limits_values[0]} {limits_values[1]} {limits_values[2]} {limits_values[3]}"
-                    if len(limits_values) > 4:
+                    # Undefined red and yellow limits are written as NONE
+                    red_yellow = " ".join("NONE" if value is None else str(value) for value in limits_values[0:4])
+                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} {red_yellow}"
+                    if len(limits_values) > 4 and limits_values[4] is not None and limits_values[5] is not None:
                         config += f" {limits_values[4]} {limits_values[5]}\n"
                     else:
                         config += "\n"

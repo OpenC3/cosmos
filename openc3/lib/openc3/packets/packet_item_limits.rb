@@ -33,12 +33,48 @@ module OpenC3
     CHANGE_TYPES = [:SEQUENCE, :CHANGE, :STATIC]
     # Array of limits states a change limit can go to when violated
     CHANGE_COLORS = [:RED, :YELLOW]
+    # Words which leave a red or yellow limit undefined in a LIMITS definition
+    NIL_LIMITS_VALUES = ['NIL', 'NULL', 'NONE']
+
+    # Verify a set of limits values. Any of the red and yellow limits can be
+    # nil to leave that limit undefined (e.g. no red limits or only high
+    # limits) but at least one must be defined. The defined limits must be in
+    # order. The green limits are only checked if both are given.
+    #
+    # @param red_low [Numeric, nil] Red low limit
+    # @param yellow_low [Numeric, nil] Yellow low limit
+    # @param yellow_high [Numeric, nil] Yellow high limit
+    # @param red_high [Numeric, nil] Red high limit
+    # @param green_low [Numeric, nil] Green low limit
+    # @param green_high [Numeric, nil] Green high limit
+    # @raise [ArgumentError] If the limits are invalid
+    def self.check_values(red_low, yellow_low, yellow_high, red_high, green_low = nil, green_high = nil)
+      [red_low, yellow_low, yellow_high, red_high, green_low, green_high].each do |value|
+        unless value.nil? || value.is_a?(Numeric)
+          raise ArgumentError, "Invalid limits specified. Limits must be numbers or nil but got #{value.inspect}."
+        end
+      end
+      if [red_low, yellow_low, yellow_high, red_high].compact.empty?
+        raise ArgumentError, "Invalid limits specified. At least one red or yellow limit must be defined."
+      end
+
+      # A missing yellow limit means the item goes straight from green to red
+      low = yellow_low.nil? ? red_low : yellow_low
+      high = yellow_high.nil? ? red_high : yellow_high
+      if (red_low && yellow_low && red_low > yellow_low) || (low && high && low >= high) || (yellow_high && red_high && yellow_high > red_high)
+        raise ArgumentError, "Invalid limits specified. Ensure yellow limits are within red limits."
+      end
+      if green_low && green_high && ((low && low > green_low) || (green_low >= green_high) || (high && green_high > high))
+        raise ArgumentError, "Invalid limits specified. Ensure green limits are within yellow limits."
+      end
+    end
 
     # Hash of arrays - Hash key is uppercase symbol designating limits set.
     # :DEFAULT limits set is required if item has limits. nil indicates the
     # item does not have limits. For defined limits, each array in the hash
     # contains [:RED_LOW, :YELLOW_LOW, :YELLOW_HIGH, :RED_HIGH,
-    # :GREEN_LOW (optional), GREEN_HIGH (optional)].
+    # :GREEN_LOW (optional), GREEN_HIGH (optional)]. Any of the red and
+    # yellow limits can be nil if that limit isn't defined.
     # @return [Hash{Symbol=>Array}] Hash of all the limits defined for this
     #   item. Must include a hash key of :DEFAULT which returns the default
     #   limits.

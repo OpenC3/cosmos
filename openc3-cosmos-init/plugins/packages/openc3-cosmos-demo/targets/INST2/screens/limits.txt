@@ -99,6 +99,30 @@ HORIZONTAL
     END
   END
 
+  # Items with only some limits defined (see YELLOW_ONLY, LOW_ONLY and
+  # HIGH_ONLY in cmd_tlm/inst_tlm.txt). They all read TEMP3.
+  VERTICALBOX "Partial Limits"
+    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS YELLOW_ONLY
+      SUBSETTING 1 WIDTH 130
+    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS LOW_ONLY
+      SUBSETTING 1 WIDTH 130
+    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS HIGH_ONLY
+      SUBSETTING 1 WIDTH 130
+    HORIZONTAL
+      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS YELLOW_ONLY
+        SETTING HEIGHT 100
+      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS LOW_ONLY
+        SETTING HEIGHT 100
+      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS HIGH_ONLY
+        SETTING HEIGHT 100
+      VERTICAL
+        LIMITSCOLOR <%= target_name %> HEALTH_STATUS YELLOW_ONLY
+        LIMITSCOLOR <%= target_name %> HEALTH_STATUS LOW_ONLY
+        LIMITSCOLOR <%= target_name %> HEALTH_STATUS HIGH_ONLY
+      END
+    END
+  END
+
   # TODO: Not yet implemented
   #VERTICALBOX "Range Columns 0-100"
   #  HORIZONTAL

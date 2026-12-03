@@ -627,8 +627,11 @@ module OpenC3
         if limits_set == :DEFAULT
           xml['xtce'].DefaultAlarm do
             xml['xtce'].StaticAlarmRanges do
-              xml['xtce'].WarningRange(:minInclusive => limits_values[1], :maxInclusive => limits_values[2])
-              xml['xtce'].CriticalRange(:minInclusive => limits_values[0], :maxInclusive => limits_values[3])
+              # Undefined (nil) limits are left out to create one sided ranges
+              warning = { :minInclusive => limits_values[1], :maxInclusive => limits_values[2] }.compact
+              critical = { :minInclusive => limits_values[0], :maxInclusive => limits_values[3] }.compact
+              xml['xtce'].WarningRange(warning) unless warning.empty?
+              xml['xtce'].CriticalRange(critical) unless critical.empty?
             end
           end
         end

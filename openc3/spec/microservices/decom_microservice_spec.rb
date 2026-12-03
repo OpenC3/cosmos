@@ -149,6 +149,29 @@ module OpenC3
         System.limits_set = :DEFAULT
       end
 
+      it "shows the GREEN range of undefined (nil) limits" do
+        packet = System.telemetry.packet('INST', 'HEALTH_STATUS')
+        packet.received_time = Time.now.sys
+        temp4 = packet.get_item("TEMP4")
+        original = temp4.limits.values
+        {
+          [nil, -70.0, 60.0, nil] => "(-70.0 to 60.0)",
+          [-80.0, nil, nil, 80.0] => "(-80.0 to 80.0)",
+          [nil, nil, 60.0, 80.0] => "(-Infinity to 60.0)",
+          [-80.0, -70.0, nil, nil] => "(-70.0 to Infinity)",
+        }.each do |values, range|
+          temp4.limits.values = { DEFAULT: values }
+          temp4.limits.state = :GREEN
+          capture_io do |stdout|
+            @dm.limits_change_callback(packet, temp4, :RED_LOW, 0.0, true)
+            expect(stdout.string).to include("INST HEALTH_STATUS TEMP4 = 0.0 is GREEN #{range}")
+          end
+        end
+      ensure
+        temp4&.limits&.values = original
+        temp4&.limits&.state = nil
+      end
+
       it "includes the change type for change limits" do
         item = nil
         packet = System.telemetry.packet('INST', 'HEALTH_STATUS')
