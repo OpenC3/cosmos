@@ -16,6 +16,7 @@ require 'openc3/models/target_model'
 require 'openc3/topics/config_topic'
 require 'openc3/topics/limits_event_topic'
 require 'openc3/topics/telemetry_decom_topic'
+require 'openc3/utilities/db_shard_resolver'
 require 'openc3/utilities/limits_rollup'
 require 'openc3/utilities/sleeper'
 
@@ -414,10 +415,10 @@ module OpenC3
       (item['states'] || {}).any? { |_name, state| state.is_a?(Hash) and state['color'] }
     end
 
+    # Uncached because the target may have just been installed
     # @return [Integer, nil] the target's db_shard or nil if it isn't installed
     def target_db_shard(target_name)
-      json = Store.hget("#{@scope}__openc3_targets", target_name)
-      json ? JSON.parse(json, allow_nan: true, create_additions: true)['db_shard'].to_i : nil
+      DbShardResolver.lookup(:target, target_name, scope: @scope)
     end
 
     # @return [Array<String>] the groups plus every group above them

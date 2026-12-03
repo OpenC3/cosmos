@@ -134,7 +134,7 @@ module OpenC3
         expect(result.keys).to eql [TLM0, TLM1, TLM2]
       end
 
-      it "reads unrouted topics from the default db_shard" do
+      it "reads non-target topics from non_target_db_shard" do
         id = shard(3).write_topic('OPENC3__SYSTEM__EVENTS', { 'a' => 1 })
         messages = []
         Topic.read_topics(['OPENC3__SYSTEM__EVENTS'], ['0-0'], nil, non_target_db_shard: 3) { |topic, msg_id, _, _| messages << [topic, msg_id] }

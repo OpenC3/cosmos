@@ -576,7 +576,8 @@ class RouterTlmHandlerThread:
     def run(self) -> None:
         """Handle the router's directives and route its targets' telemetry until shutdown.
 
-        A shutdown clears the router's topics, each on its own db_shard.
+        A shutdown clears only the router's own command topic. Its targets'
+        TELEMETRY topics are still being read by the log and decom microservices.
         """
         generator = RouterTopic.receive_telemetry(self.router, scope=self.scope, db_shard=self.db_shard)
         topic, msg_id, msg_hash, _redis = next(generator)

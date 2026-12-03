@@ -253,11 +253,11 @@ class DbShardResolver:
         return 0 if db_shard is None else db_shard
 
     @classmethod
-    def route(cls, topic: str) -> Route | None:
+    def route(cls, topic: Any) -> Route | None:
         """Parse a topic name into what it belongs to.
 
         Args:
-            topic: Topic (stream) name.
+            topic: Topic (stream) name. Anything but a str isn't routed.
 
         Returns:
             (kind, scope, name) with scope None for "microservice", or None if the
