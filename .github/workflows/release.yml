@@ -151,6 +151,25 @@ jobs:
         working-directory: scripts/release
         env:
           GEM_HOST_API_KEY: ${{ secrets.GEM_HOST_API_KEY }}
+      # Submit the demo plugin gem from extract_gems.sh to the OpenC3 Store
+      # (https://store.openc3.com/plugins/openc3-cosmos-demo). A store admin must
+      # approve the new version before it shows. The script skips pre-releases.
+      # The OPENC3_API_TOKEN secret is the API key of the shared store account
+      # that manages the demo plugin. Keep it a shared account, not a
+      # person's: the store won't let anyone approve a
+      # version they submitted, or even show it to them on the review page. The
+      # script reads it as OPENC3_STORE_API_TOKEN because COSMOS's own API token
+      # is also called OPENC3_API_TOKEN. We continue on
+      # error so a store outage doesn't block the version update. To submit by
+      # hand, or to submit older releases, run from scripts/release:
+      #   OPENC3_STORE_API_TOKEN=... ./publish_store_plugin.sh <version>...
+      - name: publish demo plugin to the OpenC3 Store
+        continue-on-error: true
+        run: ./publish_store_plugin.sh "$OPENC3_RELEASE_VERSION"
+        working-directory: scripts/release
+        env:
+          OPENC3_STORE_API_TOKEN: ${{ secrets.OPENC3_API_TOKEN }}
+          OPENC3_RELEASE_VERSION: ${{ github.event.inputs.version }}
       # Publish python package. We continue on error here because we don't want a failure to block the version update.
       # We're using trusted publishing for the python package which is defined at
       #   https://pypi.org/manage/project/openc3/settings/publishing/
