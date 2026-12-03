@@ -1,3 +1,4 @@
+#!/bin/sh
 # Copyright 2026 OpenC3, Inc.
 # All Rights Reserved.
 #
@@ -9,7 +10,6 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
-#!/bin/sh
 # Submits openc3-cosmos-demo releases to the OpenC3 Store.
 #
 # Usage: publish_store_plugin.sh VERSION [VERSION...]
