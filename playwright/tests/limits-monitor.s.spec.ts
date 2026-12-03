@@ -228,6 +228,36 @@ function packetViewerValue(viewer: Page, item: string) {
   return viewer.locator(`tr:has(td div:text-is("${item}")) [data-test=value]`)
 }
 
+// Telemetry Viewer's INST LIMITS screen in its own tab. It has a
+// LABELVALUELIMITSBAR and LIMITSCOLUMN for each of the TVAC_ITEMS.
+async function openLimitsScreen(page: Page) {
+  const viewer = await page.context().newPage()
+  await viewer.goto('/tools/tlmviewer/INST/LIMITS')
+  await expect(
+    viewer.locator('.v-toolbar:has-text("INST LIMITS")'),
+  ).toBeVisible()
+  return viewer
+}
+
+// The bar of an item's LABELVALUELIMITSBAR (label > label value > bar row)
+function limitsBar(viewer: Page, item: string) {
+  return viewer
+    .locator(`[data-test="label"]:text-is("${item}:")`)
+    .locator('../..')
+    .locator('.limitsbar')
+}
+
+// Items without limits in the current set keep their bar, drawn empty
+// without the value marker, so the screen layout doesn't change
+async function expectEmptyLimitsBars(viewer: Page) {
+  for (const item of TVAC_ITEMS) {
+    await expect(limitsBar(viewer, item)).toBeVisible()
+    await expect(
+      limitsBar(viewer, item).locator('.limitsbar__arrow'),
+    ).toBeHidden()
+  }
+}
+
 test('changes the limits set', async ({ page, utils }) => {
   const limitsSet = page.locator('[data-test=limits-set]').locator('input')
   await expect(limitsSet).not.toHaveValue('')
@@ -244,6 +274,8 @@ test('changes the limits set', async ({ page, utils }) => {
     await openPacketViewer(page, utils, 'INST'),
     await openPacketViewer(page, utils, 'INST2'),
   ]
+  const screen = await openLimitsScreen(page)
+  await expectEmptyLimitsBars(screen)
   // Give the limits state time to update before checking it isn't colored
   await utils.sleep(2000)
   for (const viewer of viewers) {
@@ -256,6 +288,13 @@ test('changes the limits set', async ({ page, utils }) => {
 
   try {
     await changeLimitsSet(page, 'TVAC')
+    // The bars follow the limits set within the expect timeout (they used to
+    // poll for it every 60s)
+    for (const item of TVAC_ITEMS) {
+      await expect(
+        limitsBar(screen, item).locator('.limitsbar__arrow'),
+      ).toBeVisible()
+    }
     // Items without DEFAULT limits get a limits state once their set is current
     for (const viewer of viewers) {
       for (const item of TVAC_ITEMS) {
@@ -275,6 +314,7 @@ test('changes the limits set', async ({ page, utils }) => {
     await searchLimitsEvents(page, '')
 
     await changeLimitsSet(page, 'DEFAULT')
+    await expectEmptyLimitsBars(screen)
     // Changing to a limits set the item doesn't define clears its limits state
     // right away rather than waiting for its next packet
     for (const viewer of viewers) {
@@ -311,5 +351,6 @@ test('changes the limits set', async ({ page, utils }) => {
     for (const viewer of viewers) {
       await viewer.close()
     }
+    await screen.close()
   }
 })

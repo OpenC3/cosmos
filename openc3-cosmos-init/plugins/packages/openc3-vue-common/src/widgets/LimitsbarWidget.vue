@@ -13,13 +13,13 @@
 
 <template>
   <LimitsBar
-    v-if="limits"
-    :red-low="limits[0]"
-    :yellow-low="limits[1]"
-    :yellow-high="limits[2]"
-    :red-high="limits[3]"
-    :green-low="limits[4]"
-    :green-high="limits[5]"
+    :red-low="limits?.[0]"
+    :yellow-low="limits?.[1]"
+    :yellow-high="limits?.[2]"
+    :red-high="limits?.[3]"
+    :green-low="limits?.[4]"
+    :green-high="limits?.[5]"
+    :limits-set="currentLimitsSet"
     :width="width"
     :height="height"
     :computed-style="mergedStyle"
@@ -48,8 +48,8 @@ export default {
       if (values) {
         return values
       } else if (Object.keys(this.limitsSettings).length > 0) {
-        // Items don't have to define the DEFAULT limits set so there is
-        // nothing to draw when the item has no limits in the current set
+        // Items don't have to define the DEFAULT limits set. Keep drawing the
+        // bar, empty, so the layout doesn't change with the limits set.
         return null
       } else {
         throw this.screenError(
