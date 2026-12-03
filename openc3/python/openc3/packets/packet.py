@@ -17,6 +17,7 @@ import copy
 import datetime
 import hashlib
 import traceback
+from typing import Any
 
 from openc3.conversions.packet_time_formatted_conversion import (
     PacketTimeFormattedConversion,
@@ -939,14 +940,50 @@ class Packet(Structure):
         # Forget the previous values so change limits restart cleanly when re-enabled
         item.limits.last_value = None
         item.limits.last_stored_value = None
-        old_limits_state = item.limits.state
         # Only report an actual change. Disabling an item that is already disabled
         # (None) must not fire the callback, because sync_system re-disables every
         # persisted-disabled item and each callback publishes a limits event.
-        if old_limits_state is not None:
-            item.limits.state = None
-            if self.limits_change_callback is not None:
-                self.limits_change_callback(self, item, old_limits_state, None, False)
+        self._clear_limits_state(item)
+
+    def clear_limits_states_without_set(self, limits_set: str) -> None:
+        """Clear the limits state of items which have no limits in the given limits set.
+
+        Items don't have to define every limits set (not even DEFAULT) so changing
+        the limits set can leave an item without limits. Its state is cleared right
+        away rather than on the next packet so it doesn't keep reporting an out of
+        limits state from the previous limits set.
+
+        Args:
+            limits_set: The new current limits set
+        """
+        if not self.limits_items:
+            return
+
+        limits_set = str(limits_set).upper()
+        for item in self.limits_items:
+            values = item.limits.values
+            if values is None:
+                continue
+            if values.get(limits_set) is not None or values.get("DEFAULT") is not None:
+                continue
+            self._clear_limits_state(item)
+
+    def _clear_limits_state(self, item: Any) -> None:
+        """Clear the limits state of an item and report the change.
+
+        Clearing ignores persistence and isn't logged since the item isn't out of limits.
+
+        Args:
+            item: The packet item to clear
+        """
+        old_limits_state = item.limits.state
+        if old_limits_state is None:
+            return
+
+        item.limits.state = None
+        item.limits.persistence_count = 0
+        if self.limits_change_callback is not None:
+            self.limits_change_callback(self, item, old_limits_state, None, False)
 
     # Add an item to the limits items cache if necessary.:
     # You MUST call this after adding limits to an item
@@ -1275,7 +1312,13 @@ class Packet(Structure):
         # Use the default limits set if limits aren't specified for the:
         # particular limits set
         if limits is None:
-            limits = item.limits.values["DEFAULT"]
+            limits = item.limits.values.get("DEFAULT")
+
+        # Items don't have to define the DEFAULT limits set. Without limits for
+        # this limits set the item has no limits state.
+        if limits is None:
+            self._clear_limits_state(item)
+            return
 
         # Extract limits from array
         red_low = limits[0]

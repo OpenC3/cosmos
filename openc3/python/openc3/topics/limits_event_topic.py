@@ -645,6 +645,12 @@ class LimitsEventTopic(Topic):
 
             case "LIMITS_SET":
                 System.set_limits_set(event["set"], scope)
+                # Items don't have to define every limits set (not even DEFAULT) so clear
+                # the state of items left without limits rather than wait for their next packet
+                limits_set = System.limits_set(scope)
+                for packets in telemetry.values():
+                    for packet in packets.values():
+                        packet.clear_limits_states_without_set(limits_set)
 
     # Update the local system based on limits events (standalone read loop).
     # Still available for non-decom consumers that need to sync limits.

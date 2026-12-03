@@ -47,6 +47,10 @@ export default {
       let values = this.limitsSettings[this.selectedLimitsSet]
       if (values) {
         return values
+      } else if (Object.keys(this.limitsSettings).length > 0) {
+        // Items don't have to define the DEFAULT limits set so there is
+        // nothing to draw when the item has no limits in the current set
+        return null
       } else {
         throw this.screenError(
           'LIMITSBAR',

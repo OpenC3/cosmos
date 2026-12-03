@@ -111,6 +111,16 @@ export default {
   methods: {
     modifyLimits(limitsSettings) {
       if (!limitsSettings) {
+        // Items don't have to define the DEFAULT limits set so an item can have
+        // no limits in the current limits set. Clear the zones so the previous
+        // limits set's zones aren't left drawn.
+        this.redLow = 0
+        this.yellowLow = 0
+        this.greenLow = 0
+        this.greenHigh = 0
+        this.yellowHigh = 0
+        this.redHigh = 0
+        this.blue = 0
         return
       }
       // Fill in undefined (null) limits. This returns a copy so the

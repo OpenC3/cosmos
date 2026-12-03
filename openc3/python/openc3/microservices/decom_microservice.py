@@ -375,11 +375,16 @@ class DecomMicroservice(Microservice):
             packet_time = packet.packet_time
         else:
             packet_time = datetime.now(timezone.utc)
-        if value is not None:
+        if item.limits.state is None and item.limits.enabled and item.limits.values:
+            # Items don't have to define DEFAULT so an enabled item can have no
+            # limits in the current limits set, which clears its state
+            message = f"{packet.target_name} {packet.packet_name} {item.name} has no {System.limits_set()} limits"
+        elif value is not None:
             message = f"{packet.target_name} {packet.packet_name} {item.name} = {value} is {item.limits.state}"
+            values = None
             if item.limits.values:
-                selected_limits_set = System.limits_set() if System.limits_set() in item.limits.values else "DEFAULT"
-                values = item.limits.values[selected_limits_set]
+                values = item.limits.values.get(System.limits_set()) or item.limits.values.get("DEFAULT")
+            if values:
                 # Check if the state is RED_LOW, YELLOW_LOW, YELLOW_HIGH, RED_HIGH, GREEN_LOW, GREEN_HIGH
                 if DecomMicroservice.LIMITS_STATE_INDEX.get(item.limits.state, None) is not None:
                     # Directly index into the values and return the value

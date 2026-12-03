@@ -128,6 +128,26 @@ HORIZONTAL
     END
   END
 
+  # Items with limits only in the TVAC limits set (see TVAC_ONLY and
+  # TVAC_HIGH_ONLY in cmd_tlm/inst_tlm.txt). They have no limits (aren't
+  # colored) until TVAC is the current limits set. They both read TEMP3.
+  VERTICALBOX "TVAC Only Limits"
+    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TVAC_ONLY
+      SUBSETTING 1 WIDTH 130
+    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TVAC_HIGH_ONLY
+      SUBSETTING 1 WIDTH 130
+    HORIZONTAL
+      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS TVAC_ONLY
+        SETTING HEIGHT 100
+      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS TVAC_HIGH_ONLY
+        SETTING HEIGHT 100
+      VERTICAL
+        LIMITSCOLOR <%= target_name %> HEALTH_STATUS TVAC_ONLY
+        LIMITSCOLOR <%= target_name %> HEALTH_STATUS TVAC_HIGH_ONLY
+      END
+    END
+  END
+
   # TODO: Not yet implemented
   #VERTICALBOX "Range Columns 0-100"
   #  HORIZONTAL

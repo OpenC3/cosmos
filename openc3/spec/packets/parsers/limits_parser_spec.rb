@@ -79,13 +79,22 @@ module OpenC3
         tf.unlink
       end
 
-      it "complains if a DEFAULT limits set isn't defined" do
+      it "creates limits without a DEFAULT limits set" do
         tf = Tempfile.new('unittest')
         tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"'
         tf.puts '  APPEND_ITEM item1 16 UINT "Item"'
         tf.puts '    LIMITS TVAC 3 ENABLED 1 2 6 7 3 5'
         tf.close
-        expect { @pc.process_file(tf.path, "TGT1") }.to raise_error(ConfigParser::Error, /DEFAULT limits set must be defined/)
+        @pc.process_file(tf.path, "TGT1")
+        pkt = @pc.telemetry["TGT1"]["PKT1"]
+        item = pkt.items["ITEM1"]
+        expect(item.limits.values).to eql({ TVAC: [1.0, 2.0, 6.0, 7.0, 3.0, 5.0] })
+        expect(item.limits.enabled).to be true
+        expect(item.limits.persistence_setting).to eql 3
+        expect(pkt.limits_items).to include(item)
+        expect(@pc.limits_sets).to include(:TVAC)
+        expect(item.as_json['limits']).to include(TVAC: { 'red_low' => 1.0, 'yellow_low' => 2.0, 'yellow_high' => 6.0, 'red_high' => 7.0, 'green_low' => 3.0, 'green_high' => 5.0 })
+        expect(item.as_json['limits']).not_to have_key(:DEFAULT)
         tf.unlink
       end
 
@@ -315,7 +324,7 @@ module OpenC3
         tf.unlink
       end
 
-      it "complains if a DEFAULT limits set isn't defined after other limits sets" do
+      it "creates multiple limits sets without DEFAULT" do
         tf = Tempfile.new('unittest')
         tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"'
         tf.puts '  APPEND_ITEM item1 16 UINT "Item"'
@@ -323,7 +332,22 @@ module OpenC3
         tf.puts '    LIMITS SAFE 1 ENABLED 1 2 6 7'
         tf.puts '  APPEND_ITEM item2 16 UINT "Item"'
         tf.close
-        expect { @pc.process_file(tf.path, "TGT1") }.to raise_error(ConfigParser::Error, /DEFAULT limits set must be defined for TGT1 PKT1 ITEM1 when defining limits set TVAC, SAFE/)
+        @pc.process_file(tf.path, "TGT1")
+        item = @pc.telemetry["TGT1"]["PKT1"].items["ITEM1"]
+        expect(item.limits.values).to eql({ TVAC: [1.0, 2.0, 6.0, 7.0], SAFE: [1.0, 2.0, 6.0, 7.0] })
+        expect(@pc.warnings.grep(/limits/)).to be_empty
+        tf.unlink
+      end
+
+      it "sets a warning if limits sets without DEFAULT aren't consistent" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"'
+        tf.puts '  APPEND_ITEM item1 16 UINT "Item"'
+        tf.puts '    LIMITS TVAC 1 ENABLED 1 2 6 7'
+        tf.puts '    LIMITS SAFE 2 ENABLED 1 2 6 7'
+        tf.close
+        @pc.process_file(tf.path, "TGT1")
+        expect(@pc.warnings.grep(/limits/)).to eql ["TELEMETRY Item TGT1 PKT1 ITEM1 SAFE limits persistence setting conflict with TVAC"]
         tf.unlink
       end
 

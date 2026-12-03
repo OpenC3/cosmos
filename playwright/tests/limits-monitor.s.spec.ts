@@ -12,9 +12,11 @@
 */
 
 // Serial because the limits_resync procedures stall a decom microservice for
-// 30s and flood the limits event stream, which breaks tests running alongside.
+// 30s and flood the limits event stream, and changing the limits set changes
+// the limits state of every item, which breaks tests running alongside.
 
 import type { Page } from '@playwright/test'
+import type { Utilities } from '../utilities'
 import { test, expect } from './fixture'
 
 test.use({
@@ -156,3 +158,158 @@ for (const { language, filename, target, group } of [
     )
   })
 }
+
+async function changeLimitsSet(page: Page, limitsSet: string) {
+  await page.locator('[data-test="limits-monitor-file"]').click()
+  await page
+    .locator('[data-test="limits-monitor-file-change-limits-set"]')
+    .click()
+  await page
+    .getByRole('dialog')
+    .locator('[data-test="change-limits-set"]')
+    .click()
+  await page.getByRole('option', { name: limitsSet }).click()
+  await page.getByRole('button', { name: 'Ok' }).click()
+  // Poll since inputValue is immediate
+  await expect
+    .poll(
+      async () =>
+        await page
+          .locator('[data-test=limits-set]')
+          .locator('input')
+          .inputValue(),
+      {
+        timeout: 15000,
+      },
+    )
+    .toBe(limitsSet)
+  // Search since a flood of limits events can push it out of the virtual table
+  await searchLimitsEvents(page, 'Setting Limits Set')
+  await expect(page.locator('[data-test=limits-events]')).toContainText(
+    `Setting Limits Set: ${limitsSet}`,
+  )
+  await searchLimitsEvents(page, '')
+}
+
+// The limits events table is virtual so only the visible rows are rendered.
+// Search to show the events for an item.
+async function searchLimitsEvents(page: Page, text: string) {
+  await page
+    .locator('.v-card:has([data-test=limits-events]) .search input')
+    .fill(text)
+}
+
+const LIMITS_COLOR = /openc3-(green|yellow|red|blue)/
+const TVAC_ITEMS = ['TVAC_ONLY', 'TVAC_HIGH_ONLY']
+
+// Open Packet Viewer on a target's HEALTH_STATUS in its own tab, showing only
+// the items without DEFAULT limits (TVAC_ONLY and TVAC_HIGH_ONLY)
+async function openPacketViewer(page: Page, utils: Utilities, target: string) {
+  const viewer = await page.context().newPage()
+  await viewer.goto(`/tools/packetviewer/${target}/HEALTH_STATUS/`)
+  await expect(viewer.locator('.v-app-bar')).toContainText('Packet Viewer')
+  await utils.dropdownSelectedValue(
+    viewer,
+    '[data-test=select-target]',
+    new RegExp(`^${target}$`),
+  )
+  await viewer.locator('[data-test="search"] input').fill('TVAC_')
+  for (const item of TVAC_ITEMS) {
+    // Wait for a value so the limits state has been read
+    await expect(packetViewerValue(viewer, item).locator('input')).toHaveValue(
+      /\d/,
+    )
+  }
+  return viewer
+}
+
+// The value of an item in Packet Viewer, which is colored by its limits state
+function packetViewerValue(viewer: Page, item: string) {
+  return viewer.locator(`tr:has(td div:text-is("${item}")) [data-test=value]`)
+}
+
+test('changes the limits set', async ({ page, utils }) => {
+  const limitsSet = page.locator('[data-test=limits-set]').locator('input')
+  await expect(limitsSet).not.toHaveValue('')
+  // Other tests expect DEFAULT so restore it if an earlier run failed in TVAC
+  if ((await limitsSet.inputValue()) !== 'DEFAULT') {
+    await changeLimitsSet(page, 'DEFAULT')
+  }
+
+  // TVAC_ONLY and TVAC_HIGH_ONLY only define TVAC limits (no DEFAULT) so they
+  // have no limits state with the DEFAULT limits set. Open the viewers before
+  // changing the limits set to keep TVAC current as briefly as possible since
+  // other tests expect DEFAULT limits.
+  const viewers = [
+    await openPacketViewer(page, utils, 'INST'),
+    await openPacketViewer(page, utils, 'INST2'),
+  ]
+  // Give the limits state time to update before checking it isn't colored
+  await utils.sleep(2000)
+  for (const viewer of viewers) {
+    for (const item of TVAC_ITEMS) {
+      await expect(packetViewerValue(viewer, item)).not.toHaveClass(
+        LIMITS_COLOR,
+      )
+    }
+  }
+
+  try {
+    await changeLimitsSet(page, 'TVAC')
+    // Items without DEFAULT limits get a limits state once their set is current
+    for (const viewer of viewers) {
+      for (const item of TVAC_ITEMS) {
+        await expect(packetViewerValue(viewer, item)).toHaveClass(LIMITS_COLOR)
+      }
+    }
+    // The events table keeps earlier events so check the newest ones
+    // The virtual table has spacer rows so only get the rows with events
+    const events = page
+      .locator('[data-test=limits-events]')
+      .getByRole('row')
+      .filter({ hasText: 'HEALTH_STATUS' })
+    await searchLimitsEvents(page, 'TVAC_ONLY')
+    await expect(events.nth(0)).toContainText(
+      /INST2? HEALTH_STATUS TVAC_ONLY = /,
+    )
+    await searchLimitsEvents(page, '')
+
+    await changeLimitsSet(page, 'DEFAULT')
+    // Changing to a limits set the item doesn't define clears its limits state
+    // right away rather than waiting for its next packet
+    for (const viewer of viewers) {
+      for (const item of TVAC_ITEMS) {
+        await expect(packetViewerValue(viewer, item)).not.toHaveClass(
+          LIMITS_COLOR,
+        )
+      }
+    }
+    await searchLimitsEvents(page, 'TVAC_ONLY')
+    const cleared = [
+      'INST HEALTH_STATUS TVAC_ONLY has no DEFAULT limits',
+      'INST2 HEALTH_STATUS TVAC_ONLY has no DEFAULT limits',
+    ]
+    await expect
+      .poll(async () => [
+        await events.nth(0).innerText(),
+        await events.nth(1).innerText(),
+      ])
+      .toEqual([
+        expect.stringContaining('has no DEFAULT limits'),
+        expect.stringContaining('has no DEFAULT limits'),
+      ])
+    for (const message of cleared) {
+      await expect(page.locator('[data-test=limits-events]')).toContainText(
+        message,
+      )
+    }
+  } finally {
+    // Other tests expect DEFAULT so restore it even if this test fails
+    if ((await limitsSet.inputValue()) !== 'DEFAULT') {
+      await changeLimitsSet(page, 'DEFAULT')
+    }
+    for (const viewer of viewers) {
+      await viewer.close()
+    }
+  }
+})

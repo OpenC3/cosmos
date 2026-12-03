@@ -305,7 +305,7 @@ module OpenC3
           available_type = packet_items.map { |packet_item| _tlm_available_value_type(packet_item, item_name, value_type) }.max_by { |type| VALUE_TYPE_ORDER.index(type) }
           results << [target_name, orig_packet_name, item_name, available_type].join('__')
           # Tack on __LIMITS to notify that we have an available limits value
-          if packet_items.any? { |packet_item| packet_item['limits']['DEFAULT'] }
+          if packet_items.any? { |packet_item| _tlm_limits_values?(packet_item) }
             results[-1] += '__LIMITS'
           end
         rescue RuntimeError
@@ -361,7 +361,7 @@ module OpenC3
             candidates = _tlm_packet_names(target_name, packet_name, item_name, scope: scope).map do |candidate|
               packets << [target_name, candidate]
               candidate_item = _tlm_packet_item(packet_items_by_name, target_name, candidate, item_name, scope: scope)
-              candidate_limits = (limits and candidate_item['limits']['DEFAULT']) ? limits : nil
+              candidate_limits = (limits and _tlm_limits_values?(candidate_item)) ? limits : nil
               [target_name, candidate, item_name, _tlm_available_value_type(candidate_item, item_name, value_type), candidate_limits]
             end
             cvt_items << [target_name, packet_name, item_name, value_type, limits, candidates]
@@ -702,6 +702,16 @@ module OpenC3
     VALUE_TYPE_ORDER = %w(RAW CONVERTED FORMATTED).freeze
 
     # Returns the value type available for an item given the requested value type
+    # @return [Boolean] Whether the item defines limits values in any limits set
+    #   or change limits (SEQUENCE, CHANGE, STATIC). Items don't have to define
+    #   the DEFAULT limits set.
+    def _tlm_limits_values?(item)
+      limits = item['limits']
+      return false unless limits
+
+      limits.any? { |_limits_set, values| values.is_a?(Hash) && (values.key?('red_low') || values.key?('change_type')) }
+    end
+
     def _tlm_available_value_type(item, item_name, value_type)
       # Must request the raw value when dealing with the reserved items
       return 'RAW' if Packet::RESERVED_ITEM_NAMES.include?(item_name)

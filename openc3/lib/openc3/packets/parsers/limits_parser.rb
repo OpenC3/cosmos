@@ -66,7 +66,7 @@ module OpenC3
 
       first_set = item.limits.values.nil?
       initialize_limits_values(item)
-      ensure_consistency_with_default(packet, item, warnings) unless first_set
+      ensure_consistency_with_other_sets(packet, item, warnings) unless first_set
 
       item.limits.values[limits_set] = values
       item.limits.enabled = enabled
@@ -136,26 +136,27 @@ module OpenC3
     end
 
     def initialize_limits_values(item)
-      # Values must be initialized with a :DEFAULT key. Other limits sets can be
-      # defined before DEFAULT so DEFAULT starts as nil until it is defined.
-      # PacketConfig#finish_item verifies DEFAULT was defined.
-      item.limits.values = { :DEFAULT => nil } unless item.limits.values
+      # An item doesn't have to define the DEFAULT limits set. An item without
+      # limits for the current limits set (or DEFAULT) has no limits state.
+      item.limits.values = {} unless item.limits.values
     end
 
-    def ensure_consistency_with_default(packet, item, warnings)
+    def ensure_consistency_with_other_sets(packet, item, warnings)
       limits_set = get_limits_set()
-      if limits_set == :DEFAULT
-        # Compare DEFAULT against the limits sets defined before it
-        other_sets = item.limits.values.keys - [:DEFAULT]
-        return if other_sets.empty?
+      other_sets = item.limits.values.keys - [limits_set]
+      return if other_sets.empty?
 
+      if limits_set == :DEFAULT
+        # Report the limits sets defined before DEFAULT as conflicting with it
         limits_set = other_sets.join(', ')
-      elsif item.limits.values[:DEFAULT].nil?
-        # DEFAULT isn't defined yet so it is compared when it is
-        return
+        other_sets = 'DEFAULT'
+      elsif other_sets.include?(:DEFAULT)
+        other_sets = 'DEFAULT'
+      else
+        other_sets = other_sets.join(', ')
       end
 
-      msg = "TELEMETRY Item #{packet.target_name} #{packet.packet_name} #{item.name} #{limits_set} limits _TYPE_ setting conflict with DEFAULT"
+      msg = "TELEMETRY Item #{packet.target_name} #{packet.packet_name} #{item.name} #{limits_set} limits _TYPE_ setting conflict with #{other_sets}"
       # XOR our setting with the items current setting
       # If it returns true then we have a mismatch and log the error
       if get_enabled() ^ item.limits.enabled
