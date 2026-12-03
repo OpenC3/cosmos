@@ -14,6 +14,7 @@
 import Widget from './Widget'
 import { OpenC3Api } from '@openc3/js-common/services'
 import { fillLimitsForBar, LIMITS_COLORS } from '../util/limitsDisplay'
+import { useCurrentLimitsSet } from '../composables/useCurrentLimitsSet'
 
 export default {
   mixins: [Widget],
@@ -36,8 +37,8 @@ export default {
       limitsSettings: {
         DEFAULT: [],
       },
-      currentLimitsSet: 'DEFAULT',
-      currentSetRefreshInterval: null,
+      // Holds the shared current limits set (see useCurrentLimitsSet)
+      limitsSet: null,
     }
   },
   computed: {
@@ -54,7 +55,10 @@ export default {
         '--height': this.height + 'px',
         '--width': this.width + 'px',
         '--container-height': this.height - 5 + 'px',
-        '--position': this.calcPosition(value, limits) + '%',
+        // Without limits in the current set the bar is drawn empty (white)
+        // and doesn't mark the value
+        '--position': limits ? this.calcPosition(value, limits) + '%' : '0%',
+        '--marker-display': limits ? 'block' : 'none',
         '--redlow-width': this.redLow + '%',
         '--redhigh-width': this.redHigh + '%',
         '--yellowlow-width': this.yellowLow + '%',
@@ -65,6 +69,10 @@ export default {
         '--redlow-color': this.lowEdgeColor,
         '--redhigh-color': this.highEdgeColor,
       }
+    },
+    currentLimitsSet: function () {
+      // limitsSet is reactive so its ref is unwrapped and tracked here
+      return this.limitsSet?.currentLimitsSet ?? 'DEFAULT'
     },
     selectedLimitsSet: function () {
       return this.limitsSettings.hasOwnProperty(this.currentLimitsSet)
@@ -83,11 +91,7 @@ export default {
       .then((data) => {
         this.limitsSettings = data
       })
-    this.getCurrentLimitsSet()
-    this.currentSetRefreshInterval = setInterval(
-      this.getCurrentLimitsSet,
-      60 * 1000,
-    )
+    this.limitsSet = useCurrentLimitsSet()
 
     this.appliedSettings.forEach((setting) => {
       if (setting[0] === 'MIN_VALUE') {
@@ -104,13 +108,25 @@ export default {
 
     this.$emit('addItem', this.valueId)
   },
+  unmounted() {
+    this.limitsSet.release()
+  },
   destroyed() {
     this.$emit('deleteItem', this.valueId)
-    clearInterval(this.currentSetRefreshInterval)
   },
   methods: {
     modifyLimits(limitsSettings) {
       if (!limitsSettings) {
+        // Items don't have to define the DEFAULT limits set so an item can have
+        // no limits in the current limits set. Clear the zones so the previous
+        // limits set's zones aren't left drawn.
+        this.redLow = 0
+        this.yellowLow = 0
+        this.greenLow = 0
+        this.greenHigh = 0
+        this.yellowHigh = 0
+        this.redHigh = 0
+        this.blue = 0
         return
       }
       // Fill in undefined (null) limits. This returns a copy so the
@@ -253,11 +269,6 @@ export default {
         this.greenHigh = 0
         this.blue = 0
       }
-    },
-    getCurrentLimitsSet: function () {
-      this.api.get_limits_set().then((result) => {
-        this.currentLimitsSet = result
-      })
     },
   },
 }

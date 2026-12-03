@@ -9,6 +9,8 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+from typing import Any
+
 from openc3.packets.packet_item_limits import PacketItemLimits
 from openc3.utilities.logger import Logger
 
@@ -64,8 +66,11 @@ class LimitsParser:
         first_set = item.limits.values is None
         self._initialize_limits_values(item)
         if not first_set:
-            self._ensure_consistency_with_default(packet, item, warnings)
+            self._ensure_consistency_with_previous_set(packet, item, warnings)
 
+        # Remove first so a redefined set moves to the end, keeping the sets in
+        # the order they were last defined (see _ensure_consistency_with_previous_set)
+        item.limits.values.pop(limits_set, None)
         item.limits.values[limits_set] = values
         item.limits.enabled = enabled
         item.limits.persistence_setting = persistence
@@ -125,26 +130,36 @@ class LimitsParser:
             raise self.parser.error("SEQUENCE step can't be zero", self.usage)
         return step
 
-    def _initialize_limits_values(self, item):
-        # Values must be initialized with a 'DEFAULT' key. Other limits sets can be
-        # defined before DEFAULT so DEFAULT starts as None until it is defined.
-        # PacketConfig.finish_item verifies DEFAULT was defined.
+    def _initialize_limits_values(self, item: Any) -> None:
+        """Initialize the item's limits values if this is its first limits set.
+
+        An item doesn't have to define the DEFAULT limits set. An item without
+        limits for the current limits set (or DEFAULT) has no limits state.
+
+        Args:
+            item: The packet item getting limits
+        """
         if item.limits.values is None:
-            item.limits.values = {"DEFAULT": None}
+            item.limits.values = {}
 
-    def _ensure_consistency_with_default(self, packet, item, warnings):
+    def _ensure_consistency_with_previous_set(self, packet: Any, item: Any, warnings: list[str]) -> None:
+        """Warn if this limits set's enable or persistence differs from the previous set's.
+
+        Every LIMITS line sets the item's single enabled and persistence setting, so
+        the current settings came from the most recently defined limits set.
+
+        Args:
+            packet: The packet containing the item
+            item: The packet item getting limits
+            warnings: List of warnings to append to
+        """
         limits_set = self._get_limits_set()
-        if limits_set == "DEFAULT":
-            # Compare DEFAULT against the limits sets defined before it
-            other_sets = [name for name in item.limits.values if name != "DEFAULT"]
-            if not other_sets:
-                return
-            limits_set = ", ".join(other_sets)
-        elif item.limits.values["DEFAULT"] is None:
-            # DEFAULT isn't defined yet so it is compared when it is
+        other_sets = [name for name in item.limits.values if name != limits_set]
+        if not other_sets:
             return
+        previous_set = other_sets[-1]
 
-        msg = f"TELEMETRY Item {packet.target_name} {packet.packet_name} {item.name} {limits_set} limits _TYPE_ setting conflict with DEFAULT"
+        msg = f"TELEMETRY Item {packet.target_name} {packet.packet_name} {item.name} {limits_set} limits _TYPE_ setting conflict with {previous_set}"
         # XOR our setting with the items current setting
         # If it returns True then we have a mismatch and log the error
         if self._get_enabled() ^ item.limits.enabled:

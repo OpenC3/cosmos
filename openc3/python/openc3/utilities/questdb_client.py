@@ -1399,6 +1399,27 @@ class QuestDBClient:
                 return None
         return None
 
+    @staticmethod
+    def _has_limits_state(item: dict[str, Any]) -> bool:
+        """Return whether a telemetry item can have a limits state.
+
+        Items have a limits state when they define LIMITS in any limits set (items
+        don't have to define DEFAULT), change limits (SEQUENCE, CHANGE, STATIC), or
+        states with a color.
+
+        Args:
+            item: The item definition from the packet JSON
+
+        Returns:
+            Whether the item can have a limits state
+        """
+        limits = item.get("limits") or {}
+        for values in limits.values():
+            if isinstance(values, dict) and ("red_low" in values or "change_type" in values):
+                return True
+        states = item.get("states") or {}
+        return any(isinstance(state, dict) and state.get("color") for state in states.values())
+
     def create_table(self, target_name, packet_name, packet, cmd_or_tlm="TLM", retain_time=None, scope="DEFAULT"):
         """
         Create a QuestDB table for a target/packet combination.
@@ -1443,6 +1464,12 @@ class QuestDBClient:
                 continue
 
             data_type = item.get("data_type")
+
+            # Create the limits state column up front rather than when the first limits
+            # state is written. Otherwise a query asking for an item's limits state fails
+            # until it has one, e.g. an item whose limits are only in a set that isn't active.
+            if cmd_or_tlm == "TLM" and self._has_limits_state(item):
+                desired_columns[f"{item_name}__L"] = "varchar"
 
             # DERIVED items: check if conversion declares a specific type
             # If so, use that type instead of falling back to VARCHAR/JSON

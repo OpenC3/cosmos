@@ -1300,6 +1300,72 @@ module OpenC3
         expect(callback).to_not receive(:call)
       end
 
+      context "without DEFAULT limits" do
+        before(:each) do
+          @test1 = @p.get_item("TEST1")
+          @test1.limits.values = { TVAC: [1, 2, 4, 5] }
+          @test1.limits.persistence_setting = 3
+          @p.update_limits_items_cache(@test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 10)
+        end
+
+        it "has no limits state outside the limits sets it defines" do
+          callback = double("callback")
+          expect(callback).not_to receive(:call)
+          @p.limits_change_callback = callback
+          @p.check_limits(:DEFAULT)
+          expect(@test1.limits.state).to be_nil
+          @p.check_limits(:SAFE)
+          expect(@test1.limits.state).to be_nil
+        end
+
+        it "checks the limits sets it defines" do
+          @p.check_limits(:TVAC, true)
+          expect(@test1.limits.state).to eql :RED_HIGH
+        end
+
+        it "clears the state right away when checked against a set it doesn't define" do
+          @p.check_limits(:TVAC, true)
+          callback = double("callback")
+          # Clearing ignores persistence (3) and isn't logged
+          expect(callback).to receive(:call).with(@p, @test1, :RED_HIGH, nil, false).once
+          @p.limits_change_callback = callback
+          @p.check_limits(:DEFAULT)
+          expect(@test1.limits.state).to be_nil
+          expect(@test1.limits.persistence_count).to eql 0
+        end
+
+        it "clears the state of items without the limits set" do
+          @p.append_item("test4", 16, :INT)
+          test4 = @p.get_item("TEST4")
+          test4.limits.values = { DEFAULT: [1, 2, 4, 5], TVAC: [1, 2, 4, 5] }
+          @p.update_limits_items_cache(test4)
+          @p.enable_limits("TEST4")
+          @p.write("TEST4", 10)
+          @p.check_limits(:TVAC, true)
+          expect(@test1.limits.state).to eql :RED_HIGH
+          expect(test4.limits.state).to eql :RED_HIGH
+
+          callback = double("callback")
+          expect(callback).to receive(:call).with(@p, @test1, :RED_HIGH, nil, false).once
+          @p.limits_change_callback = callback
+          @p.clear_limits_states_without_set(:SAFE)
+          expect(@test1.limits.state).to be_nil
+          # TEST4 falls back to DEFAULT so it keeps its state until its next check
+          expect(test4.limits.state).to eql :RED_HIGH
+
+          # Already cleared so the callback isn't called again
+          @p.clear_limits_states_without_set(:SAFE)
+        end
+
+        it "keeps the state of items with the limits set" do
+          @p.check_limits(:TVAC, true)
+          @p.clear_limits_states_without_set('tvac')
+          expect(@test1.limits.state).to eql :RED_HIGH
+        end
+      end
+
       context "with undefined (nil) limits" do
         # A value equal to a limit is in the outer (more severe) state
         {
