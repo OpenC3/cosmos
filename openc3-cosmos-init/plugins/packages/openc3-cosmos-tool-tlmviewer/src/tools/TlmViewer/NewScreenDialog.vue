@@ -157,18 +157,20 @@ export default {
       }
     },
     error: function () {
-      if (this.newScreenName && this.newScreenName.match(/\*$/)) {
-        return `${this.newScreenName} is not a valid filename. Must not end in '*'.`
+      const name = this.newScreenName
+      // Empty is handled by the required rule
+      if (!name) return null
+      if (name.endsWith('*')) {
+        return `${name} is not a valid filename. Must not end in '*'.`
       }
       // A '/' puts the screen in a subdirectory of screens/ (sub/foo) so each
       // part must be a real name: no empty, '.' or '..' parts
       if (
-        this.newScreenName &&
-        this.newScreenName
+        name
           .split('/')
           .some((part) => part === '' || part === '.' || part === '..')
       ) {
-        return `${this.newScreenName} is not a valid filename. Use '/' only between subdirectory and screen names.`
+        return `${name} is not a valid filename. Use '/' only between subdirectory and screen names.`
       }
       return null
     },
