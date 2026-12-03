@@ -95,7 +95,7 @@
                     control-variant="stacked"
                     label="History Buffer"
                     :min="1"
-                    :rules="[rules.required, rules.min]"
+                    :rules="[rules.required]"
                     data-test="item-table-settings-history"
                   />
                 </v-col>
@@ -168,9 +168,9 @@ watch(currentConfig, (val) => emit('config', { ...val }), {
   immediate: true,
 })
 
+// :min="1" keeps the value at 1 or more but it's null while the field is empty
 const rules = {
   required: (value) => !!value || 'Required.',
-  min: (value) => value >= 1 || 'Minimum: 1',
 }
 
 // Rows are never modified once created so only the arrays need to be
@@ -197,9 +197,9 @@ const columns = computed(() => {
   return props.packets.map((item) => {
     // Use the short item name unless it's ambiguous
     let title = item.itemName
+    // AddComponentDialog only adds DECOM items so there's always a valueType
     if (counts[item.itemName] > 1) {
-      title = `${item.targetName} ${item.packetName} ${item.itemName}`
-      if (item.mode === 'DECOM') title += ` (${item.valueType})`
+      title = `${item.targetName} ${item.packetName} ${item.itemName} (${item.valueType})`
     }
     const key = itemKey(item)
     return {
@@ -284,7 +284,7 @@ function receive(data) {
   })
   // Trim here rather than when the setting changes so editing the
   // History Buffer field doesn't throw away rows
-  const history = Math.max(currentConfig.history || 1, 1)
+  const history = currentConfig.history || 1
   rows.value = rows.value.concat(newRows).slice(-history)
 }
 

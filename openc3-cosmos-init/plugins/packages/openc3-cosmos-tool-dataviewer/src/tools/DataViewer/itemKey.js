@@ -13,9 +13,9 @@
 
 // Key of an item's value in the streamed ITEMS data. DataViewer filters the
 // entries for each tab with it and ItemTableComponent reads its columns with it.
+// AddComponentDialog sets cmdOrTlm to 'CMD' or 'TLM'.
 export function itemKey(item) {
-  const cmdOrTlm = item.cmdOrTlm === 'TLM' ? 'TLM' : 'CMD'
-  let key = `${item.mode}__${cmdOrTlm}__${item.targetName}__${item.packetName}__${item.itemName}`
+  let key = `${item.mode}__${item.cmdOrTlm}__${item.targetName}__${item.packetName}__${item.itemName}`
   if (item.mode === 'DECOM') key += `__${item.valueType}`
   return key
 }
