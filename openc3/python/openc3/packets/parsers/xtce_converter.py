@@ -504,24 +504,20 @@ class XtceConverter:
             prefix: Disambiguates type names for arguments shared across commands.
         """
         attrs = {"name": f"{prefix}{item.name}_Type"}
-        if item.default is not None and item.array_size is None:
-            attrs["initialValue"] = str(item.default)
         if item.description:
             attrs["shortDescription"] = item.description
-
-        # Check if item has states and set initial value from states
-        if item.states and item.default is not None:
-            for state_name, state_value in item.states.items():
-                if state_value == item.default:
-                    attrs["initialValue"] = state_name
-                    break
 
         signed = item.data_type == "INT"
         # XTCE 1.2 corrected the 1.0 'twosCompliment' misspelling
         encoding = "twosComplement" if signed else "unsigned"
 
         if item.states:
-            # Enumerated type
+            # XTCE enumerated defaults are labels. A raw number can name a different state.
+            if item.array_size is None and item.default is not None:
+                for label, value in item.states.items():
+                    if value == item.default:
+                        attrs["initialValue"] = label
+                        break
             enum_type = etree.SubElement(
                 parent,
                 f"{{{self.XTCE_NAMESPACE}}}Enumerated{param_or_arg}Type",
@@ -544,6 +540,8 @@ class XtceConverter:
                     attrib={"value": str(state_value), "label": state_name},
                 )
         else:
+            if item.default is not None and item.array_size is None:
+                attrs["initialValue"] = str(item.default)
             # Check for polynomial conversion
             has_poly_conversion = (item.read_conversion and isinstance(item.read_conversion, PolynomialConversion)) or (
                 item.write_conversion and isinstance(item.write_conversion, PolynomialConversion)

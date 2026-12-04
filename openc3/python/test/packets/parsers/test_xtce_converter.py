@@ -715,6 +715,25 @@ class TestXtceConverter(unittest.TestCase):
             labels = [e.get("label") for e in enum_type.findall(".//xtce:Enumeration", namespaces=nsmap)]
             self.assertEqual(labels, ["OFF", "ON"])
 
+    def test_enumerated_defaults_require_a_matching_state_value(self):
+        self.process_config(
+            "COMMAND TGT1 CMD1 BIG_ENDIAN\n"
+            "  APPEND_PARAMETER MODE 8 UINT 0 255 0\n"
+            '    STATE "0" 1\n'
+            "  APPEND_PARAMETER FLAG 8 UINT 0 255 0\n"
+            "    STATE FALSE 0\n"
+            "  APPEND_PARAMETER COUNT 8 UINT 0 255 0\n"
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            self.pc.to_xtce(directory)
+            path = os.path.join(directory, "TGT1/cmd_tlm/tgt1.xtce")
+            self.assert_schema_valid(path)
+            types = etree.parse(path).find(".//{*}ArgumentTypeSet")
+            self.assertIsNone(types.find("{*}EnumeratedArgumentType[@name='MODE_Type']").get("initialValue"))
+            self.assertEqual(types.find("{*}EnumeratedArgumentType[@name='FLAG_Type']").get("initialValue"), "FALSE")
+            self.assertEqual(types.find("{*}IntegerArgumentType[@name='COUNT_Type']").get("initialValue"), "0")
+
     def test_xtce_polynomial_conversion(self):
         """Items with a polynomial conversion become float types with a calibrator"""
         self.process_config(
