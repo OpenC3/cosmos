@@ -356,7 +356,7 @@ class XtceConverter:
                 continue
 
             # Handle arrays
-            if item.array_size:
+            if item.array_size and not (type_name == "Argument" and item.array_size > 0):
                 # XTCE 1.2 gives Array{Argument,Parameter}RefEntry a dedicated
                 # argumentRef / parameterRef attribute, so derive it from the type.
                 array_ref = etree.SubElement(
@@ -482,13 +482,13 @@ class XtceConverter:
             parent: Parent XML element
         """
         attrs = {"name": f"{item.name}_Type"}
-        if item.default and item.array_size is None:
+        if item.default is not None and item.array_size is None:
             attrs["initialValue"] = str(item.default)
         if item.description:
             attrs["shortDescription"] = item.description
 
         # Check if item has states and set initial value from states
-        if item.states and item.default:
+        if item.states and item.default is not None:
             for state_name, state_value in item.states.items():
                 if state_value == item.default:
                     attrs["initialValue"] = state_name
@@ -560,7 +560,7 @@ class XtceConverter:
             parent: Parent XML element
         """
         attrs = {"name": f"{item.name}_Type", "sizeInBits": str(item.bit_size)}
-        if item.default and item.array_size is None:
+        if item.default is not None and item.array_size is None:
             attrs["initialValue"] = str(item.default)
         if item.description:
             attrs["shortDescription"] = item.description

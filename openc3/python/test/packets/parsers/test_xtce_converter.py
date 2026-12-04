@@ -532,6 +532,23 @@ class TestXtceConverter(unittest.TestCase):
                 self.assertEqual(start.text, "0")
                 self.assertEqual(end.text, "9", item_name)
 
+    def test_zero_defaults_for_scalars_next_to_a_fixed_array(self):
+        self.process_config(
+            "COMMAND TGT1 RECORD BIG_ENDIAN\n"
+            "  APPEND_PARAMETER COUNT 16 UINT MIN MAX 0\n"
+            "  APPEND_PARAMETER SCALE 32 FLOAT MIN MAX 0.0\n"
+            "  APPEND_ARRAY_PARAMETER SAMPLES 16 UINT 64\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            self.pc.to_xtce(directory)
+            path = os.path.join(directory, "TGT1/cmd_tlm/tgt1.xtce")
+            self.assert_schema_valid(path)
+            doc = etree.parse(path)
+            for argument, tag in (("COUNT", "IntegerArgumentType"), ("SCALE", "FloatArgumentType")):
+                reference = doc.find(f".//{{*}}Argument[@name='{argument}']").get("argumentTypeRef")
+                definition = doc.find(f".//{{*}}{tag}[@name='{reference}']")
+                self.assertEqual(float(definition.get("initialValue")), 0.0)
+
     def test_xtce_array_ref_entries(self):
         """Array entries reference argumentRef for commands and parameterRef for telemetry"""
         self.process_config(
@@ -550,7 +567,7 @@ class TestXtceConverter(unittest.TestCase):
             tree = etree.parse(xtce_file)
             nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
 
-            arg_entry = tree.find(".//xtce:ArrayArgumentRefEntry", namespaces=nsmap)
+            arg_entry = tree.find(".//xtce:ArgumentRefEntry[@argumentRef='CMD_ARRAY']", namespaces=nsmap)
             self.assertIsNotNone(arg_entry)
             self.assertEqual(arg_entry.get("argumentRef"), "CMD_ARRAY")
             self.assertIsNone(arg_entry.get("parameterRef"))

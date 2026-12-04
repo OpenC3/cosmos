@@ -534,7 +534,9 @@ module OpenC3
           # are scoped to their MetaCommand and are declared unprefixed, so prefixing the
           # reference here would point at an Argument that doesn't exist.
           prefix = (temp_type == "Parameter" && cmd_vs_tlm == :COMMAND && unique_tlm_params.include?(item.name)) ? "CMD_" : ""
-          if item.array_size
+          # Whole fixed-size command arrays take their dimensions from their type.
+          # The array-specific entry is intended for a subset and some receivers skip it.
+          if item.array_size && !(temp_type == 'Argument' && item.array_size.positive?)
             # XTCE 1.2 defines dedicated argumentRef/parameterRef attributes for
             # Array{Argument,Parameter}RefEntry, so derive the reference from the type.
             reference_symbol = "#{temp_type.downcase}Ref".to_sym
@@ -836,7 +838,7 @@ module OpenC3
         when :DERIVED
           nil
         end
-        attrs[:initialValue] = initial_value
+        attrs[:initialValue] = initial_value unless initial_value.nil?
       end
       if item.data_type == :DERIVED
         if COSMOS_NATIVE_DERIVED_ITEMS.include?(item.name)
