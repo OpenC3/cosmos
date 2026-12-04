@@ -195,7 +195,7 @@ module OpenC3
     end
 
     it 'does not skip integer readings next to a large exclusive bound' do
-      [2**53, 2**53 + 2, 2**54, 2**54 + 4, 2**63 - 1024].each do |upper|
+      [2**53, (2**53) + 2, 2**54, (2**54) + 4, (2**63) - 1024].each do |upper|
         packet = imported_alarm_packet([-upper, -upper / 2, upper / 2, upper], inclusive: false)
         expect(alarm_state(packet, upper)).to eq(:YELLOW_HIGH)
         expect(alarm_state(packet, upper + 1)).to eq(:RED_HIGH)
@@ -347,8 +347,9 @@ module OpenC3
 
     it 'rejects inexact integer alarm exports without replacing an existing file' do
       [-1, 1].each do |sign|
+        base = sign * (2**54)
         4.times do |index|
-          limits = [0, 4, 8, 12].map { |offset| sign * 2**54 + offset }
+          limits = [0, 4, 8, 12].map { |offset| base + offset }
           limits[index] += 1
           config = parse_definition("TELEMETRY INST STATUS BIG_ENDIAN \"Counter\"\n  APPEND_ITEM COUNT 64 INT \"Counter\"\n    LIMITS DEFAULT 1 ENABLED #{limits.join(' ')}\n")
           expect_export_rejection(config, /cannot be represented exactly as (?:an )?XTCE xs:double/)
@@ -493,7 +494,8 @@ module OpenC3
 
     it 'shares numerically equal alarm thresholds regardless of literal spelling' do
       [-1, 1].product((0...4).to_a).each do |sign, index|
-        first = [0, 4, 8, 12].map { |offset| sign * 2**54 + offset }
+        base = sign * (2**54)
+        first = [0, 4, 8, 12].map { |offset| base + offset }
         second = first.map(&:to_s)
         second[index] += '.0'
         config = parse_definition(duplicate_limits_definition(first, second))
@@ -523,6 +525,5 @@ module OpenC3
         observations.each { |value, state| expect(alarm_state(packet, value)).to eq(state) }
       end
     end
-
   end
 end

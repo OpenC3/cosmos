@@ -522,6 +522,7 @@ module OpenC3
         if emitted_items.drop(1).any? { |item| parameter_signature(item, normalize_byte_order: normalize_order) != signature }
           raise "Telemetry item '#{item_name}' has conflicting XTCE definitions in packets #{origins[item_name].join(', ')}. Give these items distinct names before exporting."
         end
+
         unique[item_name] = emitted_items[0]
       end
       unique
@@ -554,6 +555,7 @@ module OpenC3
         if unique_items.drop(1).any? { |item| parameter_signature(command_id_type(item), normalize_byte_order: normalize_order) != signature }
           raise "Command ID '#{item_name}' has conflicting XTCE definitions in commands #{origins[item_name].join(', ')}. Give these ID items distinct names before exporting."
         end
+
         unique[item_name] = unique_items.length > 1 ? command_id_type(unique_items[0]) : unique_items[0]
       end
       unique
@@ -566,6 +568,7 @@ module OpenC3
         prefix = packet_name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + '_'
         packet.items.each_value do |item|
           next if item.data_type == :DERIVED || ids.key?(item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
+
           name = prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)
           (unique[name] ||= []) << [item, prefix]
         end
@@ -711,10 +714,13 @@ module OpenC3
         value = values[index]
         next if name == :minInclusive && value == -Float::INFINITY
         next if name == :maxInclusive && value == Float::INFINITY
-        if value.is_a?(Integer) && value.to_f != value
+
+        # An integer threshold must survive conversion to an XTCE double and back.
+        if value.is_a?(Integer) && Integer(value.to_f, exception: false) != value
           raise "Integer alarm threshold #{value} cannot be represented exactly as an XTCE xs:double"
         end
         raise 'Non-finite XTCE alarm threshold is not supported' unless value.finite?
+
         attributes[name] = value
       end
       attributes

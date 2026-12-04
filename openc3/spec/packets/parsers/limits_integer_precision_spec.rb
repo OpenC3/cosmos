@@ -23,21 +23,26 @@ module OpenC3
         tf.unlink
       end
 
-      it "reports red high for uint64 above the configured red high" do
-        value = 2**64 - 1
-        tf = Tempfile.new('unittest')
-        tf.puts 'TELEMETRY TGT1 PKT1 BIG_ENDIAN "Packet"'
-        tf.puts '  APPEND_ITEM COUNT 64 UINT "Counter"'
-        tf.puts "    LIMITS DEFAULT 1 ENABLED 0 1 #{value - 2} #{value - 1}"
-        tf.close
-        @pc.process_file(tf.path, "TGT1")
+      it "reports the configured high alarm boundaries for a UINT64 counter", :aggregate_failures do
+        red_high = (2**64) - 2
+        yellow_high = red_high - 1
+        Tempfile.create('unittest') do |file|
+          file.puts 'TELEMETRY TGT1 PKT1 BIG_ENDIAN "Packet"'
+          file.puts '  APPEND_ITEM COUNT 64 UINT "Counter"'
+          file.puts "    LIMITS DEFAULT 1 ENABLED 0 1 #{yellow_high} #{red_high}"
+          file.flush
+          @pc.process_file(file.path, "TGT1")
+        end
+
         packet = @pc.telemetry["TGT1"]["PKT1"]
-        packet.buffer = [value].pack('Q>')
-        packet.check_limits
-        expect(packet.read("COUNT")).to eq(value)
-        expect(packet.get_item("COUNT").limits.state).to eq(:RED_HIGH)
-        expect(packet.out_of_limits).to eq([["TGT1", "PKT1", "COUNT", :RED_HIGH]])
-        tf.unlink
+        [[yellow_high - 1, :GREEN], [yellow_high, :YELLOW_HIGH],
+         [red_high, :RED_HIGH], [red_high + 1, :RED_HIGH]].each do |value, state|
+          packet.buffer = [value].pack('Q>')
+          packet.check_limits
+          expect(packet.read("COUNT")).to eq(value)
+          expect(packet.get_item("COUNT").limits.state).to eq(state)
+          expect(packet.out_of_limits).to eq(state == :GREEN ? [] : [["TGT1", "PKT1", "COUNT", state]])
+        end
       end
 
       it "reports red low for int64 at the configured red low" do
@@ -56,7 +61,6 @@ module OpenC3
         expect(packet.out_of_limits).to eq([["TGT1", "PKT1", "COUNT", :RED_LOW]])
         tf.unlink
       end
-
     end
   end
 end

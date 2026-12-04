@@ -356,6 +356,7 @@ module OpenC3
         if element['rangeForm'] && element['rangeForm'] != 'outside'
           raise 'XTCE inside alarm ranges are not supported'
         end
+
         xtce_recurse_element(element) do |block_element|
           case block_element.name
           when 'WarningRange'
@@ -834,6 +835,7 @@ module OpenC3
         if yellow_low.finite? && red_low < yellow_low && yellow_low == red_high
           raise 'Coincident XTCE warning and critical bounds are not supported'
         end
+
         item.limits.enabled = true
         values = {}
         values[:DEFAULT] = [red_low, yellow_low, yellow_high, red_high]
