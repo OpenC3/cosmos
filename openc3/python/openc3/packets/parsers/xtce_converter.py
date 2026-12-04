@@ -9,12 +9,21 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+from __future__ import annotations
+
 import math
 import os
+from collections import Counter
+from typing import TYPE_CHECKING
 
 from lxml import etree  # type: ignore[import]
 
 from openc3.conversions.polynomial_conversion import PolynomialConversion
+
+
+if TYPE_CHECKING:
+    from openc3.packets.packet import Packet
+    from openc3.packets.packet_item import PacketItem
 
 
 class XtceConverter:
@@ -226,8 +235,8 @@ class XtceConverter:
                 )
                 self._process_entry_list(container, packet, "TELEMETRY")
 
-    def _create_commands(self, root, commands, target_name):
-        """Create command metadata in XTCE format
+    def _create_commands(self, root: etree._Element, commands: dict[str, dict[str, Packet]], target_name: str) -> None:
+        """Create command metadata with a separate type for each command argument.
 
         Args:
             root: XML root element
@@ -241,9 +250,14 @@ class XtceConverter:
 
         # ArgumentTypeSet
         arg_type_set = etree.SubElement(cmd_meta, f"{{{self.XTCE_NAMESPACE}}}ArgumentTypeSet")
-        unique_items = self._get_unique(commands[target_name])
-        for _arg_name, arg in unique_items.items():
-            self._to_xtce_type(arg, "Argument", arg_type_set)
+        # Argument names are local to a command, but argument type names are target-wide.
+        name_counts = Counter(
+            item.name
+            for packet in commands[target_name].values()
+            for item in packet.sorted_items
+            if item.data_type != "DERIVED"
+        )
+        reserved_names = set(name_counts)
 
         # MetaCommandSet
         meta_cmd_set = etree.SubElement(cmd_meta, f"{{{self.XTCE_NAMESPACE}}}MetaCommandSet")
@@ -274,7 +288,14 @@ class XtceConverter:
             if arg_items:
                 arg_list = etree.SubElement(arg_and_container_parent, f"{{{self.XTCE_NAMESPACE}}}ArgumentList")
                 for item in arg_items:
-                    self._to_xtce_item(item, "Argument", arg_list)
+                    prefix = ""
+                    if name_counts[item.name] > 1:
+                        prefix = f"{packet_name}_"
+                        while prefix + item.name in reserved_names:
+                            prefix += "_"
+                        reserved_names.add(prefix + item.name)
+                    self._to_xtce_type(item, "Argument", arg_type_set, prefix)
+                    self._to_xtce_item(item, "Argument", arg_list, prefix)
 
             # CommandContainer
             cmd_container = etree.SubElement(
@@ -431,32 +452,32 @@ class XtceConverter:
             return 0
         return (item.array_size // item.bit_size) - 1
 
-    def _to_xtce_type(self, item, param_or_arg, parent):
+    def _to_xtce_type(self, item: PacketItem, param_or_arg: str, parent: etree._Element, prefix: str = "") -> None:
         """Convert item to XTCE type definition
 
         Args:
             item: Packet item
             param_or_arg (str): "Parameter" or "Argument"
             parent: Parent XML element
+            prefix: Disambiguates type names for arguments shared across commands.
         """
-        # Convert based on data type
         if item.data_type in ["INT", "UINT"]:
-            self._to_xtce_int(item, param_or_arg, parent)
+            self._to_xtce_int(item, param_or_arg, parent, prefix)
         elif item.data_type == "FLOAT":
-            self._to_xtce_float(item, param_or_arg, parent)
+            self._to_xtce_float(item, param_or_arg, parent, prefix)
         elif item.data_type == "STRING":
-            self._to_xtce_string(item, param_or_arg, parent, "String")
+            self._to_xtce_string(item, param_or_arg, parent, "String", prefix)
         elif item.data_type == "BLOCK":
-            self._to_xtce_string(item, param_or_arg, parent, "Binary")
+            self._to_xtce_string(item, param_or_arg, parent, "Binary", prefix)
         elif item.data_type == "DERIVED":
             raise ValueError("DERIVED data type not supported in XTCE")
 
         # Handle arrays
         if item.array_size:
-            attrs = {"name": f"{item.name}_ArrayType"}
+            attrs = {"name": f"{prefix}{item.name}_ArrayType"}
             if item.description:
                 attrs["shortDescription"] = item.description
-            attrs["arrayTypeRef"] = f"{item.name}_Type"
+            attrs["arrayTypeRef"] = f"{prefix}{item.name}_Type"
             # XTCE 1.2 replaced the numberOfDimensions attribute with a required
             # DimensionList. OpenC3 only supports one-dimensional arrays, which is a
             # single Dimension; the indices give that dimension's length, not the
@@ -473,15 +494,16 @@ class XtceConverter:
             end_idx = etree.SubElement(dimension, f"{{{self.XTCE_NAMESPACE}}}EndingIndex")
             etree.SubElement(end_idx, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = str(self._array_ending_index(item))
 
-    def _to_xtce_int(self, item, param_or_arg, parent):
+    def _to_xtce_int(self, item: PacketItem, param_or_arg: str, parent: etree._Element, prefix: str = "") -> None:
         """Convert integer item to XTCE
 
         Args:
             item: Packet item
             param_or_arg (str): "Parameter" or "Argument"
             parent: Parent XML element
+            prefix: Disambiguates type names for arguments shared across commands.
         """
-        attrs = {"name": f"{item.name}_Type"}
+        attrs = {"name": f"{prefix}{item.name}_Type"}
         if item.default is not None and item.array_size is None:
             attrs["initialValue"] = str(item.default)
         if item.description:
@@ -551,15 +573,16 @@ class XtceConverter:
             self._to_xtce_valid_range(item, param_or_arg, int_type)
             self._to_xtce_limits(item, int_type)
 
-    def _to_xtce_float(self, item, param_or_arg, parent):
+    def _to_xtce_float(self, item: PacketItem, param_or_arg: str, parent: etree._Element, prefix: str = "") -> None:
         """Convert float item to XTCE
 
         Args:
             item: Packet item
             param_or_arg (str): "Parameter" or "Argument"
             parent: Parent XML element
+            prefix: Disambiguates type names for arguments shared across commands.
         """
-        attrs = {"name": f"{item.name}_Type", "sizeInBits": str(item.bit_size)}
+        attrs = {"name": f"{prefix}{item.name}_Type", "sizeInBits": str(item.bit_size)}
         if item.default is not None and item.array_size is None:
             attrs["initialValue"] = str(item.default)
         if item.description:
@@ -585,7 +608,9 @@ class XtceConverter:
         self._to_xtce_valid_range(item, param_or_arg, float_type)
         self._to_xtce_limits(item, float_type)
 
-    def _to_xtce_string(self, item, param_or_arg, parent, string_or_binary):
+    def _to_xtce_string(
+        self, item: PacketItem, param_or_arg: str, parent: etree._Element, string_or_binary: str, prefix: str = ""
+    ) -> None:
         """Convert string/binary item to XTCE
 
         Args:
@@ -593,8 +618,9 @@ class XtceConverter:
             param_or_arg (str): "Parameter" or "Argument"
             parent: Parent XML element
             string_or_binary (str): "String" or "Binary"
+            prefix: Disambiguates type names for arguments shared across commands.
         """
-        attrs = {"name": f"{item.name}_Type"}
+        attrs = {"name": f"{prefix}{item.name}_Type"}
         if string_or_binary == "String":
             attrs["characterWidth"] = "8"
 
@@ -650,15 +676,16 @@ class XtceConverter:
             size_in_bits = etree.SubElement(encoding_elem, f"{{{self.XTCE_NAMESPACE}}}SizeInBits")
             etree.SubElement(size_in_bits, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = str(item.bit_size)
 
-    def _to_xtce_item(self, item, param_or_arg, parent):
+    def _to_xtce_item(self, item: PacketItem, param_or_arg: str, parent: etree._Element, prefix: str = "") -> None:
         """Create XTCE item reference
 
         Args:
             item: Packet item
             param_or_arg (str): "Parameter" or "Argument"
             parent: Parent XML element
+            prefix: Disambiguates type names for arguments shared across commands.
         """
-        type_ref = f"{item.name}_ArrayType" if item.array_size else f"{item.name}_Type"
+        type_ref = f"{prefix}{item.name}_ArrayType" if item.array_size else f"{prefix}{item.name}_Type"
         etree.SubElement(
             parent,
             f"{{{self.XTCE_NAMESPACE}}}{param_or_arg}",

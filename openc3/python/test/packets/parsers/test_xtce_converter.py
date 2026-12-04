@@ -532,6 +532,40 @@ class TestXtceConverter(unittest.TestCase):
                 self.assertEqual(start.text, "0")
                 self.assertEqual(end.text, "9", item_name)
 
+    def test_same_named_command_arrays_keep_their_own_dimensions(self):
+        commands = [("SHORT", 2), ("LONG", 4)]
+        for order in (commands, commands[::-1]):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as directory:
+                self.pc = PacketConfig()
+                self.process_config(
+                    "".join(
+                        f"COMMAND TGT1 {name} BIG_ENDIAN\n"
+                        f"  APPEND_ARRAY_PARAMETER SAMPLES 16 UINT {count * 16}\n"
+                        "  APPEND_PARAMETER MARKER 8 UINT 0 255 90\n"
+                        for name, count in order
+                    )
+                    # This real argument also claims the natural command-prefixed type name.
+                    + "COMMAND TGT1 CONTROL BIG_ENDIAN\n  APPEND_PARAMETER SHORT_SAMPLES 32 UINT 0 255 0\n"
+                )
+                self.pc.to_xtce(directory)
+                path = os.path.join(directory, "TGT1/cmd_tlm/tgt1.xtce")
+                self.assert_schema_valid(path)
+                doc = etree.parse(path)
+                types = {t.get("name"): t for t in doc.find(".//{*}ArgumentTypeSet")}
+                for name, count in commands:
+                    command = doc.find(f".//{{*}}MetaCommand[@name='{name}']")
+                    entries = command.findall(".//{*}EntryList/{*}ArgumentRefEntry")
+                    self.assertEqual([e.get("argumentRef") for e in entries], ["SAMPLES", "MARKER"])
+                    argument = command.find(".//{*}Argument[@name='SAMPLES']")
+                    array = types[argument.get("argumentTypeRef")]
+                    self.assertEqual(array.findtext(".//{*}EndingIndex/{*}FixedValue"), str(count - 1))
+                    element = types[array.get("arrayTypeRef")]
+                    self.assertEqual(element.find("{*}IntegerDataEncoding").get("sizeInBits"), "16")
+
+                control = doc.find(".//{*}Argument[@name='SHORT_SAMPLES']")
+                scalar = types[control.get("argumentTypeRef")]
+                self.assertEqual(scalar.find("{*}IntegerDataEncoding").get("sizeInBits"), "32")
+
     def test_zero_defaults_for_scalars_next_to_a_fixed_array(self):
         self.process_config(
             "COMMAND TGT1 RECORD BIG_ENDIAN\n"
