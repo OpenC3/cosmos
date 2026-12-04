@@ -12,17 +12,33 @@
 */
 
 // Procedure list for the Script Runner library, shared so every
-// instance loads once and stays in sync
+// instance loads once and stays in sync. Also holds the explorer's
+// Show All Files setting, which the file tree and library both follow.
 
-import { ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import {
   isListed,
-  loadProcedures,
+  loadFiles,
   loadTargets,
   toProcedure,
 } from '@/tools/scriptrunner/scriptFiles'
 
-const procedures = ref([])
+const SHOW_ALL_KEY = 'script_runner__explorer_show_all'
+
+// Show every file instead of only procedures and scripts
+const showAllFiles = ref(localStorage[SHOW_ALL_KEY] === 'true')
+watch(showAllFiles, (value) => {
+  localStorage[SHOW_ALL_KEY] = value
+})
+
+// Every file in every target, filtered by showAllFiles into procedures
+// so toggling it doesn't reload
+const files = shallowRef([])
+const procedures = computed(() =>
+  files.value
+    .filter((file) => isListed(file.path, showAllFiles.value))
+    .map((file) => toProcedure(file.path)),
+)
 const loading = ref(false)
 let pending = null
 
@@ -32,17 +48,19 @@ function load() {
     loading.value = true
     try {
       const targets = await loadTargets()
-      const files = await Promise.all(targets.map(loadProcedures))
-      procedures.value = files
-        .flat()
-        .filter((file) => isListed(file.path))
-        .map((file) => toProcedure(file.path))
+      const results = await Promise.all(targets.map(loadFiles))
+      files.value = results.flat()
     } finally {
       loading.value = false
       pending = null
     }
   })()
   return pending
+}
+
+// Whether a file was in the last load, shown or not
+function hasFile(path) {
+  return files.value.some((file) => file.path === path)
 }
 
 // Procedures grouped by target, each sorted by name. Sections with
@@ -66,6 +84,8 @@ export function useProcedures() {
     procedures,
     loading,
     load,
+    hasFile,
     sections,
+    showAllFiles,
   }
 }
