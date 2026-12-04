@@ -40,20 +40,38 @@ module OpenC3
     end
 
     # Records one line per invocation so an example can assert on the specific
-    # uv subcommand it cares about. Succeeds unless UV_STUB_FAIL_ON names the
-    # start of the argv, which lets an example drive a failure path.
+    # uv subcommand it cares about. Succeeds unless one of the '|'-separated
+    # patterns in UV_STUB_FAIL_ON names the start of the argv, which lets an
+    # example drive a failure path. `pip freeze` prints UV_STUB_FREEZE, and the
+    # contents of each `-r` file are appended to @reqs_log.
     def stub_uv
       stub_bin = File.join(@dir, "stub_bin")
       FileUtils.mkdir_p(stub_bin)
+      @reqs_log = File.join(@dir, "reqs.log")
       uv = File.join(stub_bin, "uv")
       File.write(uv, <<~SH)
         #!/bin/sh
         echo "$@" >> "#{@uv_log}"
         # Real uv writes its progress to stderr
         echo "uv progress: $1 $2" >&2
-        case "$*" in
-            "${UV_STUB_FAIL_ON:-<none>}"*) exit 1 ;;
-        esac
+        if [ "$1 $2" = "pip freeze" ] && [ -n "$UV_STUB_FREEZE" ]; then
+            printf '%s\\n' "$UV_STUB_FREEZE"
+        fi
+        PREV=""
+        for ARG in "$@"; do
+            if [ "$PREV" = "-r" ]; then
+                cat "$ARG" >> "#{@reqs_log}"
+            fi
+            PREV="$ARG"
+        done
+        ARGS="$*"
+        IFS='|'
+        for PATTERN in ${UV_STUB_FAIL_ON:-}; do
+            case "$ARGS" in
+                "$PATTERN"*) exit 1 ;;
+                *) ;; # this pattern doesn't match; try the next
+            esac
+        done
         exit 0
       SH
       FileUtils.chmod(0o755, uv)
@@ -152,22 +170,49 @@ module OpenC3
         expect(uv_calls("pip uninstall")).to eq(["pip uninstall --python #{venv} openc3"])
       end
 
-      # A failed purge leaves openc3 in the venv, where it would shadow the
-      # system library, so the venv is taken out of use and the run fails
-      it "fails and unmarks the venv when a reserved package can't be removed" do
-        venv_base = File.join(@dir, "DEFAULT__demo")
-        FileUtils.mkdir_p(venv_base)
-        FileUtils.touch(File.join(venv_base, ".uv_managed"))
+      describe "when a reserved package can't be removed" do
+        let(:venv_base) { File.join(@dir, "DEFAULT__demo") }
+        let(:marker) { File.join(venv_base, ".uv_managed") }
+        let(:shared) { File.join(@dir, "python_packages") }
 
-        stdout, _stderr, status = capture_script("pipinstall", *DEFAULT_ARGS, File.join(@dir, "pkg.whl"),
-                                                 env: { "PIPINSTALL_VENV" => File.join(venv_base, ".venv"),
-                                                        "PIPINSTALL_RESERVED_PACKAGES" => "openc3",
-                                                        "UV_STUB_FAIL_ON" => "pip uninstall" })
+        before(:each) do
+          FileUtils.mkdir_p(venv_base)
+          FileUtils.touch(marker)
+        end
 
-        expect(status.success?).to be false
-        expect(stdout).to include("ERROR: could not remove openc3")
-        expect(stdout).to_not include("Command succeeded")
-        expect(File.exist?(File.join(venv_base, ".uv_managed"))).to be false
+        def run_failed_purge(fail_on)
+          capture_script("pipinstall", *MIRROR_ARGS, File.join(@dir, "pkg.whl"),
+                         env: { "PIPINSTALL_VENV" => File.join(venv_base, ".venv"),
+                                "PIPINSTALL_RESERVED_PACKAGES" => "openc3",
+                                "PYTHONUSERBASE" => shared,
+                                "UV_STUB_FREEZE" => "numpy==1.26.4\nopenc3==6.0.0\nrequests==2.32.3",
+                                "UV_STUB_FAIL_ON" => fail_on })
+        end
+
+        # The plugin's dependencies were only in its venv, so they must reach
+        # the shared folder before the venv is taken out of use
+        it "installs the venv's other packages into the shared folder, then unmarks the venv" do
+          stdout, _stderr, status = run_failed_purge("pip uninstall")
+
+          expect(status.success?).to be false
+          expect(stdout).to include("ERROR: could not remove openc3")
+          expect(stdout).to_not include("Command succeeded")
+          shared_install = uv_calls("pip install --python #{shared}")
+          expect(shared_install.length).to eq(1)
+          expect(shared_install.first).to include("--default-index https://mirror.example.com/simple", "--no-sources")
+          expect(File.readlines(@reqs_log, chomp: true)).to eq(["numpy==1.26.4", "requests==2.32.3"])
+          expect(File.exist?(marker)).to be false
+        end
+
+        # Without its dependencies the plugin would crash on import, which is
+        # worse than running with openc3 in its venv
+        it "keeps the venv in use when the shared install fails" do
+          stdout, _stderr, status = run_failed_purge("pip uninstall|pip install --python #{shared}")
+
+          expect(status.success?).to be false
+          expect(stdout).to include("ERROR: could not install the plugin's packages into #{shared}")
+          expect(File.exist?(marker)).to be true
+        end
       end
 
       it "uninstalls nothing when PIPINSTALL_RESERVED_PACKAGES is unset" do
