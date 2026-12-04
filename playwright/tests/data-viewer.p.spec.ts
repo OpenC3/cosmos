@@ -421,6 +421,167 @@ test('adds single packet item', async ({ page, utils }) => {
     )
 })
 
+test('edits an existing component', async ({ page, utils }) => {
+  await page.locator('[data-test="data-viewer-file"]').click()
+  await page.getByText('Reset Configuration').click()
+
+  await page.locator('[data-test="new-tab"]').click()
+  await page.locator('[data-test="select-component"]').click()
+  await page.getByText('COSMOS Item Value').click()
+  await expect(
+    page.locator('.v-list-item-title').getByText('COSMOS Item Value'),
+  ).not.toBeVisible()
+  await utils.selectTargetPacketItem('INST', 'HEALTH_STATUS', 'TEMP1')
+  await page.locator('button:has-text("Add Item")').click()
+  await page.locator('[data-test=add-component]').click()
+  await expect(page.locator('[data-test=tab]')).toContainText(
+    'INST HEALTH_STATUS TEMP1',
+  )
+  await page.locator('[data-test="start-button"]').click()
+  const textarea = page.locator(
+    '[data-test=history-component-text-area] textarea',
+  )
+  await expect(textarea).toHaveValue(/TEMP1: /)
+
+  // Edit from the component's tab: swap TEMP1 for TEMP2
+  await page.locator('[data-test=edit-component]').click()
+  await expect(page.getByText('Edit Component')).toBeVisible()
+  await expect(page.locator('[data-test=select-component]')).toContainText(
+    'COSMOS Item Value',
+  )
+  await page.getByRole('button', { name: 'Delete Item' }).click()
+  await utils.selectTargetPacketItem('INST', 'HEALTH_STATUS', 'TEMP2')
+  await page.locator('button:has-text("Add Item")').click()
+  await page.locator('[data-test=add-component]').click()
+
+  // The default tab name follows the new item
+  await expect(page.locator('[data-test=tab]')).toContainText(
+    'INST HEALTH_STATUS TEMP2',
+  )
+  await expect(textarea).toHaveValue(/TEMP2: /)
+  await expect(textarea).not.toHaveValue(/TEMP1: /)
+
+  // Edit from the tab's context menu and switch to another item component.
+  // Packet components aren't offered since they can't use the tab's items.
+  await page.locator('[data-test=tab]').click({ button: 'right' })
+  await page.locator('[data-test=context-menu-edit]').click()
+  await page.locator('[data-test=select-component]').click()
+  await expect(
+    page.getByRole('option', { name: 'COSMOS Packet Raw/Decom' }),
+  ).toHaveCount(0)
+  await page.getByRole('option', { name: 'COSMOS Item Table' }).click()
+  // The item list is kept
+  await expect(
+    page.locator('.v-dialog').getByRole('cell', { name: 'TEMP2', exact: true }),
+  ).toBeVisible()
+  await page.locator('[data-test=add-component]').click()
+  await expect(page.locator('[data-test=tab]')).toContainText(
+    'INST HEALTH_STATUS TEMP2',
+  )
+  await expect(page.locator('[data-test=item-table] thead th')).toHaveText([
+    'PACKET TIME',
+    'TEMP2',
+  ])
+  await expect(textarea).toHaveCount(0)
+})
+
+// Add a COSMOS Item Value tab with the given INST HEALTH_STATUS items
+async function addItemValueTab(page, utils, items: string[]) {
+  await page.locator('[data-test="new-tab"]').click()
+  await page.locator('[data-test="select-component"]').click()
+  // getByRole as other tabs show the component name in their titles
+  await page.getByRole('option', { name: 'COSMOS Item Value' }).click()
+  await expect(
+    page.locator('.v-list-item-title').getByText('COSMOS Item Value'),
+  ).not.toBeVisible()
+  await addItems(page, utils, items)
+  await page.locator('[data-test=add-component]').click()
+}
+
+// Wait for two new lines in a history text area so data already in flight
+// when the subscription changed is out of the way, then check the newest
+async function expectNewestLine(textarea, regex: RegExp) {
+  const newestLine = async () => (await textarea.inputValue()).split('\n')[0]
+  for (let i = 0; i < 2; i++) {
+    const line = await newestLine()
+    await expect.poll(newestLine).not.toEqual(line)
+  }
+  expect(await newestLine()).toMatch(regex)
+}
+
+test('edits a stopped component', async ({ page, utils }) => {
+  await page.locator('[data-test="data-viewer-file"]').click()
+  await page.getByText('Reset Configuration').click()
+  await addItemValueTab(page, utils, ['TEMP1'])
+
+  // A renamed tab keeps its name when its items change
+  await page.locator('[data-test=tab]').click({ button: 'right' })
+  await page.locator('[data-test=context-menu-rename] > div').click()
+  await page.locator('[data-test=rename-tab-input] input').fill('Temperatures')
+  await page.locator('[data-test=rename]').click()
+  await expect(page.locator('[data-test=tab]')).toHaveText('Temperatures')
+  await page.locator('[data-test=edit-component]').click()
+  await page.getByRole('button', { name: 'Delete Item' }).click()
+  await addItems(page, utils, ['TEMP2'])
+  await page.locator('[data-test=add-component]').click()
+  await expect(page.locator('[data-test=tab]')).toHaveText('Temperatures')
+
+  // Cancel leaves the tab's items alone
+  await page.locator('[data-test=edit-component]').click()
+  await expect(
+    page.locator('.v-dialog').getByRole('cell', { name: 'TEMP2', exact: true }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Delete Item' }).click()
+  await expect(page.locator('[data-test=add-component]')).toBeDisabled()
+  await page.locator('[data-test=cancel-component]').click()
+
+  // Start subscribes to the items from the edit
+  await page.locator('[data-test="start-button"]').click()
+  const textarea = page.locator(
+    '[data-test=history-component-text-area] textarea',
+  )
+  await expect(textarea).toHaveValue(/TEMP2: /)
+  await expect(textarea).not.toHaveValue(/TEMP1: /)
+})
+
+test('keeps streaming items shared with another tab', async ({
+  page,
+  utils,
+}) => {
+  await page.locator('[data-test="data-viewer-file"]').click()
+  await page.getByText('Reset Configuration').click()
+  await addItemValueTab(page, utils, ['TEMP1', 'TEMP2'])
+  await addItemValueTab(page, utils, ['TEMP1', 'TEMP2'])
+  await page.locator('[data-test="start-button"]').click()
+
+  const tabs = page.locator('[data-test=tab]')
+  // Every tab's component is rendered so index them by tab
+  const textareas = page.locator(
+    '.v-tabs-window-item [data-test=history-component-text-area] textarea',
+  )
+  await expect(textareas.nth(1)).toHaveValue(/TEMP1: .*TEMP2: /)
+
+  // Removing TEMP1 from the first tab keeps it streaming to the second
+  await tabs.nth(0).click({ button: 'right' })
+  await page.locator('[data-test=context-menu-edit]').click()
+  await page
+    .locator('.v-dialog tr', {
+      has: page.getByRole('cell', { name: 'TEMP1', exact: true }),
+    })
+    .getByRole('button', { name: 'Delete Item' })
+    .click()
+  await page.locator('[data-test=add-component]').click()
+  await expect(tabs.nth(0)).toHaveText('INST HEALTH_STATUS TEMP2')
+  await expect(textareas.nth(0)).toHaveValue(/TEMP2: /)
+  await expect(textareas.nth(0)).not.toHaveValue(/TEMP1: /)
+  await expectNewestLine(textareas.nth(1), /TEMP1: .*TEMP2: /)
+
+  // Deleting the first tab keeps TEMP2 streaming to the second
+  await tabs.nth(0).getByRole('button').click()
+  await expect(tabs).toHaveCount(1)
+  await expectNewestLine(textareas.first(), /TEMP1: .*TEMP2: /)
+})
+
 test('selects data by packet time or received time', async ({
   page,
   utils,
@@ -849,5 +1010,4 @@ test('displays missing, null, and object values', async ({ page, utils }) => {
 // TODO: Additional testing to cover the following:
 // - Multiple tabs, packet vs items
 // - Multiple tabs with the same packet, then delete a tab and verify the other continues
-// - Multiple tabs with the same item, then delete a tab and verify the other continues
 // - Check code coverage

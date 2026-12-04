@@ -56,6 +56,8 @@ Click the new tab icon to create a tab. This brings up the Configure Component d
 
 Right click a tab to rename it. Click the X on a tab to delete it.
 
+To change a tab's component or its packets and items, click the pencil icon next to the component name, or right click the tab and choose Edit. This opens the Edit Component dialog with the tab's current settings. Click Save to apply the changes. The dialog only offers components with the same Input as the tab (see the table below), so an item based tab can switch between components like COSMOS Item Value and COSMOS Item Table and keep its items. To change a tab from packets to items, or the other way around, create a new tab. Changing the component resets its settings, and the component restarts with an empty display. If Data Viewer is running, only newly added packets or items are streamed from the start time and the rest continue in real time.
+
 ### Built-in Components
 
 | Component               | Input   | Description                                                                       |

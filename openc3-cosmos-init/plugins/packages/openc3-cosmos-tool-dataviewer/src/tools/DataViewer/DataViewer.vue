@@ -146,12 +146,25 @@
       :key="`v-tabs-window_${config.tabs.length}`"
       :model-value="curTab"
     >
-      <v-tabs-window-item v-for="tab in config.tabs" :key="tab.ref" eager>
+      <v-tabs-window-item
+        v-for="(tab, index) in config.tabs"
+        :key="tab.ref"
+        eager
+      >
         <keep-alive>
           <v-card flat>
             <v-divider />
             <v-card-title class="pa-3 d-flex align-center">
               <span v-text="tab.name" />
+              <v-btn
+                icon="mdi-pencil"
+                variant="text"
+                size="small"
+                class="ml-2"
+                aria-label="Edit Component"
+                data-test="edit-component"
+                @click="() => editComponent(index)"
+              />
             </v-card-title>
             <component
               v-bind="$attrs"
@@ -235,14 +248,23 @@
           Rename
         </v-list-item-title>
       </v-list-item>
+      <v-list-item data-test="context-menu-edit">
+        <v-list-item-title
+          style="cursor: pointer"
+          @click="() => editComponent(curTab)"
+        >
+          Edit
+        </v-list-item-title>
+      </v-list-item>
     </v-list>
   </v-menu>
-  <!-- Dialog for adding a new component to a tab -->
+  <!-- Dialog for adding a new component or editing an existing one -->
   <add-component-dialog
     v-if="showAddComponentDialog"
     v-model="showAddComponentDialog"
     :components="components"
-    @add="addComponent"
+    :tab="editTabIndex === null ? null : config.tabs[editTabIndex]"
+    @add="saveComponent"
     @cancel="cancelAddComponent"
   />
 </template>
@@ -270,6 +292,7 @@ import DynamicComponent from '@/tools/DataViewer/DynamicComponent'
 import DumpComponent from '@/tools/DataViewer/DumpComponent'
 import EventMessageComponent from '@/tools/DataViewer/EventMessageComponent'
 import ItemTableComponent from '@/tools/DataViewer/ItemTableComponent'
+import { componentFor } from '@/tools/DataViewer/componentFor'
 import { itemKey } from '@/tools/DataViewer/itemKey'
 import ValueComponent from '@/tools/DataViewer/ValueComponent'
 
@@ -381,6 +404,8 @@ export default {
       tabMenuX: 0,
       tabMenuY: 0,
       showAddComponentDialog: false,
+      // Index of the tab being edited, null when adding a new component
+      editTabIndex: null,
     }
   },
   computed: {
@@ -828,6 +853,7 @@ export default {
     },
     addTab: function () {
       this.cancelTabRename()
+      this.editTabIndex = null
       this.showAddComponentDialog = true
     },
     cancelTabRename: function () {
@@ -859,25 +885,21 @@ export default {
         cmdOrTlm: this.newPacketCmdOrTlm,
       }
     },
-    addComponent: function (event) {
-      // Built-in components are just themselves
-      let type = event.component.value
-      let component = event.component.value
-      if (event.component.value.includes('DATAVIEWER')) {
-        // Dynamic widgets use the DynamicComponent
-        type = 'DynamicComponent'
-        let name =
-          event.component.value.charAt(0).toUpperCase() +
-          event.component.value.slice(1).toLowerCase()
-        component = `${name}Widget`
+    componentFor,
+    saveComponent: function (event) {
+      if (this.editTabIndex === null) {
+        this.addComponent(event)
+      } else {
+        this.updateComponent(this.editTabIndex, event)
       }
+    },
+    addComponent: function (event) {
       this.config.tabs.push({
         name: event.component.label,
         // Most tabs only have 1 packet so it's a good way to name them
         tabName: this.packetTitle(event.packets[0]),
         packets: [...event.packets], // Make a copy
-        type: type,
-        component: component,
+        ...this.componentFor(event.component),
         items: event.component.items,
         config: { timeZone: this.timeZone },
         ref: Date.now(),
@@ -889,47 +911,81 @@ export default {
       }
       this.cancelAddComponent()
     },
+    editComponent: function (tabIndex) {
+      this.cancelTabRename()
+      this.editTabIndex = tabIndex
+      this.showAddComponentDialog = true
+    },
+    updateComponent: function (tabIndex, event) {
+      const tab = this.config.tabs[tabIndex]
+      const oldPackets = tab.packets
+      const newPackets = [...event.packets]
+      const { type, component } = this.componentFor(event.component)
+
+      if (this.running) {
+        // Only change the subscription for what was added or removed so the
+        // packets this tab keeps continue streaming
+        const key = (packet) => this.subscriptionKeyFor(packet)
+        const newKeys = newPackets.map(key)
+        const oldKeys = oldPackets.map(key)
+        const removed = this.unusedPackets(
+          tabIndex,
+          oldPackets.filter((packet) => !newKeys.includes(key(packet))),
+        )
+        if (removed.length > 0) {
+          this.removeFromSubscription(removed)
+        }
+        const added = newPackets.filter(
+          (packet) => !oldKeys.includes(key(packet)),
+        )
+        if (added.length > 0) {
+          this.addToSubscription(added)
+        }
+      }
+
+      // Keep a renamed tab's name but follow the packets if it was the default
+      if (tab.tabName === this.packetTitle(oldPackets[0])) {
+        tab.tabName = this.packetTitle(newPackets[0])
+      }
+      // Settings from one component type don't apply to another
+      if (tab.component !== component) {
+        tab.config = { timeZone: this.timeZone }
+      }
+      tab.name = event.component.label
+      tab.packets = newPackets
+      tab.type = type
+      tab.component = component
+      tab.items = event.component.items
+      // Components copy their packets when created so a new ref remounts
+      // the component with the new list
+      tab.ref = Date.now()
+      this.cancelAddComponent()
+    },
     cancelAddComponent: function () {
       this.showAddComponentDialog = false
+      this.editTabIndex = null
+    },
+    subscriptionKeyFor: function (packet) {
+      return packet.itemName !== undefined
+        ? this.itemKey(packet)
+        : this.packetKey(packet)
+    },
+    // Returns the given packets that no other tab is subscribed to
+    unusedPackets: function (tabIndex, packets) {
+      const inUse = this.config.tabs
+        .filter((_, i) => i !== tabIndex)
+        .flatMap((tab) => tab.packets.map(this.subscriptionKeyFor))
+      return packets.filter(
+        (packet) => !inUse.includes(this.subscriptionKeyFor(packet)),
+      )
     },
     deleteComponent: function (tabIndex) {
-      // Check for item based components first
-      if (this.config.tabs[tabIndex].packets[0].itemName !== undefined) {
-        // Get the list of items the other tabs are using
-        let itemsInUse = []
-        this.config.tabs.forEach((tab, i) => {
-          // Skip tabs without items
-          if (!tab.items) return
-
-          if (i !== tabIndex) {
-            itemsInUse = itemsInUse.concat(tab.packets.map(this.itemKey))
-          }
-        })
-        // Filter out any items that are in use
-        let filtered = this.config.tabs[tabIndex].packets.filter(
-          (packet) => itemsInUse.indexOf(this.itemKey(packet)) === -1,
-        )
-        if (filtered.length > 0) {
-          this.removeFromSubscription(filtered)
-        }
-      } else {
-        // Get the list of packets the other tabs are using
-        let packetsInUse = []
-        this.config.tabs.forEach((tab, i) => {
-          // Skip tabs with items
-          if (tab.items) return
-
-          if (i !== tabIndex) {
-            packetsInUse = packetsInUse.concat(tab.packets.map(this.packetKey))
-          }
-        })
-        // Filter out any packets that are in use
-        let filtered = this.config.tabs[tabIndex].packets.filter(
-          (packet) => packetsInUse.indexOf(this.packetKey(packet)) === -1,
-        )
-        if (filtered.length > 0) {
-          this.removeFromSubscription(filtered)
-        }
+      const filtered = this.unusedPackets(
+        tabIndex,
+        this.config.tabs[tabIndex].packets,
+      )
+      if (filtered.length > 0) {
+        this.removeFromSubscription(filtered)
       }
       this.config.tabs.splice(tabIndex, 1)
     },
