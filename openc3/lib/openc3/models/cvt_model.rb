@@ -147,8 +147,10 @@ module OpenC3
     #
     # @param items [Array<String>] Items to return. Must be formatted as TGT__PKT__ITEM__TYPE
     # @param stale_time [Integer] Time in seconds from Time.now that value will be marked stale
+    # @param packets [Hash{String => Hash{String => Hash}}] Packet hashes already read in this
+    #   request, keyed by target name then packet name, which are used rather than read again
     # @return [Array] Array of values
-    def self.get_tlm_values(items, stale_time: 30, cache_timeout: nil, start_time: nil, end_time: nil, scope: $openc3_scope)
+    def self.get_tlm_values(items, stale_time: 30, cache_timeout: nil, start_time: nil, end_time: nil, scope: $openc3_scope, packets: nil)
       now = Time.now
       results = []
       lookups = []
@@ -171,7 +173,9 @@ module OpenC3
           next
         end
         unless packet_lookup[target_packet_key]
-          packet_lookup[target_packet_key] = get(target_name: target_name, packet_name: packet_name, cache_timeout: cache_timeout, scope: scope)
+          hash = packets&.dig(target_name, packet_name)
+          hash ||= get(target_name: target_name, packet_name: packet_name, cache_timeout: cache_timeout, scope: scope)
+          packet_lookup[target_packet_key] = hash
         end
         hash = packet_lookup[target_packet_key]
         item_result = []
@@ -299,24 +303,78 @@ module OpenC3
     end
 
     def self.determine_latest_packet_for_item(target_name, item_name, cache_timeout: nil, scope: $openc3_scope)
-      item_map = TargetModel.get_item_to_packet_map(target_name, scope: scope)
-      packet_names = item_map[item_name]
-      raise "Item '#{target_name} LATEST #{item_name}' does not exist for scope: #{scope}" unless packet_names
+      determine_latest_packets_for_items(target_name, [item_name], cache_timeout: cache_timeout, scope: scope)[item_name]
+    end
 
-      latest = -1
-      latest_packet_name = nil
-      packet_names.each do |packet_name|
-        hash = get(target_name: target_name, packet_name: packet_name, cache_timeout: cache_timeout, scope: scope)
-        if hash['PACKET_TIMESECONDS'] && hash['PACKET_TIMESECONDS'] > latest
-          latest = hash['PACKET_TIMESECONDS']
-          latest_packet_name = packet_name
+    # Resolve LATEST for many items of one target at once. An item name can be in
+    # many packets, so this reads each candidate packet once rather than once per item.
+    #
+    # @param packets [Hash] Optional hash which is filled with the packet hashes read,
+    #   keyed by packet name, so the caller can look up values without reading them again
+    # @return [Hash{String => String}] Packet name of the latest packet keyed by item name
+    def self.determine_latest_packets_for_items(target_name, item_names, cache_timeout: nil, scope: $openc3_scope, packets: {})
+      item_map = TargetModel.get_item_to_packet_map(target_name, scope: scope)
+      candidates = {}
+      item_names.each do |item_name|
+        next if candidates[item_name]
+
+        packet_names = item_map[item_name]
+        raise "Item '#{target_name} LATEST #{item_name}' does not exist for scope: #{scope}" unless packet_names
+
+        candidates[item_name] = packet_names
+      end
+      get_packets(target_name, candidates.values.flatten.uniq, cache_timeout: cache_timeout, scope: scope, packets: packets)
+
+      latest_packets = {}
+      candidates.each do |item_name, packet_names|
+        latest = -1
+        latest_packet_name = nil
+        packet_names.each do |packet_name|
+          time = packets[packet_name]['PACKET_TIMESECONDS']
+          if time && time > latest
+            latest = time
+            latest_packet_name = packet_name
+          end
         end
+        # Return the first packet name if no packets have been received
+        latest_packets[item_name] = latest_packet_name || packet_names[0]
       end
-      # Return the first packet name if no packets have been received
-      if latest == -1
-        latest_packet_name = packet_names[0]
+      latest_packets
+    end
+
+    # Get the hashes for several packets of one target in the CVT with a single
+    # read. Like get, raises if a packet has no current values.
+    #
+    # @param packets [Hash] Filled with the packet hashes keyed by packet name.
+    #   Packets already in it aren't read again.
+    # @return [Hash{String => Hash}] packets
+    def self.get_packets(target_name, packet_names, cache_timeout: nil, scope: $openc3_scope, packets: {})
+      key = "#{scope}__tlm__#{target_name}"
+      now = Time.now
+      to_read = []
+      packet_names.each do |packet_name|
+        next if packets[packet_name]
+
+        if cache_timeout
+          cache_time, hash = @@packet_cache["#{key}__#{packet_name}"]
+          if hash and (now - cache_time) < cache_timeout
+            packets[packet_name] = hash
+            next
+          end
+        end
+        to_read << packet_name
       end
-      return latest_packet_name
+      return packets if to_read.empty?
+
+      jsons = store_for_target(target_name, scope: scope).hmget(key, *to_read)
+      to_read.zip(jsons).each do |packet_name, json|
+        raise "Packet '#{target_name} #{packet_name}' has no current values in CVT" unless json
+
+        hash = JSON.parse(json, allow_nan: true, create_additions: true)
+        @@packet_cache["#{key}__#{packet_name}"] = [now, hash]
+        packets[packet_name] = hash
+      end
+      packets
     end
 
     # PRIVATE METHODS

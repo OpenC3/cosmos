@@ -44,7 +44,7 @@ module OpenC3
           ),
           nil,
           minid: kind_of(String),
-          db_shard: 0
+          queued: false
         )
         TelemetryDecomTopic.write_packet(packet, scope: 'DEFAULT')
       end
@@ -75,9 +75,8 @@ module OpenC3
       end
 
       it "queues the stream and CVT writes when queued" do
-        expect(Topic).not_to receive(:write_topic)
-        expect(EphemeralStoreQueued.instance(db_shard: 0)).to receive(:write_topic).with(
-          "DEFAULT__DECOM__{TARGET}__PKT", hash_including(target_name: 'TARGET'), nil, minid: kind_of(String)
+        expect(Topic).to receive(:write_topic).with(
+          "DEFAULT__DECOM__{TARGET}__PKT", hash_including(target_name: 'TARGET'), nil, minid: kind_of(String), queued: true
         )
         expect(CvtModel).to receive(:set_json).with(
           kind_of(String), kind_of(Hash),

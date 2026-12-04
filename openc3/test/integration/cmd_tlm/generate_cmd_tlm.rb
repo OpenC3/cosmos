@@ -136,6 +136,18 @@ File.write(File.join(target_dir, 'target.txt'), "LANGUAGE #{options[:language]}\
 
 start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
+# An ID item or parameter gets a single state, named after its packet, whose
+# value is the packet's ID. Its default then passes the command range check
+# and telemetry shows the state name. The rest of its share of the states
+# carries over to the next item or parameter that takes states. Returns
+# [states for this item, new carry].
+def id_states(num_states, carry, id_item)
+  num_states += carry
+  return [num_states, 0] unless id_item and num_states > 1
+
+  [1, num_states - 1]
+end
+
 # Telemetry: every packet starts with an ID item. The limits group items are
 # spread evenly over every item (ID items included). Every other one gets
 # LIMITS and the rest get GREEN, YELLOW and RED states. Items with STATE
@@ -148,6 +160,7 @@ items_per_packet = distribute(options[:tlm_items], options[:tlm_packets])
 states_per_item = distribute(options[:tlm_states], options[:tlm_items] - limits_value_items)
 STATE_COLORS = %w(GREEN YELLOW RED).freeze
 tlm_total_states = 0
+tlm_carry = 0
 item1_states = 0
 item_index = 0
 state_item_index = 0
@@ -165,7 +178,11 @@ File.open(tlm_file, 'w') do |file|
       else
         num_states = states_per_item[state_item_index]
         state_item_index += 1
-        num_states = options[:tlm_item1_states] if packet_index == 0 and i == 1
+        if packet_index == 0 and i == 1
+          num_states = options[:tlm_item1_states]
+        else
+          num_states, tlm_carry = id_states(num_states, tlm_carry, i == 0)
+        end
         # With too few states to go around a grouped item without states
         # gets LIMITS instead so every grouped item is checked
         limits = (grouped and num_states == 0)
@@ -190,10 +207,15 @@ File.open(tlm_file, 'w') do |file|
         file.puts "    LIMITS DEFAULT 1 ENABLED -2 -1 #{max / 2} #{max * 3 / 4}"
       end
       num_states.times do |state|
-        if colors
-          file.puts "    STATE S#{state} #{state} #{STATE_COLORS[state % STATE_COLORS.length]}"
+        if i == 0
+          name, value = "PKT#{packet_index}", packet_index
         else
-          file.puts "    STATE S#{state} #{state}"
+          name, value = "S#{state}", state
+        end
+        if colors
+          file.puts "    STATE #{name} #{value} #{STATE_COLORS[state % STATE_COLORS.length]}"
+        else
+          file.puts "    STATE #{name} #{value}"
         end
       end
     end
@@ -202,9 +224,9 @@ File.open(tlm_file, 'w') do |file|
 end
 
 # Commands: every packet starts with an ID parameter. States are spread evenly
-# over every parameter (ID parameters included), except the first command's
-# PARAM1 which gets exactly --cmd-param1-states states. cmd_total_states is the
-# real total.
+# over every parameter (ID parameters included, see id_states), except the
+# first command's PARAM1 which gets exactly --cmd-param1-states states.
+# cmd_total_states is the real total.
 cmd_file = File.join(cmd_tlm_dir, 'cmd.txt')
 params_per_packet = distribute(options[:cmd_params], options[:cmd_packets])
 states_per_param = distribute(options[:cmd_states], options[:cmd_params])
@@ -212,14 +234,17 @@ if params_per_packet[0] > 1
   # Parameter index 1 is CMD0 PARAM1 (index 0 is CMD0's OPCODE)
   states_per_param[1] = options[:cmd_param1_states]
 end
-cmd_total_states = states_per_param.sum
+cmd_total_states = 0
+cmd_carry = 0
 param_index = 0
 File.open(cmd_file, 'w') do |file|
   params_per_packet.each_with_index do |num_params, packet_index|
     file.puts "COMMAND #{target} CMD#{packet_index} BIG_ENDIAN \"#{description(options[:desc_min], options[:desc_max])}\""
     num_params.times do |i|
       num_states = states_per_param[param_index]
+      num_states, cmd_carry = id_states(num_states, cmd_carry, i == 0) unless packet_index == 0 and i == 1
       param_index += 1
+      cmd_total_states += num_states
       # Enough bits to hold a unique value for every state (and the opcode)
       max_value = [num_states - 1, i == 0 ? packet_index : 0, 1].max
       bit_size = [16, max_value.bit_length].max
@@ -230,8 +255,10 @@ File.open(cmd_file, 'w') do |file|
       else
         file.puts "  APPEND_PARAMETER PARAM#{i} #{bit_size} UINT MIN MAX 0 \"#{desc}\""
       end
-      num_states.times do |state|
-        file.puts "    STATE S#{state} #{state}"
+      if i == 0
+        file.puts "    STATE CMD#{packet_index} #{packet_index}" if num_states > 0
+      else
+        num_states.times { |state| file.puts "    STATE S#{state} #{state}" }
       end
     end
     file.puts

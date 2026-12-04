@@ -29,19 +29,22 @@ module OpenC3
 
       before(:each) do
         mock_redis()
-        allow(Store).to receive(:db_shard_for_target).and_return(3)
+        allow(DbShardResolver).to receive(:for_target).and_return(3)
       end
 
       it "writes to the queued store for the target shard" do
         queued_store = double("queued store")
         expect(EphemeralStoreQueued).to receive(:instance).with(db_shard: 3).and_return(queued_store)
-        expect(queued_store).to receive(:write_topic).with("DEFAULT__TELEMETRY__{TARGET}__PACKET", hash_including(target_name: 'TARGET'), minid: anything)
+        expect(queued_store).to receive(:write_topic).with("DEFAULT__TELEMETRY__{TARGET}__PACKET", hash_including(target_name: 'TARGET'), '*', nil, 'true', minid: anything)
         TelemetryTopic.write_packet(packet, queued: true, scope: 'DEFAULT')
       end
 
       it "writes directly to the target shard when not queued" do
+        store = double("store")
         expect(EphemeralStoreQueued).not_to receive(:instance)
-        expect(Topic).to receive(:write_topic).with("DEFAULT__TELEMETRY__{TARGET}__PACKET", hash_including(target_name: 'TARGET'), minid: anything, db_shard: 3)
+        allow(EphemeralStore).to receive(:instance).and_call_original
+        expect(EphemeralStore).to receive(:instance).with(db_shard: 3).and_return(store)
+        expect(store).to receive(:write_topic).with("DEFAULT__TELEMETRY__{TARGET}__PACKET", hash_including(target_name: 'TARGET'), '*', nil, 'true', minid: anything)
         TelemetryTopic.write_packet(packet, scope: 'DEFAULT')
       end
     end

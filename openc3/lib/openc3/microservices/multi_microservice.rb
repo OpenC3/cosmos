@@ -43,7 +43,14 @@ module OpenC3
       self.class.ensure_pool_sizes(models)
 
       models.each do |microservice_model|
+        # The operator can stop this process while it is still starting its
+        # children, so stop starting them once it's shut down
+        break if @cancel_thread
+
         thread = Thread.new do
+          # Shutdown can also come before this child's thread runs
+          next if @cancel_thread
+
           cmd_line = microservice_model.cmd.join(' ')
           split_cmd_line = cmd_line.split(' ')
           filename = nil
@@ -63,6 +70,8 @@ module OpenC3
         end
         ThreadManager.instance.register(thread)
       end
+      return if @cancel_thread
+
       if models.empty?
         # Nothing to run until the operator restarts this with children
         # Stop when the sleep is canceled too. shutdown cancels it before it

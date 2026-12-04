@@ -193,11 +193,10 @@ module OpenC3
         allow(Process).to receive(:clock_gettime).and_call_original
         allow(Process).to receive(:clock_gettime).with(Process::CLOCK_REALTIME, :millisecond).and_return(1700000000000)
         expected = '1699998680000'
-        expect(Topic).to receive(:write_topic).with("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", kind_of(Hash), minid: expected, db_shard: 0)
+        expect(Topic).to receive(:write_topic).with("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", kind_of(Hash), minid: expected, queued: false)
         TelemetryTopic.write_packet(packet, scope: 'DEFAULT')
 
-        store_instance = EphemeralStoreQueued.instance(db_shard: 0)
-        expect(store_instance).to receive(:write_topic).with("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", kind_of(Hash), minid: expected)
+        expect(Topic).to receive(:write_topic).with("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", kind_of(Hash), minid: expected, queued: true)
         TelemetryTopic.write_packet(packet, queued: true, scope: 'DEFAULT')
       end
     end

@@ -17,6 +17,7 @@
 
 require 'tempfile'
 require 'openc3/utilities/target_file'
+require 'openc3/models/setting_model'
 require 'openc3/utilities/python_venv'
 require 'openc3/utilities/script_env'
 require 'openc3/utilities/running_script'
@@ -63,8 +64,16 @@ class Script < OpenC3::TargetFile
     strip_modified(name).start_with?("#{TEMP_FOLDER}/")
   end
 
+  # Whether the Script Lifecycle feature is active: the Admin/Settings flag is
+  # on AND the git-backed version store is available (Enterprise). Both are
+  # required since the lifecycle is tracked as git commits/tags.
   def self.lifecycle_enabled?
-    defined?(::VersionStore) && ::VersionStore.enabled?
+    return false unless defined?(::VersionStore) && ::VersionStore.enabled?
+
+    setting = OpenC3::SettingModel.get(name: 'script_runner_lifecycle')
+    return false unless setting
+
+    setting['data'] == true || setting['data'] == 'true'
   end
 
   def self.lifecycle(scope, name)
@@ -77,7 +86,8 @@ class Script < OpenC3::TargetFile
   # read when the controller has already fetched it for transition validation.
   def self.set_lifecycle(scope, name, state, username, comment, current: nil)
     raise "Cannot set lifecycle on temporary files" if temp_file?(name)
-    raise "Script lifecycle requires the version history store" unless lifecycle_enabled?
+    raise "Script lifecycle is not enabled" unless lifecycle_enabled?
+
     name = strip_modified(name)
     current ||= lifecycle(scope, name)['state']
     ::VersionStore.set_lifecycle(scope: scope, name: name, from: current, to: state,

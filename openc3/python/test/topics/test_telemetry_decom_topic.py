@@ -24,11 +24,12 @@ class TestTelemetryDecomTopic(unittest.TestCase):
         mock_redis(self)
         self.captured = {}
 
-        def fake_write_topic(topic, msg_hash, id, db_shard=None, minid=None):
+        def fake_write_topic(topic, msg_hash, id, db_shard=None, minid=None, queued=False):
             self.captured["topic"] = topic
             self.captured["msg_hash"] = msg_hash
             self.captured["id"] = id
             self.captured["minid"] = minid
+            self.captured["queued"] = queued
 
         write_patch = patch(
             "openc3.topics.telemetry_decom_topic.Topic.write_topic",
@@ -53,7 +54,7 @@ class TestTelemetryDecomTopic(unittest.TestCase):
         self.addCleanup(set_patch.stop)
 
         shard_patch = patch(
-            "openc3.topics.telemetry_decom_topic.Store.db_shard_for_target",
+            "openc3.utilities.db_shard_resolver.DbShardResolver.for_target",
             return_value=0,
         )
         shard_patch.start()
@@ -100,18 +101,12 @@ class TestTelemetryDecomTopic(unittest.TestCase):
         self.set_json_mock.assert_called_once()
 
     def test_queues_the_stream_and_cvt_writes_when_queued(self):
-        queued_store = MagicMock()
-        with patch(
-            "openc3.topics.telemetry_decom_topic.EphemeralStoreQueued.instance", return_value=queued_store
-        ) as mock_instance:
-            TelemetryDecomTopic.write_packet(self._make_packet(), scope="DEFAULT", queued=True)
-        mock_instance.assert_called_once_with(db_shard=0)
-        self.assertEqual(self.captured, {})  # Not written directly
-        args, kwargs = queued_store.write_topic.call_args
-        self.assertEqual(args[0], "DEFAULT__DECOM__{TARGET}__PKT")
-        self.assertEqual(args[1]["target_name"], "TARGET")
-        self.assertIsNone(args[2])
-        self.assertIsNotNone(kwargs["minid"])
+        TelemetryDecomTopic.write_packet(self._make_packet(), scope="DEFAULT", queued=True)
+        self.assertTrue(self.captured["queued"])
+        self.assertEqual(self.captured["topic"], "DEFAULT__DECOM__{TARGET}__PKT")
+        self.assertEqual(self.captured["msg_hash"]["target_name"], "TARGET")
+        self.assertIsNone(self.captured["id"])
+        self.assertIsNotNone(self.captured["minid"])
         self.assertTrue(self.set_json_mock.call_args.kwargs["queued"])
 
     def test_writes_directly_by_default(self):

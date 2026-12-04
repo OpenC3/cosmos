@@ -13,19 +13,48 @@ import math
 import os
 import re
 import time
+from collections.abc import Callable, Generator, Sequence
+from typing import Any
 
+from openc3.utilities.db_shard_resolver import DbShardResolver
 from openc3.utilities.store import EphemeralStore
+from openc3.utilities.store_queued import EphemeralStoreQueued
 
 
 class TopicMeta(type):
-    def __getattr__(cls, func):
-        def method(*args, **kwargs):
-            return getattr(EphemeralStore.instance(), func)(*args, **kwargs)
+    def __getattr__(cls, func: str) -> Callable[..., Any]:
+        """Delegate unknown class attributes to EphemeralStore.
+
+        Calls whose first argument is a routed topic name go to that topic's
+        db_shard, everything else goes to db_shard 0.
+
+        Args:
+            func: Name of the EphemeralStore method.
+
+        Returns:
+            A function which calls the method on the right EphemeralStore.
+        """
+
+        def method(*args: Any, **kwargs: Any) -> Any:
+            db_shard = DbShardResolver.for_topic(args[0]) if args and isinstance(args[0], str) else 0
+            return getattr(EphemeralStore.instance(db_shard=db_shard), func)(*args, **kwargs)
 
         return method
 
 
 class Topic(metaclass=TopicMeta):
+    # Routing: every method that takes a topic name also takes db_shard. When it's
+    # None (the default) the topic is read from or written to the db_shard its name
+    # routes to (see DbShardResolver): a target topic like
+    # DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS goes to the target's db_shard, an
+    # interface or router command topic to the interface's or router's db_shard
+    # and everything else to db_shard 0. Passing db_shard uses that db_shard,
+    # e.g. for topics written to every db_shard like OPENC3__SYSTEM__EVENTS.
+    # Methods taking several topics also take non_target_db_shard which a
+    # microservice passes as its own db_shard: target topics still go to their
+    # target's db_shard and every other topic (its own command topic, system
+    # events) to non_target_db_shard.
+    #
     # Stream trimming contract for the high rate target streams
     # (TELEMETRY__, COMMAND__, DECOM__, DECOMCMD__):
     #
@@ -65,13 +94,65 @@ class Topic(metaclass=TopicMeta):
     _log_cycle_lookup_retry_at = {}
 
     @classmethod
-    def clear_topics(cls, topics, maxlen=0, db_shard=0):
-        store = EphemeralStore.instance(db_shard=db_shard)
-        for topic in topics:
-            store.xtrim(topic, maxlen, approximate=False)
+    def db_shard_for_topic(cls, topic: str) -> int:
+        """Return the db_shard which holds a topic.
+
+        Args:
+            topic: Topic name.
+
+        Returns:
+            The topic's db_shard, see DbShardResolver.for_topic.
+        """
+        return DbShardResolver.for_topic(topic)
 
     @classmethod
-    def topics(cls, key, scope, db_shard=0):
+    def store_for_topic(cls, topic: str, db_shard: int | None = None) -> Any:
+        """Return the EphemeralStore for db_shard, or for the topic's db_shard if None.
+
+        Args:
+            topic: Topic name.
+            db_shard: Explicit db_shard or None to route by the topic name.
+
+        Returns:
+            The EphemeralStore instance.
+        """
+        if db_shard is None:
+            db_shard = DbShardResolver.for_topic(topic)
+        return EphemeralStore.instance(db_shard=db_shard)
+
+    @classmethod
+    def clear_topics(
+        cls, topics: Sequence[str], maxlen: int = 0, db_shard: int | None = None, non_target_db_shard: int | None = None
+    ) -> None:
+        """Trim topics, each on its own db_shard.
+
+        Args:
+            topics: Topic names.
+            maxlen: Length to trim to.
+            db_shard: Explicit db_shard or None to route each topic by its name.
+            non_target_db_shard: db_shard for topics which don't belong to a target, e.g. the
+                reader's own command topic. None routes them by name.
+        """
+        for topic in topics:
+            shard = (
+                db_shard
+                if db_shard is not None
+                else DbShardResolver.for_topic(topic, non_target_db_shard=non_target_db_shard)
+            )
+            EphemeralStore.instance(db_shard=shard).xtrim(topic, maxlen, approximate=False)
+
+    @classmethod
+    def topics(cls, key: str, scope: str, db_shard: int = 0) -> list[Any]:
+        """List the streams of one kind in a scope on a db_shard.
+
+        Args:
+            key: Stream kind, e.g. TELEMETRY.
+            scope: Scope name.
+            db_shard: db_shard to list (a pattern can't be routed by name).
+
+        Returns:
+            The sorted stream names.
+        """
         return sorted(
             set(
                 EphemeralStore.instance(db_shard=db_shard).scan_iter(
@@ -81,17 +162,55 @@ class Topic(metaclass=TopicMeta):
         )
 
     @classmethod
-    def get_cnt(cls, topic, db_shard=0):
-        _, packet = EphemeralStore.instance(db_shard=db_shard).get_newest_message(topic)
+    def get_cnt(cls, topic: str, db_shard: int | None = None) -> int:
+        """Return the received_count of the newest message in a topic.
+
+        Args:
+            topic: Topic name.
+            db_shard: Explicit db_shard or None to route by the topic name.
+
+        Returns:
+            The received count or 0 if the topic is empty.
+        """
+        _, packet = cls.store_for_topic(topic, db_shard).get_newest_message(topic)
         if packet:
             return int(packet[b"received_count"])
         else:
             return 0
 
-    # DB_Shard-aware topic methods for target-specific streams
-
     @classmethod
-    def write_topic(cls, topic, msg_hash, id="*", maxlen=None, approximate=True, db_shard=0, minid=None):
+    def write_topic(
+        cls,
+        topic: str,
+        msg_hash: dict[Any, Any],
+        id: str | None = "*",
+        maxlen: int | None = None,
+        approximate: bool = True,
+        db_shard: int | None = None,
+        minid: str | None = None,
+        queued: bool = False,
+    ) -> Any:
+        """Add a message to a topic.
+
+        Args:
+            topic: Topic name.
+            msg_hash: Message fields.
+            id: Message id, "*" (or None) to generate one.
+            maxlen: Trim the topic to about this length.
+            approximate: Whether maxlen / minid trimming is approximate.
+            db_shard: Explicit db_shard or None to route by the topic name.
+            minid: Trim messages older than this id.
+            queued: Write through EphemeralStoreQueued (batched writes) rather than immediately.
+
+        Returns:
+            The message id, or None for a queued write.
+        """
+        if db_shard is None:
+            db_shard = DbShardResolver.for_topic(topic)
+        if queued:
+            return EphemeralStoreQueued.instance(db_shard=db_shard).write_topic(
+                topic, msg_hash, id, maxlen, approximate, minid=minid
+            )
         return EphemeralStore.instance(db_shard=db_shard).write_topic(
             topic, msg_hash, id, maxlen, approximate, minid=minid
         )
@@ -228,28 +347,150 @@ class Topic(metaclass=TopicMeta):
         cls._log_cycle_lookup_retry_at = {}
 
     @classmethod
-    def read_topics(cls, topics, offsets=None, timeout_ms=1000, count=None, db_shard=0):
-        return EphemeralStore.instance(db_shard=db_shard).read_topics(topics, offsets, timeout_ms, count)
+    def read_topics(
+        cls,
+        topics: Sequence[str],
+        offsets: Sequence[Any] | None = None,
+        timeout_ms: int | None = 1000,
+        count: int | None = None,
+        db_shard: int | None = None,
+        non_target_db_shard: int | None = None,
+    ) -> Generator[tuple[str, str, dict[Any, Any], Any], None, Any]:
+        """Read new messages from topics which may be spread across db_shards.
+
+        Topics on one db_shard are read with one XREAD. Otherwise each db_shard is
+        read in turn, splitting timeout_ms between them (but at least
+        DbShardResolver.MIN_SPLIT_TIMEOUT_MS each).
+
+        Args:
+            topics: Topic names.
+            offsets: Offset to read after for each topic, or None to continue
+                from the offsets of the last read.
+            timeout_ms: How long to block waiting for messages, None to not block.
+            count: Maximum messages per topic.
+            db_shard: Read every topic from this db_shard rather than routing them.
+            non_target_db_shard: db_shard for topics which don't belong to a target, e.g. the
+                reader's own command topic. None routes them by name.
+
+        Yields:
+            (topic, msg_id, msg_hash, redis) for each message.
+
+        Returns:
+            The XREAD result (the generator's return value).
+        """
+        if db_shard is not None:
+            return (
+                yield from EphemeralStore.instance(db_shard=db_shard).read_topics(topics, offsets, timeout_ms, count)
+            )
+
+        groups = DbShardResolver.group_topics(topics, offsets, non_target_db_shard=non_target_db_shard)
+        if len(groups) <= 1:
+            # Fast path: everything is on one db_shard so read with one XREAD
+            shard = next(iter(groups), non_target_db_shard or 0)
+            return (yield from EphemeralStore.instance(db_shard=shard).read_topics(topics, offsets, timeout_ms, count))
+
+        # Take every db_shard's starting offsets before blocking on any of them, like
+        # a single XREAD does. Otherwise a db_shard's offsets would be taken only when
+        # it's first read and messages written while waiting on the others would be skipped.
+        if not offsets:
+            for group_db_shard, (group_topics, _) in groups.items():
+                group_offsets = EphemeralStore.instance(db_shard=group_db_shard).update_topic_offsets(group_topics)
+                groups[group_db_shard] = (group_topics, group_offsets)
+        timeout_per_db_shard = DbShardResolver.split_timeout_ms(timeout_ms, len(groups))
+        results = []
+        for group_db_shard, (group_topics, group_offsets) in groups.items():
+            result = yield from EphemeralStore.instance(db_shard=group_db_shard).read_topics(
+                group_topics, group_offsets, timeout_per_db_shard, count
+            )
+            if result:
+                results.extend(result.items() if isinstance(result, dict) else result)
+        return results
 
     @classmethod
-    def get_newest_message(cls, topic, db_shard=0):
-        return EphemeralStore.instance(db_shard=db_shard).get_newest_message(topic)
+    def get_newest_message(cls, topic: str, db_shard: int | None = None) -> Any:
+        """Return the newest message in a topic.
+
+        Args:
+            topic: Topic name.
+            db_shard: Explicit db_shard or None to route by the topic name.
+
+        Returns:
+            (msg_id, msg_hash) or (None, None).
+        """
+        return cls.store_for_topic(topic, db_shard).get_newest_message(topic)
 
     @classmethod
-    def get_oldest_message(cls, topic, db_shard=0):
-        return EphemeralStore.instance(db_shard=db_shard).get_oldest_message(topic)
+    def get_oldest_message(cls, topic: str, db_shard: int | None = None) -> Any:
+        """Return the oldest message in a topic.
+
+        Args:
+            topic: Topic name.
+            db_shard: Explicit db_shard or None to route by the topic name.
+
+        Returns:
+            (msg_id, msg_hash) or None if the topic is empty.
+        """
+        return cls.store_for_topic(topic, db_shard).get_oldest_message(topic)
 
     @classmethod
-    def get_last_offset(cls, topic, db_shard=0):
-        return EphemeralStore.instance(db_shard=db_shard).get_last_offset(topic)
+    def get_last_offset(cls, topic: str, db_shard: int | None = None) -> Any:
+        """Return the id of the newest message in a topic.
+
+        Args:
+            topic: Topic name.
+            db_shard: Explicit db_shard or None to route by the topic name.
+
+        Returns:
+            The id, or "0-0" if the topic is empty.
+        """
+        return cls.store_for_topic(topic, db_shard).get_last_offset(topic)
 
     @classmethod
-    def update_topic_offsets(cls, topics, db_shard=0):
-        return EphemeralStore.instance(db_shard=db_shard).update_topic_offsets(topics)
+    def update_topic_offsets(
+        cls, topics: Sequence[str], db_shard: int | None = None, non_target_db_shard: int | None = None
+    ) -> list[Any]:
+        """Start (or continue) reading topics from their current offsets.
+
+        Args:
+            topics: Topic names.
+            db_shard: Explicit db_shard or None to route each topic by its name.
+            non_target_db_shard: db_shard for topics which don't belong to a target, e.g. the
+                reader's own command topic. None routes them by name.
+
+        Returns:
+            The offset of each topic, in the order given.
+        """
+        if db_shard is not None:
+            return EphemeralStore.instance(db_shard=db_shard).update_topic_offsets(topics)
+
+        groups = DbShardResolver.group_topics(topics, non_target_db_shard=non_target_db_shard)
+        if len(groups) <= 1:
+            shard = next(iter(groups), non_target_db_shard or 0)
+            return EphemeralStore.instance(db_shard=shard).update_topic_offsets(topics)
+
+        offsets_by_topic = {}
+        for group_db_shard, (group_topics, _) in groups.items():
+            group_offsets = EphemeralStore.instance(db_shard=group_db_shard).update_topic_offsets(group_topics)
+            offsets_by_topic.update(zip(group_topics, group_offsets, strict=True))
+        return [offsets_by_topic[topic] for topic in topics]
 
     @classmethod
-    def trim_topic(cls, topic, minid, approximate=True, limit=0, db_shard=0):
-        return EphemeralStore.instance(db_shard=db_shard).trim_topic(topic, minid, approximate, limit=limit)
+    def trim_topic(
+        cls, topic: str, minid: str, approximate: bool = True, limit: int = 0, db_shard: int | None = None
+    ) -> Any:
+        """Trim messages older than minid from a topic.
+
+        Args:
+            topic: Topic name.
+            minid: Oldest id to keep.
+            approximate: Whether the trim is approximate.
+            limit: Maximum entries to trim.
+            db_shard: Explicit db_shard or None to route by the topic name.
+
+        Returns:
+            The number of messages trimmed.
+        """
+        return cls.store_for_topic(topic, db_shard).trim_topic(topic, minid, approximate, limit=limit)
 
     @classmethod
     def target_name_from_topic(cls, topic):
@@ -260,34 +501,63 @@ class Topic(metaclass=TopicMeta):
         return match.group(1) if match else None
 
     @classmethod
-    def group_topics_by_db_shard(cls, topics, target_pattern, scope):
-        """Group topics by db_shard. Topics matching target_pattern are db_sharded; others go to db_shard 0."""
-        from openc3.utilities.store import Store
+    def group_topics_by_db_shard(cls, topics: Sequence[str], target_pattern: str, scope: str) -> dict[int, list[str]]:
+        """Group topics by db_shard. Topics matching target_pattern are db_sharded; others go to db_shard 0.
 
-        groups = {}
+        read_topics groups topics itself so this is only needed to know the groups.
+
+        Args:
+            topics: Topic names.
+            target_pattern: Substring identifying target topics (e.g. 'CMD}TARGET__', '__TELEMETRY__').
+            scope: Scope name for the db_shard lookup.
+
+        Returns:
+            {db_shard: [topic, ...]}.
+        """
+        groups: dict[int, list[str]] = {}
         for topic in topics:
             if target_pattern in topic:
-                if "TARGET__" in target_pattern:
-                    target_name = topic.split("TARGET__")[1] if "TARGET__" in topic else None
-                else:
-                    target_name = cls.target_name_from_topic(topic)
-                db_shard = int(Store.db_shard_for_target(target_name, scope=scope) or 0)
+                target_name = DbShardResolver.target_name_for_topic(topic)
+                if target_name is None and "TARGET__" in target_pattern and "TARGET__" in topic:
+                    target_name = topic.split("TARGET__")[1]
+                db_shard = DbShardResolver.for_target(target_name, scope=scope)
             else:
                 db_shard = 0
-            if db_shard not in groups:
-                groups[db_shard] = []
-            groups[db_shard].append(topic)
+            groups.setdefault(db_shard, []).append(topic)
         return groups
 
     @staticmethod
-    def all_same_db_shard(db_shard_groups):
-        """Check if all db_shard groups resolve to a single db_shard (fast path)."""
+    def all_same_db_shard(db_shard_groups: dict[int, Any]) -> bool:
+        """Check if all db_shard groups resolve to a single db_shard (fast path).
+
+        Args:
+            db_shard_groups: Groups from group_topics_by_db_shard.
+
+        Returns:
+            True if there's at most one group.
+        """
         return len(db_shard_groups) <= 1
 
     @classmethod
-    def write_ack(cls, topic, result, msg_id, db_shard=0):
-        """Build the ACK topic from a command/router topic and write the ack."""
+    def write_ack(
+        cls, topic: str, result: Any, msg_id: str, db_shard: int | None = None, non_target_db_shard: int | None = None
+    ) -> None:
+        """Build the ACK topic from a command/router topic and write the ack.
+
+        The ack topic routes like the command topic so it's written to the db_shard
+        the command was read from when given the same non_target_db_shard.
+
+        Args:
+            topic: The command topic the message was read from.
+            result: The ack result.
+            msg_id: Id of the message being acked.
+            db_shard: Explicit db_shard or None to route the ack topic by its name.
+            non_target_db_shard: db_shard for the ack if it doesn't belong to a target.
+                None routes it by name.
+        """
         ack_topic = topic.split("__")
         ack_topic[1] = "ACK" + ack_topic[1]
         ack_topic = "__".join(ack_topic)
+        if db_shard is None:
+            db_shard = DbShardResolver.for_topic(ack_topic, non_target_db_shard=non_target_db_shard)
         Topic.write_topic(ack_topic, {"result": result, "id": msg_id}, "*", 100, db_shard=db_shard)

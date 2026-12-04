@@ -208,13 +208,15 @@ class XtceConverter:
                 )
                 comparison_list = etree.SubElement(restriction, f"{{{self.XTCE_NAMESPACE}}}ComparisonList")
                 for item in packet.id_items:
+                    comparison_attrs = {"parameterRef": item.name, "value": str(item.id_value)}
+                    # The value is the raw ID value. useCalibratedValue defaults to true, which
+                    # makes the value a state name for an enumerated parameter.
+                    if item.states:
+                        comparison_attrs["useCalibratedValue"] = "false"
                     etree.SubElement(
                         comparison_list,
                         f"{{{self.XTCE_NAMESPACE}}}Comparison",
-                        attrib={
-                            "parameterRef": item.name,
-                            "value": str(item.id_value),
-                        },
+                        attrib=comparison_attrs,
                     )
             else:
                 container = etree.SubElement(

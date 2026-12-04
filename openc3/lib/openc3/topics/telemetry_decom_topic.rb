@@ -47,14 +47,9 @@ module OpenC3
           :json_data => json_data,
         }
         msg_hash[:extra] = JSON.generate(packet.extra.as_json, allow_nan: true) if packet.extra
-        db_shard = Store.db_shard_for_target(packet.target_name, scope: scope)
         topic = "#{scope}__DECOM__{#{packet.target_name}}__#{packet.packet_name}"
         minid = Topic.stream_safety_minid(id)
-        if queued
-          EphemeralStoreQueued.instance(db_shard: db_shard).write_topic(topic, msg_hash, id, minid: minid)
-        else
-          Topic.write_topic(topic, msg_hash, id, minid: minid, db_shard: db_shard)
-        end
+        Topic.write_topic(topic, msg_hash, id, minid: minid, queued: queued)
 
         unless packet.stored
           # Also update the current value table with the latest decommutated data

@@ -234,8 +234,7 @@ module OpenC3
         return msg_hash
       else
         topic = "#{scope}__TELEMETRY__{#{target_name}}__#{packet_name}"
-        db_shard = Store.db_shard_for_target(target_name, scope: scope)
-        msg_id, msg_hash = Topic.get_newest_message(topic, db_shard: db_shard)
+        msg_id, msg_hash = Topic.get_newest_message(topic)
         if msg_id
           msg_hash['buffer'] = msg_hash['buffer'].b
           return msg_hash
@@ -270,28 +269,38 @@ module OpenC3
     # This does the packet introspection to determine what is actually available
     # Like if you ask for FORMATTED but only RAW is available
     def get_tlm_available(items, manual: false, scope: $openc3_scope, token: $openc3_token)
-      results = []
-      items.each do |item|
-        item_upcase = item.to_s.upcase
-        target_name, orig_packet_name, item_name, value_type = item_upcase.split('__')
-        packet_name = orig_packet_name
+      parsed = items.map do |item|
+        target_name, packet_name, item_name, value_type = item.to_s.upcase.split('__')
         raise ArgumentError, "items must be formatted as TGT__PKT__ITEM__TYPE" if target_name.nil? || packet_name.nil? || item_name.nil? || value_type.nil?
+
+        [target_name, packet_name, item_name, value_type]
+      end
+      # We can have a large cache_timeout of 1 because all we're trying to do is lookup a packet
+      latest_packets = _tlm_latest_packets(parsed, cache_timeout: 1, scope: scope)
+      # LATEST items share their candidate packets, so authorize and index each packet once
+      authorized = {}
+      packet_items_by_name = {}
+      results = []
+      parsed.each do |target_name, orig_packet_name, item_name, value_type|
+        packet_name = orig_packet_name
         if orig_packet_name == 'LATEST'
           # A LATEST item can come from any packet containing it. Report the best value
           # type and limits of any of them since the CVT falls back to the available
           # type and historical lookups check the type available in each packet.
-          # We can have a large cache_timeout of 1 because all we're trying to do is lookup a packet
-          packet_name = CvtModel.determine_latest_packet_for_item(target_name, item_name, cache_timeout: 1, scope: scope)
+          packet_name = latest_packets[target_name][item_name]
           packet_names = _tlm_packet_names(target_name, orig_packet_name, item_name, scope: scope)
         else
           packet_names = [packet_name]
         end
         # Authorize every packet whose definition is read below, not just the latest one
         (packet_names | [packet_name]).each do |name|
+          next if authorized[[target_name, name]]
+
           authorize(permission: 'tlm', target_name: target_name, packet_name: name, scope: scope, token: token)
+          authorized[[target_name, name]] = true
         end
         begin
-          packet_items = packet_names.map { |name| TargetModel.packet_item(target_name, name, item_name, scope: scope) }
+          packet_items = packet_names.map { |name| _tlm_packet_item(packet_items_by_name, target_name, name, item_name, scope: scope) }
           available_type = packet_items.map { |packet_item| _tlm_available_value_type(packet_item, item_name, value_type) }.max_by { |type| VALUE_TYPE_ORDER.index(type) }
           results << [target_name, orig_packet_name, item_name, available_type].join('__')
           # Tack on __LIMITS to notify that we have an available limits value
@@ -319,19 +328,29 @@ module OpenC3
       if !items.is_a?(Array)
         raise ArgumentError, "items must be array of strings: ['TGT__PKT__ITEM__TYPE', ...]"
       end
-      packets = []
-      cvt_items = []
-      items.each do |item|
+      parsed = items.map do |item|
         # get_tlm_available returns nil for items which don't exist and its result is
         # passed directly here, so nil is a placeholder which returns a nil value
-        if item.nil?
-          cvt_items << [nil, nil, nil, nil, nil]
-          next
-        end
+        next nil if item.nil?
+
         # get_tlm_available tacks on __LIMITS to indicate a limits value is available
         # so accept both TGT__PKT__ITEM__TYPE and TGT__PKT__ITEM__TYPE__LIMITS
         parts = item.to_s.upcase.split('__')
         raise ArgumentError, "items must be formatted as TGT__PKT__ITEM__TYPE" if parts.length < 4 || parts.length > 5
+        parts
+      end
+      # The packet hashes read to resolve LATEST, so the CVT lookup doesn't read them again
+      cvt_packets = {}
+      # Historical lookups resolve LATEST per candidate packet below
+      latest_packets = start_time ? {} : _tlm_latest_packets(parsed.compact, cache_timeout: cache_timeout, scope: scope, packets: cvt_packets)
+      packet_items_by_name = {}
+      packets = []
+      cvt_items = []
+      parsed.each do |parts|
+        if parts.nil?
+          cvt_items << [nil, nil, nil, nil, nil]
+          next
+        end
         target_name, packet_name, item_name, value_type, limits = parts
         if packet_name == 'LATEST'
           if start_time
@@ -340,14 +359,14 @@ module OpenC3
             # Each packet must be queried for the value type and limits it has or the query fails
             candidates = _tlm_packet_names(target_name, packet_name, item_name, scope: scope).map do |candidate|
               packets << [target_name, candidate]
-              candidate_item = TargetModel.packet_item(target_name, candidate, item_name, scope: scope)
+              candidate_item = _tlm_packet_item(packet_items_by_name, target_name, candidate, item_name, scope: scope)
               candidate_limits = (limits and candidate_item['limits']['DEFAULT']) ? limits : nil
               [target_name, candidate, item_name, _tlm_available_value_type(candidate_item, item_name, value_type), candidate_limits]
             end
             cvt_items << [target_name, packet_name, item_name, value_type, limits, candidates]
             next
           end
-          packet_name = CvtModel.determine_latest_packet_for_item(target_name, item_name, cache_timeout: cache_timeout, scope: scope)
+          packet_name = latest_packets[target_name][item_name]
         end
         # NOTE: limits is required by the historical (start_time) QuestDB lookup
         cvt_items << [target_name, packet_name, item_name, value_type, limits]
@@ -360,7 +379,7 @@ module OpenC3
       if cvt_items.any? { |cvt_item| cvt_item.length == 6 }
         return _tlm_latest_history(cvt_items, start_time: start_time, end_time: end_time, cache_timeout: cache_timeout, scope: scope)
       end
-      CvtModel.get_tlm_values(cvt_items, stale_time: stale_time, cache_timeout: cache_timeout, start_time: start_time, end_time: end_time, scope: scope)
+      CvtModel.get_tlm_values(cvt_items, stale_time: stale_time, cache_timeout: cache_timeout, start_time: start_time, end_time: end_time, scope: scope, packets: cvt_packets)
     end
 
     # Returns an array of all the telemetry packet hashes
@@ -457,8 +476,7 @@ module OpenC3
         _tlm_reject_latest(packet_name, 'subscribe_packets')
         authorize(permission: 'tlm', target_name: target_name, packet_name: packet_name, manual: manual, scope: scope, token: token)
         topic = "#{scope}__DECOM__{#{target_name}}__#{packet_name}"
-        db_shard = Store.db_shard_for_target(target_name, scope: scope)
-        id, = Topic.get_newest_message(topic, db_shard: db_shard)
+        id, = Topic.get_newest_message(topic)
         results[topic] = id ? id : '0-0'
       end
       results.to_a.join(SUBSCRIPTION_DELIMITER)
@@ -481,20 +499,8 @@ module OpenC3
       authorize(permission: 'tlm', manual: manual, scope: scope, token: token)
       # Split the list of topic, ID values and turn it into a hash for easy updates
       lookup = Hash[*id.split(SUBSCRIPTION_DELIMITER)]
-      # Group topics by db_shard for multi-shard support
-      db_shard_groups = {}
-      lookup.each do |topic, offset|
-        target_name = Topic.target_name_from_topic(topic)
-        db_shard = Store.db_shard_for_target(target_name, scope: scope)
-        db_shard_groups[db_shard] ||= { topics: [], offsets: [] }
-        db_shard_groups[db_shard][:topics] << topic
-        db_shard_groups[db_shard][:offsets] << offset
-      end
-      xread = {}
-      db_shard_groups.each do |db_shard, group|
-        result = Topic.read_topics(group[:topics], group[:offsets], nil, count, db_shard: db_shard) # Always don't block
-        xread.merge!(result) if result
-      end
+      # Topic reads each topic from its target's db_shard
+      xread = Topic.read_topics(lookup.keys, lookup.values, nil, count) || {} # Always don't block
       # Return the original ID and and empty array if we didn't get anything
       packets = []
       return [id, packets] if xread.empty?
@@ -711,9 +717,10 @@ module OpenC3
       # a range needs a regular item first to drive the rows. Without one keep
       # the realtime behavior of using the packet received most recently now.
       if end_time and regular.all? { |index| cvt_items[index][2].nil? }
+        latest_packets = _tlm_latest_packets(cvt_items, cache_timeout: cache_timeout, scope: scope)
         cvt_items = cvt_items.map do |target_name, packet_name, item_name, value_type, limits, candidates|
           next [target_name, packet_name, item_name, value_type, limits] unless packet_name == 'LATEST'
-          packet_name = CvtModel.determine_latest_packet_for_item(target_name, item_name, cache_timeout: cache_timeout, scope: scope)
+          packet_name = latest_packets[target_name][item_name]
           # Use the candidate so the query asks for the value type and limits that packet has
           candidates.find { |candidate| candidate[1] == packet_name } || [target_name, packet_name, item_name, value_type, limits]
         end
@@ -797,6 +804,33 @@ module OpenC3
     end
 
     # Expand LATEST to every packet containing the item
+    # Resolve the packet of every LATEST item, reading each target's candidate packets once
+    #
+    # @param parsed [Array<Array<String>>] [target_name, packet_name, item_name, ...] per item
+    # @param packets [Hash] Filled with the packet hashes read, keyed by target then packet name
+    # @return [Hash{String => Hash{String => String}}] Latest packet name keyed by target then item name
+    def _tlm_latest_packets(parsed, cache_timeout:, scope:, packets: {})
+      latest_items = {}
+      parsed.each do |target_name, packet_name, item_name|
+        (latest_items[target_name] ||= []) << item_name if packet_name == 'LATEST'
+      end
+      latest_items.to_h do |target_name, item_names|
+        target_packets = (packets[target_name] ||= {})
+        [target_name, CvtModel.determine_latest_packets_for_items(target_name, item_names, cache_timeout: cache_timeout, scope: scope, packets: target_packets)]
+      end
+    end
+
+    # Like TargetModel.packet_item but indexes each packet's items by name in
+    # packet_items_by_name, since LATEST looks up many items in the same packets
+    def _tlm_packet_item(packet_items_by_name, target_name, packet_name, item_name, scope:)
+      items = packet_items_by_name[[target_name, packet_name]] ||=
+        TargetModel.packet(target_name, packet_name, scope: scope)['items'].to_h { |item| [item['name'], item] }
+      item = items[item_name.to_s]
+      raise "Item '#{target_name} #{packet_name} #{item_name}' does not exist (TargetModel)" unless item
+
+      item
+    end
+
     def _tlm_packet_names(target_name, packet_name, item_name, scope: $openc3_scope)
       if packet_name == 'LATEST'
         packet_names = TargetModel.get_item_to_packet_map(target_name, scope: scope)[item_name]

@@ -297,7 +297,7 @@ module OpenC3
                     xml['xtce'].RestrictionCriteria do
                       xml['xtce'].ComparisonList do
                         packet.id_items.each do |item|
-                          xml['xtce'].Comparison(:parameterRef => item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR), :value => item.id_value)
+                          xml['xtce'].Comparison(comparison_attributes(item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR), item))
                         end
                       end
                     end
@@ -394,7 +394,7 @@ module OpenC3
                       xml['xtce'].ComparisonList do
                         packet.id_items.each do |item|
                           item_prefix = unique_tlm_params.include?(item.name) ? "CMD_" : ""
-                          xml['xtce'].Comparison(:parameterRef => item_prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR),:value => item.id_value)
+                          xml['xtce'].Comparison(comparison_attributes(item_prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR), item))
                         end
                       end
                     end # Restriction Criteria
@@ -407,6 +407,14 @@ module OpenC3
           end # each command packet
         end # MetaCommandSet
       end # CommandMetaData
+    end
+
+    # The value is the raw ID value. useCalibratedValue defaults to true, which makes the
+    # value a state name for an enumerated parameter, so items with states turn it off.
+    def comparison_attributes(parameter_ref, item)
+      attributes = { :parameterRef => parameter_ref, :value => item.id_value }
+      attributes[:useCalibratedValue] = "false" if item.states
+      attributes
     end
 
     def get_numerical_item_initial_value(item)

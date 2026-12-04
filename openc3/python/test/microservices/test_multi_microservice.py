@@ -115,6 +115,53 @@ class TestMultiMicroservice(unittest.TestCase):
         self.assertEqual(manager.register.call_count, 3)
         manager.monitor.assert_called_once()
 
+    def test_creates_no_children_once_shutdown_has_started(self):
+        created = []
+
+        class Child:
+            def __init__(self, name):
+                created.append(name)
+
+        manager = Mock()
+        self.mm.shutdown()
+        with (
+            patch.object(sys, "argv", ["multi_microservice.py"]),
+            patch.object(MultiMicroservice, "load_class", return_value=Child),
+            patch.object(ThreadManager, "instance", return_value=manager),
+        ):
+            self.mm.run()
+        self.assertEqual(created, [])
+        manager.register.assert_not_called()
+        manager.monitor.assert_not_called()
+
+    def test_stops_creating_children_when_shut_down_while_creating_one(self):
+        # The operator stops the process while it is still creating children
+        mm = self.mm
+        created = []
+        shut_down = []
+
+        class Child:
+            def __init__(self, name):
+                self.name = name
+                created.append(name)
+                mm.shutdown()
+
+            def shutdown(self):
+                shut_down.append(self.name)
+
+        manager = Mock()
+        with (
+            patch.object(sys, "argv", ["multi_microservice.py"]),
+            patch.object(MultiMicroservice, "load_class", return_value=Child),
+            patch.object(ThreadManager, "instance", return_value=manager),
+        ):
+            self.mm.run()
+        self.assertEqual(created, ["DEFAULT__DECOM__A"])
+        # The child it was creating is shut down rather than started
+        self.assertEqual(shut_down, ["DEFAULT__DECOM__A"])
+        manager.register.assert_not_called()
+        manager.monitor.assert_not_called()
+
     def test_logs_shared_code_under_its_own_name(self):
         class Child:
             def __init__(self, name):
