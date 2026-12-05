@@ -936,7 +936,7 @@ const RETRY = 'Retry'
 // rate is expensive during output-heavy scripts.
 const OUTPUT_FLUSH_INTERVAL_MS = 500
 // Narrowest the explorer can get (px) and still fit its header buttons
-const EXPLORER_MIN_WIDTH = 200
+const EXPLORER_MIN_WIDTH = 220
 // Matches is_complete in script_status_model
 const TERMINAL_STATES = new Set([
   'completed',
