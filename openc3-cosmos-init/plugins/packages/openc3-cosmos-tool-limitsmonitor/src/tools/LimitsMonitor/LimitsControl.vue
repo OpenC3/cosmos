@@ -303,6 +303,10 @@ export default {
     ignoredFormatted() {
       return this.ignored.map((x) => x.split('__').join(' '))
     },
+    // The rows listed, whichever page they're on
+    listedKeys() {
+      return new Set(this.items.map((item) => item.key))
+    },
     astroStatus() {
       switch (this.overallState) {
         case 'GREEN':
@@ -316,6 +320,14 @@ export default {
           return 'standby'
         default:
           return null
+      }
+    },
+  },
+  watch: {
+    // Stop polling rows that were ignored, removed or dropped by a reload
+    listedKeys(keys) {
+      for (const valueId of this.polledItems.retain(keys)) {
+        delete this.screenValues[valueId]
       }
     },
   },
