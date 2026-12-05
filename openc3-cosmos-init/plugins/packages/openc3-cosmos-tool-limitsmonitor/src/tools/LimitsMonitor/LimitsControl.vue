@@ -211,6 +211,7 @@ import {
   mergeOutOfLimits,
   overallState,
 } from './limitsItems'
+import { PolledItems } from './polledItems'
 
 export default {
   components: {
@@ -238,8 +239,6 @@ export default {
       overallState: 'GREEN',
       currentLimitsSet: '',
       items: [],
-      screenItems: [],
-      availableItems: [],
       screenValues: {},
       updateCounter: 0,
       itemsPerPage: 25,
@@ -303,6 +302,10 @@ export default {
     ignoredFormatted() {
       return this.ignored.map((x) => x.split('__').join(' '))
     },
+    // The rows listed, whichever page they're on
+    listedKeys() {
+      return new Set(this.items.map((item) => item.key))
+    },
     astroStatus() {
       switch (this.overallState) {
         case 'GREEN':
@@ -319,8 +322,17 @@ export default {
       }
     },
   },
+  watch: {
+    // Stop polling rows that were ignored, removed or dropped by a reload
+    listedKeys(keys) {
+      for (const valueId of this.polledItems.retain(keys)) {
+        delete this.screenValues[valueId]
+      }
+    },
+  },
   created() {
     this.api = new OpenC3Api()
+    this.polledItems = new PolledItems(this.api)
     // Reloads the list when the channel missed limits events
     this.outOfLimitsSync = new OutOfLimitsSync({
       load: () => this.api.get_out_of_limits(),
@@ -542,25 +554,22 @@ export default {
       this.calcOverallState()
     },
     update() {
-      if (this.availableItems.length !== 0) {
-        this.api.get_tlm_values(this.availableItems).then((data) => {
-          this.updateValues(data)
-        })
-      }
+      this.polledItems.poll().then((values) => {
+        this.updateValues(values)
+      })
     },
     updateValues: function (values) {
       this.updateCounter += 1
-      for (let i = 0; i < values.length; i++) {
-        values[i].push(this.updateCounter)
-        this.screenValues[this.screenItems[i]] = values[i]
+      for (const [valueId, value] of Object.entries(values)) {
+        value.push(this.updateCounter)
+        this.screenValues[valueId] = value
       }
     },
     addItem: function (valueId) {
-      this.api.get_tlm_available([valueId]).then((available) => {
-        this.screenItems.push(valueId)
-        this.availableItems.push(available[0])
-        this.screenValues[available[0]] = [null, null, 0]
-      })
+      if (!(valueId in this.screenValues)) {
+        this.screenValues[valueId] = [null, null, 0]
+      }
+      this.polledItems.add(valueId)
     },
 
     // Menu options
