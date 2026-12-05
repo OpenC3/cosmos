@@ -1735,6 +1735,8 @@ def start(
                     instance.script_globals.get("__name__", "__main__"),
                 )
                 instance.script_binding[0]["__file__"] = procedure_name
+                # exec runs the user's script, which is what start is for
+                # nosec
                 exec(
                     instrumented_script,
                     instance.script_binding[0],
@@ -1743,6 +1745,7 @@ def start(
             else:
                 instance.script_globals["__name__"] = instance.script_globals.get("__name__", "__main__")
                 instance.script_globals["__file__"] = procedure_name
+                # nosec
                 exec(instrumented_script, instance.script_globals)
     except RunningScript.GotoReturnError as goto_return:
         # A goto finished the rest of this file, so return to our caller

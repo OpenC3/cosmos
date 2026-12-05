@@ -266,9 +266,12 @@ module OpenC3
               RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name)
             end
           else
+            # eval and class_eval run the user's script, which is what start is for
             if bind_variables
+              # nosec
               eval(instrumented_script, RunningScript.instance.script_binding, path, line_no) # rubocop:disable Security/Eval -- runs the user's script
             else
+              # nosec
               Object.class_eval(instrumented_script, path, line_no)
             end
           end
