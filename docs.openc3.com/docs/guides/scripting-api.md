@@ -5580,7 +5580,7 @@ limits_sets = get_limits_sets()
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Returns hash / dict of all the limits settings for a telemetry point. Items with SEQUENCE, CHANGE, or STATIC change limits have no numeric limits values so an empty hash / dict is returned. Use [get_item](#get_item) to see their change limits settings.
+Returns hash / dict of all the limits settings for a telemetry point. Each limits set is an array / list of red low, yellow low, yellow high, red high, and the optional green low and green high limits. A red or yellow limit that isn't defined is `None` (Python) or `nil` (Ruby). Items with SEQUENCE, CHANGE, or STATIC change limits have no numeric limits values so an empty hash / dict is returned. Use [get_item](#get_item) to see their change limits settings.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5634,7 +5634,7 @@ puts result['DEFAULT'] # => [-80.0, -70.0, 60.0, 80.0, -20.0, 20.0]
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-The set_limits method sets limits settings for a telemetry point. Note: In most cases it would be better to update your config files or use different limits sets rather than changing limits settings in realtime. Items with SEQUENCE, CHANGE, or STATIC change limits can't be changed with set_limits and raise an error.
+The set_limits method sets limits settings for a telemetry point. Any of the red and yellow limits can be `None` (Python) or `nil` (Ruby) to leave that limit undefined, for example to have no red limits or only high limits, but at least one must be given. Note: In most cases it would be better to update your config files or use different limits sets rather than changing limits settings in realtime. Items with SEQUENCE, CHANGE, or STATIC change limits can't be changed with set_limits and raise an error.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5659,10 +5659,10 @@ set_limits(<Target Name>, <Packet Name>, <Item Name>, <Red Low>, <Yellow Low>, <
 | Target Name | Name of the target of the telemetry item.                                                                                                                                           |
 | Packet Name | Name of the telemetry packet of the telemetry item.                                                                                                                                 |
 | Item Name   | Name of the telemetry item.                                                                                                                                                         |
-| Red Low     | Red Low setting for this limits set. Any value below this value will be make the item red.                                                                                          |
-| Yellow Low  | Yellow Low setting for this limits set. Any value below this value but greater than Red Low will be make the item yellow.                                                           |
-| Yellow High | Yellow High setting for this limits set. Any value above this value but less than Red High will be make the item yellow.                                                            |
-| Red High    | Red High setting for this limits set. Any value above this value will be make the item red.                                                                                         |
+| Red Low     | Red Low setting for this limits set. Any value below this value will be make the item red. None / nil for no Red Low limit.                                                         |
+| Yellow Low  | Yellow Low setting for this limits set. Any value below this value but greater than Red Low will be make the item yellow. None / nil for no Yellow Low limit.                       |
+| Yellow High | Yellow High setting for this limits set. Any value above this value but less than Red High will be make the item yellow. None / nil for no Yellow High limit.                       |
+| Red High    | Red High setting for this limits set. Any value above this value will be make the item red. None / nil for no Red High limit.                                                       |
 | Green Low   | Optional. If given, any value greater than Green Low and less than Green_High will make the item blue indicating a good operational value.                                          |
 | Green High  | Optional. If given, any value greater than Green Low and less than Green_High will make the item blue indicating a good operational value.                                          |
 | Limits Set  | Optional. Set the limits for a specific limits set. If not given then it defaults to setting limits for the CUSTOM limits set.                                                      |
@@ -5674,6 +5674,10 @@ set_limits(<Target Name>, <Packet Name>, <Item Name>, <Red Low>, <Yellow Low>, <
 
 ```python
 set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0, 'TVAC', 1, True)
+# Yellow limits only so TEMP1 never goes red
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', None, 0.0, 50.0, None)
+# High limits only so any value below 50 is green
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', None, None, 50.0, 60.0)
 ```
 
 </TabItem>
@@ -5682,6 +5686,10 @@ set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0,
 
 ```ruby
 set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0, 'TVAC', 1, true)
+# Yellow limits only so TEMP1 never goes red
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', nil, 0.0, 50.0, nil)
+# High limits only so any value below 50 is green
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', nil, nil, 50.0, 60.0)
 ```
 
 </TabItem>

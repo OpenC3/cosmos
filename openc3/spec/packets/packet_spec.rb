@@ -1300,6 +1300,37 @@ module OpenC3
         expect(callback).to_not receive(:call)
       end
 
+      context "with undefined (nil) limits" do
+        # A value equal to a limit is in the outer (more severe) state
+        {
+          "yellow only" => [[nil, -2, 4, nil],
+                            { -100 => :YELLOW_LOW, -2 => :YELLOW_LOW, -1 => :GREEN, 3 => :GREEN, 4 => :YELLOW_HIGH, 100 => :YELLOW_HIGH }],
+          "high only" => [[nil, nil, 4, 6],
+                          { -100 => :GREEN, 3 => :GREEN, 4 => :YELLOW_HIGH, 5 => :YELLOW_HIGH, 6 => :RED_HIGH, 100 => :RED_HIGH }],
+          "low only" => [[-4, -2, nil, nil],
+                         { -100 => :RED_LOW, -4 => :RED_LOW, -3 => :YELLOW_LOW, -2 => :YELLOW_LOW, -1 => :GREEN, 100 => :GREEN }],
+          "red only" => [[-4, nil, nil, 6],
+                         { -5 => :RED_LOW, -4 => :RED_LOW, -3 => :GREEN, 5 => :GREEN, 6 => :RED_HIGH, 7 => :RED_HIGH }],
+          "red high only" => [[nil, nil, nil, 6],
+                              { -100 => :GREEN, 5 => :GREEN, 6 => :RED_HIGH }],
+          "yellow only with green" => [[nil, -2, 4, nil, 0, 2],
+                                       { -3 => :YELLOW_LOW, -1 => :GREEN_LOW, 0 => :GREEN_LOW, 1 => :BLUE, 2 => :GREEN_HIGH, 3 => :GREEN_HIGH, 4 => :YELLOW_HIGH }],
+        }.each do |description, (values, expected)|
+          it "checks #{description} limits" do
+            @p.append_item("test4", 16, :INT)
+            test4 = @p.get_item("TEST4")
+            test4.limits.values = { DEFAULT: values }
+            @p.update_limits_items_cache(test4)
+            @p.enable_limits("TEST4")
+            expected.each do |value, state|
+              @p.write("TEST4", value)
+              @p.check_limits(:DEFAULT, true)
+              expect(test4.limits.state).to eql(state), "value #{value} was #{test4.limits.state}"
+            end
+          end
+        end
+      end
+
       context "with states" do
         it "handles states without state colors on an item with limits values" do
           test1 = @p.get_item("TEST1")

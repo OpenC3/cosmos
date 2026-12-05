@@ -241,6 +241,7 @@
 <script>
 import { OpenC3Api } from '@openc3/js-common/services'
 import LimitsBar from './LimitsBar.vue'
+import { limitsDescription } from '../util/limitsDisplay'
 import { limitsColor, astroStatus } from '../widgets/LimitsColor'
 
 const TIME_ITEMS = [
@@ -513,38 +514,22 @@ export default {
       }
     },
     formatLimit(limit) {
-      if (limit.hasOwnProperty('green_low')) {
-        return (
-          'RL/' +
-          limit.red_low +
-          ' YL/' +
-          limit.yellow_low +
-          ' YH/' +
-          limit.yellow_high +
-          ' RH/' +
-          limit.red_high +
-          ' GL/' +
-          limit.green_low +
-          ' GH/' +
-          limit.green_high
-        )
-      } else if (limit.hasOwnProperty('change_type')) {
+      if (limit.hasOwnProperty('change_type')) {
         let text = limit.change_type + ' ' + limit.change_color
         if (limit.sequence_step && limit.sequence_step !== 1) {
           text += ' STEP ' + limit.sequence_step
         }
         return text
       } else if (limit.hasOwnProperty('red_low')) {
-        return (
-          'RL/' +
-          limit.red_low +
-          ' YL/' +
-          limit.yellow_low +
-          ' YH/' +
-          limit.yellow_high +
-          ' RH/' +
-          limit.red_high
-        )
+        // Undefined (null) limits are left out
+        return limitsDescription([
+          limit.red_low,
+          limit.yellow_low,
+          limit.yellow_high,
+          limit.red_high,
+          limit.green_low,
+          limit.green_high,
+        ])
       } else {
         return limit
       }

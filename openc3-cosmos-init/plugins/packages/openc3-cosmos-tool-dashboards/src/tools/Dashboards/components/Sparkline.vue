@@ -90,7 +90,7 @@
 
 <script setup>
 import { computed, onUnmounted, ref } from 'vue'
-import { limitLines } from '../limits'
+import { checkedLimits, limitLines } from '../limits'
 import { dependOn } from '../composables/dependOn'
 import { hoverReach, nearestValue } from '../panels/tlmSeries'
 
@@ -141,8 +141,11 @@ const range = computed(() => {
     if (v > max) max = v
   }
   if (props.limits) {
-    min = Math.min(min, props.limits.yellow_low)
-    max = Math.max(max, props.limits.yellow_high)
+    // Keep the yellow limits (or red without yellow) in view. Undefined
+    // (null) limits are infinite and left out.
+    const { yellow_low, yellow_high } = checkedLimits(props.limits)
+    if (Number.isFinite(yellow_low)) min = Math.min(min, yellow_low)
+    if (Number.isFinite(yellow_high)) max = Math.max(max, yellow_high)
   }
   if (min === Infinity) return null
   return { min, span: max - min || 1 }

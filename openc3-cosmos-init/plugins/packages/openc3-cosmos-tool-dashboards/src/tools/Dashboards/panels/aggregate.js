@@ -11,6 +11,8 @@
 # if purchased from OpenC3, Inc.
 */
 
+import { levelOf } from '../limits'
+
 // Statistics over an item's history in the dashboard's time range, for
 // AGGREGATE panels. `limits`: a reading of the item, so it's checked
 // against the item's limits. `unitless`: shown without the item's units.
@@ -100,8 +102,5 @@ export function aggregate(values, { percentile = 95, stats = null } = {}) {
 // The status a statistic in the item's units would have against its limits
 // ({ red_low, yellow_low, yellow_high, red_high }), or null without limits
 export function limitsLevel(value, limits) {
-  if (!limits || typeof value !== 'number') return null
-  if (value < limits.red_low || value > limits.red_high) return 'critical'
-  if (value < limits.yellow_low || value > limits.yellow_high) return 'caution'
-  return 'normal'
+  return levelOf(value, limits)
 }

@@ -64,6 +64,8 @@ export default {
           '--greenlow-height': this.greenLow + '%',
           '--greenhigh-height': this.greenHigh + '%',
           '--blue-height': this.blue + '%',
+          '--redlow-color': this.lowEdgeColor,
+          '--redhigh-color': this.highEdgeColor,
         }
       } else {
         throw this.screenError(
@@ -108,14 +110,14 @@ export default {
   bottom: 0px;
   width: var(--container-width);
   height: var(--redlow-height);
-  background-color: rgb(255, 45, 45);
+  background-color: var(--redlow-color, rgb(255, 45, 45));
 }
 .limitsbar__redhigh {
   position: absolute;
   top: 0px;
   width: var(--container-width);
   height: var(--redhigh-height);
-  background-color: rgb(255, 45, 45);
+  background-color: var(--redhigh-color, rgb(255, 45, 45));
 }
 .limitsbar__yellowlow {
   position: absolute;
