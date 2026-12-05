@@ -74,7 +74,7 @@ RSpec.describe ScriptAutocompleteController, :type => :controller do
       get :ace_autocomplete_data, params: { type: 'CMD', scope: 'DEFAULT' }
       expect(response).to have_http_status(:success)
       ret = JSON.parse(response.body, allow_nan: true, create_additions: true)
-      # Sorted so first should be INST ABORT
+      # Packets come in name order so first should be INST ABORT
       expect(ret[0]).to include({"caption" => "INST ABORT"})
       # Spot check
       expect(ret).to include({"caption"=>"INST ASCIICMD",
@@ -89,12 +89,26 @@ RSpec.describe ScriptAutocompleteController, :type => :controller do
       get :ace_autocomplete_data, params: { type: 'TLM', scope: 'DEFAULT' }
       expect(response).to have_http_status(:success)
       ret = JSON.parse(response.body, allow_nan: true, create_additions: true)
-      # Sorted so first should be INST ADCS CCSDSVER
+      # Packets come in name order so first should be INST ADCS CCSDSVER
       expect(ret[0]).to include({"caption" => "INST ADCS CCSDSVER"})
       # Spot check
       expect(ret).to include({"caption"=>"INST HEALTH_STATUS DURATION",
         "snippet"=>"INST HEALTH_STATUS DURATION",
         "meta"=>"telemetry"})
+    end
+
+    %w(CMD TLM).each do |type|
+      it "parses #{type} packets one at a time rather than holding every definition" do
+        # TargetModel.packets parses a target's whole definition at once, which
+        # grows a puma worker by hundreds of MB on a large target and the memory
+        # is never returned to the OS
+        expect(OpenC3::TargetModel).not_to receive(:packets)
+        expect(OpenC3::TargetModel).to receive(:each_packet).at_least(:once).and_call_original
+        get :ace_autocomplete_data, params: { type: type, scope: 'DEFAULT' }
+        expect(response).to have_http_status(:success)
+        ret = JSON.parse(response.body, allow_nan: true, create_additions: true)
+        expect(ret).not_to be_empty
+      end
     end
   end
 end

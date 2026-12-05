@@ -85,7 +85,9 @@ class ScriptAutocompleteController < ApplicationController
     else
       targets.each do |target_name, target_info|
         latest_data = []
-        OpenC3::TargetModel.packets(target_name, type: type.upcase.intern, scope: scope).each do |packet|
+        # One packet at a time: a large target's whole definition parsed at once
+        # grows the worker by hundreds of MB that are never returned to the OS
+        OpenC3::TargetModel.each_packet(target_name, type: type.upcase.intern, scope: scope) do |packet|
           packet_to_autocomplete_hashes(autocomplete_data, packet, target_info, type)
           if type.upcase.intern == :TLM
             packet['items'].each do |item|
@@ -104,7 +106,6 @@ class ScriptAutocompleteController < ApplicationController
           autocomplete_data.concat(latest_data)
         end
       end
-      autocomplete_data.sort_by { |packet| packet[:caption] }
     end
     autocomplete_data
   end
