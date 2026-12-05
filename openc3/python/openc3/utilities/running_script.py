@@ -779,6 +779,8 @@ class RunningScript:
         elif not exc_value == RunningScript.error:
             line_number = line_number + self.line_offset
             return self.handle_exception(exc_type, exc_value, exc_traceback, False, filename, line_number)
+        # The error was already handled, so there's nothing to retry
+        return None
 
     def perform_wait(self, prompt):
         self.mark_waiting()
