@@ -33,7 +33,8 @@
             <v-btn
               color="primary"
               class="mr-2"
-              :disabled="!commandAuthority || !cmdUser"
+              :disabled="!commandAuthority || !cmdUser || !!pendingAction"
+              :loading="pendingAction === 'take-all'"
               data-test="take-all"
             >
               Take All Cmd Authority
@@ -60,7 +61,8 @@
             <v-btn
               color="primary"
               class="mr-2"
-              :disabled="!commandAuthority || !cmdUser"
+              :disabled="!commandAuthority || !cmdUser || !!pendingAction"
+              :loading="pendingAction === 'release-all'"
               data-test="release-all"
             >
               Release All Cmd Authority
@@ -104,7 +106,8 @@
           v-if="item.name != 'UNKNOWN'"
           block
           color="primary"
-          :disabled="!commandAuthority || !cmdUser"
+          :disabled="!commandAuthority || !cmdUser || !!pendingAction"
+          :loading="pendingAction === `take:${item.name}`"
           @click="take(item.name)"
         >
           Take
@@ -117,7 +120,8 @@
           v-if="item.name != 'UNKNOWN'"
           block
           color="primary"
-          :disabled="!commandAuthority || !cmdUser"
+          :disabled="!commandAuthority || !cmdUser || !!pendingAction"
+          :loading="pendingAction === `release:${item.name}`"
           @click="release(item.name)"
         >
           Release
@@ -133,9 +137,15 @@
 </template>
 
 <script>
-import { Api, Cable, OpenC3Api } from '@openc3/js-common/services'
+import {
+  Api,
+  Cable,
+  OpenC3Api,
+  logUnlessAuthRequired,
+} from '@openc3/js-common/services'
 import { UpgradeToEnterpriseDialog } from '@openc3/vue-common/components'
 import Updater from './Updater'
+import { runCmdAuthRequest } from './cmdAuthority'
 
 export default {
   components: {
@@ -166,6 +176,8 @@ export default {
       cmdAuth: {},
       commandAuthority: false,
       cmdUser: false,
+      // Name of the command authority request in flight, e.g. 'take-all'
+      pendingAction: null,
       showUpgradeToEnterpriseDialog: false,
     }
   },
@@ -294,25 +306,29 @@ export default {
         })
       }
     },
+    cmdAuthRequest(action, path, options) {
+      return runCmdAuthRequest(
+        this,
+        action,
+        () => Api.post(`/openc3-api/cmdauth/${path}`, options),
+        logUnlessAuthRequired,
+      )
+    },
     take(target_name) {
-      Api.post('/openc3-api/cmdauth/take', {
-        data: {
-          target_name: target_name,
-        },
+      return this.cmdAuthRequest(`take:${target_name}`, 'take', {
+        data: { target_name },
       })
     },
     release(target_name) {
-      Api.post('/openc3-api/cmdauth/release', {
-        data: {
-          target_name: target_name,
-        },
+      return this.cmdAuthRequest(`release:${target_name}`, 'release', {
+        data: { target_name },
       })
     },
     takeAll() {
-      Api.post('/openc3-api/cmdauth/take-all')
+      return this.cmdAuthRequest('take-all', 'take-all')
     },
     releaseAll() {
-      Api.post('/openc3-api/cmdauth/release-all')
+      return this.cmdAuthRequest('release-all', 'release-all')
     },
   },
 }
