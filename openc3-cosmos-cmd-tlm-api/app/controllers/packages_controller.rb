@@ -19,7 +19,7 @@ class PackagesController < ApplicationController
   def index
     return unless authorization('system')
     gems = OpenC3::GemModel.names
-    packages = OpenC3::PythonPackageModel.names
+    packages = OpenC3::PythonPackageModel.names(scope: params[:scope])
     render json: { ruby: gems, python: packages }
   end
 
@@ -79,7 +79,17 @@ class PackagesController < ApplicationController
   # in a collapsible tree view per plugin.
   def trees
     return unless authorization('system')
-    render json: OpenC3::PythonPackageModel.trees
+    render json: OpenC3::PythonPackageModel.trees(scope: params[:scope])
+  end
+
+  # Return the packages in the system venv as "name-version" strings. The Admin
+  # Packages tab warns when an upload into the shared folder names one of
+  # these: the system venv comes first on PYTHONPATH, so the shared copy is
+  # never imported. Not named `system`, which would shadow Kernel#system.
+  def system_packages
+    return unless authorization('system')
+
+    render json: OpenC3::PythonPackageModel.system_venv_packages.sort
   end
 
   def download

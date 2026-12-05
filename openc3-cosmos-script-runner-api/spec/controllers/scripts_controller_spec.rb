@@ -281,6 +281,24 @@ RSpec.describe ScriptsController, type: :controller do
       expect(JSON.parse(response.body)).to eq([])
     end
 
+    # Scope "DEFAULT_" is valid, and its venvs ("DEFAULT___demo") match the
+    # "DEFAULT__*" glob too
+    it "leaves out the venvs of a scope that ends in '_'" do
+      allow(File).to receive(:directory?).with('/gems/plugin_venvs').and_return(true)
+      allow(Dir).to receive(:glob).with('/gems/plugin_venvs/DEFAULT__*/').and_return(
+        ['/gems/plugin_venvs/DEFAULT__demo/', '/gems/plugin_venvs/DEFAULT___demo/']
+      )
+      %w(DEFAULT__demo DEFAULT___demo).each do |name|
+        allow(File).to receive(:exist?).with("/gems/plugin_venvs/#{name}/.uv_managed").and_return(true)
+        allow(File).to receive(:directory?).with("/gems/plugin_venvs/#{name}/.venv").and_return(true)
+      end
+
+      get :plugin_python_venvs, params: { scope: "DEFAULT" }
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body).map { |venv| venv["name"] }).to eq(["DEFAULT__demo"])
+    end
+
     it "returns empty array when plugin_venvs directory does not exist" do
       allow(File).to receive(:directory?).with('/gems/plugin_venvs').and_return(false)
 
@@ -296,6 +314,8 @@ RSpec.describe ScriptsController, type: :controller do
       allow(Dir).to receive(:glob).with('/gems/plugin_venvs/DEFAULT__*/').and_return(
         ['/gems/plugin_venvs/DEFAULT__no_marker/']
       )
+      # A partial venv: uvinstall created .venv but never finished
+      allow(File).to receive(:directory?).with('/gems/plugin_venvs/DEFAULT__no_marker/.venv').and_return(true)
       allow(File).to receive(:exist?).with('/gems/plugin_venvs/DEFAULT__no_marker/.uv_managed').and_return(false)
 
       get :plugin_python_venvs, params: {scope: "DEFAULT"}
