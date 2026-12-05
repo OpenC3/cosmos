@@ -2900,7 +2900,25 @@ export default {
         console.error,
       )
     },
+    // False when the user picked a different file in the Filename dropdown
+    // while running, e.g. to look at a file further up the call stack
+    viewingRunningFile() {
+      if (!this.currentFilename || !this.filenameSelect) return true
+      return (
+        this.filenameSelect.replace(/\*$/, '').trimEnd() ===
+        this.currentFilename
+      )
+    },
+    // Switch the editor back to the running file so the user sees where
+    // execution is after they step, pause or retry
+    showRunningFile() {
+      if (!this.viewingRunningFile()) {
+        this.filenameSelect = this.currentFilename
+        this.fileNameChanged(this.currentFilename)
+      }
+    },
     pauseOrRetry() {
+      this.showRunningFile()
       if (this.pauseOrRetryButton === PAUSE) {
         Api.post(`/script-api/running-script/${this.scriptId}/pause`).catch(
           console.error,
@@ -2916,6 +2934,7 @@ export default {
       await Api.post(`/script-api/running-script/${this.scriptId}/stop`)
     },
     async step() {
+      this.showRunningFile()
       if (this.liveScriptId) {
         await Api.post(`/script-api/running-script/${this.liveScriptId}/step`)
       }
@@ -2987,6 +3006,9 @@ export default {
         const cached = this.files[data.filename]
         if (cached && !cached.pending) {
           this.currentFilename = data.filename
+          // The fullFilename watcher does this too, but only after this
+          // returns, and viewingRunningFile() below needs it now
+          this.filenameSelect = data.filename
           this.setEditorContent(cached.content)
           this.restoreBreakpoints(data.filename)
         } else if (!cached) {
@@ -3047,7 +3069,7 @@ export default {
           this.startOrGoDisabled = false
           this.pauseOrRetryButton = PAUSE
 
-          if (display) {
+          if (display && this.viewingRunningFile()) {
             this.markLine(data.line_no, 'running')
           }
           this.files[data.filename].lineNo = data.line_no
@@ -3062,7 +3084,15 @@ export default {
         case 'breakpoint':
           this.handleWaiting()
           this.startOrGoDisabled = false
-          if (display) {
+          // Fatal errors don't always have a filename set
+          if (data.filename && this.files[data.filename]) {
+            this.files[data.filename].lineNo =
+              data.line_no > 0 ? data.line_no : 1
+          }
+          // Don't mark the running file's line in a file further up the call
+          // stack that the user picked from the Filename dropdown. The paused
+          // line is republished about once a second.
+          if (display && this.viewingRunningFile()) {
             // Only fetch markers here: this is the sole case that reads
             // them, and it's off the per-line hot path
             const markers = this.editor.session.getMarkers()
@@ -3081,10 +3111,6 @@ export default {
               this.highlightedFilename !== this.currentFilename
             ) {
               this.markLine(line, this.state)
-              // Fatal errors don't always have a filename set
-              if (data.filename) {
-                this.files[data.filename].lineNo = line
-              }
             }
           }
           break
