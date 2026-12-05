@@ -205,6 +205,7 @@
 import { Cable, OpenC3Api } from '@openc3/js-common/services'
 import { TimeFilters } from '@openc3/vue-common/util'
 import { ValueWidget, ValuelimitsbarWidget } from '@openc3/vue-common/widgets'
+import { targetDeleted } from './configEvents'
 
 export default {
   components: {
@@ -345,10 +346,10 @@ export default {
       })
     this.cable
       .createSubscription('ConfigEventsChannel', window.openc3Scope, {
-        received: (data) => {
+        // Each batch arrives already parsed, as an array of events
+        received: (events) => {
           this.cable.recordPing()
-          const parsed = JSON.parse(data)
-          this.handleConfigEvents(parsed)
+          this.handleConfigEvents(events)
         },
       })
       .then((configSubscription) => {
@@ -490,12 +491,10 @@ export default {
     updateIgnored() {
       this.$emit('update:modelValue', this.ignored)
     },
-    handleConfigEvents(config) {
-      for (let event of config) {
-        // When a target is deleted we refresh the list of items
-        if (event['kind'] === 'deleted' && event['type'] === 'target') {
-          this.updateOutOfLimits()
-        }
+    handleConfigEvents(events) {
+      // When a target is deleted we refresh the list of items
+      if (targetDeleted(events)) {
+        this.updateOutOfLimits()
       }
     },
     handleMessages(messages) {
