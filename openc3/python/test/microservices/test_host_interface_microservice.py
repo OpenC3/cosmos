@@ -34,6 +34,28 @@ class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
         await timer
         self.assertTrue(timer_fired)
 
+    async def test_status_reports_the_failure_until_the_next_attempt(self):
+        service = HostInterfaceMicroservice.__new__(HostInterfaceMicroservice)
+        service.name = "HOST"
+        service._interface = None
+        service._desired_connected = False
+        service._last_error = None
+        service._connect_event = asyncio.Event()
+        service._disconnect_event = asyncio.Event()
+        service._status_ping = asyncio.Event()
+
+        service._set_desired(True)
+        self.assertNotIn("error", service._status_snapshot())
+        service._last_error = "RuntimeError: no device"
+        service._set_desired(False)
+        status = service._status_snapshot()
+        self.assertEqual(status["state"], "DISCONNECTED")
+        self.assertFalse(status["desired"])
+        self.assertEqual(status["error"], "RuntimeError: no device")
+        # COSMOS's next attempt clears the stale error
+        service._set_desired(True)
+        self.assertNotIn("error", service._status_snapshot())
+
     def _control_service(self):
         service = HostInterfaceMicroservice.__new__(HostInterfaceMicroservice)
         service.name = "HOST"

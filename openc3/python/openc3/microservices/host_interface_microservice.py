@@ -196,6 +196,10 @@ class HostInterfaceMicroservice:
         # The currently-connected interface, read (thread-safely enough for a
         # snapshot) by the status publisher.
         self._interface = None
+        # Why the last session ended on its own (device open/IO error), reported
+        # in the status so COSMOS can surface the real cause. Cleared when COSMOS
+        # starts a new attempt.
+        self._last_error = None
         # Use the real COSMOS Logger, but only to stdout (openc3-cosmos-app forwards it
         # up to COSMOS). Never write to a (nonexistent) host Redis.
         Logger.no_store = True
@@ -341,6 +345,7 @@ class HostInterfaceMicroservice:
             return
         self._desired_connected = connected
         if connected:
+            self._last_error = None
             self._connect_event.set()
             self._disconnect_event.clear()
         else:
@@ -458,7 +463,10 @@ class HostInterfaceMicroservice:
             with contextlib.suppress(Exception):
                 status["connection_string"] = interface.connection_string()
             return status
-        return {"name": self.name, "state": "DISCONNECTED", "desired": self._desired_connected}
+        status = {"name": self.name, "state": "DISCONNECTED", "desired": self._desired_connected}
+        if self._last_error:
+            status["error"] = self._last_error
+        return status
 
     # --------------------------------------------------------------------- data
     async def _data_loop(self, endpoint, addr):
@@ -517,10 +525,12 @@ class HostInterfaceMicroservice:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done & pumps:
                     if not task.cancelled() and task.exception() is not None and not self.shutdown:
-                        Logger.error(f"{self.name}: bridge error: {_iroh_error_detail(task.exception())}")
+                        self._last_error = _iroh_error_detail(task.exception())
+                        Logger.error(f"{self.name}: bridge error: {self._last_error}")
             except Exception as error:
                 if not self.shutdown:
-                    Logger.error(f"{self.name}: bridge error: {_iroh_error_detail(error)}")
+                    self._last_error = _iroh_error_detail(error)
+                    Logger.error(f"{self.name}: bridge error: {self._last_error}")
             finally:
                 # Collect the tasks so none leaves an unretrieved exception
                 for task in tasks:
