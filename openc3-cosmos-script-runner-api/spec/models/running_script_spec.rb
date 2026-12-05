@@ -932,6 +932,8 @@ RSpec.describe RunningScript, type: :model do
                 (args.length == 1) ? goto(args[0].to_i) : goto(args[0], args[1].to_i)
               when "RAISE"
                 raise arg
+              else
+                raise ArgumentError, "Unknown keyword #{keyword}"
               end
               line_no + 1
             end
