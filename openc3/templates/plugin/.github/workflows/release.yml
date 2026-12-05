@@ -1,5 +1,10 @@
 # Builds the gem, tags the commit, and creates a GitHub release. Run it by hand
-# from the Actions tab and give it a version number.
+# from the Actions tab.
+#
+# The version released is the Rakefile's PLUGIN_VERSION. Set it with
+# `rake version` (or `just version`), commit, then run this. Leave the version
+# box empty to release PLUGIN_VERSION, or fill it in as a check: the release
+# stops if it doesn't match.
 #
 # Both publish steps are off by default so a first release works with no setup
 # at all. Tick the box in the run dialog when you are ready to publish, after
@@ -17,8 +22,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version number'
-        required: true
+        description: "Version number (empty for the Rakefile's PLUGIN_VERSION)"
+        required: false
         type: string
       deploy_to_store:
         description: 'Deploy to OpenC3 App Store'

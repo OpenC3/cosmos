@@ -68,8 +68,63 @@ If you are having issues getting "argument completion" working for `openc3.sh` t
 You can execute rake tasks using `openc3.sh cli rake`. The most typical usage is to generate a plugin and then build it. For example:
 
 ```bash
-% openc3.sh cli rake build VERSION=1.0.0
+% openc3.sh cli rake build
 ```
+
+A generated plugin keeps its version in `PLUGIN_VERSION` at the top of its `Rakefile`, and `rake build` builds the gem at that version. `rake build VERSION=1.0.0` builds a different version once without changing any file.
+
+### Setting the Plugin Version
+
+<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+
+Change the version with `rake version` rather than by editing the `Rakefile`:
+
+```bash
+% openc3.sh cli rake version VERSION=1.2.0
+```
+
+In a Python plugin, `rake version` runs `uv version`, which writes the version into `pyproject.toml` and `uv.lock`, then copies it into `PLUGIN_VERSION`, so the three always match. A Python plugin can also bump the version with `BUMP` set to `major`, `minor`, `patch`, `stable`, `alpha`, `beta` or `rc`, comma separated to combine them:
+
+```bash
+% openc3.sh cli rake version BUMP=beta        # 0.0.1b0 -> 0.0.1b1
+% openc3.sh cli rake version BUMP=patch,beta  # 0.0.1b1 -> 0.0.2b1
+% openc3.sh cli rake version BUMP=stable      # 0.0.2b1 -> 0.0.2
+```
+
+A version is `X.Y.Z`, optionally followed by a [PEP 440](https://peps.python.org/pep-0440/) prerelease: `1.2.0a1`, `1.2.0b1` or `1.2.0rc1`, with no leading zeros. Ruby plugins use this spelling too, because RubyGems stores a semver `1.2.0-beta.1` as `1.2.0.pre.beta.1`, which sorts after `1.2.0b2`, so a plugin mixing the two would order its prereleases wrong. In a Python plugin uv also accepts `VERSION=1.2.0-beta.1` and writes it as `1.2.0b1`. `post` and `dev` versions are rejected, because RubyGems sorts them before the release. A Ruby plugin has no `pyproject.toml`, so it takes only `VERSION`.
+
+Commit the change before you release. The plugin's Release workflow builds `PLUGIN_VERSION` when its version is left empty, and stops if the version you give doesn't match it.
+
+Plugins generated before this change have no `PLUGIN_VERSION` and still need `rake build VERSION=X.Y.Z`. To give one a `PLUGIN_VERSION`, see the next section.
+
+### Moving an Existing Plugin to PLUGIN_VERSION
+
+<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+
+A plugin generated before `PLUGIN_VERSION` keeps working without changes. To move it over, take the new files from a plugin generated with the same name, in an empty directory outside the plugin:
+
+```bash
+% mkdir /tmp/fresh && cd /tmp/fresh
+% openc3.sh cli generate plugin demo --python   # or --ruby, same name as your plugin
+```
+
+Then, in your plugin:
+
+1. **Rakefile.** Replace it with the new `Rakefile`. If you added your own tasks, copy them across; the new file has no plugin-specific content, so it fits any plugin.
+2. **Gemspec.** Replace the `s.version = ...` line with the new gemspec's, which reads `PLUGIN_VERSION` from the `Rakefile`.
+3. **justfile** (if your plugin has one). Copy the new `build` and `version` recipes.
+4. **Release workflow** (if your plugin has one). In `.github/workflows/release.yml`, set the `version` input to `required: false`, so it can be left empty to release `PLUGIN_VERSION`.
+5. **Set the version.** Run `rake version` with the next version you will release:
+
+   ```bash
+   % openc3.sh cli rake version VERSION=1.3.0
+   ```
+
+   In a Python plugin this also writes the version into `pyproject.toml` and `uv.lock`, replacing the old placeholder `0.0.0`.
+
+6. Commit the changes, then build with `rake build` and no `VERSION`.
+
+If the plugin has released a semver prerelease such as `1.2.0-beta.3`, don't follow it with a PEP 440 alpha or beta of the same version. RubyGems sorts `1.2.0b4` and `1.2.0a1` before `1.2.0-beta.3`, so users and the App Store would see the older prerelease as newest. Go to `1.2.0rc1`, `1.2.0` or a later version such as `1.2.1b0` instead. All of those sort after it.
 
 ## IRB
 
