@@ -56,6 +56,8 @@ Click the new tab icon to create a tab. This brings up the Configure Component d
 
 Right click a tab to rename it. Click the X on a tab to delete it.
 
+To change a tab's component or its packets and items, click the pencil icon next to the component name, or right click the tab and choose Edit. This opens the Edit Component dialog with the tab's current settings. Click Save to apply the changes. The dialog only offers components with the same Input as the tab (see the table below), so an item based tab can switch between components like COSMOS Item Value and COSMOS Item Table and keep its items. To change a tab from packets to items, or the other way around, create a new tab. Changing the component resets its settings, and the component restarts with an empty display. If Data Viewer is running, only newly added packets or items are streamed from the start time and the rest continue in real time.
+
 ### Built-in Components
 
 | Component               | Input   | Description                                                                       |
@@ -63,6 +65,7 @@ Right click a tab to rename it. Click the X on a tab to delete it.
 | COSMOS Packet Raw/Decom | Packets | Dumps whole packets as a hex/ASCII buffer (Raw) or as item name / value text (Decom) |
 | COSMOS Item Value       | Items   | Prints selected items on a single line per packet, e.g. `Packet Time: 2024-04-05T18:14:38.901Z  Received Time: 2024-04-05T18:14:38.912Z  TEMP1: 10.0  TEMP2: 20.0` |
 | COSMOS Event Message    | Items   | Prints just the item values, one per line, expanding arrays into individual lines    |
+| COSMOS Item Table       | Items   | Shows selected items as columns in a table with one row per packet, optionally only when a value changes |
 
 Plugins can add their own components. Any widget named `DATAVIEWER<NAME>` (declared with `WIDGET DATAVIEWER<NAME>` in plugin.txt) is automatically listed in the Select Component dropdown. See the [demo plugin](https://github.com/OpenC3/cosmos/tree/main/openc3-cosmos-init/plugins/packages/openc3-cosmos-demo) `DataviewertimeWidget` and `DataviewerquaternionWidget` for examples.
 
@@ -75,7 +78,7 @@ Each packet is added with a **Mode**:
 - **Raw** streams the packet's binary buffer. No value type applies, so the ValueType column shows `N/A`.
 - **Decom** streams the decommutated version of the packet. A **Value Type** must be selected.
 
-Item based components (COSMOS Item Value, COSMOS Event Message) are always Decom; the Raw / Decom radio buttons are disabled for them.
+Item based components (COSMOS Item Value, COSMOS Event Message, COSMOS Item Table) are always Decom; the Raw / Decom radio buttons are disabled for them.
 
 The table at the bottom of the dialog lists everything you have added along with its Mode and ValueType. Click the trash icon to remove an entry.
 
@@ -144,6 +147,28 @@ Commands can be viewed the same way by selecting the Command radio button. For c
 - Parameters with **states** display the state name, regardless of whether the state name or the state value was used when the command was sent.
 - Parameters with a **write conversion** display the value the user supplied to the command, not the post-conversion value that was written into the buffer.
 - Commands sent raw (bypassing write conversions) do not log a converted value, so RAW is displayed.
+
+## Item Table
+
+The COSMOS Item Table component shows each selected item as a column and adds a row every time a packet containing the items arrives:
+
+```text
+| PACKET TIME              | TEMP1    | TEMP2    |
+| 2024-04-05T18:14:38.901Z | 34.500 C | 45.000 C |
+| 2024-04-05T18:14:39.901Z | 35.500 C | 45.500 C |
+```
+
+Items can come from different packets. Each row holds the values from a single packet, so the columns for items in other packets are left blank.
+
+Turn on **Only show changes** to show only the rows where one of the item values in the packet differs from the last value seen for that item. It filters the rows already in the table as well as new ones, and turning it off shows every row again. This is useful for status items that rarely change:
+
+```text
+| PACKET TIME              | GROUND1STATUS |
+| 2024-04-05T18:14:38.901Z | CONNECTED     |
+| 2024-04-05T18:16:02.901Z | UNAVAILABLE   |
+```
+
+The gear icon controls whether the packet time and received time columns are shown, whether the newest row is at the top or the bottom, and the number of rows kept in the History Buffer (1000 by default). The search field shows only the rows with a matching value. The pause button freezes the table while data continues to be buffered, and the download button saves the displayed rows to a `YYYY_MM_DD_HH_MM_SS.csv` file.
 
 ## Display Settings
 
