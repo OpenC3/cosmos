@@ -258,6 +258,7 @@ module OpenC3
 
       when 'ArrayParameterType', 'ArrayArgumentType'
         @current_type = create_new_type(element)
+        @current_type.dimensions = element.at_xpath('./*[local-name()="DimensionList"]')
 
       when 'ByteOrderList'
         byte_list = []
@@ -588,7 +589,8 @@ module OpenC3
       item_name = cosmos_item_name(object)
       bit_size = xtce_integer(type.sizeInBits)
       if array_type
-        array_bit_size = process_array_type(element, bit_size)
+        dimensions = element.at_xpath('./*[local-name()="DimensionList"]') || array_type.dimensions
+        array_bit_size = dimensions ? process_array_type(dimensions, bit_size) : bit_size
       else
         array_bit_size = nil # in define_item, nil indicates the item is not an array
       end
@@ -628,45 +630,35 @@ module OpenC3
         parameter_type = @parameter_types[parameter.parameterTypeRef]
         raise "parameterTypeRef #{parameter.parameterTypeRef} not found (parameter type lookup)" unless parameter_type
 
-        if element.name == 'ArrayParameterRefEntry'
+        if element.name == 'ArrayParameterRefEntry' || parameter_type.arrayTypeRef
           array_type = parameter_type
           parameter_type = @parameter_types[array_type.arrayTypeRef]
           raise "arrayTypeRef #{parameter.arrayTypeRef} not found (array parameter type)" unless parameter_type
         end
-        refName = 'parameterRef'
+        ref_name = 'parameterRef'
         object = parameter
         type = parameter_type
       else
         # Look up the argument and argument type
-        if element.name == 'ArrayArgumentRefEntry'
-          # XTCE 1.2 requires argumentRef on ArrayArgumentRefEntry. Older XTCE
-          # (1.0/1.1) and files exported by prior COSMOS versions used parameterRef
-          # here (a defect in those schemas), so accept it as a fallback.
-          refName = element['argumentRef'] ? 'argumentRef' : 'parameterRef'
-          argument = @arguments[element[refName]]
-          raise "#{refName} #{element[refName]} not found (array argument lookup)" unless argument
+        # Older schemas called the array argument reference parameterRef.
+        ref_name = element.name == 'ArrayArgumentRefEntry' && !element['argumentRef'] ? 'parameterRef' : 'argumentRef'
+        argument = @arguments[element[ref_name]]
+        raise "#{ref_name} #{element[ref_name]} not found (argument lookup)" unless argument
 
-          argument_type = @argument_types[argument.argumentTypeRef]
-          raise "argumentTypeRef #{argument.argumentTypeRef} not found (array argument type lookup)" unless argument_type
+        argument_type = @argument_types[argument.argumentTypeRef]
+        raise "argumentTypeRef #{argument.argumentTypeRef} not found (argument type lookup)" unless argument_type
 
+        if element.name == 'ArrayArgumentRefEntry' || argument_type.arrayTypeRef
           array_type = argument_type
           argument_type = @argument_types[array_type.arrayTypeRef]
           raise "arrayTypeRef #{array_type.arrayTypeRef} not found (array argument element type)" unless argument_type
-        else
-          argument = @arguments[element['argumentRef']]
-          raise "argumentRef #{element['argumentRef']} not found (argument lookup)" unless argument
-
-          argument_type = @argument_types[argument.argumentTypeRef]
-          raise "argumentTypeRef #{argument.argumentTypeRef} not found (argument type lookup)" unless argument_type
-
-          refName = 'argumentRef'
         end
         object = argument
         type = argument_type
       end
 
       data_type = get_data_type(type)
-      raise "Referenced Parameter/Argument has no xtce_encoding: #{element[refName]}" unless data_type
+      raise "Referenced Parameter/Argument has no xtce_encoding: #{element[ref_name]}" unless data_type
 
       return [object, type, data_type, array_type]
     end

@@ -535,7 +535,7 @@ module OpenC3
       tf.puts "        <xtce:ArgumentList>"
       tf.puts "          <xtce:Argument name=\"CMD_UNSIGNED\" argumentTypeRef=\"CMD_PKT_CMD_UNSIGNED_Type\" initialValue=\"TRUE\"/>"
       tf.puts "          <xtce:Argument name=\"CMD_SIGNED\" argumentTypeRef=\"CMD_PKT_CMD_SIGNED_Type\" initialValue=\"0\"/>"
-      tf.puts "          <xtce:Argument name=\"CMD_ARRAY\" argumentTypeRef=\"CMD_PKT_CMD_ARRAY_ArrayType\" initialValue=\"\"/>"
+      tf.puts "          <xtce:Argument name=\"CMD_ARRAY\" argumentTypeRef=\"CMD_PKT_CMD_ARRAY_ArrayType\"/>"
       tf.puts "          <xtce:Argument name=\"CMD_FLOAT\" argumentTypeRef=\"CMD_PKT_CMD_FLOAT_Type\" initialValue=\"10.0\"/>"
       tf.puts "          <xtce:Argument name=\"CMD_DOUBLE\" argumentTypeRef=\"CMD_PKT_CMD_DOUBLE_Type\" initialValue=\"0.0\"/>"
       tf.puts "          <xtce:Argument name=\"CMD_STRING\" argumentTypeRef=\"CMD_PKT_CMD_STRING_Type\" initialValue=\"DEAD\"/>"
@@ -547,18 +547,7 @@ module OpenC3
       tf.puts "            <xtce:ParameterRefEntry parameterRef=\"CMD_OPCODE\"/>"
       tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_UNSIGNED\"/>"
       tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_SIGNED\"/>"
-      tf.puts "            <xtce:ArrayArgumentRefEntry argumentRef=\"CMD_ARRAY\">"
-      tf.puts "              <xtce:DimensionList>"
-      tf.puts "                <xtce:Dimension>"
-      tf.puts "                  <xtce:StartingIndex>"
-      tf.puts "                    <xtce:FixedValue>0</xtce:FixedValue>"
-      tf.puts "                  </xtce:StartingIndex>"
-      tf.puts "                  <xtce:EndingIndex>"
-      tf.puts "                    <xtce:FixedValue>9</xtce:FixedValue>"
-      tf.puts "                  </xtce:EndingIndex>"
-      tf.puts "                </xtce:Dimension>"
-      tf.puts "              </xtce:DimensionList>"
-      tf.puts "            </xtce:ArrayArgumentRefEntry>"
+      tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_ARRAY\"/>"
       tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_FLOAT\"/>"
       tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_DOUBLE\"/>"
       tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_STRING\"/>"
@@ -722,6 +711,28 @@ module OpenC3
       def assert_xtce_schema_valid(xml_path)
         errors = XtceConverter.schema_errors(xml_path)
         expect(errors).to be_empty, "XTCE 1.2 schema validation errors:\n#{errors.join("\n")}"
+      end
+
+      it "round trips a whole command array with its dimensions on the argument type" do
+        Tempfile.create('array') do |file|
+          file.write("COMMAND TGT1 RECORD BIG_ENDIAN\n  APPEND_ARRAY_PARAMETER SAMPLES 16 UINT 64\n  APPEND_PARAMETER MARKER 8 UINT 0 255 90\n")
+          file.flush
+          @pc.process_file(file.path, 'TGT1')
+        end
+        Dir.mktmpdir do |dir|
+          @pc.to_xtce(dir, nil)
+          path = File.join(dir, 'TGT1/cmd_tlm/tgt1.xtce')
+          assert_xtce_schema_valid(path)
+          document = Nokogiri::XML(File.read(path))
+          expect(document.at_xpath("//xtce:ArgumentRefEntry[@argumentRef='SAMPLES']")).not_to be_nil
+
+          imported = PacketConfig.new
+          imported.process_file(path, 'TGT1')
+          record = imported.commands.fetch('TGT1').fetch('RECORD')
+          record.restore_defaults
+          record.write('SAMPLES', [1, 513, 65535, 0])
+          expect(record.buffer.unpack1('H*')).to eq('00010201ffff00005a')
+        end
       end
 
       it "converts simple tlm and aliases name" do
