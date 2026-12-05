@@ -137,6 +137,88 @@ describe('PolledItems', () => {
     expect(api.values.at(-1).items).toEqual(['TGT__PKT__A'])
   })
 
+  it('stops polling items whose row is no longer listed', async () => {
+    const api = fakeApi()
+    const polled = new PolledItems(api)
+    // A limits bar row adds FORMATTED and CONVERTED, and item names can
+    // contain __
+    await addAll(polled, api, [
+      'TGT__PKT__A__FORMATTED',
+      'TGT__PKT__A__CONVERTED',
+      'TGT__PKT__MY__ITEM__FORMATTED',
+      'TGT__PKT__B__FORMATTED',
+    ])
+
+    const dropped = polled.retain(new Set(['TGT__PKT__MY__ITEM']))
+    expect(dropped).toEqual([
+      'TGT__PKT__A__FORMATTED',
+      'TGT__PKT__A__CONVERTED',
+      'TGT__PKT__B__FORMATTED',
+    ])
+    polled.poll()
+    expect(api.values.at(-1).items).toEqual(['TGT__PKT__MY__ITEM__FORMATTED'])
+  })
+
+  it('ignores a lookup that answers after its row was dropped', async () => {
+    const api = fakeApi()
+    const polled = new PolledItems(api)
+    await addAll(polled, api, ['TGT__PKT__A__FORMATTED'])
+
+    polled.add('TGT__PKT__B__FORMATTED')
+    polled.retain(new Set(['TGT__PKT__A']))
+    api.available.at(-1).resolve()
+    await flush()
+
+    polled.poll()
+    expect(api.values.at(-1).items).toEqual(['TGT__PKT__A__FORMATTED'])
+  })
+
+  it('polls an item again when its row comes back', async () => {
+    const api = fakeApi()
+    const polled = new PolledItems(api)
+    await addAll(polled, api, ['TGT__PKT__A__FORMATTED'])
+    polled.retain(new Set())
+
+    await addAll(polled, api, ['TGT__PKT__A__FORMATTED'])
+    expect(api.available).toHaveLength(2)
+    polled.poll()
+    expect(api.values.at(-1).items).toEqual(['TGT__PKT__A__FORMATTED'])
+  })
+
+  it('keeps a re-added item when the lookup from before it was dropped fails', async () => {
+    const api = fakeApi()
+    const polled = new PolledItems(api)
+    polled.add('TGT__PKT__A__FORMATTED')
+    polled.retain(new Set())
+    polled.add('TGT__PKT__A__FORMATTED')
+
+    api.available[0].reject(new Error('timeout'))
+    api.available[1].resolve()
+    await flush()
+
+    polled.poll()
+    expect(api.values.at(-1).items).toEqual(['TGT__PKT__A__FORMATTED'])
+    expect(polled.retain(new Set())).toEqual(['TGT__PKT__A__FORMATTED'])
+  })
+
+  it('leaves out values for items dropped mid-poll', async () => {
+    const api = fakeApi()
+    const polled = new PolledItems(api)
+    await addAll(polled, api, [
+      'TGT__PKT__A__FORMATTED',
+      'TGT__PKT__B__FORMATTED',
+    ])
+
+    const poll = polled.poll()
+    polled.retain(new Set(['TGT__PKT__B']))
+    api.values.at(-1).resolve([
+      [1, 'RED'],
+      [2, 'GREEN'],
+    ])
+
+    expect(await poll).toEqual({ TGT__PKT__B__FORMATTED: [2, 'GREEN'] })
+  })
+
   it('does not poll an item that does not exist', async () => {
     const api = fakeApi({ TGT__PKT__NOPE: null })
     const polled = new PolledItems(api)
