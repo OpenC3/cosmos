@@ -249,21 +249,47 @@ class TestGoto(unittest.TestCase):
     )
 
     def test_validate_partial_script_rejects_start_inside_block(self):
-        # Line 5 is the else: of an if that starts above it
-        partial = "".join(self.COLLECT_PY.splitlines(keepends=True)[4:])
+        # Line 3 is the else: of an if that starts above it
+        text = "if ready:\n    a = 1\nelse:\n    b = 2\nprint('done')\n"
+        partial = "else:\n    b = 2\nprint('done')\n"
         with self.assertRaisesRegex(
-            RunningScript.InvalidStartLineError, r"Cannot start at line 5 of collect.py.*inside a method or block"
+            RunningScript.InvalidStartLineError, r"Cannot start at line 3 of if.py.*inside a method or block"
         ):
-            RunningScript.validate_partial_script(self.COLLECT_PY, partial, "collect.py", 5, None)
+            RunningScript.validate_partial_script(text, partial, "if.py", 3, None)
 
     def test_validate_partial_script_rejects_return_outside_function(self):
-        # The dedented slice parses but only compiles inside the function, so it
+        # Selecting just the return parses but only compiles inside the function, so it
         # must be rejected here rather than crash the script in instrument_script
-        partial = "return\nprint('done')\n"
+        with self.assertRaisesRegex(RunningScript.InvalidStartLineError, r"Cannot run lines 4-4 of collect.py"):
+            RunningScript.validate_partial_script(self.COLLECT_PY, "return\n", "collect.py", 4, 4)
+
+    def test_validate_partial_script_rejects_goto_into_method_body(self):
+        # The slice compiles once dedented, but it would run outside the method and
+        # the method would never return to its caller
+        text = "def collect():\n    a = 1\n    b = 2\ncollect()\nprint('done')\n"
+        partial = "b = 2\ncollect()\nprint('done')\n"
         with self.assertRaisesRegex(
-            RunningScript.InvalidStartLineError, r"Cannot start at line 4 of collect.py.*inside a method or block"
+            RunningScript.InvalidStartLineError,
+            r"Cannot start at line 3 of collect.py: it is inside the method 'collect' that starts at line 1",
         ):
-            RunningScript.validate_partial_script(self.COLLECT_PY, partial, "collect.py", 4, None)
+            RunningScript.validate_partial_script(text, partial, "collect.py", 3, None)
+
+    def test_validate_partial_script_rejects_goto_into_nested_method(self):
+        text = "class Collector:\n    async def collect(self):\n        a = 1\nprint('done')\n"
+        partial = "a = 1\nprint('done')\n"
+        with self.assertRaisesRegex(RunningScript.InvalidStartLineError, r"inside the method 'collect'"):
+            RunningScript.validate_partial_script(text, partial, "collect.py", 3, None)
+
+    def test_validate_partial_script_allows_goto_to_def_line(self):
+        text = "@decorator\ndef collect():\n    a = 1\nprint('done')\n"
+        for line_no in (1, 2, 4):
+            partial = "".join(text.splitlines(keepends=True)[line_no - 1 :])
+            RunningScript.validate_partial_script(text, partial, "collect.py", line_no, None)
+
+    def test_validate_partial_script_allows_selection_in_method_body(self):
+        # Execute Selection inside a method runs with the paused method's locals
+        text = "def collect():\n    a = 1\n    b = 2\ncollect()\n"
+        RunningScript.validate_partial_script(text, "b = 2\n", "collect.py", 3, 3)
 
     def test_validate_partial_script_rejects_incomplete_selection(self):
         partial = "".join(self.COLLECT_PY.splitlines(keepends=True)[2:3])

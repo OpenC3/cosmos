@@ -292,6 +292,8 @@ class RunningScript:
         file that doesn't parse is left to the normal SyntaxError. Uses compile rather than
         ast.parse because only the compiler reports a slice with 'return' outside a function
         or 'break' outside a loop."""
+        if end_line_no is None:
+            RunningScript.validate_goto_outside_def(text, filename, line_no)
         try:
             compile(partial_text, filename, "exec", dont_inherit=True)
             return
@@ -311,6 +313,25 @@ class RunningScript:
             "that starts above it, and the script can't run on its own from there. "
             "Use Step to move through a method or right-click Execute Selection."
         )
+
+    @staticmethod
+    def validate_goto_outside_def(text, filename, line_no):
+        """Goto runs from line_no to the end of the file as top level code. Started inside
+        a method body, the rest of the body runs outside the method and the method never
+        returns to its caller, so refuse it like Ruby does. Lines inside if and loop bodies
+        are still allowed. A file that doesn't parse is left to the normal SyntaxError."""
+        try:
+            tree = ast.parse(text, filename)
+        except SyntaxError:
+            return
+        for node in ast.walk(tree):
+            # lineno is the def line (decorators come before it), so the def itself is allowed
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.lineno < line_no <= node.end_lineno:
+                raise RunningScript.InvalidStartLineError(
+                    f"Cannot start at line {line_no} of {filename}: it is inside the method '{node.name}' "
+                    f"that starts at line {node.lineno}. Goto can only move to a line outside any method. "
+                    "Use Step to move through a method or right-click Execute Selection."
+                )
 
     # Matches the following test cases:
     # class MySuite(TestSuite)
@@ -694,8 +715,7 @@ class RunningScript:
         if (
             # issubclass so subclasses like GotoReturnError unwind rather than error
             # SkipTestCase is DEPRECATED but still valid
-            issubclass(exc_type, (StopScriptError, SkipScriptError, SkipTestCase))
-            or not self.use_instrumentation
+            issubclass(exc_type, (StopScriptError, SkipScriptError, SkipTestCase)) or not self.use_instrumentation
         ):
             raise exc_value
         elif not exc_value == RunningScript.error:
