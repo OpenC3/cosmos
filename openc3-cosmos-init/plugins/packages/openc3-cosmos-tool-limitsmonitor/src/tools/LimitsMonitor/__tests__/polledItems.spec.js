@@ -21,11 +21,12 @@ function fakeApi(names = {}) {
     available: [],
     values: [],
     get_tlm_available(items) {
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         api.available.push({
           items,
           resolve: () =>
             resolve(items.map((item) => (item in names ? names[item] : item))),
+          reject,
         })
       })
     },
@@ -52,43 +53,24 @@ async function addAll(polled, api, valueIds) {
 }
 
 describe('PolledItems', () => {
-  it('keeps the other items when a delete arrives before its add resolves', async () => {
+  it('maps values to the items requested when an add resolves mid-poll', async () => {
     const api = fakeApi()
     const polled = new PolledItems(api)
-    await addAll(polled, api, ['INST__HEALTH__TEMP1', 'INST__HEALTH__TEMP2'])
-
-    // A row mounts and unmounts before get_tlm_available answers
-    polled.add('INST__HEALTH__TEMP3')
-    polled.delete('INST__HEALTH__TEMP3')
-    api.available.at(-1).resolve()
-    await flush()
-
-    polled.poll()
-    expect(api.values.at(-1).items).toEqual([
-      'INST__HEALTH__TEMP1',
-      'INST__HEALTH__TEMP2',
-    ])
-  })
-
-  it('maps values to the items requested when a delete happens mid-poll', async () => {
-    const api = fakeApi()
-    const polled = new PolledItems(api)
-    await addAll(polled, api, ['TGT__PKT__A', 'TGT__PKT__B', 'TGT__PKT__C'])
+    await addAll(polled, api, ['TGT__PKT__B', 'TGT__PKT__C'])
 
     const poll = polled.poll()
-    polled.delete('TGT__PKT__A')
+    await addAll(polled, api, ['TGT__PKT__A'])
     api.values.at(-1).resolve([
-      [1, 'GREEN'],
       [2, 'YELLOW'],
       [3, 'RED'],
     ])
     const values = await poll
 
-    expect(values['TGT__PKT__B']).toEqual([2, 'YELLOW'])
-    expect(values['TGT__PKT__C']).toEqual([3, 'RED'])
-    expect(Object.keys(values)).not.toContain('undefined')
+    expect(values).toEqual({
+      TGT__PKT__B: [2, 'YELLOW'],
+      TGT__PKT__C: [3, 'RED'],
+    })
   })
-
   it('keeps values with their items when adds resolve out of order', async () => {
     const api = fakeApi()
     const polled = new PolledItems(api)
@@ -122,27 +104,35 @@ describe('PolledItems', () => {
     expect(await poll).toEqual({ INST__LATEST__TEMP1__CONVERTED: [10, 'RED'] })
   })
 
-  it('polls an item until every widget showing it is deleted', async () => {
+  it('looks up and polls an item once however many times it is added', async () => {
     const api = fakeApi()
     const polled = new PolledItems(api)
-    // The limits bar shows one item in two subwidgets
-    await addAll(polled, api, ['TGT__PKT__A', 'TGT__PKT__A', 'TGT__PKT__B'])
+    // The limits bar shows one item in two subwidgets, and rows mount again
+    // as items go in and out of limits
+    polled.add('TGT__PKT__A')
+    polled.add('TGT__PKT__A')
+    polled.add('TGT__PKT__B')
+    expect(api.available).toHaveLength(2)
+    api.available.forEach((request) => request.resolve())
+    await flush()
+    polled.add('TGT__PKT__A')
+    expect(api.available).toHaveLength(2)
 
-    polled.delete('TGT__PKT__A')
     polled.poll()
-    expect(api.values.at(-1).items).toContain('TGT__PKT__A')
-
-    polled.delete('TGT__PKT__A')
-    polled.poll()
-    expect(api.values.at(-1).items).toEqual(['TGT__PKT__B'])
+    expect(api.values.at(-1).items).toEqual(['TGT__PKT__A', 'TGT__PKT__B'])
   })
-
-  it('ignores a delete for an item it never added', async () => {
+  it('retries a lookup that failed when the item is added again', async () => {
     const api = fakeApi()
     const polled = new PolledItems(api)
-    await addAll(polled, api, ['TGT__PKT__A'])
+    polled.add('TGT__PKT__A')
+    api.available.at(-1).reject(new Error('timeout'))
+    await flush()
 
-    polled.delete('TGT__PKT__Z')
+    polled.add('TGT__PKT__A')
+    expect(api.available).toHaveLength(2)
+    api.available.at(-1).resolve()
+    await flush()
+
     polled.poll()
     expect(api.values.at(-1).items).toEqual(['TGT__PKT__A'])
   })
