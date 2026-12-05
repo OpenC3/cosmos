@@ -203,8 +203,14 @@
 
 <script>
 import { Cable, OpenC3Api } from '@openc3/js-common/services'
-import { TimeFilters } from '@openc3/vue-common/util'
+import { OutOfLimitsSync, TimeFilters } from '@openc3/vue-common/util'
 import { ValueWidget, ValuelimitsbarWidget } from '@openc3/vue-common/widgets'
+import {
+  findItem,
+  isIgnored,
+  mergeOutOfLimits,
+  overallState,
+} from './limitsItems'
 
 export default {
   components: {
@@ -232,7 +238,6 @@ export default {
       overallState: 'GREEN',
       currentLimitsSet: '',
       items: [],
-      itemList: [],
       screenItems: [],
       availableItems: [],
       screenValues: {},
@@ -316,6 +321,25 @@ export default {
   },
   created() {
     this.api = new OpenC3Api()
+    // Reloads the list when the channel missed limits events
+    this.outOfLimitsSync = new OutOfLimitsSync({
+      load: () => this.api.get_out_of_limits(),
+      reset: (items, { trimmed }) => {
+        if (trimmed) {
+          // Keep the rows the operator hasn't hidden, like events do
+          this.items = mergeOutOfLimits(
+            this.items,
+            items,
+            this.ignored,
+            this.newItem,
+          )
+          this.calcOverallState()
+        } else {
+          this.setOutOfLimits(items)
+        }
+      },
+      apply: (event) => this.handleEvent(event),
+    })
     // Value is passed in as the list of ignored items
     for (let item of this.modelValue) {
       if (item.split('__').length >= 3) {
@@ -368,6 +392,7 @@ export default {
     if (this.limitsSubscription) {
       this.limitsSubscription.unsubscribe()
     }
+    this.outOfLimitsSync.stop()
     if (this.configSubscription) {
       this.configSubscription.unsubscribe()
     }
@@ -396,72 +421,33 @@ export default {
       })
     },
     updateOutOfLimits() {
-      this.items = []
-      this.itemList = []
-
-      this.api.get_out_of_limits().then((items) => {
-        for (const item of items) {
-          let itemName = item.join('__')
-          // Skip ignored
-          if (this.ignored.find((ignored) => itemName.includes(ignored))) {
-            continue
-          }
-
-          this.itemList.push(itemName)
-          let itemInfo = {
-            key: item.slice(0, 3).join('__'),
-            parameters: [item[0], item[1], this.escapeBrackets(item[2])],
-            timestamp: this.formatDateTime(new Date(), this.timeZone),
-            limitsState: item[3],
-          }
-          if (item[3].includes('YELLOW') && this.overallState !== 'RED') {
-            this.overallState = 'YELLOW'
-          }
-          if (item[3].includes('RED')) {
-            this.overallState = 'RED'
-          }
-          if (item[3] == 'YELLOW' || item[3] == 'RED') {
-            itemInfo['limits'] = false
-          } else {
-            itemInfo['limits'] = true
-          }
-          this.items.push(itemInfo)
-        }
-        this.calcOverallState()
-      })
+      this.outOfLimitsSync.reload()
+    },
+    setOutOfLimits(items) {
+      this.items = items
+        .filter((item) => !isIgnored(this.ignored, item.slice(0, 3).join('__')))
+        .map(this.newItem)
+      this.calcOverallState()
+    },
+    // The row for a get_out_of_limits item: [target, packet, item, state]
+    newItem(item) {
+      return {
+        key: item.slice(0, 3).join('__'),
+        parameters: [item[0], item[1], this.escapeBrackets(item[2])],
+        timestamp: this.formatDateTime(new Date(), this.timeZone),
+        limitsState: item[3],
+        limits: !(item[3] == 'YELLOW' || item[3] == 'RED'),
+      }
     },
     calcOverallState() {
-      let overall = 'GREEN'
-      for (let item of this.itemList) {
-        if (this.ignored.find((ignored) => item.includes(ignored))) {
-          continue
-        }
-
-        if (item.includes('YELLOW') && overall !== 'RED') {
-          overall = 'YELLOW'
-        }
-        if (item.includes('RED')) {
-          overall = 'RED'
-          break
-        }
-      }
-      this.overallState = overall
+      this.overallState = overallState(this.items, this.ignored)
     },
     ignorePacket(item, noUpdate) {
-      let [target_name, packet_name, item_name] = item.split('__')
+      let [target_name, packet_name] = item.split('__')
       let newIgnored = `${target_name}__${packet_name}`
       this.ignored.push(newIgnored)
       noUpdate || this.updateIgnored()
-
-      while (true) {
-        let index = this.itemList.findIndex((item) => item.includes(newIgnored))
-        if (index === -1) {
-          break
-        } else {
-          let underIndex = this.itemList[index].lastIndexOf('__')
-          this.removeItem(this.itemList[index].substring(0, underIndex))
-        }
-      }
+      this.items = this.items.filter((row) => !isIgnored([newIgnored], row.key))
       this.calcOverallState()
     },
     ignoreItem(item, noUpdate) {
@@ -476,11 +462,10 @@ export default {
       this.updateOutOfLimits()
     },
     removeItem(item) {
-      const index = this.itemList.findIndex((arrayItem) =>
-        arrayItem.includes(item),
-      )
-      this.items.splice(index, 1)
-      this.itemList.splice(index, 1)
+      const index = findItem(this.items, item)
+      if (index !== -1) {
+        this.items.splice(index, 1)
+      }
     },
     clearAll() {
       this.ignored = []
@@ -499,67 +484,62 @@ export default {
       }
     },
     handleMessages(messages) {
-      for (let json of messages) {
-        let message = JSON.parse(json['event'])
-
-        // We only want to handle LIMITS_CHANGE messages
-        // NOTE: The channel also sends LIMITS_SETTINGS and LIMITS_SET messages
-        if (message.type != 'LIMITS_CHANGE') {
-          continue
-        }
-        // Skip events from stored packets where limits are suppressed
-        // (STORED_LIMITS_MODE LOG or DISABLE) so they don't affect the UI state
-        if (message.suppress_stored) {
-          continue
-        }
-
-        let itemName = `${message.target_name}__${message.packet_name}__${message.item_name}`
-        const index = this.itemList.findIndex((arrayItem) =>
-          arrayItem.includes(itemName),
-        )
-        // If we find an existing item we update the state and re-calc overall state
-        if (index !== -1) {
-          this.itemList[index] = `${itemName}__${message.new_limits_state}`
-          this.items[index].limitsState = message.new_limits_state
-          this.calcOverallState()
-          continue
-        }
-        // Skip ignored items
-        if (this.ignored.find((ignored) => itemName.includes(ignored))) {
-          continue
-        }
-        // Only process items who have gone out of limits
-        if (
-          message.new_limits_state &&
-          !(
-            message.new_limits_state.includes('YELLOW') ||
-            message.new_limits_state.includes('RED')
-          )
-        ) {
-          continue
-        }
-        let itemInfo = {
-          key: itemName,
-          timestamp: this.formatNanoseconds(message.time_nsec, this.timeZone),
-          parameters: [
-            message.target_name,
-            message.packet_name,
-            this.escapeBrackets(message.item_name),
-          ],
-          limitsState: message.new_limits_state,
-        }
-        if (
-          message.new_limits_state == 'YELLOW' ||
-          message.new_limits_state == 'RED'
-        ) {
-          itemInfo['limits'] = false
-        } else {
-          itemInfo['limits'] = true
-        }
-        this.itemList.push(`${itemName}__${message.new_limits_state}`)
-        this.items.push(itemInfo)
-        this.calcOverallState()
+      this.outOfLimitsSync.handleMessages(messages)
+    },
+    handleEvent(message) {
+      // We only want to handle LIMITS_CHANGE messages
+      // NOTE: The channel also sends LIMITS_SETTINGS and LIMITS_SET messages
+      if (message.type != 'LIMITS_CHANGE') {
+        return
       }
+      // Skip events from stored packets where limits are suppressed
+      // (STORED_LIMITS_MODE LOG or DISABLE) so they don't affect the UI state
+      if (message.suppress_stored) {
+        return
+      }
+
+      let itemName = `${message.target_name}__${message.packet_name}__${message.item_name}`
+      const index = findItem(this.items, itemName)
+      // If we find an existing item we update the state and re-calc overall state
+      if (index !== -1) {
+        this.items[index].limitsState = message.new_limits_state
+        this.calcOverallState()
+        return
+      }
+      // Skip ignored items
+      if (isIgnored(this.ignored, itemName)) {
+        return
+      }
+      // Only process items who have gone out of limits
+      if (
+        message.new_limits_state &&
+        !(
+          message.new_limits_state.includes('YELLOW') ||
+          message.new_limits_state.includes('RED')
+        )
+      ) {
+        return
+      }
+      let itemInfo = {
+        key: itemName,
+        timestamp: this.formatNanoseconds(message.time_nsec, this.timeZone),
+        parameters: [
+          message.target_name,
+          message.packet_name,
+          this.escapeBrackets(message.item_name),
+        ],
+        limitsState: message.new_limits_state,
+      }
+      if (
+        message.new_limits_state == 'YELLOW' ||
+        message.new_limits_state == 'RED'
+      ) {
+        itemInfo['limits'] = false
+      } else {
+        itemInfo['limits'] = true
+      }
+      this.items.push(itemInfo)
+      this.calcOverallState()
     },
     update() {
       if (this.availableItems.length !== 0) {
