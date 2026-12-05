@@ -15,6 +15,7 @@ import threading
 import types
 import unittest
 from io import StringIO
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import openc3.script
@@ -29,8 +30,9 @@ from openc3.io.io_multiplexer import IoMultiplexer
 # don't see a RunningScript with no instance.
 _PATCHED_MODULES = (openc3.script, openc3.script.api_shared)
 _saved_attrs = {}
-running_script = None
-RunningScript = None
+# Set in setUpModule. Any so the type checker doesn't treat them as None in the tests.
+running_script: Any = None
+RunningScript: Any = None
 
 
 def setUpModule():
@@ -460,6 +462,8 @@ class TestGotoInStartedFile(unittest.TestCase):
         "child.txt": "PRINT C1\nGOTO 4\nPRINT C3\nPRINT C4\n",
         "parent.py": "lines.append('P1')\nstart('child.py')\nlines.append('P3')\n",
         "child.py": "lines.append('C1')\ngoto(4)\nlines.append('C3')\nlines.append('C4')\n",
+        "marked_parent.py": "lines.append('P1')\nstart('marked_child.py*')\nlines.append('P3')\n",
+        "marked_child.py": "lines.append('C1')\ngoto('marked_child.py', 4)\nlines.append('C3')\nlines.append('C4')\n",
     }
 
     class LineEngine:
@@ -510,7 +514,12 @@ class TestGotoInStartedFile(unittest.TestCase):
         RunningScript.instance = rs
         RunningScript.run_thread = threading.current_thread()
         for target, attribute, value in (
-            (running_script.TargetFile, "body", MagicMock(side_effect=lambda scope, name: self.FILES[name].encode())),
+            (
+                running_script.TargetFile,
+                "body",
+                # Like the real body, ignore the '*' modified marker
+                MagicMock(side_effect=lambda scope, name: self.FILES[name.removesuffix("*")].encode()),
+            ),
             (running_script.ScriptStatusModel, "all", MagicMock(return_value=[])),
             (running_script, "running_script_anycable_publish", MagicMock()),
             (RunningScript, "instrumented_cache", {}),
@@ -536,6 +545,18 @@ class TestGotoInStartedFile(unittest.TestCase):
         self.assertEqual(self.lines, ["P1", "C1", "C4", "P3"])
         self.assertEqual(self.running_script.start_stack, [])
         self.assertEqual(self.running_script.script_status.state, "running")
+
+    def test_goto_by_name_in_file_started_with_modified_marker(self):
+        # start("x.py*") runs the modified x.py, so goto("x.py", 4) must still return to the caller
+        running_script.start("marked_parent.py")
+        self.assertEqual(self.lines, ["P1", "C1", "C4", "P3"])
+        self.assertEqual(self.running_script.start_stack, [])
+
+    def test_start_stack_popped_when_started_file_errors(self):
+        self.FILES = dict(self.FILES, **{"child.py": "raise RuntimeError('boom')\n"})
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            running_script.start("parent.py")
+        self.assertEqual(self.running_script.start_stack, [])
 
     def test_goto_in_top_level_script_completes_script(self):
         # The top level script is not run by start(), so the goto ends the script

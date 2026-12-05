@@ -249,7 +249,9 @@ module OpenC3
         # A file run by start() (e.g. a procedure calling another) can be returned to by goto.
         # Goto, Run From Line, and Execute Selection runs (complete or end_line_no) are not.
         returnable = (!complete and runs_to_end)
-        RunningScript.instance.start_stack.push(procedure_name) if returnable
+        # The '*' modified marker is ignored so start("x.rb*") and goto("x.rb", 5) match
+        stack_name = OpenC3::TargetFile.strip_modified(procedure_name)
+        RunningScript.instance.start_stack.push(stack_name) if returnable
         begin
           if use_script_engine
             if line_no != 1 or !end_line_no.nil?
@@ -265,14 +267,14 @@ module OpenC3
             end
           else
             if bind_variables
-              eval(instrumented_script, RunningScript.instance.script_binding, path, line_no)
+              eval(instrumented_script, RunningScript.instance.script_binding, path, line_no) # rubocop:disable Security/Eval -- runs the user's script
             else
               Object.class_eval(instrumented_script, path, line_no)
             end
           end
-        rescue RunningScript::GotoReturnError => goto_return
+        rescue RunningScript::GotoReturnError => e
           # A goto finished the rest of this file, so return to our caller
-          raise unless returnable and goto_return.procedure_name == procedure_name
+          raise unless returnable and e.procedure_name == stack_name
         ensure
           RunningScript.instance.start_stack.pop if returnable
         end
@@ -280,9 +282,10 @@ module OpenC3
         if complete
           # A goto in a file called by start() returns to that start() so its caller keeps
           # running. Otherwise the goto ran the rest of the script so the script is done.
-          if runs_to_end and RunningScript.instance.start_stack.include?(procedure_name)
-            raise RunningScript::GotoReturnError.new(procedure_name)
+          if runs_to_end and RunningScript.instance.start_stack.include?(stack_name)
+            raise RunningScript::GotoReturnError.new(stack_name)
           end
+
           RunningScript.instance.script_status.state = 'completed'
           RunningScript.instance.script_status.end_time = Time.now.utc.iso8601
           RunningScript.instance.script_status.update(queued: true)
