@@ -156,6 +156,8 @@ module OpenC3
       def start(procedure_name, line_no: 1, end_line_no: nil, bind_variables: false, complete: false)
         RunningScript.instance.execute_while_paused_info = nil
         path = procedure_name
+        # Captured before end_line_no is filled in below for goto / run from line
+        runs_to_end = end_line_no.nil?
 
         # Decide if using script engine
         use_script_engine = false
@@ -244,27 +246,43 @@ module OpenC3
         running = ScriptStatusModel.all(scope: RunningScript.instance.scope, type: 'running')
         running_script_anycable_publish("all-scripts-channel", { type: :start, filename: procedure_name, active_scripts: running.length, scope: RunningScript.instance.scope })
 
-        if use_script_engine
-          if line_no != 1 or !end_line_no.nil?
-            if end_line_no.nil?
-              # Goto line
-              RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no)
+        # A file run by start() (e.g. a procedure calling another) can be returned to by goto.
+        # Goto, Run From Line, and Execute Selection runs (complete or end_line_no) are not.
+        returnable = (!complete and runs_to_end)
+        RunningScript.instance.start_stack.push(procedure_name) if returnable
+        begin
+          if use_script_engine
+            if line_no != 1 or !end_line_no.nil?
+              if end_line_no.nil?
+                # Goto line
+                RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no)
+              else
+                # Execute selection
+                RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no, end_line_no: end_line_no)
+              end
             else
-              # Execute selection
-              RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no, end_line_no: end_line_no)
+              RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name)
             end
           else
-            RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name)
+            if bind_variables
+              eval(instrumented_script, RunningScript.instance.script_binding, path, line_no)
+            else
+              Object.class_eval(instrumented_script, path, line_no)
+            end
           end
-        else
-          if bind_variables
-            eval(instrumented_script, RunningScript.instance.script_binding, path, line_no)
-          else
-            Object.class_eval(instrumented_script, path, line_no)
-          end
+        rescue RunningScript::GotoReturnError => goto_return
+          # A goto finished the rest of this file, so return to our caller
+          raise unless returnable and goto_return.procedure_name == procedure_name
+        ensure
+          RunningScript.instance.start_stack.pop if returnable
         end
 
         if complete
+          # A goto in a file called by start() returns to that start() so its caller keeps
+          # running. Otherwise the goto ran the rest of the script so the script is done.
+          if runs_to_end and RunningScript.instance.start_stack.include?(procedure_name)
+            raise RunningScript::GotoReturnError.new(procedure_name)
+          end
           RunningScript.instance.script_status.state = 'completed'
           RunningScript.instance.script_status.end_time = Time.now.utc.iso8601
           RunningScript.instance.script_status.update(queued: true)
@@ -385,6 +403,18 @@ class RunningScript
   # inside a method or block, so the lines can't run on their own
   class InvalidStartLineError < StandardError; end
 
+  # Raised when a goto finishes the rest of a file that was called with start().
+  # It unwinds the file's original run so start() returns to its caller, which
+  # keeps running instead of the whole script stopping.
+  class GotoReturnError < OpenC3::StopScript
+    attr_reader :procedure_name
+
+    def initialize(procedure_name)
+      super("Goto completed #{procedure_name}")
+      @procedure_name = procedure_name
+    end
+  end
+
   # Goto and Execute Selection run a slice of the file as its own code. A slice
   # that starts inside a method or block leaves a dangling `end`, which used to
   # surface as a confusing SyntaxError. Explain it instead. A whole file that
@@ -426,6 +456,9 @@ class RunningScript
   attr_reader :script_status
   attr_reader :suite_report
   attr_accessor :execute_while_paused_info
+  # Files currently running from start() calls, innermost last. Goto uses it
+  # to return to the caller when it finishes one of them.
+  attr_reader :start_stack
 
   # This REGEX is also found in scripts_controller.rb
   # Matches the following test cases:
@@ -689,6 +722,7 @@ class RunningScript
     @output_io = StringIO.new('', 'r+')
     @capturing_output = false
     @executing_selection = false
+    @start_stack = []
     @output_io_mutex = Mutex.new
     @continue_after_error = true
     @debug_text = nil
@@ -852,6 +886,7 @@ class RunningScript
     @current_file = nil
     @execute_while_paused_info = nil
     @executing_selection = false
+    @start_stack = []
   end
 
   def unique_filename

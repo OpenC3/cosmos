@@ -425,6 +425,102 @@ class TestStartLineValidation(unittest.TestCase):
         mock_instrument.assert_not_called()
 
 
+class TestGotoInStartedFile(unittest.TestCase):
+    """A goto in a file called by start() finishes that file and returns to its caller
+    rather than stopping the whole script"""
+
+    FILES = {
+        "parent.txt": "PRINT P1\nSTART child.txt\nPRINT P3\n",
+        "child.txt": "PRINT C1\nGOTO 4\nPRINT C3\nPRINT C4\n",
+        "parent.py": "lines.append('P1')\nstart('child.py')\nlines.append('P3')\n",
+        "child.py": "lines.append('C1')\ngoto(4)\nlines.append('C3')\nlines.append('C4')\n",
+    }
+
+    class LineEngine:
+        """Minimal script engine: PRINT records a line, START and GOTO call the script API"""
+
+        def __init__(self, running_script, lines):
+            self.running_script = running_script
+            self.lines = lines
+
+        def run_text(self, text, filename=None, line_no=1, end_line_no=None, bind_variables=False):
+            from openc3.script_engines.script_engine import ScriptEngine
+
+            engine = ScriptEngine(self.running_script)
+            engine.run_line = self.run_line
+            engine.run_text(text, filename, line_no, end_line_no, bind_variables)
+
+        def run_line(self, line, lines, filename, line_no):
+            keyword, arg = line.split(" ", 1)
+            if keyword == "PRINT":
+                self.lines.append(arg)
+            elif keyword == "START":
+                running_script.start(arg)
+            elif keyword == "GOTO":
+                running_script.goto(int(arg))
+            return line_no + 1
+
+    def setUp(self):
+        self.lines = []
+        rs = RunningScript.__new__(RunningScript)
+        rs.script_engine = None
+        rs.execute_while_paused_info = None
+        rs.executing_selection = False
+        rs.use_instrumentation = False
+        rs.start_stack = []
+        rs.line_offset = 0
+        rs.script_status = MagicMock(state="running", current_filename="parent.txt")
+        rs.script_globals = {
+            "RunningScript": RunningScript,
+            "lines": self.lines,
+            "start": running_script.start,
+            "goto": running_script.goto,
+        }
+        rs.script_binding = [rs.script_globals, rs.script_globals]
+        rs.id = MagicMock(return_value=1)
+        rs.scope = MagicMock(return_value="DEFAULT")
+        rs.current_filename = lambda: rs.script_status.current_filename
+        self.running_script = rs
+        RunningScript.instance = rs
+        RunningScript.run_thread = threading.current_thread()
+        for target, attribute, value in (
+            (running_script.TargetFile, "body", MagicMock(side_effect=lambda scope, name: self.FILES[name].encode())),
+            (running_script.ScriptStatusModel, "all", MagicMock(return_value=[])),
+            (running_script, "running_script_anycable_publish", MagicMock()),
+            (RunningScript, "instrumented_cache", {}),
+            (RunningScript, "breakpoints", {}),
+        ):
+            patcher = patch.object(target, attribute, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        RunningScript.instance = None
+        RunningScript.run_thread = None
+
+    def test_script_engine_goto_in_started_file_returns_to_caller(self):
+        self.running_script.script_engine = self.LineEngine(self.running_script, self.lines)
+        running_script.start("parent.txt")
+        self.assertEqual(self.lines, ["P1", "C1", "C4", "P3"])
+        self.assertEqual(self.running_script.start_stack, [])
+        self.assertEqual(self.running_script.script_status.state, "running")
+
+    def test_python_goto_in_started_file_returns_to_caller(self):
+        running_script.start("parent.py")
+        self.assertEqual(self.lines, ["P1", "C1", "C4", "P3"])
+        self.assertEqual(self.running_script.start_stack, [])
+        self.assertEqual(self.running_script.script_status.state, "running")
+
+    def test_goto_in_top_level_script_completes_script(self):
+        # The top level script is not run by start(), so the goto ends the script
+        self.running_script.script_engine = self.LineEngine(self.running_script, self.lines)
+        with self.assertRaises(running_script.StopScriptError) as context:
+            self.running_script.script_engine.run_text(self.FILES["child.txt"], filename="child.txt")
+        self.assertNotIsInstance(context.exception, RunningScript.GotoReturnError)
+        self.assertEqual(self.lines, ["C1", "C4"])
+        self.assertEqual(self.running_script.script_status.state, "completed")
+
+
 class TestScriptrunnerPuts(unittest.TestCase):
     def setUp(self):
         # Skip __init__ since it redirects stdout/stderr and talks to Redis
