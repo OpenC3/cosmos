@@ -9,12 +9,11 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
-import json
 
 from openc3.environment import OPENC3_SCOPE
 from openc3.models.db_sharded_model import DbShardedModel
 from openc3.models.model import Model
-from openc3.utilities.store import Store
+from openc3.utilities.db_shard_resolver import DbShardResolver
 
 
 class MicroserviceStatusModel(DbShardedModel, Model):
@@ -23,21 +22,29 @@ class MicroserviceStatusModel(DbShardedModel, Model):
     _db_shard_cache = {}
 
     @classmethod
-    def _lookup_db_shard(cls, name, scope):
-        """Look up db_shard from the corresponding MicroserviceModel."""
-        json_data = Store.hget("openc3_microservices", name)
-        return int(json.loads(json_data).get("db_shard", 0) or 0) if json_data else 0
+    def _lookup_db_shard(cls, name: str, scope: str | None) -> int:
+        """Look up db_shard from the corresponding MicroserviceModel.
+
+        Args:
+            name: Microservice name.
+            scope: Scope name (unused, microservice names include the scope).
+
+        Returns:
+            The microservice's db_shard or 0 if it's unknown.
+        """
+        return DbShardResolver.lookup("microservice", name) or 0
 
     @classmethod
-    def _collect_db_shards(cls, scope):
-        """Collect all unique db_shard values from MicroserviceModels."""
-        db_shards = {0}
-        for name, json_data in Store.hgetall("openc3_microservices").items():
-            decoded_name = name.decode() if isinstance(name, bytes) else name
-            if scope and decoded_name.split("__")[0] != scope:
-                continue
-            db_shards.add(int(json.loads(json_data).get("db_shard", 0) or 0))
-        return db_shards
+    def _collect_db_shards(cls, scope: str | None) -> set[int]:
+        """Collect all unique db_shard values from MicroserviceModels.
+
+        Args:
+            scope: Only count this scope's microservices, or None for every scope.
+
+        Returns:
+            The db_shards, always including 0.
+        """
+        return DbShardResolver.active_db_shards(["openc3_microservices"], name_prefix=f"{scope}__" if scope else None)
 
     # NOTE: The following three class methods are used by the ModelController
     # and are reimplemented to enable various Model class methods to work

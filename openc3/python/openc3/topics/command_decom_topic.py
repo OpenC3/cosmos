@@ -10,13 +10,16 @@
 # if purchased from OpenC3, Inc.
 
 import json
+from typing import TYPE_CHECKING, Any
 
 from openc3.environment import OPENC3_SCOPE
 from openc3.topics.topic import Topic
 from openc3.utilities.json import JsonEncoder
-from openc3.utilities.store import Store
-from openc3.utilities.store_queued import EphemeralStoreQueued
 from openc3.utilities.time import to_nsec_from_epoch
+
+
+if TYPE_CHECKING:
+    from openc3.packets.packet import Packet
 
 
 class CommandDecomTopic(Topic):
@@ -25,7 +28,15 @@ class CommandDecomTopic(Topic):
         Topic.topics("DECOMCMD", scope)
 
     @classmethod
-    def write_packet(cls, packet, scope):
+    def write_packet(cls, packet: "Packet", scope: str) -> None:
+        """Write a command packet's decommutated values to its DECOMCMD topic.
+
+        The topic is written on the target's db_shard through EphemeralStoreQueued.
+
+        Args:
+            packet: The command packet.
+            scope: Scope name.
+        """
         topic = f"{scope}__DECOMCMD__{{{packet.target_name}}}__{packet.packet_name}"
         msg_hash = {
             "time": to_nsec_from_epoch(packet.packet_time),
@@ -60,15 +71,35 @@ class CommandDecomTopic(Topic):
         msg_hash["json_data"] = json.dumps(json_hash, cls=JsonEncoder)
         if packet.extra:
             msg_hash["extra"] = json.dumps(packet.extra, cls=JsonEncoder)
-        db_shard = Store.db_shard_for_target(packet.target_name, scope=scope)
-        EphemeralStoreQueued.instance(db_shard=db_shard).write_topic(topic, msg_hash, minid=Topic.stream_safety_minid())
+        Topic.write_topic(topic, msg_hash, minid=Topic.stream_safety_minid(), queued=True)
 
     @classmethod
-    def get_cmd_item(cls, target_name, packet_name, param_name, type="FORMATTED", scope=OPENC3_SCOPE):
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
-        msg_id, msg_hash = Topic.get_newest_message(
-            f"{scope}__DECOMCMD__{{{target_name}}}__{packet_name}", db_shard=db_shard
-        )
+    def get_cmd_item(
+        cls,
+        target_name: str,
+        packet_name: str,
+        param_name: Any,
+        type: str = "FORMATTED",
+        scope: str = OPENC3_SCOPE,
+    ) -> Any:
+        """Return a parameter's value from the most recently sent command.
+
+        Args:
+            target_name: Target name.
+            packet_name: Command name.
+            param_name: Parameter name, or RECEIVED_COUNT for the command's count.
+            type: Value type to return: RAW, CONVERTED, FORMATTED or WITH_UNITS.
+                Falls back to a lower type (FORMATTED to CONVERTED to RAW) if the
+                parameter doesn't have it.
+            scope: Scope name.
+
+        Returns:
+            The value, or None if the command hasn't been sent.
+
+        Raises:
+            KeyError: If the parameter isn't in the command.
+        """
+        msg_id, msg_hash = Topic.get_newest_message(f"{scope}__DECOMCMD__{{{target_name}}}__{packet_name}")
         if msg_id:
             if param_name == "RECEIVED_COUNT":
                 return int(msg_hash[b"received_count"])
@@ -83,3 +114,4 @@ class CommandDecomTopic(Topic):
                     return value
 
                 return cmd_item[param_name]
+        return None

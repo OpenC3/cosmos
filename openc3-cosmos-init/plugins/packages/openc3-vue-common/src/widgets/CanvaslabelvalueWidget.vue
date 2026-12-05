@@ -31,7 +31,7 @@
 import Widget from './Widget'
 export default {
   mixins: [Widget],
-  emits: ['addItem', 'deleteItem'],
+  emits: ['addItem'],
   data() {
     return {
       valueId: null,
@@ -64,9 +64,6 @@ export default {
     }
     this.valueId = `${this.parameters[0]}__${this.parameters[1]}__${this.parameters[2]}__${type}`
     this.$emit('addItem', this.valueId)
-  },
-  unmounted() {
-    this.$emit('deleteItem', this.valueId)
   },
 }
 </script>

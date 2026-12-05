@@ -108,7 +108,6 @@
             :screen-values="screenValues"
             :screen-time-zone="timeZone"
             @add-item="addItem"
-            @delete-item="deleteItem"
           />
           <value-widget
             v-else
@@ -117,7 +116,6 @@
             :screen-values="screenValues"
             :screen-time-zone="timeZone"
             @add-item="addItem"
-            @delete-item="deleteItem"
           />
         </template>
         <template #item.actions="{ item }">
@@ -563,11 +561,6 @@ export default {
         this.availableItems.push(available[0])
         this.screenValues[available[0]] = [null, null, 0]
       })
-    },
-    deleteItem: function (valueId) {
-      let index = this.screenItems.indexOf(valueId)
-      this.availableItems.splice(index, 1)
-      this.screenItems.splice(index, 1)
     },
 
     // Menu options

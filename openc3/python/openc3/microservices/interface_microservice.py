@@ -22,6 +22,7 @@ import time
 import traceback
 import uuid
 from datetime import datetime, timezone
+from typing import Any
 
 from openc3.config.config_parser import ConfigParser
 from openc3.environment import OPENC3_SCOPE
@@ -119,7 +120,23 @@ class InterfaceCmdHandlerThread:
         # receive_commands does a while True and does not return
         InterfaceTopic.receive_commands(self.process_cmd, self.interface, self.scope, db_shard=self.db_shard)
 
-    def process_cmd(self, topic, msg_id, msg_hash, _redis):
+    def process_cmd(self, topic: str, msg_id: str, msg_hash: Any, _redis: Any) -> str | None:
+        """Handle a message from one of the interface's command topics.
+
+        Handles system events, directives to the interface itself (connect,
+        shutdown, raw writes, etc.) and commands to its targets. A shutdown
+        clears the interface's topics, each on its own db_shard.
+
+        Args:
+            topic: Topic the message was read from.
+            msg_id: Id of the message.
+            msg_hash: The message fields (bytes keys and values).
+            _redis: Redis connection the message was read with (unused).
+
+        Returns:
+            The ack result (SUCCESS, SHUTDOWN, details JSON or an error message),
+            or None to not ack.
+        """
         # OpenC3.with_context(msg_hash) do
         release_critical = False
         critical_model = None
@@ -149,7 +166,7 @@ class InterfaceCmdHandlerThread:
             if msg_hash.get(b"shutdown"):
                 self.logger.info(f"{self.interface.name}: Shutdown requested")
                 InterfaceTopic.clear_topics(
-                    InterfaceTopic.topics(self.interface, scope=self.scope), db_shard=self.db_shard
+                    InterfaceTopic.topics(self.interface, scope=self.scope), non_target_db_shard=self.db_shard
                 )
                 return "SHUTDOWN"
             if msg_hash.get(b"connect"):
@@ -556,7 +573,12 @@ class RouterTlmHandlerThread:
             self.logger.error(f"{self.router.name}: Telemetry handler thread died: {traceback.format_exc()}")
             raise
 
-    def run(self):
+    def run(self) -> None:
+        """Handle the router's directives and route its targets' telemetry until shutdown.
+
+        A shutdown clears only the router's own command topic. Its targets'
+        TELEMETRY topics are still being read by the log and decom microservices.
+        """
         generator = RouterTopic.receive_telemetry(self.router, scope=self.scope, db_shard=self.db_shard)
         topic, msg_id, msg_hash, _redis = next(generator)
         result = None
@@ -583,7 +605,9 @@ class RouterTlmHandlerThread:
 
                 if msg_hash.get(b"shutdown"):
                     self.logger.info(f"{self.router.name}: Shutdown requested")
-                    RouterTopic.clear_topics(RouterTopic.topics(self.router, scope=self.scope), db_shard=self.db_shard)
+                    # Only clear the router's own command topic. Its targets' TELEMETRY
+                    # topics are still being read by the log and decom microservices.
+                    RouterTopic.clear_topics([topic], db_shard=self.db_shard)
                     result = "SHUTDOWN"
                 elif msg_hash.get(b"connect"):
                     self.logger.info(f"{self.router.name}: Connect requested")

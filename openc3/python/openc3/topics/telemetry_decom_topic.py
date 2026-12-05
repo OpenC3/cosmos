@@ -10,20 +10,38 @@
 # if purchased from OpenC3, Inc.
 
 import json
+from typing import TYPE_CHECKING
 
 from openc3.models.cvt_model import CvtModel
 from openc3.topics.topic import Topic
 from openc3.utilities.json import JsonEncoder
-from openc3.utilities.store import Store
-from openc3.utilities.store_queued import EphemeralStoreQueued
 from openc3.utilities.time import to_nsec_from_epoch
+
+
+if TYPE_CHECKING:
+    from openc3.packets.packet import Packet
 
 
 class TelemetryDecomTopic(Topic):
     @classmethod
-    def write_packet(cls, packet, id=None, include_limits_states=True, scope=None, queued=False):
-        """queued: Queue the stream and CVT writes to be flushed in a pipelined batch
-        (EphemeralStoreQueued / StoreQueued) rather than writing them directly"""
+    def write_packet(
+        cls,
+        packet: "Packet",
+        id: str | None = None,
+        include_limits_states: bool = True,
+        scope: str | None = None,
+        queued: bool = False,
+    ) -> None:
+        """Write a packet's decommutated values to its DECOM topic and, unless stored, the CVT.
+
+        Args:
+            packet: The telemetry packet.
+            id: Message id (e.g. the raw packet's id), None to generate one.
+            include_limits_states: Whether to include the items' limits states.
+            scope: Scope name.
+            queued: Queue the stream and CVT writes to be flushed in a pipelined batch
+                (EphemeralStoreQueued / StoreQueued) rather than writing them directly.
+        """
         # OpenC3.in_span("write_packet") do
         # Need to build a JSON hash of the decommutated data
         # Support "downward typing"
@@ -47,13 +65,9 @@ class TelemetryDecomTopic(Topic):
         }
         if packet.extra:
             msg_hash["extra"] = json.dumps(packet.extra, cls=JsonEncoder)
-        db_shard = Store.db_shard_for_target(packet.target_name, scope=scope)
         topic = f"{scope}__DECOM__{{{packet.target_name}}}__{packet.packet_name}"
         minid = Topic.stream_safety_minid(id)
-        if queued:
-            EphemeralStoreQueued.instance(db_shard=db_shard).write_topic(topic, msg_hash, id, minid=minid)
-        else:
-            Topic.write_topic(topic, msg_hash, id, db_shard=db_shard, minid=minid)
+        Topic.write_topic(topic, msg_hash, id, minid=minid, queued=queued)
 
         if not packet.stored:
             # Also update the current value table with the latest decommutated data
