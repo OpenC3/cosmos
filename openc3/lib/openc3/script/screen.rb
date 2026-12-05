@@ -26,10 +26,11 @@ module OpenC3
         screen_list = {}
         filenames = JSON.parse(response.body)
         filenames.each do |filename|
-          # TARGET/screens/filename.txt
+          # TARGET/screens/filename.txt or TARGET/screens/sub/filename.txt
+          # (with a trailing '*' if modified) is screen FILENAME or SUB/FILENAME
           split_filename = filename.split('/')
           target_name = split_filename[0]
-          screen_name = File.basename(filename, '.txt').to_s.upcase
+          screen_name = split_filename[2..].join('/').sub(/\.txt\*?$/, '').upcase
           screen_list[target_name] ||= []
           screen_list[target_name] << screen_name
         end

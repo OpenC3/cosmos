@@ -8449,7 +8449,7 @@ stash_delete("run_count")
 
 ## Telemetry Screens
 
-These methods allow the user to open, close or create unique telemetry screens from within a test procedure.
+These methods allow the user to open, close or create unique telemetry screens from within a test procedure. A screen in a subdirectory of the target's screens directory includes the subdirectory in its name, e.g. `display_screen("INST", "SUBSYSTEMS/THERMAL")` opens `INST/screens/subsystems/thermal.txt`.
 
 ### display_screen
 
@@ -8622,13 +8622,13 @@ delete_screen("INST", "ADCS")
 
 <span class="since-heading"><span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.6.0</span></span>
 
-Returns a hash of available telemetry screens keyed by target name, where each value is a list of screen names for that target.
+Returns a hash of available telemetry screens keyed by target name, where each value is a list of screen names for that target. A screen in a subdirectory of the target's screens directory includes the subdirectory in its name, e.g. `POWER/BATTERY` for `TARGET/screens/power/battery.txt`.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
-get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ...], 'INST2': [...]}
+get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ..., 'SUBSYSTEMS/THERMAL'], 'INST2': [...]}
 ```
 
 </TabItem>
@@ -8636,7 +8636,7 @@ get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ...], 'INST2': [...]}
 <TabItem value="ruby" label="Ruby Example">
 
 ```ruby
-get_screen_list() # => {"INST" => ["ADCS", "COMMANDING", ...], "INST2" => [...]}
+get_screen_list() # => {"INST" => ["ADCS", "COMMANDING", ..., "SUBSYSTEMS/THERMAL"], "INST2" => [...]}
 ```
 
 </TabItem>
