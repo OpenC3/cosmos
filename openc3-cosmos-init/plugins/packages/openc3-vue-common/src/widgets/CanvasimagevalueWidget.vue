@@ -49,7 +49,7 @@ import ImageLoader from './ImageLoader'
 
 export default {
   mixins: [Widget, ImageLoader],
-  emits: ['addItem', 'deleteItem', 'open'],
+  emits: ['addItem', 'open'],
   data: function () {
     return {
       images: [],
@@ -142,9 +142,6 @@ export default {
         }
       }
     }
-  },
-  unmounted: function () {
-    this.$emit('deleteItem', this.valueId)
   },
   methods: {
     clickHandler() {

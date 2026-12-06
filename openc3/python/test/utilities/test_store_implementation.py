@@ -17,6 +17,7 @@ from valkey.backoff import EqualJitterBackoff
 from valkey.exceptions import BusyLoadingError, ConnectionError, TimeoutError
 from valkey.retry import Retry
 
+from openc3.utilities.db_shard_resolver import DbShardResolver
 from openc3.utilities.store_implementation import EphemeralStore, Store
 from test.test_helper import mock_redis, set_target_db_shard
 
@@ -93,7 +94,9 @@ class TestDbShardForTarget(unittest.TestCase):
         # Moving the target isn't seen until the cache times out
         Store.instance(db_shard=0).hset("DEFAULT__openc3_targets", "INST", '{"name": "INST", "db_shard": 2}')
         self.assertEqual(Store.db_shard_for_target("INST", scope="DEFAULT"), 1)
-        with patch("time.time", return_value=Store._db_shard_cache["DEFAULT__INST"][1] + Store.DB_SHARD_CACHE_TIMEOUT):
+        # The cache entry holds its expiry time on the monotonic clock
+        expires_at = DbShardResolver._target_cache["DEFAULT__INST"][1]
+        with patch("openc3.utilities.db_shard_resolver.time.monotonic", return_value=expires_at):
             self.assertEqual(Store.db_shard_for_target("INST", scope="DEFAULT"), 2)
 
     def test_rereads_a_target_whose_cached_db_shard_was_cleared(self):

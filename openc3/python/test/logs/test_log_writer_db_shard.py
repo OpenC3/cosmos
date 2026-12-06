@@ -54,7 +54,7 @@ class TestLogWriterDbShard(unittest.TestCase):
         # Don't start a cycle thread, the test runs a single pass of it below
         with patch.object(LogWriter, "cycle_thread", True):
             writer = LogWriter("DEFAULT/logs")
-        exact_trim = lambda topic, minid, approximate=True, limit=0, db_shard=0: original_trim(  # noqa: E731
+        exact_trim = lambda topic, minid, approximate=True, limit=0, db_shard=None: original_trim(  # noqa: E731
             topic, minid, False, limit, db_shard=db_shard
         )
         writer.cleanup_offsets = [dict.fromkeys(topics, "3-0")]

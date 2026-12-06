@@ -108,7 +108,6 @@
             :screen-values="screenValues"
             :screen-time-zone="timeZone"
             @add-item="addItem"
-            @delete-item="deleteItem"
           />
           <value-widget
             v-else
@@ -117,7 +116,6 @@
             :screen-values="screenValues"
             :screen-time-zone="timeZone"
             @add-item="addItem"
-            @delete-item="deleteItem"
           />
         </template>
         <template #item.actions="{ item }">
@@ -207,6 +205,7 @@
 import { Cable, OpenC3Api } from '@openc3/js-common/services'
 import { TimeFilters } from '@openc3/vue-common/util'
 import { ValueWidget, ValuelimitsbarWidget } from '@openc3/vue-common/widgets'
+import { targetDeleted } from './configEvents'
 
 export default {
   components: {
@@ -347,10 +346,10 @@ export default {
       })
     this.cable
       .createSubscription('ConfigEventsChannel', window.openc3Scope, {
-        received: (data) => {
+        // Each batch arrives already parsed, as an array of events
+        received: (events) => {
           this.cable.recordPing()
-          const parsed = JSON.parse(data)
-          this.handleConfigEvents(parsed)
+          this.handleConfigEvents(events)
         },
       })
       .then((configSubscription) => {
@@ -492,12 +491,10 @@ export default {
     updateIgnored() {
       this.$emit('update:modelValue', this.ignored)
     },
-    handleConfigEvents(config) {
-      for (let event of config) {
-        // When a target is deleted we refresh the list of items
-        if (event['kind'] === 'deleted' && event['type'] === 'target') {
-          this.updateOutOfLimits()
-        }
+    handleConfigEvents(events) {
+      // When a target is deleted we refresh the list of items
+      if (targetDeleted(events)) {
+        this.updateOutOfLimits()
       }
     },
     handleMessages(messages) {
@@ -583,11 +580,6 @@ export default {
         this.availableItems.push(available[0])
         this.screenValues[available[0]] = [null, null, 0]
       })
-    },
-    deleteItem: function (valueId) {
-      let index = this.screenItems.indexOf(valueId)
-      this.availableItems.splice(index, 1)
-      this.screenItems.splice(index, 1)
     },
 
     // Menu options

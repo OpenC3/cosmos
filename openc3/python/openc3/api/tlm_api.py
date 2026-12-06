@@ -37,7 +37,7 @@ from openc3.utilities.extract import (
     extract_fields_from_tlm_text,
 )
 from openc3.utilities.questdb_client import TlmItem
-from openc3.utilities.store import Store
+from openc3.utilities.store import Store  # noqa: F401 - kept for star imports
 
 
 WHITELIST.extend(
@@ -350,8 +350,7 @@ def get_tlm_buffer(*args: str, scope: str = OPENC3_SCOPE, timeout: float = 5) ->
         return DecomInterfaceTopic.get_tlm_buffer(target_name, packet_name, timeout=timeout, scope=scope)
     else:
         topic = f"{scope}__TELEMETRY__{{{target_name}}}__{packet_name}"
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
-        msg_id, msg_hash = Topic.get_newest_message(topic, db_shard=db_shard)
+        msg_id, msg_hash = Topic.get_newest_message(topic)
         if msg_id:
             # Decode the keys for user convenience
             return {k.decode(): v for (k, v) in msg_hash.items()}
@@ -746,8 +745,7 @@ def subscribe_packets(packets: list[list[str]], scope: str = OPENC3_SCOPE) -> st
             scope=scope,
         )
         topic = f"{scope}__DECOM__{{{target_name}}}__{packet_name}"
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
-        id_, _ = Topic.get_newest_message(topic, db_shard=db_shard)
+        id_, _ = Topic.get_newest_message(topic)
         result[topic] = id_ if id_ else "0-0"
 
     mylist = []
@@ -780,25 +778,14 @@ def get_packets(id: str, count: int = 1000, scope: str = OPENC3_SCOPE) -> tuple[
     # Convert it back into a dict to create a lookup
     lookup = dict(zip(items[::2], items[1::2], strict=False))
     packets = []
-    # Group topics by db_shard for multi-db_shard support
-    db_shard_groups = {}
-    for topic, offset in lookup.items():
-        target_name = Topic.target_name_from_topic(topic)
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
-        if db_shard not in db_shard_groups:
-            db_shard_groups[db_shard] = {"topics": [], "offsets": []}
-        db_shard_groups[db_shard]["topics"].append(topic)
-        db_shard_groups[db_shard]["offsets"].append(offset)
-    for db_shard, group in db_shard_groups.items():
-        for topic, topic_id, msg_hash, _ in Topic.read_topics(
-            group["topics"], group["offsets"], None, count, db_shard=db_shard
-        ):
-            lookup[topic] = topic_id  # save the new ID
-            # decode the binary string keys and values to strings
-            msg_hash = {k.decode(): v.decode() for (k, v) in msg_hash.items()}
-            json_hash = json.loads(msg_hash["json_data"])
-            msg_hash.pop("json_data")
-            packets.append(msg_hash | json_hash)
+    # Topic reads each topic from its target's db_shard. Always don't block.
+    for topic, topic_id, msg_hash, _ in Topic.read_topics(list(lookup.keys()), list(lookup.values()), None, count):
+        lookup[topic] = topic_id  # save the new ID
+        # decode the binary string keys and values to strings
+        msg_hash = {k.decode(): v.decode() for (k, v) in msg_hash.items()}
+        json_hash = json.loads(msg_hash["json_data"])
+        msg_hash.pop("json_data")
+        packets.append(msg_hash | json_hash)
     mylist = []
     for k, v in lookup.items():
         mylist += [k, v]

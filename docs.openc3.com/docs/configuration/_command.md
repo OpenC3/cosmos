@@ -89,6 +89,8 @@ Command Packets and Parameters can be named however you want with very few excep
 
 Command Authority can be enabled in the Admin Console under the Scopes tab and is enabled scope wide. Once Command Authority is enabled, individual users can take and release Command Authority which enables exclusive command and script access to that target for that user. Without taking Command Authority, users can not send a command or start a script under that target. Note, commands or scripts scheduled with Calendar or Autonomic are not affected by Command Authority.
 
+Command Authority is only checked when a script starts, against the target the script lives under. The commands a running script sends are not checked against Command Authority, so a script under one target can command other targets, including targets whose authority another user holds. Role permissions still apply to those commands. See [Scripts and Command Authority](/docs/guides/roles-permissions#scripts-and-command-authority) for how to limit which targets users can command from scripts.
+
 ![Command Authority](/img/cmd_tlm_server/cmd_authority.png)
 ![Command Authority in CmdTlm Server](/img/cmd_tlm_server/targets.png)
 

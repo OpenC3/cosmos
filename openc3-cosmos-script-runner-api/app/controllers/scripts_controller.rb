@@ -100,8 +100,11 @@ class ScriptsController < ApplicationController
         plugin = OpenC3::TargetModel.plugin_version_label(name.split('/')[0], scope: scope)
         ::VersionStore.seed_initial_if_empty(scope: scope, name: name, body: file, plugin: plugin)
       end
+      # Users who can edit take the lock on open so no one else edits the script
+      # at the same time. Read-only users never take it, so they can view a
+      # script without locking out the people who can edit it.
       locked = Script.locked?(scope, name)
-      unless locked
+      if !locked and authorized?('script_edit')
         Script.lock(scope, name, username())
       end
       breakpoints = Script.get_breakpoints(scope, name)
@@ -129,7 +132,7 @@ class ScriptsController < ApplicationController
     return unless authorization('script_view')
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
-    unless lifecycle_enabled?()
+    unless Script.lifecycle_enabled?
       render json: { status: 'error', message: 'Script lifecycle is not enabled' }, status: :bad_request
       return
     end
@@ -143,7 +146,7 @@ class ScriptsController < ApplicationController
     return unless authorization('script_edit')
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
-    unless lifecycle_enabled?()
+    unless Script.lifecycle_enabled?
       render json: { status: 'error', message: 'Script lifecycle is not enabled' }, status: :bad_request
       return
     end
@@ -189,7 +192,7 @@ class ScriptsController < ApplicationController
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
     return unless authorize_overlay_write(name)
-    if lifecycle_enabled?() and lifecycle_state(scope, name) == 'approved'
+    if Script.lifecycle_enabled? and lifecycle_state(scope, name) == 'approved'
       render json: { status: 'error', message: 'Script is approved and cannot be modified. Move it back to review to edit.' }, status: :forbidden
       return
     end
@@ -230,7 +233,7 @@ class ScriptsController < ApplicationController
     return unless authorization('script_run', target_name: target_name)
     # Users with only the script_run (runner) permission may only run
     # approved scripts. Users who can edit may run any lifecycle state.
-    if lifecycle_enabled?() and (state = lifecycle_state(scope, name)) and state != 'approved' and !authorization('script_edit')
+    if Script.lifecycle_enabled? and (state = lifecycle_state(scope, name)) and state != 'approved' and !authorization('script_edit')
       return
     end
     # TODO 7.0: Should suiteRunner be snake case?
@@ -297,7 +300,7 @@ class ScriptsController < ApplicationController
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
     return unless authorize_overlay_write(name)
-    if lifecycle_enabled?() and lifecycle_state(scope, name) == 'approved'
+    if Script.lifecycle_enabled? and lifecycle_state(scope, name) == 'approved'
       render json: { status: 'error', message: 'Script is approved and cannot be deleted. Move it back to review to delete.' }, status: :forbidden
       return
     end
@@ -414,16 +417,6 @@ class ScriptsController < ApplicationController
       return "Invalid method: #{method.inspect}"
     end
     nil
-  end
-
-  # Whether the Script Lifecycle feature is active: the Admin/Settings flag is
-  # on AND the git-backed version store is available (Enterprise). Both are
-  # required since the lifecycle is tracked as git commits/tags.
-  def lifecycle_enabled?
-    return false unless Script.lifecycle_enabled?
-    setting = OpenC3::SettingModel.get(name: 'script_runner_lifecycle')
-    return false unless setting
-    setting['data'] == true or setting['data'] == 'true'
   end
 
   # Current lifecycle state for the create/run/destroy gates. The lookup hits
