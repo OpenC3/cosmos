@@ -251,7 +251,7 @@ class XtceConverter:
 
         for packet_name, packet in commands[target_name].items():
             for item in packet.sorted_items:
-                if item.data_type != "DERIVED" and item.array_size is not None and item.array_size < 0:
+                if item.data_type != "DERIVED" and item.array_size is not None and item.array_size <= 0:
                     raise ValueError(
                         f"XTCE export does not support variable-size command array {packet_name}/{item.name}"
                     )

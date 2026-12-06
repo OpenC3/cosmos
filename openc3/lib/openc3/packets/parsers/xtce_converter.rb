@@ -325,7 +325,7 @@ module OpenC3
       commands[target_name].each do |packet_name, packet|
         packet.sorted_items.each do |item|
           next if item.data_type == :DERIVED
-          if item.array_size&.negative?
+          if item.array_size && item.array_size <= 0
             raise ArgumentError, "XTCE export does not support variable-size command array #{packet_name}/#{item.name}"
           end
 

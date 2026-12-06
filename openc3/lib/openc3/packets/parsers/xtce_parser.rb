@@ -592,7 +592,7 @@ module OpenC3
         dimensions = element.at_xpath('./*[local-name()="DimensionList"]') || array_type.dimensions
         raise ArgumentError, "Array #{item_name} has no dimensions in its entry or type" unless dimensions
 
-        array_bit_size = process_array_type(dimensions, bit_size)
+        array_bit_size = process_array_type(dimensions, bit_size, item_name)
       else
         array_bit_size = nil # in define_item, nil indicates the item is not an array
       end
@@ -665,34 +665,24 @@ module OpenC3
       return [object, type, data_type, array_type]
     end
 
-    def process_array_type(element, bit_size)
+    def process_array_type(element, bit_size, item_name)
+      dimensions = element.xpath('./*[local-name()="Dimension"]')
+      raise ArgumentError, "Array #{item_name} has no dimensions in its entry or type" if dimensions.empty?
+
       array_num_items = 1
-      # Need to determine dimensions
-      xtce_recurse_element(element) do |block_element|
-        if block_element.name == 'Dimension'
-          starting_index = 0
-          ending_index = 0
-          block_element.children.each do |child_element|
-            if child_element.name == 'StartingIndex'
-              child_element.children.each do |child_element2|
-                if child_element2.name == 'FixedValue'
-                  starting_index = child_element2.text.to_i
-                end
-              end
-            elsif child_element.name == 'EndingIndex'
-              child_element.children.each do |child_element2|
-                if child_element2.name == 'FixedValue'
-                  ending_index = child_element2.text.to_i
-                end
-              end
-              array_num_items *= ((ending_index - starting_index).abs + 1)
-            end
-            false # Don't recurse again
+      dimensions.each do |dimension|
+        starting_index, ending_index = ['StartingIndex', 'EndingIndex'].map do |bound|
+          values = dimension.xpath("./*[local-name()='#{bound}']/*")
+          message = "Array #{item_name} #{bound} must be a fixed integer"
+          raise ArgumentError, message unless values.one? && values.first.name == 'FixedValue'
+
+          begin
+            xtce_integer(values.first.text)
+          rescue ArgumentError
+            raise ArgumentError, message
           end
-          false # Don't recurse again
-        else
-          true # Keep recursing
         end
+        array_num_items *= ((ending_index - starting_index).abs + 1)
       end
       array_num_items * bit_size
     end

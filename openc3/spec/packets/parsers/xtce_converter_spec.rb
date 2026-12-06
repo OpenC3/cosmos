@@ -799,6 +799,23 @@ module OpenC3
         end
       end
 
+      it "rejects zero-size command arrays with or without VARIABLE_BIT_SIZE" do
+        ['', '    VARIABLE_BIT_SIZE LENGTH 8 0'].each do |size_definition|
+          config = PacketConfig.new
+          Tempfile.create('zero-array') do |file|
+            file.puts "COMMAND TGT1 RECORD BIG_ENDIAN"
+            file.puts "  APPEND_PARAMETER LENGTH 8 UINT 0 255 0"
+            file.puts "  APPEND_ARRAY_PARAMETER DATA 8 UINT 0"
+            file.puts size_definition
+            file.flush
+            config.process_file(file.path, 'TGT1')
+          end
+          Dir.mktmpdir do |dir|
+            expect { config.to_xtce(dir, nil) }.to raise_error(ArgumentError, /variable-size command array.*RECORD.*DATA/)
+          end
+        end
+      end
+
       it "converts simple tlm and aliases name" do
         expected_tf = telemetry_file("TGT1") do |telem_file|
           sample_simple_tlm_packet_with_alias(telem_file)

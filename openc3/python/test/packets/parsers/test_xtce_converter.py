@@ -616,6 +616,21 @@ class TestXtceConverter(unittest.TestCase):
         ):
             self.pc.to_xtce(directory)
 
+    def test_zero_size_command_array_is_rejected(self):
+        for size_definition in ("", "    VARIABLE_BIT_SIZE LENGTH 8 0\n"):
+            with self.subTest(size_definition=size_definition):
+                self.pc = PacketConfig()
+                self.process_config(
+                    "COMMAND TGT1 RECORD BIG_ENDIAN\n"
+                    "  APPEND_PARAMETER LENGTH 8 UINT 0 255 0\n"
+                    "  APPEND_ARRAY_PARAMETER DATA 8 UINT 0\n" + size_definition
+                )
+                with (
+                    tempfile.TemporaryDirectory() as directory,
+                    self.assertRaisesRegex(ValueError, "variable-size command array.*RECORD.*DATA"),
+                ):
+                    self.pc.to_xtce(directory)
+
     def test_empty_string_and_binary_defaults_are_preserved(self):
         self.process_config(
             'COMMAND TGT1 CMD1 BIG_ENDIAN\n  APPEND_PARAMETER NAME 64 STRING ""\n  APPEND_PARAMETER DATA 64 BLOCK ""\n'

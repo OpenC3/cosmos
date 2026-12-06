@@ -15,7 +15,7 @@ Importing is more permissive: files declaring XTCE 1.0, 1.1 or 1.2 are all accep
 
 Files exported by COSMOS 7.2 and earlier import here. The reverse is not guaranteed: whole fixed-size command arrays are now written as `ArgumentRefEntry`, with their dimensions on the referenced `ArrayArgumentType`. A 7.2 importer does not recognize this form and reports `Referenced Parameter/Argument has no xtce_encoding`. It also reads a binary `initialValue` as a literal string unless it is `0x` prefixed, so a `hexBinary` default is silently taken as text. Import an .xtce file with an older COSMOS only if it has no array command arguments and no binary defaults.
 
-The Ruby and Python exporters reject variable-size command arrays with a clear error because their runtime length cannot be inferred from a fixed dimension. Use a fixed-size command array when exporting to XTCE. On import, an array must supply dimensions on its entry or its type; entry-level dimensions take precedence. Missing dimensions are an error rather than an assumed one-element array.
+The Ruby and Python exporters reject variable-size command arrays (`array_size` zero or negative) with a clear error because their runtime length cannot be inferred from a fixed dimension. This includes zero-size arrays using `VARIABLE_BIT_SIZE`; their native COSMOS behavior is unchanged. Use a fixed-size command array when exporting to XTCE. On import, an array must supply a non-empty dimension list with fixed integer starting and ending bounds on its entry or its type; entry-level dimensions take precedence. Missing, malformed or dynamic dimensions are errors rather than an assumed one-element array.
 
 ## How Packets Are Structured on Export
 
