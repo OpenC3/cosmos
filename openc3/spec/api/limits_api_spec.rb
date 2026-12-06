@@ -157,6 +157,20 @@ module OpenC3
         expect(@api.get_limits("INST", "HEALTH_STATUS", "TEMP1")['CUSTOM']).to eql([0.0, 10.0, 20.0, 30.0])
       end
 
+      it "logs the limits with their names" do
+        messages = []
+        allow(Logger).to receive(:info) { |message, **| messages << message }
+        @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0)
+        @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 1.0, 4.0, 5.0, 2.0, 3.0, 'DEFAULT', 10, false)
+        expected = [
+          "Setting 'INST HEALTH_STATUS TEMP1' limits to red_low: 0.0, yellow_low: 10.0, yellow_high: 20.0, red_high: 30.0 " \
+          "in set CUSTOM with persistence  as enabled true",
+          "Setting 'INST HEALTH_STATUS TEMP1' limits to red_low: 0.0, yellow_low: 1.0, yellow_high: 4.0, red_high: 5.0, " \
+          "green_low: 2.0, green_high: 3.0 in set DEFAULT with persistence 10 as enabled false",
+        ]
+        expect(messages).to eql(expected)
+      end
+
       it "complains about items with change limits" do
         add_change_limits("TEMP1")
         expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0) }.to \

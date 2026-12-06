@@ -230,6 +230,10 @@ def set_limits(
     existing limits. Every packet is validated before any is changed, so a
     validation error does not leave a partial update.
 
+    Each changed packet logs a message naming every limit, for example
+    "red_low: 0.0, yellow_low: 1.0, ...", and writes the same text as the
+    message of a LIMITS_SETTINGS event.
+
     Args:
         target_name: Target name.
         packet_name: Packet name. LATEST applies to every packet which
@@ -299,10 +303,11 @@ def set_limits(
         item["limits"][limits_set] = limits
 
         message = (
-            f"Setting '{target_name} {name} {item_name}' limits to {red_low} {yellow_low} {yellow_high} {red_high}"
+            f"Setting '{target_name} {name} {item_name}' limits to red_low: {red_low}, yellow_low: {yellow_low}, "
+            f"yellow_high: {yellow_high}, red_high: {red_high}"
         )
         if green_low is not None and green_high is not None:
-            message += f" {green_low} {green_high}"
+            message += f", green_low: {green_low}, green_high: {green_high}"
         message += f" in set {limits_set} with persistence {persistence} as enabled {enabled}"
         Logger.info(message, scope=scope)
 
