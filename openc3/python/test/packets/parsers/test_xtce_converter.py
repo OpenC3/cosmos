@@ -13,6 +13,7 @@ import os
 import sys
 import tempfile
 import unittest
+from itertools import product
 
 from lxml import etree
 
@@ -615,6 +616,42 @@ class TestXtceConverter(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "variable-size command array.*RECORD.*DATA"),
         ):
             self.pc.to_xtce(directory)
+
+    def test_generated_id_parameter_type_names_are_reserved_for_arguments(self):
+        for collision, array, reverse in product(
+            ("none", "id type", "argument name", "id name"), (False, True), (False, True)
+        ):
+            with self.subTest(collision=collision, array=array, reverse=reverse):
+                self.pc = PacketConfig()
+                argument = (
+                    "APPEND_ARRAY_PARAMETER CMD_X 16 UINT 32" if array else "APPEND_PARAMETER CMD_X 16 UINT 0 65535 513"
+                )
+                record = f"COMMAND TGT1 RECORD BIG_ENDIAN\n  APPEND_ID_PARAMETER X 8 UINT 0 255 7\n  {argument}\n"
+                if collision == "argument name":
+                    record += "  APPEND_PARAMETER RECORD_CMD_X 8 UINT 0 255 3\n"
+                record += "  APPEND_PARAMETER MARKER 8 UINT 0 255 90\n"
+                control = "COMMAND TGT1 CONTROL BIG_ENDIAN\n"
+                if collision == "id name":
+                    control += "  APPEND_ID_PARAMETER RECORD_CMD_X 8 UINT 0 255 9\n"
+                control += "  APPEND_PARAMETER Z 8 UINT 0 255 0\n"
+                commands = [control, record] if reverse else [record, control]
+                telemetry_item = "Y" if collision == "none" else "X"
+                self.process_config(
+                    f"TELEMETRY TGT1 STATUS BIG_ENDIAN\n  APPEND_ITEM {telemetry_item} 8 UINT\n" + "".join(commands)
+                )
+                with tempfile.TemporaryDirectory() as directory:
+                    self.pc.to_xtce(directory)
+                    path = os.path.join(directory, "TGT1/cmd_tlm/tgt1.xtce")
+                    self.assert_schema_valid(path)
+                    doc = etree.parse(path)
+                    stem = "CMD_X" if collision == "none" else "RECORD_CMD_X"
+                    if collision in ("argument name", "id name"):
+                        stem = "RECORD__CMD_X"
+                    suffix = "_ArrayType" if array else "_Type"
+                    reference = doc.find(
+                        ".//{*}MetaCommand[@name='RECORD_Base']/{*}ArgumentList/{*}Argument[@name='CMD_X']"
+                    )
+                    self.assertEqual(reference.get("argumentTypeRef"), stem + suffix)
 
     def test_zero_size_command_array_is_rejected(self):
         for size_definition in ("", "    VARIABLE_BIT_SIZE LENGTH 8 0\n"):

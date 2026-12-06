@@ -119,14 +119,23 @@ class XtceConverter:
         for packet in reversed(packets):
             cmd_or_tlm_hash[target_name][packet.packet_name] = packet
 
-    def _create_xtce_file(self, filename, target_name, commands, telemetry):
-        """Create an XTCE XML file for a target
+    def _create_xtce_file(
+        self,
+        filename: str,
+        target_name: str,
+        commands: dict[str, dict[str, Packet]],
+        telemetry: dict[str, dict[str, Packet]],
+    ) -> None:
+        """Create an XTCE XML file for a target.
 
         Args:
             filename (str): Path to the output file
             target_name (str): Name of the target
             commands (dict): Command packets hash
             telemetry (dict): Telemetry packets hash
+
+        Raises:
+            ValueError: A command array has no fixed size to export.
         """
         # Create root element with namespaces
         nsmap = {
@@ -146,7 +155,7 @@ class XtceConverter:
         self._create_telemetry(root, telemetry, target_name)
 
         # Create command metadata
-        self._create_commands(root, commands, target_name)
+        self._create_commands(root, commands, target_name, telemetry)
 
         # Write to file
         tree = etree.ElementTree(root)
@@ -235,13 +244,20 @@ class XtceConverter:
                 )
                 self._process_entry_list(container, packet, "TELEMETRY")
 
-    def _create_commands(self, root: etree._Element, commands: dict[str, dict[str, Packet]], target_name: str) -> None:
+    def _create_commands(
+        self,
+        root: etree._Element,
+        commands: dict[str, dict[str, Packet]],
+        target_name: str,
+        telemetry: dict[str, dict[str, Packet]],
+    ) -> None:
         """Create command metadata with a separate type for each command argument.
 
         Args:
             root: XML root element
             commands (dict): Command packets hash
             target_name (str): Name of the target
+            telemetry: Telemetry packets keyed by target and packet name.
 
         Raises:
             ValueError: A command array has no fixed size to export.
@@ -267,7 +283,19 @@ class XtceConverter:
             for item in packet.sorted_items
             if item.data_type != "DERIVED"
         )
-        reserved_names = set(name_counts)
+        # Ruby emits IDs as parameters in the shared argument type namespace.
+        # Reserve the same names for ordinary arguments even though Python keeps
+        # IDs as arguments, so both exporters use the same argument type names.
+        telemetry_names = {
+            item.name for packet in telemetry.get(target_name, {}).values() for item in packet.sorted_items
+        }
+        parameter_type_names = {
+            ("CMD_" if item.name in telemetry_names else "") + item.name
+            for packet in commands[target_name].values()
+            for item in (packet.id_items or [])
+            if item.data_type != "DERIVED"
+        }
+        reserved_names = set(name_counts) | parameter_type_names
 
         # MetaCommandSet
         meta_cmd_set = etree.SubElement(cmd_meta, f"{{{self.XTCE_NAMESPACE}}}MetaCommandSet")
@@ -299,7 +327,7 @@ class XtceConverter:
                 arg_list = etree.SubElement(arg_and_container_parent, f"{{{self.XTCE_NAMESPACE}}}ArgumentList")
                 for item in arg_items:
                     prefix = ""
-                    if name_counts[item.name] > 1:
+                    if name_counts[item.name] > 1 or (item.id_value is None and item.name in parameter_type_names):
                         prefix = f"{packet_name}_"
                         while prefix + item.name in reserved_names:
                             prefix += "_"

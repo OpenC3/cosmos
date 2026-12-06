@@ -788,6 +788,49 @@ module OpenC3
         end
       end
 
+      it "reserves generated ID parameter type names for scalar and array arguments" do
+        ['none', 'id type', 'argument name', 'id name'].product([false, true], [false, true]).each do |collision, array, reverse|
+          config = PacketConfig.new
+          argument = array ? 'APPEND_ARRAY_PARAMETER CMD_X 16 UINT 32' : 'APPEND_PARAMETER CMD_X 16 UINT 0 65535 513'
+          record = "COMMAND TGT1 RECORD BIG_ENDIAN\n  APPEND_ID_PARAMETER X 8 UINT 0 255 7\n  #{argument}\n"
+          record += "  APPEND_PARAMETER RECORD_CMD_X 8 UINT 0 255 3\n" if collision == 'argument name'
+          record += "  APPEND_PARAMETER MARKER 8 UINT 0 255 90\n"
+          control = "COMMAND TGT1 CONTROL BIG_ENDIAN\n"
+          control += "  APPEND_ID_PARAMETER RECORD_CMD_X 8 UINT 0 255 9\n" if collision == 'id name'
+          control += "  APPEND_PARAMETER Z 8 UINT 0 255 0\n"
+          commands = reverse ? [control, record] : [record, control]
+          Tempfile.create('id-type-name') do |file|
+            telemetry_item = collision == 'none' ? 'Y' : 'X'
+            file.puts "TELEMETRY TGT1 STATUS BIG_ENDIAN\n  APPEND_ITEM #{telemetry_item} 8 UINT"
+            file.puts commands.join
+            file.flush
+            config.process_file(file.path, 'TGT1')
+          end
+          Dir.mktmpdir do |dir|
+            config.to_xtce(dir, nil)
+            path = File.join(dir, 'TGT1/cmd_tlm/tgt1.xtce')
+            assert_xtce_schema_valid(path)
+            document = Nokogiri::XML(File.read(path))
+            stem = collision == 'none' ? 'CMD_X' : 'RECORD_CMD_X'
+            stem = 'RECORD__CMD_X' if ['argument name', 'id name'].include?(collision)
+            suffix = array ? '_ArrayType' : '_Type'
+            ref = document.at_xpath("//xtce:MetaCommand[@name='RECORD_Base']/xtce:ArgumentList/xtce:Argument[@name='CMD_X']")
+            expect(ref['argumentTypeRef']).to eq(stem + suffix)
+            imported = PacketConfig.new
+            imported.process_file(path, 'TGT1')
+            packet = imported.commands.fetch('TGT1').fetch('RECORD')
+            expect(packet.get_item('X').id_value).to eq(7)
+            expect(packet.get_item('CMD_X').bit_size).to eq(16)
+            expect(packet.get_item('CMD_X').array_size).to eq(array ? 32 : nil)
+            packet.restore_defaults
+            packet.write('CMD_X', array ? [1, 513] : 513)
+            expected = array ? [7, 1, 513].pack('Cnn') : [7, 513].pack('Cn')
+            expected += "\x03" if collision == 'argument name'
+            expect(packet.buffer).to eq(expected + "\x5a")
+          end
+        end
+      end
+
       it "rejects a variable-size command array instead of exporting a one-element array" do
         Tempfile.create('variable-array') do |file|
           file.puts "COMMAND TGT1 RECORD BIG_ENDIAN\n  APPEND_ARRAY_PARAMETER DATA 8 UINT -8"

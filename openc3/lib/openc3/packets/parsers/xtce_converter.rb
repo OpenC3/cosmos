@@ -320,7 +320,14 @@ module OpenC3
       name_counts = commands[target_name].values.flat_map(&:sorted_items)
                                          .reject { |item| item.data_type == :DERIVED }
                                          .map { |item| item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) }.tally
-      reserved_names = name_counts.dup
+      # Generated ID parameter types share the argument type name key in XTCE.
+      unique_id_items = get_unique_id_items(commands[target_name])
+      parameter_type_names = {}
+      unique_id_items.each_key do |item_name|
+        prefix = unique_tlm_params.include?(item_name) ? "CMD_" : ""
+        parameter_type_names[prefix + item_name] = true
+      end
+      reserved_names = name_counts.merge(parameter_type_names)
       argument_prefixes = {}
       commands[target_name].each do |packet_name, packet|
         packet.sorted_items.each do |item|
@@ -331,7 +338,7 @@ module OpenC3
 
           item_name = item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)
           prefix = ""
-          if name_counts[item_name] > 1
+          if name_counts[item_name] > 1 || (item.id_value.nil? && parameter_type_names.key?(item_name))
             prefix = packet_name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + "_"
             prefix += "_" while reserved_names.key?(prefix + item_name)
             reserved_names[prefix + item_name] = true
@@ -341,7 +348,6 @@ module OpenC3
       end
 
       xml['xtce'].CommandMetaData do
-        unique_id_items = get_unique_id_items(commands[target_name])
         # Create Parameters for any ID item so it can be used in a comparison.
         if unique_id_items.size > 0
           xml['xtce'].ParameterTypeSet do
