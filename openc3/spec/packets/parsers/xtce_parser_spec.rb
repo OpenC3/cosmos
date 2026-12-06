@@ -245,9 +245,142 @@ module OpenC3
           tf.unlink
         end
 
+        it "uses the type dimensions when the array entry has none" do
+          tf = array_cmd_file('argumentRef')
+          document = Nokogiri::XML(File.read(tf.path))
+          document.xpath('//xtce:EntryList//xtce:DimensionList').remove
+          File.write(tf.path, document.to_xml)
+          @pc.process_file(tf.path, 'TGT')
+          expect(@pc.commands['TGT']['PKT'].get_item('CMD_ARRAY').array_size).to eq(64)
+          tf.unlink
+        end
+
+        ['StartingIndex', 'EndingIndex'].each do |bound|
+          ['type', 'entry'].each do |location|
+            it "rejects a dynamic #{bound} in the array #{location} dimensions" do
+              tf = array_cmd_file('argumentRef')
+              document = Nokogiri::XML(File.read(tf.path))
+              if location == 'type'
+                document.xpath('//xtce:EntryList//xtce:DimensionList').remove
+                document.at_xpath('//xtce:ArrayArgumentRefEntry').name = 'ArgumentRefEntry'
+                dimensions = document.at_xpath('//xtce:ArrayArgumentType/xtce:DimensionList')
+              else
+                dimensions = document.at_xpath('//xtce:ArrayArgumentRefEntry/xtce:DimensionList')
+              end
+              value = dimensions.at_xpath("xtce:Dimension/xtce:#{bound}/xtce:FixedValue")
+              value.name = 'DynamicValue'
+              value.inner_html = '<xtce:ArgumentInstanceRef argumentRef="LENGTH"/>'
+              File.write(tf.path, document.to_xml)
+              expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(ArgumentError, /Array CMD_ARRAY.*#{bound}.*fixed/)
+              tf.unlink
+            end
+          end
+        end
+
+        ['empty dimensions', 'missing start', 'missing end', 'invalid integer'].each do |invalid|
+          it "rejects #{invalid} instead of guessing an array length" do
+            tf = array_cmd_file('argumentRef')
+            document = Nokogiri::XML(File.read(tf.path))
+            dimensions = document.at_xpath('//xtce:ArrayArgumentRefEntry/xtce:DimensionList')
+            case invalid
+            when 'empty dimensions'
+              dimensions.children.remove
+            when 'missing start'
+              dimensions.at_xpath('xtce:Dimension/xtce:StartingIndex').remove
+            when 'missing end'
+              dimensions.at_xpath('xtce:Dimension/xtce:EndingIndex').remove
+            when 'invalid integer'
+              dimensions.at_xpath('xtce:Dimension/xtce:EndingIndex/xtce:FixedValue').content = '9invalid'
+            else
+              raise ArgumentError, "Unknown dimension fixture: #{invalid}"
+            end
+            File.write(tf.path, document.to_xml)
+            expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(ArgumentError, /Array CMD_ARRAY/)
+            tf.unlink
+          end
+        end
+
+        it "keeps fixed entry dimensions when the type has a dynamic bound" do
+          tf = array_cmd_file('argumentRef')
+          document = Nokogiri::XML(File.read(tf.path))
+          value = document.at_xpath('//xtce:ArrayArgumentType//xtce:EndingIndex/xtce:FixedValue')
+          value.name = 'DynamicValue'
+          value.inner_html = '<xtce:ArgumentInstanceRef argumentRef="LENGTH"/>'
+          File.write(tf.path, document.to_xml)
+          @pc.process_file(tf.path, 'TGT')
+          expect(@pc.commands['TGT']['PKT'].get_item('CMD_ARRAY').array_size).to eq(640)
+          tf.unlink
+        end
+
+        it "multiplies fixed dimension lengths with inclusive nonzero bounds" do
+          tf = array_cmd_file('argumentRef')
+          document = Nokogiri::XML(File.read(tf.path))
+          dimensions = document.at_xpath('//xtce:ArrayArgumentRefEntry/xtce:DimensionList')
+          dimensions.at_xpath('xtce:Dimension/xtce:StartingIndex/xtce:FixedValue').content = '5'
+          dimensions.at_xpath('xtce:Dimension/xtce:EndingIndex/xtce:FixedValue').content = '14'
+          second_dimension = dimensions.at_xpath('xtce:Dimension').dup
+          second_dimension.at_xpath('xtce:StartingIndex/xtce:FixedValue').content = '0'
+          second_dimension.at_xpath('xtce:EndingIndex/xtce:FixedValue').content = '2'
+          dimensions.add_child(second_dimension)
+          File.write(tf.path, document.to_xml)
+          @pc.process_file(tf.path, 'TGT')
+          expect(@pc.commands['TGT']['PKT'].get_item('CMD_ARRAY').array_size).to eq(1920)
+          tf.unlink
+        end
+
+        it "rejects an array with no dimensions in either its entry or type" do
+          ['ArgumentRefEntry', 'ArrayArgumentRefEntry'].each do |entry_name|
+            ['http://www.omg.org/spec/XTCE/20180204', 'http://www.omg.org/space/xtce'].each do |namespace|
+              tf = array_cmd_file('argumentRef')
+              document = Nokogiri::XML(File.read(tf.path))
+              document.xpath('//xtce:DimensionList').remove
+              document.at_xpath('//xtce:ArrayArgumentRefEntry').name = entry_name
+              document.at_xpath('//xtce:ArrayArgumentType')['numberOfDimensions'] = '1'
+              File.write(tf.path, document.to_xml.gsub('http://www.omg.org/space/xtce', namespace))
+              expect { PacketConfig.new.process_file(tf.path, 'TGT') }.to raise_error(/array.*CMD_ARRAY.*dimensions/i)
+              tf.unlink
+            end
+          end
+        end
+
         it "complains about an unknown parameterRef" do
           tf = array_cmd_file("parameterRef", "NOPE")
           expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(/parameterRef NOPE not found/)
+          tf.unlink
+        end
+      end
+
+      context "with an array parameter" do
+        def array_tlm_file(element_type = 'VALUE_Type')
+          telemetry_file('TGT') do |file|
+            file.puts <<~XML
+              <xtce:ParameterTypeSet>
+                <xtce:IntegerParameterType name="VALUE_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>
+                </xtce:IntegerParameterType>
+                <xtce:ArrayParameterType name="VALUES_Type" arrayTypeRef="#{element_type}" numberOfDimensions="1"/>
+              </xtce:ParameterTypeSet>
+              <xtce:ParameterSet>
+                <xtce:Parameter name="VALUES" parameterTypeRef="VALUES_Type"/>
+              </xtce:ParameterSet>
+              <xtce:ContainerSet>
+                <xtce:SequenceContainer name="PKT">
+                  <xtce:EntryList><xtce:ParameterRefEntry parameterRef="VALUES"/></xtce:EntryList>
+                </xtce:SequenceContainer>
+              </xtce:ContainerSet>
+            XML
+          end
+        end
+
+        it "rejects missing dimensions for a parameter array too" do
+          tf = array_tlm_file
+          expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(/array.*VALUES.*dimensions/i)
+          tf.unlink
+        end
+
+        it "names the missing array element type in the error" do
+          tf = array_tlm_file('MISSING_Type')
+          expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(/arrayTypeRef MISSING_Type not found/)
           tf.unlink
         end
       end

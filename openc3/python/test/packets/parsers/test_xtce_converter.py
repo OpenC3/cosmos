@@ -13,6 +13,7 @@ import os
 import sys
 import tempfile
 import unittest
+from itertools import product
 
 from lxml import etree
 
@@ -532,8 +533,157 @@ class TestXtceConverter(unittest.TestCase):
                 self.assertEqual(start.text, "0")
                 self.assertEqual(end.text, "9", item_name)
 
+    def test_same_named_command_arrays_keep_their_own_dimensions(self):
+        commands = [("SHORT", 2), ("LONG", 4)]
+        for order in (commands, commands[::-1]):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as directory:
+                self.pc = PacketConfig()
+                self.process_config(
+                    "".join(
+                        f"COMMAND TGT1 {name} BIG_ENDIAN\n"
+                        f"  APPEND_ARRAY_PARAMETER SAMPLES 16 UINT {count * 16}\n"
+                        "  APPEND_PARAMETER MARKER 8 UINT 0 255 90\n"
+                        for name, count in order
+                    )
+                    # This real argument also claims the natural command-prefixed type name.
+                    + "COMMAND TGT1 CONTROL BIG_ENDIAN\n  APPEND_PARAMETER SHORT_SAMPLES 32 UINT 0 255 0\n"
+                )
+                self.pc.to_xtce(directory)
+                path = os.path.join(directory, "TGT1/cmd_tlm/tgt1.xtce")
+                self.assert_schema_valid(path)
+                doc = etree.parse(path)
+                types = {t.get("name"): t for t in doc.find(".//{*}ArgumentTypeSet")}
+                for name, count in commands:
+                    command = doc.find(f".//{{*}}MetaCommand[@name='{name}']")
+                    entries = command.findall(".//{*}EntryList/{*}ArgumentRefEntry")
+                    self.assertEqual([e.get("argumentRef") for e in entries], ["SAMPLES", "MARKER"])
+                    argument = command.find(".//{*}Argument[@name='SAMPLES']")
+                    array = types[argument.get("argumentTypeRef")]
+                    self.assertEqual(array.findtext(".//{*}EndingIndex/{*}FixedValue"), str(count - 1))
+                    element = types[array.get("arrayTypeRef")]
+                    self.assertEqual(element.find("{*}IntegerDataEncoding").get("sizeInBits"), "16")
+
+                control = doc.find(".//{*}Argument[@name='SHORT_SAMPLES']")
+                scalar = types[control.get("argumentTypeRef")]
+                self.assertEqual(scalar.find("{*}IntegerDataEncoding").get("sizeInBits"), "32")
+
+    def test_zero_defaults_for_scalars_next_to_a_fixed_array(self):
+        self.process_config(
+            "COMMAND TGT1 RECORD BIG_ENDIAN\n"
+            "  APPEND_PARAMETER COUNT 16 UINT MIN MAX 0\n"
+            "  APPEND_PARAMETER SCALE 32 FLOAT MIN MAX 0.0\n"
+            "  APPEND_ARRAY_PARAMETER SAMPLES 16 UINT 64\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            self.pc.to_xtce(directory)
+            path = os.path.join(directory, "TGT1/cmd_tlm/tgt1.xtce")
+            self.assert_schema_valid(path)
+            doc = etree.parse(path)
+            for argument, tag in (("COUNT", "IntegerArgumentType"), ("SCALE", "FloatArgumentType")):
+                reference = doc.find(f".//{{*}}Argument[@name='{argument}']").get("argumentTypeRef")
+                definition = doc.find(f".//{{*}}{tag}[@name='{reference}']")
+                self.assertEqual(float(definition.get("initialValue")), 0.0)
+
+    def test_command_array_type_names_do_not_collide_on_joined_names(self):
+        commands = [("A", "B_C", 2), ("A_B", "C", 4), ("CONTROL", "B_C", 1), ("OTHER", "C", 1)]
+        for order in (commands, commands[::-1]):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as directory:
+                self.pc = PacketConfig()
+                self.process_config(
+                    "".join(
+                        f"COMMAND TGT1 {name} BIG_ENDIAN\n"
+                        f"  APPEND_ARRAY_PARAMETER {argument} 16 UINT {count * 16}\n"
+                        "  APPEND_PARAMETER MARKER 8 UINT 0 255 90\n"
+                        for name, argument, count in order
+                    )
+                )
+                self.pc.to_xtce(directory)
+                path = os.path.join(directory, "TGT1/cmd_tlm/tgt1.xtce")
+                self.assert_schema_valid(path)
+                doc = etree.parse(path)
+                definitions = doc.findall(".//{*}ArgumentTypeSet/*")
+                types = {t.get("name"): t for t in definitions}
+                self.assertEqual(len(types), len(definitions))
+                for name, argument, count in commands:
+                    command = doc.find(f".//{{*}}MetaCommand[@name='{name}']")
+                    reference = command.find(f".//{{*}}Argument[@name='{argument}']").get("argumentTypeRef")
+                    self.assertEqual(types[reference].findtext(".//{*}EndingIndex/{*}FixedValue"), str(count - 1))
+
+    def test_variable_size_command_array_is_rejected(self):
+        self.process_config("COMMAND TGT1 RECORD BIG_ENDIAN\n  APPEND_ARRAY_PARAMETER DATA 8 UINT -8\n")
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            self.assertRaisesRegex(ValueError, "variable-size command array.*RECORD.*DATA"),
+        ):
+            self.pc.to_xtce(directory)
+
+    def test_generated_id_parameter_type_names_are_reserved_for_arguments(self):
+        for collision, array, reverse in product(
+            ("none", "id type", "argument name", "id name"), (False, True), (False, True)
+        ):
+            with self.subTest(collision=collision, array=array, reverse=reverse):
+                self.pc = PacketConfig()
+                argument = (
+                    "APPEND_ARRAY_PARAMETER CMD_X 16 UINT 32" if array else "APPEND_PARAMETER CMD_X 16 UINT 0 65535 513"
+                )
+                record = f"COMMAND TGT1 RECORD BIG_ENDIAN\n  APPEND_ID_PARAMETER X 8 UINT 0 255 7\n  {argument}\n"
+                if collision == "argument name":
+                    record += "  APPEND_PARAMETER RECORD_CMD_X 8 UINT 0 255 3\n"
+                record += "  APPEND_PARAMETER MARKER 8 UINT 0 255 90\n"
+                control = "COMMAND TGT1 CONTROL BIG_ENDIAN\n"
+                if collision == "id name":
+                    control += "  APPEND_ID_PARAMETER RECORD_CMD_X 8 UINT 0 255 9\n"
+                control += "  APPEND_PARAMETER Z 8 UINT 0 255 0\n"
+                commands = [control, record] if reverse else [record, control]
+                telemetry_item = "Y" if collision == "none" else "X"
+                self.process_config(
+                    f"TELEMETRY TGT1 STATUS BIG_ENDIAN\n  APPEND_ITEM {telemetry_item} 8 UINT\n" + "".join(commands)
+                )
+                with tempfile.TemporaryDirectory() as directory:
+                    self.pc.to_xtce(directory)
+                    path = os.path.join(directory, "TGT1/cmd_tlm/tgt1.xtce")
+                    self.assert_schema_valid(path)
+                    doc = etree.parse(path)
+                    stem = "CMD_X" if collision == "none" else "RECORD_CMD_X"
+                    if collision in ("argument name", "id name"):
+                        stem = "RECORD__CMD_X"
+                    suffix = "_ArrayType" if array else "_Type"
+                    reference = doc.find(
+                        ".//{*}MetaCommand[@name='RECORD_Base']/{*}ArgumentList/{*}Argument[@name='CMD_X']"
+                    )
+                    self.assertEqual(reference.get("argumentTypeRef"), stem + suffix)
+
+    def test_zero_size_command_array_is_rejected(self):
+        for size_definition in ("", "    VARIABLE_BIT_SIZE LENGTH 8 0\n"):
+            with self.subTest(size_definition=size_definition):
+                self.pc = PacketConfig()
+                self.process_config(
+                    "COMMAND TGT1 RECORD BIG_ENDIAN\n"
+                    "  APPEND_PARAMETER LENGTH 8 UINT 0 255 0\n"
+                    "  APPEND_ARRAY_PARAMETER DATA 8 UINT 0\n" + size_definition
+                )
+                with (
+                    tempfile.TemporaryDirectory() as directory,
+                    self.assertRaisesRegex(ValueError, "variable-size command array.*RECORD.*DATA"),
+                ):
+                    self.pc.to_xtce(directory)
+
+    def test_empty_string_and_binary_defaults_are_preserved(self):
+        self.process_config(
+            'COMMAND TGT1 CMD1 BIG_ENDIAN\n  APPEND_PARAMETER NAME 64 STRING ""\n  APPEND_PARAMETER DATA 64 BLOCK ""\n'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            self.pc.to_xtce(directory)
+            path = os.path.join(directory, "TGT1/cmd_tlm/tgt1.xtce")
+            self.assert_schema_valid(path)
+            doc = etree.parse(path)
+            for argument in ("NAME", "DATA"):
+                reference = doc.find(f".//{{*}}Argument[@name='{argument}']").get("argumentTypeRef")
+                definition = doc.find(f".//{{*}}ArgumentTypeSet/*[@name='{reference}']")
+                self.assertEqual(definition.get("initialValue"), "")
+
     def test_xtce_array_ref_entries(self):
-        """Array entries reference argumentRef for commands and parameterRef for telemetry"""
+        """Whole command arrays use ArgumentRefEntry; telemetry uses ArrayParameterRefEntry."""
         self.process_config(
             'TELEMETRY TGT1 PKT1 BIG_ENDIAN "Test"\n'
             '  ID_ITEM OPCODE 0 8 UINT 1 "Opcode"\n'
@@ -550,7 +700,7 @@ class TestXtceConverter(unittest.TestCase):
             tree = etree.parse(xtce_file)
             nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
 
-            arg_entry = tree.find(".//xtce:ArrayArgumentRefEntry", namespaces=nsmap)
+            arg_entry = tree.find(".//xtce:ArgumentRefEntry[@argumentRef='CMD_ARRAY']", namespaces=nsmap)
             self.assertIsNotNone(arg_entry)
             self.assertEqual(arg_entry.get("argumentRef"), "CMD_ARRAY")
             self.assertIsNone(arg_entry.get("parameterRef"))
@@ -663,6 +813,25 @@ class TestXtceConverter(unittest.TestCase):
             self.assertEqual(enum_type.get("initialValue"), "ON")
             labels = [e.get("label") for e in enum_type.findall(".//xtce:Enumeration", namespaces=nsmap)]
             self.assertEqual(labels, ["OFF", "ON"])
+
+    def test_enumerated_defaults_require_a_matching_state_value(self):
+        self.process_config(
+            "COMMAND TGT1 CMD1 BIG_ENDIAN\n"
+            "  APPEND_PARAMETER MODE 8 UINT 0 255 0\n"
+            '    STATE "0" 1\n'
+            "  APPEND_PARAMETER FLAG 8 UINT 0 255 0\n"
+            "    STATE FALSE 0\n"
+            "  APPEND_PARAMETER COUNT 8 UINT 0 255 0\n"
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            self.pc.to_xtce(directory)
+            path = os.path.join(directory, "TGT1/cmd_tlm/tgt1.xtce")
+            self.assert_schema_valid(path)
+            types = etree.parse(path).find(".//{*}ArgumentTypeSet")
+            self.assertIsNone(types.find("{*}EnumeratedArgumentType[@name='MODE_Type']").get("initialValue"))
+            self.assertEqual(types.find("{*}EnumeratedArgumentType[@name='FLAG_Type']").get("initialValue"), "FALSE")
+            self.assertEqual(types.find("{*}IntegerArgumentType[@name='COUNT_Type']").get("initialValue"), "0")
 
     def test_xtce_polynomial_conversion(self):
         """Items with a polynomial conversion become float types with a calibrator"""
