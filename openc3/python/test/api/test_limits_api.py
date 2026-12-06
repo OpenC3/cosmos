@@ -178,9 +178,9 @@ class TestLimitsApi(unittest.TestCase):
             messages,
             [
                 "Setting 'INST HEALTH_STATUS TEMP1' limits to red_low: 0.0, yellow_low: 10.0, yellow_high: 20.0, "
-                "red_high: 30.0 in set CUSTOM with persistence None as enabled True",
+                + "red_high: 30.0 in set CUSTOM with persistence None as enabled True",
                 "Setting 'INST HEALTH_STATUS TEMP1' limits to red_low: -4.0, yellow_low: -3.0, yellow_high: 2.0, "
-                "red_high: 3.0, green_low: 0.0, green_high: 1.0 in set DEFAULT with persistence 10 as enabled False",
+                + "red_high: 3.0, green_low: 0.0, green_high: 1.0 in set DEFAULT with persistence 10 as enabled False",
             ],
         )
 

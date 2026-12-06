@@ -230,6 +230,10 @@ def set_limits(
     existing limits. Every packet is validated before any is changed, so a
     validation error does not leave a partial update.
 
+    Each changed packet logs a message naming every limit, for example
+    "red_low: 0.0, yellow_low: 1.0, ...", and writes the same text as the
+    message of a LIMITS_SETTINGS event.
+
     Args:
         target_name: Target name.
         packet_name: Packet name. LATEST applies to every packet which
