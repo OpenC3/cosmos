@@ -590,7 +590,9 @@ module OpenC3
       bit_size = xtce_integer(type.sizeInBits)
       if array_type
         dimensions = element.at_xpath('./*[local-name()="DimensionList"]') || array_type.dimensions
-        array_bit_size = dimensions ? process_array_type(dimensions, bit_size) : bit_size
+        raise ArgumentError, "Array #{item_name} has no dimensions in its entry or type" unless dimensions
+
+        array_bit_size = process_array_type(dimensions, bit_size)
       else
         array_bit_size = nil # in define_item, nil indicates the item is not an array
       end
@@ -633,7 +635,7 @@ module OpenC3
         if element.name == 'ArrayParameterRefEntry' || parameter_type.arrayTypeRef
           array_type = parameter_type
           parameter_type = @parameter_types[array_type.arrayTypeRef]
-          raise "arrayTypeRef #{parameter.arrayTypeRef} not found (array parameter type)" unless parameter_type
+          raise "arrayTypeRef #{array_type.arrayTypeRef} not found (array parameter type)" unless parameter_type
         end
         ref_name = 'parameterRef'
         object = parameter

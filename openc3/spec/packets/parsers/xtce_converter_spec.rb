@@ -114,7 +114,7 @@ module OpenC3
       tf.puts "      </xtce:Parameter>"
       tf.puts "    </xtce:ParameterSet>"
       tf.puts "    <xtce:ArgumentTypeSet>"
-      tf.puts "      <xtce:EnumeratedArgumentType name=\"CMDPKT_CMD_0__ATTRIBUTES_BOOL_Type\" initialValue=\"TRUE\" shortDescription=\"Unsigned\">"
+      tf.puts "      <xtce:EnumeratedArgumentType name=\"CMD_0__ATTRIBUTES_BOOL_Type\" initialValue=\"TRUE\" shortDescription=\"Unsigned\">"
       tf.puts "        <xtce:UnitSet/>"
       tf.puts "        <xtce:IntegerDataEncoding sizeInBits=\"16\" encoding=\"unsigned\" byteOrder=\"leastSignificantByteFirst\"/>"
       tf.puts "        <xtce:EnumerationList>"
@@ -128,7 +128,7 @@ module OpenC3
       # arguments and entries so the ID comparisons have a BaseContainer to live on
       tf.puts "      <xtce:MetaCommand name=\"CMDPKT_Base\" abstract=\"true\">"
       tf.puts "        <xtce:ArgumentList>"
-      tf.puts "          <xtce:Argument name=\"CMD_0__ATTRIBUTES_BOOL\" argumentTypeRef=\"CMDPKT_CMD_0__ATTRIBUTES_BOOL_Type\" initialValue=\"TRUE\">"
+      tf.puts "          <xtce:Argument name=\"CMD_0__ATTRIBUTES_BOOL\" argumentTypeRef=\"CMD_0__ATTRIBUTES_BOOL_Type\" initialValue=\"TRUE\">"
       tf.puts "            <xtce:AliasSet>"
       tf.puts "              <xtce:Alias nameSpace=\"COSMOS\" alias=\"CMD[0].ATTRIBUTES/BOOL\"/>"
       tf.puts "            </xtce:AliasSet>"
@@ -441,7 +441,7 @@ module OpenC3
       tf.puts "      </xtce:Parameter>"
       tf.puts "    </xtce:ParameterSet>"
       tf.puts "    <xtce:ArgumentTypeSet>"
-      tf.puts "      <xtce:EnumeratedArgumentType name=\"CMD_PKT_CMD_UNSIGNED_Type\" initialValue=\"TRUE\" shortDescription=\"Unsigned\">"
+      tf.puts "      <xtce:EnumeratedArgumentType name=\"CMD_UNSIGNED_Type\" initialValue=\"TRUE\" shortDescription=\"Unsigned\">"
       tf.puts "        <xtce:UnitSet/>"
       tf.puts "        <xtce:IntegerDataEncoding sizeInBits=\"16\" encoding=\"unsigned\" byteOrder=\"leastSignificantByteFirst\"/>"
       tf.puts "        <xtce:EnumerationList>"
@@ -449,7 +449,7 @@ module OpenC3
       tf.puts "          <xtce:Enumeration value=\"1\" label=\"TRUE\"/>"
       tf.puts "        </xtce:EnumerationList>"
       tf.puts "      </xtce:EnumeratedArgumentType>"
-      tf.puts "      <xtce:IntegerArgumentType name=\"CMD_PKT_CMD_SIGNED_Type\" initialValue=\"0\" shortDescription=\"Signed\" signed=\"true\">"
+      tf.puts "      <xtce:IntegerArgumentType name=\"CMD_SIGNED_Type\" initialValue=\"0\" shortDescription=\"Signed\" signed=\"true\">"
       tf.puts "        <xtce:UnitSet>"
       tf.puts "          <xtce:Unit description=\"Kilos\">K</xtce:Unit>"
       tf.puts "        </xtce:UnitSet>"
@@ -458,11 +458,11 @@ module OpenC3
       tf.puts "          <xtce:ValidRange minInclusive=\"-100\" maxInclusive=\"100\"/>"
       tf.puts "        </xtce:ValidRangeSet>"
       tf.puts "      </xtce:IntegerArgumentType>"
-      tf.puts "      <xtce:FloatArgumentType name=\"CMD_PKT_CMD_ARRAY_Type\" sizeInBits=\"64\" shortDescription=\"Array of 10 64bit floats\">"
+      tf.puts "      <xtce:FloatArgumentType name=\"CMD_ARRAY_Type\" sizeInBits=\"64\" shortDescription=\"Array of 10 64bit floats\">"
       tf.puts "        <xtce:UnitSet/>"
       tf.puts "        <xtce:FloatDataEncoding sizeInBits=\"64\" encoding=\"IEEE754_1985\" byteOrder=\"leastSignificantByteFirst\"/>"
       tf.puts "      </xtce:FloatArgumentType>"
-      tf.puts "      <xtce:ArrayArgumentType name=\"CMD_PKT_CMD_ARRAY_ArrayType\" shortDescription=\"Array of 10 64bit floats\" arrayTypeRef=\"CMD_PKT_CMD_ARRAY_Type\">"
+      tf.puts "      <xtce:ArrayArgumentType name=\"CMD_ARRAY_ArrayType\" shortDescription=\"Array of 10 64bit floats\" arrayTypeRef=\"CMD_ARRAY_Type\">"
       tf.puts "        <xtce:DimensionList>"
       tf.puts "          <xtce:Dimension>"
       tf.puts "            <xtce:StartingIndex>"
@@ -474,7 +474,7 @@ module OpenC3
       tf.puts "          </xtce:Dimension>"
       tf.puts "        </xtce:DimensionList>"
       tf.puts "      </xtce:ArrayArgumentType>"
-      tf.puts "      <xtce:FloatArgumentType name=\"CMD_PKT_CMD_FLOAT_Type\" sizeInBits=\"32\" initialValue=\"10.0\" shortDescription=\"Float\">"
+      tf.puts "      <xtce:FloatArgumentType name=\"CMD_FLOAT_Type\" sizeInBits=\"32\" initialValue=\"10.0\" shortDescription=\"Float\">"
       tf.puts "        <xtce:UnitSet/>"
       tf.puts "        <xtce:FloatDataEncoding sizeInBits=\"32\" encoding=\"IEEE754_1985\" byteOrder=\"leastSignificantByteFirst\">"
       tf.puts "          <xtce:DefaultCalibrator>"
@@ -491,7 +491,7 @@ module OpenC3
       tf.puts "          <xtce:ValidRange minInclusive=\"-3.402823e+38\" maxInclusive=\"3.402823e+38\"/>"
       tf.puts "        </xtce:ValidRangeSet>"
       tf.puts "      </xtce:FloatArgumentType>"
-      tf.puts "      <xtce:FloatArgumentType name=\"CMD_PKT_CMD_DOUBLE_Type\" sizeInBits=\"64\" initialValue=\"0.0\" shortDescription=\"Double\">"
+      tf.puts "      <xtce:FloatArgumentType name=\"CMD_DOUBLE_Type\" sizeInBits=\"64\" initialValue=\"0.0\" shortDescription=\"Double\">"
       tf.puts "        <xtce:UnitSet/>"
       tf.puts "        <xtce:FloatDataEncoding sizeInBits=\"64\" encoding=\"IEEE754_1985\" byteOrder=\"leastSignificantByteFirst\"/>"
       tf.puts "        <xtce:ValidRangeSet>"
@@ -499,7 +499,7 @@ module OpenC3
       tf.puts "        </xtce:ValidRangeSet>"
       tf.puts "      </xtce:FloatArgumentType>"
       # String initialValue is the value itself, unquoted
-      tf.puts "      <xtce:StringArgumentType name=\"CMD_PKT_CMD_STRING_Type\" characterWidth=\"8\" initialValue=\"DEAD\" shortDescription=\"String\">"
+      tf.puts "      <xtce:StringArgumentType name=\"CMD_STRING_Type\" characterWidth=\"8\" initialValue=\"DEAD\" shortDescription=\"String\">"
       tf.puts "        <xtce:UnitSet/>"
       tf.puts "        <xtce:StringDataEncoding encoding=\"UTF-8\">"
       tf.puts "          <xtce:SizeInBits>"
@@ -510,7 +510,7 @@ module OpenC3
       tf.puts "          </xtce:SizeInBits>"
       tf.puts "        </xtce:StringDataEncoding>"
       tf.puts "      </xtce:StringArgumentType>"
-      tf.puts "      <xtce:StringArgumentType name=\"CMD_PKT_CMD_STRING2_Type\" characterWidth=\"8\" initialValue=\"0xDEAD\" shortDescription=\"Binary\">"
+      tf.puts "      <xtce:StringArgumentType name=\"CMD_STRING2_Type\" characterWidth=\"8\" initialValue=\"0xDEAD\" shortDescription=\"Binary\">"
       tf.puts "        <xtce:UnitSet/>"
       tf.puts "        <xtce:StringDataEncoding encoding=\"UTF-8\">"
       tf.puts "          <xtce:SizeInBits>"
@@ -521,7 +521,7 @@ module OpenC3
       tf.puts "          </xtce:SizeInBits>"
       tf.puts "        </xtce:StringDataEncoding>"
       tf.puts "      </xtce:StringArgumentType>"
-      tf.puts "      <xtce:BinaryArgumentType name=\"CMD_PKT_CMD_BLOCK_Type\" initialValue=\"BEEF\" shortDescription=\"Block\">"
+      tf.puts "      <xtce:BinaryArgumentType name=\"CMD_BLOCK_Type\" initialValue=\"BEEF\" shortDescription=\"Block\">"
       tf.puts "        <xtce:UnitSet/>"
       tf.puts "        <xtce:BinaryDataEncoding>"
       tf.puts "          <xtce:SizeInBits>"
@@ -533,14 +533,14 @@ module OpenC3
       tf.puts "    <xtce:MetaCommandSet>"
       tf.puts "      <xtce:MetaCommand name=\"CMD_PKT_Base\" abstract=\"true\">"
       tf.puts "        <xtce:ArgumentList>"
-      tf.puts "          <xtce:Argument name=\"CMD_UNSIGNED\" argumentTypeRef=\"CMD_PKT_CMD_UNSIGNED_Type\" initialValue=\"TRUE\"/>"
-      tf.puts "          <xtce:Argument name=\"CMD_SIGNED\" argumentTypeRef=\"CMD_PKT_CMD_SIGNED_Type\" initialValue=\"0\"/>"
-      tf.puts "          <xtce:Argument name=\"CMD_ARRAY\" argumentTypeRef=\"CMD_PKT_CMD_ARRAY_ArrayType\"/>"
-      tf.puts "          <xtce:Argument name=\"CMD_FLOAT\" argumentTypeRef=\"CMD_PKT_CMD_FLOAT_Type\" initialValue=\"10.0\"/>"
-      tf.puts "          <xtce:Argument name=\"CMD_DOUBLE\" argumentTypeRef=\"CMD_PKT_CMD_DOUBLE_Type\" initialValue=\"0.0\"/>"
-      tf.puts "          <xtce:Argument name=\"CMD_STRING\" argumentTypeRef=\"CMD_PKT_CMD_STRING_Type\" initialValue=\"DEAD\"/>"
-      tf.puts "          <xtce:Argument name=\"CMD_STRING2\" argumentTypeRef=\"CMD_PKT_CMD_STRING2_Type\" initialValue=\"0xDEAD\"/>"
-      tf.puts "          <xtce:Argument name=\"CMD_BLOCK\" argumentTypeRef=\"CMD_PKT_CMD_BLOCK_Type\" initialValue=\"BEEF\"/>"
+      tf.puts "          <xtce:Argument name=\"CMD_UNSIGNED\" argumentTypeRef=\"CMD_UNSIGNED_Type\" initialValue=\"TRUE\"/>"
+      tf.puts "          <xtce:Argument name=\"CMD_SIGNED\" argumentTypeRef=\"CMD_SIGNED_Type\" initialValue=\"0\"/>"
+      tf.puts "          <xtce:Argument name=\"CMD_ARRAY\" argumentTypeRef=\"CMD_ARRAY_ArrayType\"/>"
+      tf.puts "          <xtce:Argument name=\"CMD_FLOAT\" argumentTypeRef=\"CMD_FLOAT_Type\" initialValue=\"10.0\"/>"
+      tf.puts "          <xtce:Argument name=\"CMD_DOUBLE\" argumentTypeRef=\"CMD_DOUBLE_Type\" initialValue=\"0.0\"/>"
+      tf.puts "          <xtce:Argument name=\"CMD_STRING\" argumentTypeRef=\"CMD_STRING_Type\" initialValue=\"DEAD\"/>"
+      tf.puts "          <xtce:Argument name=\"CMD_STRING2\" argumentTypeRef=\"CMD_STRING2_Type\" initialValue=\"0xDEAD\"/>"
+      tf.puts "          <xtce:Argument name=\"CMD_BLOCK\" argumentTypeRef=\"CMD_BLOCK_Type\" initialValue=\"BEEF\"/>"
       tf.puts "        </xtce:ArgumentList>"
       tf.puts "        <xtce:CommandContainer name=\"CMD_PKT_CommandsBase\">"
       tf.puts "          <xtce:EntryList>"
@@ -732,6 +732,70 @@ module OpenC3
           record.restore_defaults
           record.write('SAMPLES', [1, 513, 65535, 0])
           expect(record.buffer.unpack1('H*')).to eq('00010201ffff00005a')
+        end
+      end
+
+      it "keeps command array lengths and marker offsets when type names could collide" do
+        fixtures = [
+          [['A', 'B_C', 2], ['A_B', 'C', 4]],
+          [['SHORT', 'SAMPLES', 2], ['LONG', 'SAMPLES', 4], ['CONTROL', 'SHORT_SAMPLES', 1]],
+          [['A', 'B_C', 2], ['A_B', 'C', 4], ['CONTROL', 'B_C', 1], ['OTHER', 'C', 1]]
+        ]
+        fixtures.each do |commands|
+          [commands, commands.reverse].each do |order|
+            original = PacketConfig.new
+            Tempfile.create('array-names') do |file|
+              order.each do |command, argument, count|
+                file.puts "COMMAND TGT1 #{command} BIG_ENDIAN"
+                file.puts "  APPEND_ARRAY_PARAMETER #{argument} 16 UINT #{count * 16}"
+                file.puts "  APPEND_PARAMETER MARKER 8 UINT 0 255 90"
+              end
+              file.flush
+              original.process_file(file.path, 'TGT1')
+            end
+            Dir.mktmpdir do |dir|
+              original.to_xtce(dir, nil)
+              path = File.join(dir, 'TGT1/cmd_tlm/tgt1.xtce')
+              assert_xtce_schema_valid(path)
+              document = Nokogiri::XML(File.read(path))
+              types = document.xpath('//xtce:ArgumentTypeSet/*').map { |type| type['name'] }
+              expect(types.uniq).to eq(types)
+              imported = PacketConfig.new
+              imported.process_file(path, 'TGT1')
+              commands.each do |command, argument, count|
+                packet = imported.commands.fetch('TGT1').fetch(command)
+                expect(packet.get_item(argument).array_size).to eq(count * 16)
+                expect(packet.get_item('MARKER').bit_offset).to eq(count * 16)
+                packet.restore_defaults
+                packet.write(argument, (1..count).to_a)
+                expect(packet.buffer).to eq((1..count).to_a.pack('n*') + "\x5a")
+              end
+            end
+          end
+        end
+      end
+
+      it "uses an unprefixed type name for a command argument used only once" do
+        Tempfile.create('argument-name') do |file|
+          file.puts "COMMAND TGT1 CMD1 BIG_ENDIAN\n  APPEND_PARAMETER X 8 UINT 0 255 0"
+          file.flush
+          @pc.process_file(file.path, 'TGT1')
+        end
+        Dir.mktmpdir do |dir|
+          @pc.to_xtce(dir, nil)
+          document = Nokogiri::XML(File.read(File.join(dir, 'TGT1/cmd_tlm/tgt1.xtce')))
+          expect(document.at_xpath("//xtce:Argument[@name='X']")['argumentTypeRef']).to eq('X_Type')
+        end
+      end
+
+      it "rejects a variable-size command array instead of exporting a one-element array" do
+        Tempfile.create('variable-array') do |file|
+          file.puts "COMMAND TGT1 RECORD BIG_ENDIAN\n  APPEND_ARRAY_PARAMETER DATA 8 UINT -8"
+          file.flush
+          @pc.process_file(file.path, 'TGT1')
+        end
+        Dir.mktmpdir do |dir|
+          expect { @pc.to_xtce(dir, nil) }.to raise_error(ArgumentError, /variable-size command array.*RECORD.*DATA/)
         end
       end
 
@@ -1036,8 +1100,8 @@ module OpenC3
 
       it "generates XTCE that validates against the OMG XTCE 1.2 schema" do
         tf = Tempfile.new('unittest')
-        # Include an array argument to exercise ArrayArgumentRefEntry, which the
-        # XTCE 1.2 schema requires to use argumentRef (not parameterRef).
+        # Whole fixed-size command arrays use ArgumentRefEntry, with dimensions
+        # on the array type. Variable-size command arrays are rejected above.
         cmd = "COMMAND TGT1 CMDPKT LITTLE_ENDIAN \"Command\"\n"\
               "  ID_PARAMETER OPCODE 0 16 UINT 0 0 0 \"Opcode\"\n"\
               "  ARRAY_PARAMETER CMD_ARRAY 16 64 FLOAT 640 \"Array of 10 64bit floats\"\n"
@@ -1061,11 +1125,11 @@ module OpenC3
           <xtce:SpaceSystem xmlns:xtce="http://www.omg.org/spec/XTCE/20180204" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="TGT1" xsi:schemaLocation="http://www.omg.org/spec/XTCE/20180204 https://www.omg.org/spec/XTCE/20180204/SpaceSystem.xsd">
             <xtce:CommandMetaData>
               <xtce:ArgumentTypeSet>
-                <xtce:FloatArgumentType name="CMDPKT_CMD_ARRAY_Type" sizeInBits="64">
+                <xtce:FloatArgumentType name="CMD_ARRAY_Type" sizeInBits="64">
                   <xtce:UnitSet/>
                   <xtce:FloatDataEncoding sizeInBits="64" encoding="IEEE754_1985"/>
                 </xtce:FloatArgumentType>
-                <xtce:ArrayArgumentType name="CMDPKT_CMD_ARRAY_ArrayType" arrayTypeRef="CMDPKT_CMD_ARRAY_Type">
+                <xtce:ArrayArgumentType name="CMD_ARRAY_ArrayType" arrayTypeRef="CMD_ARRAY_Type">
                   <xtce:DimensionList>
                     <xtce:Dimension>
                       <xtce:StartingIndex><xtce:FixedValue>0</xtce:FixedValue></xtce:StartingIndex>
@@ -1077,7 +1141,7 @@ module OpenC3
               <xtce:MetaCommandSet>
                 <xtce:MetaCommand name="CMDPKT">
                   <xtce:ArgumentList>
-                    <xtce:Argument name="CMD_ARRAY" argumentTypeRef="CMDPKT_CMD_ARRAY_ArrayType"/>
+                    <xtce:Argument name="CMD_ARRAY" argumentTypeRef="CMD_ARRAY_ArrayType"/>
                   </xtce:ArgumentList>
                   <xtce:CommandContainer name="CMDPKT_Commands">
                     <xtce:EntryList>
@@ -1135,11 +1199,11 @@ module OpenC3
         doc = Nokogiri::XML(File.read(xml_path))
         doc.remove_namespaces!
         # An integer with a polynomial conversion is exported as a float type
-        int_encoding = doc.at_xpath("//FloatArgumentType[@name='CMDPKT_CMD_INT_Type']/IntegerDataEncoding")
+        int_encoding = doc.at_xpath("//FloatArgumentType[@name='CMD_INT_Type']/IntegerDataEncoding")
         expect(int_encoding['byteOrder']).to eql "leastSignificantByteFirst"
         expect(int_encoding.at_xpath("DefaultCalibrator")).to_not be_nil
 
-        float_range = doc.at_xpath("//FloatArgumentType[@name='CMDPKT_CMD_FLOAT_Type']/ValidRangeSet/ValidRange")
+        float_range = doc.at_xpath("//FloatArgumentType[@name='CMD_FLOAT_Type']/ValidRangeSet/ValidRange")
         expect(float_range['minInclusive']).to eql "-1.5"
         expect(float_range['maxInclusive']).to eql "1.5"
 
@@ -1169,9 +1233,9 @@ module OpenC3
 
         doc = Nokogiri::XML(File.read(xml_path))
         doc.remove_namespaces!
-        printable = doc.at_xpath("//BinaryArgumentType[@name='CMDPKT_PRINTABLE_Type']")
+        printable = doc.at_xpath("//BinaryArgumentType[@name='PRINTABLE_Type']")
         expect(printable['initialValue']).to eql "44454144"
-        unprintable = doc.at_xpath("//BinaryArgumentType[@name='CMDPKT_UNPRINTABLE_Type']")
+        unprintable = doc.at_xpath("//BinaryArgumentType[@name='UNPRINTABLE_Type']")
         expect(unprintable['initialValue']).to eql "DEADBEEF"
 
         # Importing the generated file gives back the original defaults
@@ -1202,7 +1266,7 @@ module OpenC3
         doc.remove_namespaces!
         # A quoted initialValue would make the quotes part of the default for every
         # reader but our own importer
-        str_type = doc.at_xpath("//StringArgumentType[@name='CMDPKT_STR_Type']")
+        str_type = doc.at_xpath("//StringArgumentType[@name='STR_Type']")
         expect(str_type['initialValue']).to eql "DEAD"
 
         pc = PacketConfig.new
@@ -1230,7 +1294,7 @@ module OpenC3
         doc.remove_namespaces!
         # Written unquoted, "0xABCD" would come back as the bytes \xAB\xCD, so it goes
         # out as the same 0x prefixed hex escape used for non printable defaults
-        str_type = doc.at_xpath("//StringArgumentType[@name='CMDPKT_STR_Type']")
+        str_type = doc.at_xpath("//StringArgumentType[@name='STR_Type']")
         expect(str_type['initialValue']).to eql "0x307841424344"
 
         pc = PacketConfig.new
@@ -1366,12 +1430,12 @@ module OpenC3
         doc = Nokogiri::XML(File.read(xml_path))
         doc.remove_namespaces!
         # A full 64 bit UINT range exceeds IntegerRangeType's xs:long bounds
-        expect(doc.at_xpath("//IntegerArgumentType[@name='CMDPKT_U64_Type']/ValidRangeSet")).to be_nil
+        expect(doc.at_xpath("//IntegerArgumentType[@name='U64_Type']/ValidRangeSet")).to be_nil
         # FloatRangeType is xs:double, so even the FLOAT MIN / MAX defaults fit
-        float_range = doc.at_xpath("//FloatArgumentType[@name='CMDPKT_F64_Type']/ValidRangeSet/ValidRange")
+        float_range = doc.at_xpath("//FloatArgumentType[@name='F64_Type']/ValidRangeSet/ValidRange")
         expect(float_range['minInclusive'].to_f).to eql(-Float::MAX)
         expect(float_range['maxInclusive'].to_f).to eql Float::MAX
-        int_range = doc.at_xpath("//IntegerArgumentType[@name='CMDPKT_I16_Type']/ValidRangeSet/ValidRange")
+        int_range = doc.at_xpath("//IntegerArgumentType[@name='I16_Type']/ValidRangeSet/ValidRange")
         expect(int_range['minInclusive']).to eql "-100"
         expect(int_range['maxInclusive']).to eql "100"
 

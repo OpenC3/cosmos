@@ -242,9 +242,19 @@ class XtceConverter:
             root: XML root element
             commands (dict): Command packets hash
             target_name (str): Name of the target
+
+        Raises:
+            ValueError: A command array has no fixed size to export.
         """
         if target_name not in commands:
             return
+
+        for packet_name, packet in commands[target_name].items():
+            for item in packet.sorted_items:
+                if item.data_type != "DERIVED" and item.array_size is not None and item.array_size < 0:
+                    raise ValueError(
+                        f"XTCE export does not support variable-size command array {packet_name}/{item.name}"
+                    )
 
         cmd_meta = etree.SubElement(root, f"{{{self.XTCE_NAMESPACE}}}CommandMetaData")
 
@@ -358,8 +368,8 @@ class XtceConverter:
 
         return unique
 
-    def _process_entry_list(self, parent, packet, cmd_vs_tlm):
-        """Process packet entry list for XTCE
+    def _process_entry_list(self, parent: etree._Element, packet: Packet, cmd_vs_tlm: str) -> None:
+        """Write entries, referencing whole fixed-size command arrays with ArgumentRefEntry.
 
         Args:
             parent: Parent XML element
@@ -377,7 +387,7 @@ class XtceConverter:
                 continue
 
             # Handle arrays
-            if item.array_size and not (type_name == "Argument" and item.array_size > 0):
+            if item.array_size and type_name == "Parameter":
                 # XTCE 1.2 gives Array{Argument,Parameter}RefEntry a dedicated
                 # argumentRef / parameterRef attribute, so derive it from the type.
                 array_ref = etree.SubElement(
@@ -622,7 +632,7 @@ class XtceConverter:
         if string_or_binary == "String":
             attrs["characterWidth"] = "8"
 
-        if item.default and item.array_size is None:
+        if item.default is not None and item.array_size is None:
             try:
                 default = item.default
                 # A STRING default comes out of the config parser as str, a BLOCK

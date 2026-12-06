@@ -315,6 +315,31 @@ module OpenC3
     def create_commands(xml, commands, target_name, unique_tlm_params = {})
       return unless commands[target_name]
 
+      # Match Python: unique argument names stay unprefixed; shared names get a
+      # command prefix, extended until it cannot collide with any other type name.
+      name_counts = commands[target_name].values.flat_map(&:sorted_items)
+                                         .reject { |item| item.data_type == :DERIVED }
+                                         .map { |item| item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) }.tally
+      reserved_names = name_counts.dup
+      argument_prefixes = {}
+      commands[target_name].each do |packet_name, packet|
+        packet.sorted_items.each do |item|
+          next if item.data_type == :DERIVED
+          if item.array_size&.negative?
+            raise ArgumentError, "XTCE export does not support variable-size command array #{packet_name}/#{item.name}"
+          end
+
+          item_name = item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)
+          prefix = ""
+          if name_counts[item_name] > 1
+            prefix = packet_name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + "_"
+            prefix += "_" while reserved_names.key?(prefix + item_name)
+            reserved_names[prefix + item_name] = true
+          end
+          argument_prefixes[[packet_name, item.name]] = prefix
+        end
+      end
+
       xml['xtce'].CommandMetaData do
         unique_id_items = get_unique_id_items(commands[target_name])
         # Create Parameters for any ID item so it can be used in a comparison.
@@ -337,7 +362,7 @@ module OpenC3
             packet.items.each do |arg_name, arg|
               next if arg.data_type == :DERIVED
               next if unique_id_items.key?(arg_name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
-              to_xtce_type(arg, 'Argument', xml, prefix: packet_name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + "_")
+              to_xtce_type(arg, 'Argument', xml, prefix: argument_prefixes.fetch([packet_name, arg.name]))
             end
           end
         end
@@ -358,7 +383,7 @@ module OpenC3
                 if argument_list_sorted_items.size > 0
                   xml['xtce'].ArgumentList do
                     argument_list_sorted_items.each do |item|
-                      to_xtce_item(item, 'Argument', xml, prefix: command_name + "_")
+                      to_xtce_item(item, 'Argument', xml, prefix: argument_prefixes.fetch([packet_name, item.name]))
                     end
                   end # ArgumentList
                 end
@@ -379,7 +404,7 @@ module OpenC3
               elsif argument_list_sorted_items.size > 0
                 xml['xtce'].ArgumentList do
                   argument_list_sorted_items.each do |item|
-                    to_xtce_item(item, 'Argument', xml, prefix: command_name + "_")
+                    to_xtce_item(item, 'Argument', xml, prefix: argument_prefixes.fetch([packet_name, item.name]))
                   end
                 end # ArgumentList
               end # If Arguments List is greater than 0
@@ -536,7 +561,7 @@ module OpenC3
           prefix = (temp_type == "Parameter" && cmd_vs_tlm == :COMMAND && unique_tlm_params.include?(item.name)) ? "CMD_" : ""
           # Whole fixed-size command arrays take their dimensions from their type.
           # The array-specific entry is intended for a subset and some receivers skip it.
-          if item.array_size && !(temp_type == 'Argument' && item.array_size.positive?)
+          if item.array_size && temp_type == 'Parameter'
             # XTCE 1.2 defines dedicated argumentRef/parameterRef attributes for
             # Array{Argument,Parameter}RefEntry, so derive the reference from the type.
             reference_symbol = "#{temp_type.downcase}Ref".to_sym

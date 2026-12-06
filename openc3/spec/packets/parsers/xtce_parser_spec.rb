@@ -245,9 +245,69 @@ module OpenC3
           tf.unlink
         end
 
+        it "uses the type dimensions when the array entry has none" do
+          tf = array_cmd_file('argumentRef')
+          document = Nokogiri::XML(File.read(tf.path))
+          document.xpath('//xtce:EntryList//xtce:DimensionList').remove
+          File.write(tf.path, document.to_xml)
+          @pc.process_file(tf.path, 'TGT')
+          expect(@pc.commands['TGT']['PKT'].get_item('CMD_ARRAY').array_size).to eq(64)
+          tf.unlink
+        end
+
+        it "rejects an array with no dimensions in either its entry or type" do
+          ['ArgumentRefEntry', 'ArrayArgumentRefEntry'].each do |entry_name|
+            ['http://www.omg.org/spec/XTCE/20180204', 'http://www.omg.org/space/xtce'].each do |namespace|
+              tf = array_cmd_file('argumentRef')
+              document = Nokogiri::XML(File.read(tf.path))
+              document.xpath('//xtce:DimensionList').remove
+              document.at_xpath('//xtce:ArrayArgumentRefEntry').name = entry_name
+              document.at_xpath('//xtce:ArrayArgumentType')['numberOfDimensions'] = '1'
+              File.write(tf.path, document.to_xml.gsub('http://www.omg.org/space/xtce', namespace))
+              expect { PacketConfig.new.process_file(tf.path, 'TGT') }.to raise_error(/array.*CMD_ARRAY.*dimensions/i)
+              tf.unlink
+            end
+          end
+        end
+
         it "complains about an unknown parameterRef" do
           tf = array_cmd_file("parameterRef", "NOPE")
           expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(/parameterRef NOPE not found/)
+          tf.unlink
+        end
+      end
+
+      context "with an array parameter" do
+        def array_tlm_file(element_type = 'VALUE_Type')
+          telemetry_file('TGT') do |file|
+            file.puts <<~XML
+              <xtce:ParameterTypeSet>
+                <xtce:IntegerParameterType name="VALUE_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>
+                </xtce:IntegerParameterType>
+                <xtce:ArrayParameterType name="VALUES_Type" arrayTypeRef="#{element_type}" numberOfDimensions="1"/>
+              </xtce:ParameterTypeSet>
+              <xtce:ParameterSet>
+                <xtce:Parameter name="VALUES" parameterTypeRef="VALUES_Type"/>
+              </xtce:ParameterSet>
+              <xtce:ContainerSet>
+                <xtce:SequenceContainer name="PKT">
+                  <xtce:EntryList><xtce:ParameterRefEntry parameterRef="VALUES"/></xtce:EntryList>
+                </xtce:SequenceContainer>
+              </xtce:ContainerSet>
+            XML
+          end
+        end
+
+        it "rejects missing dimensions for a parameter array too" do
+          tf = array_tlm_file
+          expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(/array.*VALUES.*dimensions/i)
+          tf.unlink
+        end
+
+        it "names the missing array element type in the error" do
+          tf = array_tlm_file('MISSING_Type')
+          expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(/arrayTypeRef MISSING_Type not found/)
           tf.unlink
         end
       end
