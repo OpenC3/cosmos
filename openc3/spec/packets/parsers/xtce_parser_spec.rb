@@ -291,6 +291,8 @@ module OpenC3
               dimensions.at_xpath('xtce:Dimension/xtce:EndingIndex').remove
             when 'invalid integer'
               dimensions.at_xpath('xtce:Dimension/xtce:EndingIndex/xtce:FixedValue').content = '9invalid'
+            else
+              raise ArgumentError, "Unknown dimension fixture: #{invalid}"
             end
             File.write(tf.path, document.to_xml)
             expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(ArgumentError, /Array CMD_ARRAY/)
