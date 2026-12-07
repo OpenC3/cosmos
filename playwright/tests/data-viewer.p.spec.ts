@@ -918,6 +918,9 @@ test('pauses, searches, and downloads an item table', async ({
   const pausedTime = await time.textContent()
   await utils.sleep(2000) // HEALTH_STATUS arrives at 1Hz
   await expect(time).toHaveText(pausedTime)
+  // The time columns don't sort so the table keeps the download's order
+  await table.locator('thead th').first().click()
+  await expect(time).toHaveText(pausedTime)
 
   // The download has the rows in the table, newest first
   await utils.download(
@@ -1197,6 +1200,10 @@ test('displays missing, null, and object values', async ({ page, utils }) => {
               key.endsWith('__INST__HEALTH_STATUS__TEMP2__CONVERTED')
             ) {
               entry[key] = { units: 'C', value: 1.5 }
+            } else if (
+              key.endsWith('__INST__HEALTH_STATUS__TEMP3__CONVERTED')
+            ) {
+              entry[key] = 'A\rB'
             }
           })
         })
@@ -1211,7 +1218,7 @@ test('displays missing, null, and object values', async ({ page, utils }) => {
   await chooseItemTable(page)
   await page.locator('[data-test=add-packet-value-type]').click()
   await page.getByRole('option', { name: 'CONVERTED', exact: true }).click()
-  await addItems(page, utils, ['TEMP1', 'TEMP2'])
+  await addItems(page, utils, ['TEMP1', 'TEMP2', 'TEMP3'])
   await page.locator('[data-test=add-component]').click()
   await page.locator('[data-test="start-button"]').click()
 
@@ -1227,23 +1234,26 @@ test('displays missing, null, and object values', async ({ page, utils }) => {
     'RECEIVED TIME',
     'TEMP1',
     'TEMP2',
+    'TEMP3',
   ])
-  // Each row is: PACKET TIME | RECEIVED TIME | TEMP1 | TEMP2
+  // Each row is: PACKET TIME | RECEIVED TIME | TEMP1 | TEMP2 | TEMP3
   const row = table.locator('tr.v-data-table__tr').first()
   await expect(row.locator('td').nth(0)).toHaveText(/\d{4}-\d{2}-\d{2}T/)
   await expect(row.locator('td').nth(1)).toHaveText('')
   await expect(row.locator('td').nth(2)).toHaveText('')
   await expect(row.locator('td').nth(3)).toHaveText('{"units":"C","value":1.5}')
 
-  // Fields with quotes and commas are quoted in the download
+  // Fields with quotes, commas, and line breaks are quoted in the download
   await page.locator('[data-test=item-table-play-pause]').click()
   await utils.download(
     page,
     '[data-test=item-table-download]',
     function (contents) {
       const lines = contents.split('\n')
-      expect(lines[0]).toEqual('PACKET TIME,RECEIVED TIME,TEMP1,TEMP2')
-      expect(lines[1]).toMatch(/^[^,]+,,,"{""units"":""C"",""value"":1.5}"$/)
+      expect(lines[0]).toEqual('PACKET TIME,RECEIVED TIME,TEMP1,TEMP2,TEMP3')
+      expect(lines[1]).toMatch(
+        /^[^,]+,,,"{""units"":""C"",""value"":1.5}","A\rB"$/,
+      )
     },
   )
 })

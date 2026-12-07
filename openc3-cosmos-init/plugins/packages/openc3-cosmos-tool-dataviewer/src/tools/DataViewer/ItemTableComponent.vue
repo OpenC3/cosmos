@@ -366,11 +366,17 @@ function toggleAllItems() {
 
 const headers = computed(() => {
   const result = []
+  // Not sortable like the item columns so the table and download have the
+  // same row order, which the newest on top setting controls
   if (currentConfig.showTimestamp) {
-    result.push({ title: 'PACKET TIME', key: '__packet_time' })
+    result.push({ title: 'PACKET TIME', key: '__packet_time', sortable: false })
   }
   if (currentConfig.showReceivedTime) {
-    result.push({ title: 'RECEIVED TIME', key: '__received_time' })
+    result.push({
+      title: 'RECEIVED TIME',
+      key: '__received_time',
+      sortable: false,
+    })
   }
   return result.concat(shownColumns.value)
 })
@@ -464,7 +470,7 @@ function fileTimestamp(date) {
 }
 
 function csvField(text) {
-  if (/[",\n]/.test(text)) return `"${text.replaceAll('"', '""')}"`
+  if (/[",\r\n]/.test(text)) return `"${text.replaceAll('"', '""')}"`
   return text
 }
 
