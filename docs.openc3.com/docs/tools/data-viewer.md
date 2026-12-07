@@ -160,7 +160,7 @@ The COSMOS Item Table component shows each selected item as a column and adds a 
 
 Items can come from different packets. Each row holds the values from a single packet, so the columns for items in other packets are left blank.
 
-Turn on **Only show changes** to show only the rows where one of the item values in the packet differs from the last value seen for that item. It filters the rows already in the table as well as new ones, and turning it off shows every row again. This is useful for status items that rarely change:
+Turn on **Only show changes** to show only the rows where one of the shown item values in the packet differs from the last value seen for that item. It filters the rows already in the table as well as new ones, and turning it off shows every row again. This is useful for status items that rarely change:
 
 ```text
 | PACKET TIME              | GROUND1STATUS |
@@ -168,11 +168,11 @@ Turn on **Only show changes** to show only the rows where one of the item values
 | 2024-04-05T18:16:02.901Z | UNAVAILABLE   |
 ```
 
-The gear icon controls whether the packet time and received time columns are shown, whether the newest row is at the top or the bottom, and the number of rows kept in the History Buffer (1000 by default). The search field shows only the rows with a matching value. The pause button freezes the table while data continues to be buffered, and the download button saves the displayed rows to a `YYYY_MM_DD_HH_MM_SS.csv` file.
+The gear icon controls whether the packet time and received time columns are shown, whether the newest row is at the top or the bottom, and the number of rows kept in the History Buffer (1000 by default). Click **Show items**, below the time columns, to open a list of the items and uncheck the ones to hide. **Show all** shows or hides every item in the list, and tables with more than 10 items have a filter field to narrow the list (Show all then applies to the matching items). Hidden items keep receiving data, so checking one again shows its values in every row, but they are left out of the search, Only show changes, and the download. The search field shows only the rows with a matching value. The pause button freezes the table while data continues to be buffered, and the download button saves the displayed rows to a `YYYY_MM_DD_HH_MM_SS.csv` file.
 
 ## Display Settings
 
-Click the gear icon on a component to bring up the Display Settings dialog.
+Click the gear icon on a component to bring up the Display Settings dialog. The settings are grouped into Content, which controls what each entry shows, and Entries, which controls their order and how many are kept and shown. The COSMOS Item Table groups its settings the same way into Columns and Rows (see [Item Table](#item-table)).
 
 ![Display Settings](/img/data_viewer/display_settings.png)
 
@@ -182,7 +182,7 @@ Click the gear icon on a component to bring up the Display Settings dialog.
 | Show received time | Prepend the time COSMOS received the packet to each entry                                 |
 | Show ASCII       | (Raw only) Append the ASCII representation of each line of bytes                            |
 | Show line address | (Raw only) Prepend the byte offset to each line                                            |
-| Print newest to the | Whether new entries are added at the top or the bottom                                  |
+| Print newest on | Whether new entries are added at the top or the bottom                                  |
 | History Buffer   | Number of entries kept in memory                                                            |
 | Bytes per line   | (Raw only) Number of bytes printed per line                                                 |
 | Entries to show  | Number of entries displayed at once, up to the History Buffer size                          |

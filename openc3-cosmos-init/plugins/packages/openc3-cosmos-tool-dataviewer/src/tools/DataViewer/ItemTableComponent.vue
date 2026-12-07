@@ -31,6 +31,7 @@
         <v-switch
           v-model="currentConfig.onlyChanges"
           label="Only show changes"
+          class="ml-4"
           density="compact"
           color="primary"
           hide-details
@@ -38,7 +39,7 @@
         />
       </v-col>
       <v-col cols="auto">
-        <v-menu :close-on-content-click="false" :min-width="500">
+        <v-menu :close-on-content-click="false">
           <template #activator="{ props: menuProps }">
             <v-btn
               class="ml-2"
@@ -50,56 +51,139 @@
               data-test="item-table-open-settings"
             />
           </template>
-          <v-card>
+          <v-card width="320">
             <v-card-title>Display settings</v-card-title>
-            <v-card-text>
-              <v-row>
-                <v-col>
-                  <v-switch
-                    v-model="currentConfig.showTimestamp"
-                    label="Show packet time"
-                    density="compact"
-                    color="primary"
-                    hide-details
-                    data-test="item-table-settings-show-timestamp"
-                  />
-                  <v-switch
-                    v-model="currentConfig.showReceivedTime"
-                    label="Show received time"
-                    density="compact"
-                    color="primary"
-                    hide-details
-                    data-test="item-table-settings-show-received-time"
-                  />
-                </v-col>
-                <v-col>
-                  <v-radio-group
-                    v-model="currentConfig.newestAtTop"
-                    label="Print newest to the"
+            <v-card-text class="pb-0">
+              <div class="text-overline">Columns</div>
+              <v-switch
+                v-model="currentConfig.showTimestamp"
+                label="Show packet time"
+                density="compact"
+                color="primary"
+                hide-details
+                data-test="item-table-settings-show-timestamp"
+              />
+              <v-switch
+                v-model="currentConfig.showReceivedTime"
+                label="Show received time"
+                density="compact"
+                color="primary"
+                hide-details
+                data-test="item-table-settings-show-received-time"
+              />
+            </v-card-text>
+            <!-- A separate menu so a long list of items doesn't crowd the
+              settings. The settings open at the right edge of the screen so
+              the items open to the left. -->
+            <v-menu :close-on-content-click="false" location="start top">
+              <template #activator="{ props: itemsMenuProps }">
+                <v-list-item
+                  v-bind="itemsMenuProps"
+                  title="Show items"
+                  prepend-icon="mdi-chevron-left"
+                  data-test="item-table-settings-items"
+                >
+                  <template #append>
+                    <span class="text-caption text-medium-emphasis">
+                      {{ shownColumns.length }} of {{ columns.length }}
+                    </span>
+                  </template>
+                </v-list-item>
+              </template>
+              <v-card width="280" data-test="item-table-settings-items-menu">
+                <v-card-title>Items</v-card-title>
+                <v-text-field
+                  v-if="itemOptions.length > 10"
+                  v-model="itemFilter"
+                  placeholder="Filter"
+                  prepend-inner-icon="mdi-magnify"
+                  clearable
+                  variant="outlined"
+                  density="compact"
+                  single-line
+                  hide-details
+                  class="mx-4 mb-2"
+                  data-test="item-table-settings-items-filter"
+                />
+                <v-list density="compact" class="py-0">
+                  <v-list-item
+                    title="Show all"
+                    data-test="item-table-settings-items-all"
+                    @click="toggleAllItems"
                   >
-                    <v-radio
-                      label="Top"
-                      :value="true"
-                      data-test="item-table-settings-newest-top"
-                    />
-                    <v-radio
-                      label="Bottom"
-                      :value="false"
-                      data-test="item-table-settings-newest-bottom"
-                    />
-                  </v-radio-group>
-                </v-col>
-                <v-col>
-                  <v-number-input
-                    v-model="currentConfig.history"
-                    control-variant="stacked"
-                    label="History Buffer"
-                    :min="1"
-                    :rules="[rules.required]"
-                    data-test="item-table-settings-history"
+                    <template #prepend>
+                      <v-checkbox-btn
+                        :model-value="filteredShownCount > 0"
+                        :indeterminate="
+                          filteredShownCount > 0 &&
+                          filteredShownCount < filteredItemOptions.length
+                        "
+                        density="compact"
+                        color="primary"
+                      />
+                    </template>
+                  </v-list-item>
+                </v-list>
+                <v-divider />
+                <v-list density="compact" max-height="360" class="py-0">
+                  <v-list-item
+                    v-for="option in filteredItemOptions"
+                    :key="option.key"
+                    :title="option.name"
+                    :subtitle="option.source"
+                    data-test="item-table-settings-item"
+                    @click="toggleItem(option.key)"
+                  >
+                    <template #prepend>
+                      <v-checkbox-btn
+                        :model-value="
+                          !currentConfig.hiddenItems.includes(option.key)
+                        "
+                        density="compact"
+                        color="primary"
+                      />
+                    </template>
+                  </v-list-item>
+                  <v-list-item
+                    v-if="filteredItemOptions.length === 0"
+                    title="No matching items"
+                    disabled
                   />
-                </v-col>
-              </v-row>
+                </v-list>
+              </v-card>
+            </v-menu>
+            <v-divider class="mt-2" />
+            <v-card-text>
+              <div class="text-overline">Rows</div>
+              <v-radio-group
+                v-model="currentConfig.newestAtTop"
+                label="Print newest on"
+                density="compact"
+                inline
+                hide-details
+              >
+                <v-radio
+                  label="Top"
+                  :value="true"
+                  class="mr-4"
+                  data-test="item-table-settings-newest-top"
+                />
+                <v-radio
+                  label="Bottom"
+                  :value="false"
+                  data-test="item-table-settings-newest-bottom"
+                />
+              </v-radio-group>
+              <v-number-input
+                v-model="currentConfig.history"
+                control-variant="stacked"
+                label="History Buffer"
+                :min="1"
+                :rules="[rules.required]"
+                density="compact"
+                class="mt-4"
+                data-test="item-table-settings-history"
+              />
             </v-card-text>
           </v-card>
         </v-menu>
@@ -161,8 +245,16 @@ const currentConfig = reactive({
   showReceivedTime: false,
   onlyChanges: false,
   newestAtTop: true,
+  // Keys of the items not shown. Storing the hidden items rather than the
+  // shown ones means items added to the tab later are shown.
+  hiddenItems: [],
   ...props.config,
 })
+// Forget items removed from the tab so adding one back shows it
+const itemKeys = props.packets.map(itemKey)
+currentConfig.hiddenItems = currentConfig.hiddenItems.filter((key) =>
+  itemKeys.includes(key),
+)
 watch(currentConfig, (val) => emit('config', { ...val }), {
   deep: true,
   immediate: true,
@@ -189,16 +281,26 @@ watch(
 let lastValues = {}
 let rowId = 0
 
-const columns = computed(() => {
+// Number of items with each name. Items that share a name are labeled with
+// their target, packet, and value type.
+const nameCounts = computed(() => {
   const counts = {}
   props.packets.forEach((item) => {
     counts[item.itemName] = (counts[item.itemName] || 0) + 1
   })
+  return counts
+})
+
+// AddComponentDialog only adds DECOM items so there's always a valueType
+function itemSource(item) {
+  return `${item.targetName} ${item.packetName} (${item.valueType})`
+}
+
+const columns = computed(() => {
   return props.packets.map((item) => {
     // Use the short item name unless it's ambiguous
     let title = item.itemName
-    // AddComponentDialog only adds DECOM items so there's always a valueType
-    if (counts[item.itemName] > 1) {
+    if (nameCounts.value[item.itemName] > 1) {
       title = `${item.targetName} ${item.packetName} ${item.itemName} (${item.valueType})`
     }
     const key = itemKey(item)
@@ -212,6 +314,56 @@ const columns = computed(() => {
   })
 })
 
+const shownColumns = computed(() =>
+  columns.value.filter(
+    (column) => !currentConfig.hiddenItems.includes(column.key),
+  ),
+)
+
+// The Show items menu lists the short name and only shows where an item is
+// from when the name is ambiguous, since the full name doesn't fit
+const itemOptions = computed(() =>
+  props.packets.map((item) => ({
+    key: itemKey(item),
+    name: item.itemName,
+    source: nameCounts.value[item.itemName] > 1 ? itemSource(item) : null,
+    filterText: `${item.itemName} ${itemSource(item)}`.toLowerCase(),
+  })),
+)
+const itemFilter = ref(null)
+const filteredItemOptions = computed(() => {
+  if (!itemFilter.value) return itemOptions.value
+  const text = itemFilter.value.toLowerCase()
+  return itemOptions.value.filter((option) => option.filterText.includes(text))
+})
+const filteredShownCount = computed(
+  () =>
+    filteredItemOptions.value.filter(
+      (option) => !currentConfig.hiddenItems.includes(option.key),
+    ).length,
+)
+
+function toggleItem(key) {
+  if (currentConfig.hiddenItems.includes(key)) {
+    currentConfig.hiddenItems = currentConfig.hiddenItems.filter(
+      (hidden) => hidden !== key,
+    )
+  } else {
+    currentConfig.hiddenItems = [...currentConfig.hiddenItems, key]
+  }
+}
+
+// Show all applies to the filtered items. It hides them when they're all
+// shown and otherwise shows them.
+function toggleAllItems() {
+  const keys = filteredItemOptions.value.map((option) => option.key)
+  const hidden = currentConfig.hiddenItems.filter((key) => !keys.includes(key))
+  if (filteredShownCount.value === keys.length) {
+    hidden.push(...keys)
+  }
+  currentConfig.hiddenItems = hidden
+}
+
 const headers = computed(() => {
   const result = []
   if (currentConfig.showTimestamp) {
@@ -220,13 +372,17 @@ const headers = computed(() => {
   if (currentConfig.showReceivedTime) {
     result.push({ title: 'RECEIVED TIME', key: '__received_time' })
   }
-  return result.concat(columns.value)
+  return result.concat(shownColumns.value)
 })
 
 const displayRows = computed(() => {
   let result = paused.value ? pausedRows.value : rows.value
   if (currentConfig.onlyChanges) {
-    result = result.filter((row) => row.__changed)
+    // A change to a hidden item would show a row that looks unchanged
+    const keys = shownColumns.value.map((column) => column.key)
+    result = result.filter((row) =>
+      row.__changedKeys.some((key) => keys.includes(key)),
+    )
   }
   if (search.value) {
     const text = search.value.toLowerCase()
@@ -259,7 +415,7 @@ function valueText(value) {
 // DataViewer only sends entries with at least one of this table's items
 function receive(data) {
   const newRows = data.map((entry) => {
-    let changed = false
+    const changedKeys = []
     const row = {
       id: rowId++,
       __packet_time: timeText(entry.__packet_time),
@@ -273,13 +429,13 @@ function receive(data) {
         return
       }
       const text = valueText(entry[key])
-      if (lastValues[key] !== text) changed = true
+      if (lastValues[key] !== text) changedKeys.push(key)
       lastValues[key] = text
       row[key] = text
     })
-    // Keep every row so toggling "Only show changes" also applies to
-    // the rows already in the table
-    row.__changed = changed
+    // Keep every row so toggling "Only show changes" or hiding an item
+    // also applies to the rows already in the table
+    row.__changedKeys = changedKeys
     return row
   })
   // Trim here rather than when the setting changes so editing the

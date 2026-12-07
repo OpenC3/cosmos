@@ -942,6 +942,183 @@ test('changes item table settings', async ({ page, utils }) => {
   await expect(rows).toHaveCount(3)
 })
 
+test('hides items in an item table', async ({ page, utils }) => {
+  await page.locator('[data-test="data-viewer-file"]').click()
+  await page.getByText('Reset Configuration').click()
+
+  await chooseItemTable(page)
+  // CCSDSVER is always 0 and CCSDSSEQCNT changes with every packet
+  await page.locator('[data-test=add-packet-value-type]').click()
+  await page.getByRole('option', { name: 'RAW', exact: true }).click()
+  await addItems(page, utils, ['CCSDSVER', 'CCSDSSEQCNT'])
+  await page.locator('[data-test=add-component]').click()
+  await page.locator('[data-test="start-button"]').click()
+
+  const table = page.locator('[data-test=item-table]')
+  const rows = table.locator('tr.v-data-table__tr')
+  await expect(table.locator('thead th')).toHaveText([
+    'PACKET TIME',
+    'CCSDSVER',
+    'CCSDSSEQCNT',
+  ])
+  await expect.poll(() => rows.count()).toBeGreaterThan(1)
+
+  // The time toggles stay in the settings and the items have their own menu
+  await page.locator('[data-test=item-table-open-settings]').click()
+  const showTimestamp = page.locator(
+    '[data-test=item-table-settings-show-timestamp]',
+  )
+  await expect(showTimestamp).toBeVisible()
+  await expect(
+    page.locator('[data-test=item-table-settings-show-received-time]'),
+  ).toBeVisible()
+  const itemsMenu = page.locator('[data-test=item-table-settings-items-menu]')
+  await expect(itemsMenu).not.toBeVisible()
+  const showItems = page.locator('[data-test=item-table-settings-items]')
+  await expect(showItems).toContainText('2 of 2')
+  await showItems.click()
+  // Only long lists have a filter
+  await expect(itemsMenu).toBeVisible()
+  await expect(
+    page.locator('[data-test=item-table-settings-items-filter]'),
+  ).not.toBeVisible()
+  const showAll = itemsMenu.locator('[data-test=item-table-settings-items-all]')
+  const seqcnt = itemsMenu.locator('[data-test=item-table-settings-item]', {
+    hasText: 'CCSDSSEQCNT',
+  })
+  await expect(showAll.locator('input')).toBeChecked()
+  await seqcnt.click()
+  await expect(seqcnt.locator('input')).not.toBeChecked()
+  await expect(showAll.locator('input')).toHaveAttribute(
+    'aria-checked',
+    'mixed',
+  )
+  await expect(table.locator('thead th')).toHaveText([
+    'PACKET TIME',
+    'CCSDSVER',
+  ])
+  await expect(showItems).toContainText('1 of 2')
+  await expect(showTimestamp).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(itemsMenu).not.toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(showTimestamp).not.toBeVisible()
+
+  // Only show changes ignores the hidden item. CCSDSVER never changes so only
+  // the first packet is shown.
+  await page.locator('[data-test=item-table-only-changes] input').check()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first().locator('td')).toHaveCount(2)
+
+  // The download leaves out the hidden item
+  await utils.download(
+    page,
+    '[data-test=item-table-download]',
+    function (contents) {
+      expect(contents.split('\n')[0]).toEqual('PACKET TIME,CCSDSVER')
+    },
+  )
+
+  // Showing the item again shows every packet since CCSDSSEQCNT changed
+  await page.locator('[data-test=item-table-open-settings]').click()
+  await showItems.click()
+  await seqcnt.click()
+  await expect(seqcnt.locator('input')).toBeChecked()
+  await expect(table.locator('thead th')).toHaveText([
+    'PACKET TIME',
+    'CCSDSVER',
+    'CCSDSSEQCNT',
+  ])
+  await expect(showItems).toContainText('2 of 2')
+  await expect.poll(() => rows.count()).toBeGreaterThan(1)
+
+  // Show all hides every item when they're all shown and shows them again
+  await showAll.click()
+  await expect(showAll.locator('input')).not.toBeChecked()
+  await expect(table.locator('thead th')).toHaveText(['PACKET TIME'])
+  await expect(showItems).toContainText('0 of 2')
+  await showAll.click()
+  await expect(showAll.locator('input')).toBeChecked()
+  await expect(table.locator('thead th')).toHaveText([
+    'PACKET TIME',
+    'CCSDSVER',
+    'CCSDSSEQCNT',
+  ])
+})
+
+test('filters the items to show in an item table', async ({ page, utils }) => {
+  await page.locator('[data-test="data-viewer-file"]').click()
+  await page.getByText('Reset Configuration').click()
+
+  await chooseItemTable(page)
+  await page.locator('[data-test=add-packet-value-type]').click()
+  await page.getByRole('option', { name: 'RAW', exact: true }).click()
+  await addItems(page, utils, [
+    'TEMP1',
+    'TEMP2',
+    'TEMP3',
+    'TEMP4',
+    'GROUND1STATUS',
+    'GROUND2STATUS',
+    'CCSDSVER',
+    'CCSDSTYPE',
+    'CCSDSSHF',
+    'CCSDSAPID',
+  ])
+  // INST2 also has TEMP1 so both show where they're from
+  await utils.selectTargetPacketItem('INST2', 'HEALTH_STATUS', 'TEMP1')
+  await page.locator('button:has-text("Add Item")').click()
+  await page.locator('[data-test=add-component]').click()
+
+  await page.locator('[data-test=item-table-open-settings]').click()
+  const showItems = page.locator('[data-test=item-table-settings-items]')
+  await expect(showItems).toContainText('11 of 11')
+  await showItems.click()
+  const itemsMenu = page.locator('[data-test=item-table-settings-items-menu]')
+  const items = itemsMenu.locator('[data-test=item-table-settings-item]')
+  await expect(items).toHaveCount(11)
+  await expect(items.filter({ hasText: 'TEMP1' })).toHaveText([
+    'TEMP1INST HEALTH_STATUS (RAW)',
+    'TEMP1INST2 HEALTH_STATUS (RAW)',
+  ])
+
+  // Show all only applies to the items matching the filter
+  const filter = itemsMenu.locator(
+    '[data-test=item-table-settings-items-filter] input',
+  )
+  const showAll = itemsMenu.locator('[data-test=item-table-settings-items-all]')
+  await filter.fill('temp')
+  await expect(items).toHaveCount(5)
+  await showAll.click()
+  await expect(showAll.locator('input')).not.toBeChecked()
+  await expect(showItems).toContainText('6 of 11')
+  await filter.fill('INST2')
+  await expect(items).toHaveCount(1)
+  await showAll.click()
+  await expect(showItems).toContainText('7 of 11')
+  const table = page.locator('[data-test=item-table]')
+  await expect(table.locator('thead th')).toHaveText([
+    'PACKET TIME',
+    'GROUND1STATUS',
+    'GROUND2STATUS',
+    'CCSDSVER',
+    'CCSDSTYPE',
+    'CCSDSSHF',
+    'CCSDSAPID',
+    'INST2 HEALTH_STATUS TEMP1 (RAW)',
+  ])
+
+  await filter.fill('NO MATCH')
+  await expect(items).toHaveCount(0)
+  await expect(itemsMenu.getByText('No matching items')).toBeVisible()
+  await filter.fill('')
+  await expect(items).toHaveCount(11)
+  await expect(showAll.locator('input')).toHaveAttribute(
+    'aria-checked',
+    'mixed',
+  )
+})
+
 test('displays missing, null, and object values', async ({ page, utils }) => {
   // The received time is missing when the source doesn't have one, a value
   // can be null, and a derived item can return an object. None of these
