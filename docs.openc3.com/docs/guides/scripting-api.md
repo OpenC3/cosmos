@@ -5308,6 +5308,10 @@ Disables limits monitoring on a set of telemetry items specified in a limits gro
 
 The target name and cascade parameters are available since 7.6.0. Without a target name the group name must only be defined by one target.
 
+To confirm a group is disabled, check its `_ENABLED` item in the LIMITS_GROUP packet (see [Limits](#limits)), which is FALSE once limits are disabled on every item in the group. COSMOS updates this packet shortly after the call, so wait for the value with `wait_check` rather than reading it right away. The call is also logged in the Limits Monitor [Limits Log](../tools/limits-monitor.md#limits-log).
+
+Disabled limits stay disabled, including across COSMOS restarts, until they're enabled again. Uninstalling the target, or deleting all data with `openc3.sh cleanup`, removes this state, so disable the group again after the target is installed.
+
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
@@ -5342,6 +5346,8 @@ disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
 # Only SYSTEM PAYLOAD itself and its own items, not its nested groups
 disable_limits_group("SYSTEM", "PAYLOAD", cascade=False)
+# Confirm every item in INST SAFE_MODE has limits disabled
+wait_check("INST LIMITS_GROUP SAFE_MODE_ENABLED == 'FALSE'", 5)
 ```
 
 </TabItem>
@@ -5353,6 +5359,8 @@ disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
 # Only SYSTEM PAYLOAD itself and its own items, not its nested groups
 disable_limits_group("SYSTEM", "PAYLOAD", cascade: false)
+# Confirm every item in INST SAFE_MODE has limits disabled
+wait_check("INST LIMITS_GROUP SAFE_MODE_ENABLED == 'FALSE'", 5)
 ```
 
 </TabItem>
