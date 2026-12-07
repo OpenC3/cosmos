@@ -5308,9 +5308,9 @@ Disables limits monitoring on a set of telemetry items specified in a limits gro
 
 The target name and cascade parameters are available since 7.6.0. Without a target name the group name must only be defined by one target.
 
-To confirm a group is disabled, check its `_ENABLED` item in the LIMITS_GROUP packet (see [Limits](#limits)), which is FALSE once limits are disabled on every item in the group. COSMOS updates this packet shortly after the call, so wait for the value with `wait_check` rather than reading it right away. The call is also logged in the Limits Monitor [Limits Log](../tools/limits-monitor.md#limits-log).
+To check a group's saved state, read its `_ENABLED` item in the LIMITS_GROUP packet (see [Limits](#limits)). It's FALSE once limits are disabled on every item in the group, or right away for a group disabled with cascade false, even if its nested groups still have limits enabled. COSMOS updates this packet shortly after the call, so wait for the value with `wait_check` rather than reading it right away. The decom microservices apply the change separately, so they can still check limits for a moment after the value is FALSE. The call is also logged in the Limits Monitor [Limits Log](../tools/limits-monitor.md#limits-log).
 
-Disabled limits stay disabled, including across COSMOS restarts, until they're enabled again. Uninstalling the target, or deleting all data with `openc3.sh cleanup`, removes this state, so disable the group again after the target is installed.
+Disabled limits stay disabled, including across COSMOS restarts, until they're enabled again. Uninstalling a target removes the saved state of that target's own items, but items of other targets in its groups keep their saved state. Deleting all data with `openc3.sh cleanup` removes the saved state of every item. Disable the group again after the target is installed.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">

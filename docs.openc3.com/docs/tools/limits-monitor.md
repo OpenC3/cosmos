@@ -65,7 +65,7 @@ The Log section lists all limits events. Events can be filtered by using the Sea
 
 ![Log](/img/limits_monitor/log.png)
 
-Enabling or disabling limits also adds an event to the log, for example `Disabling Limits Group: INST THERMAL` from [`disable_limits_group`](/docs/guides/scripting-api#disable_limits_group) or `Disabling Limits for 'INST HEALTH_STATUS TEMP1'` from [`disable_limits`](/docs/guides/scripting-api#disable_limits). Search the log for `Limits Group` to see when each group was last enabled or disabled.
+Enabling or disabling limits also adds an event to the log, for example `Disabling Limits Group: INST THERMAL` from [`disable_limits_group`](/docs/guides/scripting-api#disable_limits_group) or `Disabling Limits for 'INST HEALTH_STATUS TEMP1'` from [`disable_limits`](/docs/guides/scripting-api#disable_limits). Search the log for `Limits Group` to see when groups were enabled or disabled. Only the group named in the call is logged. When it contains nested groups, they're changed too (unless cascade is false) but don't get their own events. The log only holds recent events, about the last 1000, so older changes may no longer appear.
 
 ## Checking Disabled Limits
 
@@ -74,6 +74,10 @@ Limits Monitor only lists items which go out of limits, and items with limits di
 - `INST LIMITS_GROUP THERMAL_ENABLED` is FALSE when limits are disabled on every item in the group, TRUE when they're enabled on every item, and PARTIAL when only some are.
 - `INST LIMITS_GROUP THERMAL` is DISABLED when limits are disabled on every item in the group. Otherwise it's the most severe limits state of the items with limits enabled.
 
+A group disabled with `disable_limits_group` and cascade false is the exception: it's FALSE and DISABLED even though its nested groups still have limits enabled.
+
+These items show the saved limits settings. The decom microservices apply the same change separately, so they can still check limits for a moment after the value changes.
+
 Scripts can check these items with `tlm` and `wait_check` as shown in [Limits](/docs/guides/scripting-api#limits), and check a single item with [`limits_enabled`](/docs/guides/scripting-api#limits_enabled-limits_enabled).
 
-Limits stay disabled until they're enabled again, including across COSMOS restarts. Uninstalling a target, or deleting all data with `openc3.sh cleanup`, removes the saved state, so when the target is installed again each item's limits are enabled or disabled as its [LIMITS](../configuration/telemetry#limits) definition says. Disable the groups again after the target is installed.
+Limits stay disabled until they're enabled again, including across COSMOS restarts. Uninstalling a target removes the saved state of that target's own items, so when the target is installed again their limits are enabled or disabled as their [LIMITS](../configuration/telemetry#limits) definitions say. Items of other targets in its groups keep their saved state. Deleting all data with `openc3.sh cleanup` removes the saved state of every item. Disable the groups again after the target is installed.
