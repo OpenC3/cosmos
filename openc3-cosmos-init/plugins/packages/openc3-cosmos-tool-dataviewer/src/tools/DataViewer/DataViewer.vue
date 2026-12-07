@@ -432,11 +432,6 @@ export default {
         end_time: endTemp ? endTemp.getTime() * 1000000 : null,
       }
     },
-    allPackets: function () {
-      return this.config.tabs.flatMap((tab) => {
-        return tab.packets
-      })
-    },
   },
   watch: {
     // canStart is set by the subscription when it connects.
@@ -613,20 +608,26 @@ export default {
           if (this.running) this.addToSubscription()
         })
     },
-    addToSubscription: function (packets) {
-      packets = packets || this.allPackets
-
-      let itemBased = []
+    // Splits the packets of the given tabs, or any objects with a ref and
+    // packets, into item subscription pairs and packets
+    subscriptionsFor: function (tabs) {
+      let itemPairs = []
       let packetBased = []
-      packets.forEach((packet) => {
-        if (packet.itemName !== undefined) {
-          itemBased.push(packet)
-        } else {
-          packetBased.push(packet)
-        }
+      tabs.forEach((tab) => {
+        tab.packets.forEach((packet) => {
+          if (packet.itemName !== undefined) {
+            itemPairs.push(this.itemSubscriptionPair(tab.ref, packet))
+          } else {
+            packetBased.push(packet)
+          }
+        })
       })
+      return { itemPairs, packetBased }
+    },
+    addToSubscription: function (tabs = this.config.tabs) {
+      const { itemPairs, packetBased } = this.subscriptionsFor(tabs)
 
-      if (itemBased.length > 0) {
+      if (itemPairs.length > 0) {
         // Add the items to the subscription
         OpenC3Auth.updateToken(OpenC3Auth.defaultMinValidity)
           .then((refreshed) => {
@@ -636,7 +637,7 @@ export default {
             this.subscription.perform('add', {
               scope: window.openc3Scope,
               token: localStorage.openc3Token,
-              items: itemBased.map(this.itemSubscriptionKey),
+              items: itemPairs,
               ...this.startEndTime,
               time_type: this.config.timeType,
               // Return __packet_time and __received_time so both can be shown
@@ -691,24 +692,15 @@ export default {
           .catch(logUnlessAuthRequired)
       }
     },
-    removeFromSubscription: function (packets) {
-      packets = packets || this.allPackets
+    removeFromSubscription: function (tabs = this.config.tabs) {
+      const { itemPairs, packetBased } = this.subscriptionsFor(tabs)
 
-      let itemBased = []
-      let packetBased = []
-      packets.forEach((packet) => {
-        if (packet.itemName !== undefined) {
-          itemBased.push(packet)
-        } else {
-          packetBased.push(packet)
-        }
-      })
-
-      if (itemBased.length > 0) {
+      if (itemPairs.length > 0) {
+        // Removing a pair only removes that tab's subscription to the item
         this.subscription.perform('remove', {
           scope: window.openc3Scope,
           token: localStorage.openc3Token,
-          items: itemBased.map(this.itemSubscriptionKey),
+          items: itemPairs,
         })
       }
       if (packetBased.length > 0) {
@@ -740,7 +732,12 @@ export default {
           // Skip tabs without items
           if (!tab.items) return
 
-          let keys = tab.packets.map((itemConfig) => this.itemKey(itemConfig))
+          // Values come back under the tab's own item key (see
+          // itemSubscriptionPair) and the components use the plain itemKey
+          let keys = tab.packets.map((itemConfig) => [
+            this.itemSubscriptionPair(tab.ref, itemConfig)[1],
+            this.itemKey(itemConfig),
+          ])
           let filtered = parsed
             .map((item) => {
               let newItem = {}
@@ -750,11 +747,11 @@ export default {
               newItem['__packet_time'] = item['__packet_time']
               newItem['__received_time'] = item['__received_time']
               let found = false
-              keys.forEach((key) => {
+              keys.forEach(([tabKey, key]) => {
                 // Check for undefined since 0, false and '' are valid values
-                if (item[key] !== undefined) {
+                if (item[tabKey] !== undefined) {
                   found = true
-                  newItem[key] = item[key]
+                  newItem[key] = item[tabKey]
                 }
               })
               if (found) {
@@ -819,6 +816,13 @@ export default {
     itemSubscriptionKey: function (item) {
       let key = `DECOM__TLM__${item.targetName}__${item.packetName}__${item.itemName}__${item.valueType}`
       return key
+    },
+    // Each tab subscribes to its items under its own item key, which the
+    // stream returns the values under. Otherwise the history replayed when
+    // one tab adds an item would also go to the other tabs showing it.
+    itemSubscriptionPair: function (ref, item) {
+      const key = this.itemSubscriptionKey(item)
+      return [key, `${ref}__${key}`]
     },
     // RECEIVED isn't supported for historical RAW packets because the raw
     // logs are organized by packet time
@@ -907,7 +911,7 @@ export default {
       this.curTab = this.config.tabs.length - 1
 
       if (this.running) {
-        this.addToSubscription(event.packets)
+        this.addToSubscription([this.config.tabs[this.curTab]])
       }
       this.cancelAddComponent()
     },
@@ -921,23 +925,31 @@ export default {
       const oldPackets = tab.packets
       const newPackets = [...event.packets]
       const { type, component } = this.componentFor(event.component)
+      // Components copy their packets when created so a new ref remounts
+      // the component with the new list
+      const newRef = Date.now()
 
       if (this.running) {
         // Only change the subscription for what was added or removed so the
-        // packets this tab keeps continue streaming
-        const key = (packet) => this.subscriptionKeyFor(packet)
-        const newKeys = new Set(newPackets.map(key))
-        const oldKeys = new Set(oldPackets.map(key))
+        // packets this tab keeps continue streaming. Item keys include the
+        // ref so every item is added again, which backfills the remounted
+        // component without replaying the items into other tabs.
+        const oldKey = (packet) => this.subscriptionKeyFor(tab.ref, packet)
+        const newKey = (packet) => this.subscriptionKeyFor(newRef, packet)
+        const newKeys = new Set(newPackets.map(newKey))
+        const oldKeys = new Set(oldPackets.map(oldKey))
         const removed = this.unusedPackets(
           tabIndex,
-          oldPackets.filter((packet) => !newKeys.has(key(packet))),
+          oldPackets.filter((packet) => !newKeys.has(oldKey(packet))),
         )
         if (removed.length > 0) {
-          this.removeFromSubscription(removed)
+          this.removeFromSubscription([{ ref: tab.ref, packets: removed }])
         }
-        const added = newPackets.filter((packet) => !oldKeys.has(key(packet)))
+        const added = newPackets.filter(
+          (packet) => !oldKeys.has(newKey(packet)),
+        )
         if (added.length > 0) {
-          this.addToSubscription(added)
+          this.addToSubscription([{ ref: newRef, packets: added }])
         }
       }
 
@@ -954,38 +966,40 @@ export default {
       tab.type = type
       tab.component = component
       tab.items = event.component.items
-      // Components copy their packets when created so a new ref remounts
-      // the component with the new list
-      tab.ref = Date.now()
+      tab.ref = newRef
       this.cancelAddComponent()
     },
     cancelAddComponent: function () {
       this.showAddComponentDialog = false
       this.editTabIndex = null
     },
-    subscriptionKeyFor: function (packet) {
+    // Tabs share packets but never items, whose keys include the tab's ref
+    subscriptionKeyFor: function (ref, packet) {
       return packet.itemName !== undefined
-        ? this.itemKey(packet)
+        ? this.itemSubscriptionPair(ref, packet)[1]
         : this.packetKey(packet)
     },
-    // Returns the given packets that no other tab is subscribed to
+    // Returns the given packets of a tab that no other tab is subscribed to
     unusedPackets: function (tabIndex, packets) {
+      const ref = this.config.tabs[tabIndex].ref
       const inUse = new Set(
         this.config.tabs
           .filter((_, i) => i !== tabIndex)
-          .flatMap((tab) => tab.packets.map(this.subscriptionKeyFor)),
+          .flatMap((tab) =>
+            tab.packets.map((packet) =>
+              this.subscriptionKeyFor(tab.ref, packet),
+            ),
+          ),
       )
       return packets.filter(
-        (packet) => !inUse.has(this.subscriptionKeyFor(packet)),
+        (packet) => !inUse.has(this.subscriptionKeyFor(ref, packet)),
       )
     },
     deleteComponent: function (tabIndex) {
-      const filtered = this.unusedPackets(
-        tabIndex,
-        this.config.tabs[tabIndex].packets,
-      )
+      const tab = this.config.tabs[tabIndex]
+      const filtered = this.unusedPackets(tabIndex, tab.packets)
       if (filtered.length > 0) {
-        this.removeFromSubscription(filtered)
+        this.removeFromSubscription([{ ref: tab.ref, packets: filtered }])
       }
       this.config.tabs.splice(tabIndex, 1)
     },

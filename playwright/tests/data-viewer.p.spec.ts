@@ -582,6 +582,64 @@ test('keeps streaming items shared with another tab', async ({
   await expectNewestLine(textareas.first(), /TEMP1: .*TEMP2: /)
 })
 
+test('backfills an added item without replaying it into other tabs', async ({
+  page,
+  utils,
+}) => {
+  await page.locator('[data-test="data-viewer-file"]').click()
+  await page.getByText('Reset Configuration').click()
+  await chooseItemTable(page)
+  await addItems(page, utils, ['TEMP1'])
+  await page.locator('[data-test=add-component]').click()
+  await chooseItemTable(page)
+  await addItems(page, utils, ['TEMP2'])
+  await page.locator('[data-test=add-component]').click()
+  // The start time is when the page loaded so both tabs are backfilled
+  await page.locator('[data-test="start-button"]').click()
+
+  const tabs = page.locator('[data-test=tab]')
+  // Every tab's component is rendered so index them by tab
+  const windows = page.locator('.v-tabs-window-item')
+  // utils.download takes a selector string
+  const download =
+    '.v-tabs-window-item >> nth=0 >> [data-test=item-table-download]'
+  await tabs.nth(0).click()
+  await expect
+    .poll(() => windows.nth(0).locator('tr.v-data-table__tr').count())
+    .toBeGreaterThan(2)
+  let oldest = ''
+  await utils.download(page, download, function (contents) {
+    oldest = contents.trim().split('\n').at(-1).split(',')[0]
+  })
+
+  // Adding TEMP1 to the second tab backfills it from the start time
+  await tabs.nth(1).click({ button: 'right' })
+  await page.locator('[data-test=context-menu-edit]').click()
+  await addItems(page, utils, ['TEMP1'])
+  await page.locator('[data-test=add-component]').click()
+  await windows
+    .nth(1)
+    .locator('[data-test=item-table-search] input')
+    .fill(oldest)
+  const backfilled = windows.nth(1).locator('tr.v-data-table__tr').first()
+  await expect(backfilled.locator('td').nth(0)).toHaveText(oldest)
+  await expect(backfilled.locator('td').nth(1)).not.toHaveText('')
+  await expect(backfilled.locator('td').nth(2)).not.toHaveText('')
+
+  // The first tab doesn't get the backfill again, which would put older rows
+  // above the newer ones
+  await tabs.nth(0).click()
+  await utils.download(page, download, function (contents) {
+    const times = contents
+      .trim()
+      .split('\n')
+      .slice(1)
+      .map((line) => line.split(',')[0])
+    expect(times.at(-1)).toEqual(oldest)
+    expect(times).toEqual([...new Set(times)].sort().reverse())
+  })
+})
+
 test('selects data by packet time or received time', async ({
   page,
   utils,
@@ -722,7 +780,8 @@ test('displays event message format', async ({ page, utils }) => {
 async function chooseItemTable(page) {
   await page.locator('[data-test="new-tab"]').click()
   await page.locator('[data-test="select-component"]').click()
-  await page.getByText('COSMOS Item Table').click()
+  // getByRole as other tabs show the component name in their titles
+  await page.getByRole('option', { name: 'COSMOS Item Table' }).click()
   await expect(
     page.locator('.v-list-item-title').getByText('COSMOS Item Table'),
   ).not.toBeVisible()
@@ -1130,11 +1189,16 @@ test('displays missing, null, and object values', async ({ page, utils }) => {
       if (Array.isArray(data?.message) && data.message[0]?.__type === 'ITEMS') {
         data.message.forEach((entry) => {
           delete entry.__received_time
-          entry['DECOM__TLM__INST__HEALTH_STATUS__TEMP1__CONVERTED'] = null
-          entry['DECOM__TLM__INST__HEALTH_STATUS__TEMP2__CONVERTED'] = {
-            units: 'C',
-            value: 1.5,
-          }
+          // Each tab's item keys start with the tab's ref
+          Object.keys(entry).forEach((key) => {
+            if (key.endsWith('__INST__HEALTH_STATUS__TEMP1__CONVERTED')) {
+              entry[key] = null
+            } else if (
+              key.endsWith('__INST__HEALTH_STATUS__TEMP2__CONVERTED')
+            ) {
+              entry[key] = { units: 'C', value: 1.5 }
+            }
+          })
         })
         ws.send(JSON.stringify(data))
       } else {
