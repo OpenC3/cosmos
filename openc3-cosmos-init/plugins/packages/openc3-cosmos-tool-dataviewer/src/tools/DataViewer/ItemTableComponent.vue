@@ -251,9 +251,9 @@ const currentConfig = reactive({
   ...props.config,
 })
 // Forget items removed from the tab so adding one back shows it
-const itemKeys = props.packets.map(itemKey)
+const itemKeys = new Set(props.packets.map(itemKey))
 currentConfig.hiddenItems = currentConfig.hiddenItems.filter((key) =>
-  itemKeys.includes(key),
+  itemKeys.has(key),
 )
 watch(currentConfig, (val) => emit('config', { ...val }), {
   deep: true,
@@ -379,9 +379,9 @@ const displayRows = computed(() => {
   let result = paused.value ? pausedRows.value : rows.value
   if (currentConfig.onlyChanges) {
     // A change to a hidden item would show a row that looks unchanged
-    const keys = shownColumns.value.map((column) => column.key)
+    const keys = new Set(shownColumns.value.map((column) => column.key))
     result = result.filter((row) =>
-      row.__changedKeys.some((key) => keys.includes(key)),
+      row.__changedKeys.some((key) => keys.has(key)),
     )
   }
   if (search.value) {

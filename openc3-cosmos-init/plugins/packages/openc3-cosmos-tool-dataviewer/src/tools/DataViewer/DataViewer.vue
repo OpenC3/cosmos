@@ -926,18 +926,16 @@ export default {
         // Only change the subscription for what was added or removed so the
         // packets this tab keeps continue streaming
         const key = (packet) => this.subscriptionKeyFor(packet)
-        const newKeys = newPackets.map(key)
-        const oldKeys = oldPackets.map(key)
+        const newKeys = new Set(newPackets.map(key))
+        const oldKeys = new Set(oldPackets.map(key))
         const removed = this.unusedPackets(
           tabIndex,
-          oldPackets.filter((packet) => !newKeys.includes(key(packet))),
+          oldPackets.filter((packet) => !newKeys.has(key(packet))),
         )
         if (removed.length > 0) {
           this.removeFromSubscription(removed)
         }
-        const added = newPackets.filter(
-          (packet) => !oldKeys.includes(key(packet)),
-        )
+        const added = newPackets.filter((packet) => !oldKeys.has(key(packet)))
         if (added.length > 0) {
           this.addToSubscription(added)
         }
@@ -972,11 +970,13 @@ export default {
     },
     // Returns the given packets that no other tab is subscribed to
     unusedPackets: function (tabIndex, packets) {
-      const inUse = this.config.tabs
-        .filter((_, i) => i !== tabIndex)
-        .flatMap((tab) => tab.packets.map(this.subscriptionKeyFor))
+      const inUse = new Set(
+        this.config.tabs
+          .filter((_, i) => i !== tabIndex)
+          .flatMap((tab) => tab.packets.map(this.subscriptionKeyFor)),
+      )
       return packets.filter(
-        (packet) => !inUse.includes(this.subscriptionKeyFor(packet)),
+        (packet) => !inUse.has(this.subscriptionKeyFor(packet)),
       )
     },
     deleteComponent: function (tabIndex) {
