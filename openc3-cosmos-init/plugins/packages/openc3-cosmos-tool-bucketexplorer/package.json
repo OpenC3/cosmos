@@ -12,13 +12,13 @@
   "dependencies": {
     "@openc3/js-common": "workspace:*",
     "@openc3/vue-common": "workspace:*",
-    "axios": "1.21.1",
+    "axios": "1.22.0",
     "lodash": "4.18.1",
     "single-spa-vue": "3.0.1"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "6.0.11",
-    "prettier": "3.10.1",
+    "@vitejs/plugin-vue": "6.1.1",
+    "prettier": "3.10.2",
     "rollup-plugin-sourcemaps2": "^0.5.10",
     "sass": "1.108.2",
     "vite": "7.3.8",

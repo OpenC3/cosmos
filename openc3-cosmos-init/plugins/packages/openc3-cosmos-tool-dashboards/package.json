@@ -16,19 +16,19 @@
     "@fontsource/ibm-plex-sans": "5.3.0",
     "@openc3/js-common": "workspace:*",
     "@openc3/vue-common": "workspace:*",
-    "axios": "1.21.1",
-    "dompurify": "3.5.0",
-    "marked": "18.3.0",
+    "axios": "1.22.0",
+    "dompurify": "3.5.1",
+    "marked": "18.4.0",
     "single-spa-vue": "3.0.1",
     "uplot": "1.6.32"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "6.0.11",
-    "prettier": "3.10.1",
+    "@vitejs/plugin-vue": "6.1.1",
+    "prettier": "3.10.2",
     "rollup-plugin-sourcemaps2": "^0.5.10",
     "sass": "1.108.2",
     "vite": "7.3.8",
-    "vitest": "5.1.0",
+    "vitest": "5.1.2",
     "vue": "3.5.46"
   }
 }
