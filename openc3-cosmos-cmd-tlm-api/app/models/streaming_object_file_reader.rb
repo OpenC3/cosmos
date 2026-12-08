@@ -19,13 +19,19 @@ class StreamingObjectFileReader
   FILE_TIMESTAMP_FORMAT = "%Y%m%d%H%M%S%N"
   DIRECTORY_TIMESTAMP_FORMAT = "%Y%m%d"
 
+  # Number of upcoming files, in start time order, queued with BucketFileCache
+  # for background download. Bounded so one long request can't fill the queue
+  # and the disk cache for every other request in the process.
+  PREFETCH_FILES = (ENV['OPENC3_STREAMING_PREFETCH_FILES'] || 10).to_i
+
   def initialize(collection, scope:)
     @scope = scope
     @collection = collection
     targets_and_types, start_time, end_time, _packets_by_target = collection.target_info
     @historical_file_list = {}
+    @file_start_times = {}
     build_file_list(targets_and_types, start_time, end_time, overlap: true)
-    BucketFileCache.hint(@file_list)
+    prefetch()
     @open_readers = []
     @extend_file_list = true
     @start_time = start_time
@@ -68,51 +74,61 @@ class StreamingObjectFileReader
   end
 
   def read
-    open_current_files()
     return next_packet_and_topic()
   end
 
-  def open_current_files
-    opened_files = nil
-    if not @file_list[0]
-      if @extend_file_list
-        # See if any new files have showed up once
-        targets_and_types, _start_time, end_time, _packets_by_target = @collection.target_info
-        build_file_list(targets_and_types, @current_time, end_time)
-        BucketFileCache.hint(@file_list)
-        @extend_file_list = false
-      else
-        return # All files have been opened
-      end
+  # Opens the files that could hold a packet at or before next_time, in start
+  # time order. A log file's start time is the earliest packet in it, so a file
+  # starting after next_time can wait. With nothing open (next_time nil) it
+  # opens the earliest file left.
+  #
+  # @param next_time [Time|nil] Time of the earliest packet waiting in an open file
+  # @return [Boolean] Whether any file was opened
+  def open_current_files(next_time = nil)
+    if @file_list.empty?
+      return false unless @extend_file_list
+
+      # See if any new files have showed up once
+      targets_and_types, _start_time, end_time, _packets_by_target = @collection.target_info
+      build_file_list(targets_and_types, @current_time, end_time)
+      @extend_file_list = false
     end
 
-    @file_list.each do |bucket_path|
-      file_start_time, _file_end_time = get_file_times(bucket_path)
-      if file_start_time <= @current_time
-        bucket_file = BucketFileCache.reserve(bucket_path)
-        bplr = OpenC3::BufferedPacketLogReader.new(bucket_file)
-        bplr.open(bucket_file.local_path)
-        @open_readers << bplr
-        opened_files ||= []
-        opened_files << bucket_path
-      else
-        if @open_readers.length <= 0
-          # Need to advance current time and try again
-          @current_time = file_start_time
-          redo
-        else
-          break
-        end
-      end
+    opened = false
+    while (bucket_path = @file_list[0])
+      break if next_time and file_start_time(bucket_path) > next_time
+
+      @file_list.shift
+      @file_start_times.delete(bucket_path)
+      reader = open_file(bucket_path)
+      opened = true
+      time = reader.next_packet_time(false)
+      next_time = time if time and (next_time.nil? or time < next_time)
     end
-    if opened_files
-      opened_files.each do |opened_file|
-        @file_list.delete(opened_file)
-      end
-    end
+    prefetch() if opened
+    return opened
   end
 
   def next_packet_and_topic
+    next_reader = nil
+    while true
+      next_reader, next_time = earliest_reader()
+      # Opening a file can put an earlier packet ahead of next_reader's
+      break unless open_current_files(next_time)
+    end
+    return nil unless next_reader
+
+    packet = next_reader.buffered_read(false)
+    @current_time = packet.packet_time
+    topic = next_reader.bucket_file.topic_prefix + '__' + packet.packet_name
+    return packet, topic
+  end
+
+  # Finds the open reader with the earliest packet, and closes and releases
+  # the readers that have run out of packets.
+  #
+  # @return [Array<BufferedPacketLogReader|nil, Time|nil>] The reader and its packet time
+  def earliest_reader
     next_time = nil
     next_reader = nil
     closed_readers = nil
@@ -136,19 +152,20 @@ class StreamingObjectFileReader
         @collection.apply_last_offsets(reader.last_offsets)
       end
     end
-    if next_reader
-      packet = next_reader.buffered_read(false)
-      @current_time = packet.packet_time
-      topic = next_reader.bucket_file.topic_prefix + '__' + packet.packet_name
-      return packet, topic
-    else
-      if @file_list.length > 0
-        open_current_files()
-        return next_packet_and_topic()
-      else
-        return nil
-      end
-    end
+    return next_reader, next_time
+  end
+
+  def open_file(bucket_path)
+    bucket_file = BucketFileCache.reserve(bucket_path)
+    reader = OpenC3::BufferedPacketLogReader.new(bucket_file)
+    reader.open(bucket_file.local_path)
+    @open_readers << reader
+    return reader
+  end
+
+  # Queue the next few files for background download
+  def prefetch
+    BucketFileCache.hint(@file_list.first(PREFETCH_FILES)) unless @file_list.empty?
   end
 
   def build_file_list(targets_and_types, start_time, end_time, overlap: false)
@@ -158,18 +175,16 @@ class StreamingObjectFileReader
       prefix = "#{@scope}/#{stream_mode.to_s.downcase}_logs/#{cmd_or_tlm.to_s.downcase}/#{target_name}"
       list.concat(OpenC3::BucketUtilities.files_between_time(ENV['OPENC3_LOGS_BUCKET'], prefix, start_time, end_time, file_suffix: ".bin.gz", overlap: overlap))
     end
-    @file_list = list.sort
-    to_remove = []
-    @file_list.each do |file|
-      if @historical_file_list[file]
-        to_remove << file
-      else
-        @historical_file_list[file] = true
-      end
-    end
-    to_remove.each do |file|
-      @file_list.delete(file)
-    end
+    # Merge in start time order. Sorting by bucket path would put every file
+    # of one target ahead of the next target's.
+    @file_list = list.uniq.reject { |file| @historical_file_list[file] }
+    @file_list.each { |file| @historical_file_list[file] = true }
+    @file_list.sort_by! { |file| [file_start_time(file), file] }
+  end
+
+  # @return [Time] Start time from the file name, parsed once per file
+  def file_start_time(bucket_path)
+    @file_start_times[bucket_path] ||= get_file_times(bucket_path)[0]
   end
 
   def get_file_times(bucket_path)
