@@ -33,6 +33,8 @@ class ScriptsController < ApplicationController
   SUITE_REGEX = /^\s*class\s+\w+\s+<\s+(Cosmos::|OpenC3::)?(Suite|TestSuite)/
   PYTHON_SUITE_REGEX = /^\s*class\s+\w+\s*\(\s*(Suite|TestSuite)\s*\)/
   MAX_LIFECYCLE_COMMENT_LENGTH = 1000
+  # Script Runner identifies its tab's script locks with a UUID
+  LOCK_ID_REGEX = /\A[A-Za-z0-9-]{1,64}\z/
 
   # These are also enforced in OpenC3::SuiteRunner.validate_identifiers.
   # Suite / Group are class names (Ruby '::' or Python '.' qualified),
@@ -101,13 +103,11 @@ class ScriptsController < ApplicationController
         plugin = OpenC3::TargetModel.plugin_version_label(name.split('/')[0], scope: scope)
         ::VersionStore.seed_initial_if_empty(scope: scope, name: name, body: file, plugin: plugin)
       end
-      # Users who can edit take the lock on open so no one else edits the script
-      # at the same time. Read-only users never take it, so they can view a
-      # script without locking out the people who can edit it.
+      # Opening a script doesn't lock it. Script Runner takes the lock when the
+      # user edits or runs the script (see #lock), so anyone can read a script
+      # without locking out the people who edit it. Report who holds the lock so
+      # the editor opens read-only for everyone else.
       locked = Script.locked?(scope, name)
-      if !locked and authorized?('script_edit')
-        Script.lock(scope, name, username())
-      end
       breakpoints = Script.get_breakpoints(scope, name)
       results = {
         contents: file,
@@ -279,21 +279,47 @@ class ScriptsController < ApplicationController
     render json: { status: 'error', message: e.message }, status: :internal_server_error
   end
 
+  # Script Runner passes the lock_id of its tab when the user edits or runs a
+  # script. The lock is then only taken if no one else holds it, and a 409
+  # names the holder, unless force is set (Force Unlock). Without a lock_id
+  # (script_lock and other API clients) the lock is taken from whoever holds it.
   def lock
     return unless authorization('script_edit')
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
-    Script.lock(scope, name, username())
+    lock_id = lock_id_param
+    return if lock_id == false
+
+    if lock_id.nil? or params[:force].to_s == 'true'
+      Script.lock(scope, name, username(), lock_id: lock_id)
+    else
+      holder = Script.try_lock(scope, name, username(), lock_id: lock_id)
+      if holder != true
+        render json: { status: 'error', message: "#{holder} is editing #{name}", locked_by: holder }, status: :conflict
+        return
+      end
+    end
     render status: :ok
+  rescue => e
+    log_error(e)
+    render json: { status: 'error', message: e.message }, status: :internal_server_error
   end
 
+  # Releases the lock only if this user holds it, and with a lock_id only if
+  # that Script Runner tab holds it, so closing one tab can't release the lock
+  # another tab (or another browser sharing the Core user) is editing under.
   def unlock
     return unless authorization('script_edit')
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
-    locked_by = Script.locked?(scope, name)
-    Script.unlock(scope, name) if username() == locked_by
+    lock_id = lock_id_param
+    return if lock_id == false
+
+    Script.unlock(scope, name, username: username(), lock_id: lock_id)
     render status: :ok
+  rescue => e
+    log_error(e)
+    render json: { status: 'error', message: e.message }, status: :internal_server_error
   end
 
   def destroy
@@ -370,6 +396,17 @@ class ScriptsController < ApplicationController
   end
 
   private
+
+  # Returns the lock_id param, nil if none was given, or false after rendering
+  # a 400 if it isn't a short id (Script Runner sends a UUID)
+  def lock_id_param
+    lock_id = params[:lock_id]
+    return nil if lock_id.blank?
+    return lock_id if lock_id.is_a?(String) and lock_id.match?(LOCK_ID_REGEX)
+
+    render json: { status: 'error', message: 'Invalid lock_id' }, status: :bad_request
+    false
+  end
 
   # Gates the Script writers (create, destroy) that funnel through
   # TargetFile.create/destroy into the targets_modified overlay. Script.all lists

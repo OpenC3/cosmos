@@ -915,6 +915,7 @@ import {
 import { SleepAnnotator } from '@/tools/scriptrunner/annotations'
 import RunningScripts from '@/tools/scriptrunner/RunningScripts.vue'
 import { useScriptLifecycle } from '@/tools/scriptrunner/useScriptLifecycle'
+import { useScriptLock } from '@/tools/scriptrunner/useScriptLock'
 // Lazy-load the Enterprise-only Version History dialog so Monaco (~3 MB
 // minified) lives in its own chunk that only downloads when the user
 // opens version history. Core builds never reach this code path because
@@ -1123,7 +1124,7 @@ export default {
   setup() {
     const containerHeight = useContainerHeight()
 
-    return { containerHeight, ...useScriptLifecycle() }
+    return { containerHeight, ...useScriptLifecycle(), ...useScriptLock() }
   },
   data() {
     return {
@@ -1199,7 +1200,6 @@ export default {
       tempFilename: null,
       fileModified: '',
       fileOpen: false,
-      lockedBy: null,
       showEditingToast: false,
       showSaveAs: false,
       showHelp: false,
@@ -1586,10 +1586,15 @@ export default {
               label: 'Delete File',
               icon: 'mdi-delete',
               disabled:
-                this.scriptActive || this.readOnlyUser || this.scriptApproved,
+                this.scriptActive ||
+                this.readOnlyUser ||
+                this.scriptApproved ||
+                this.isLocked,
               tooltip: this.scriptApproved
                 ? 'Script is approved and cannot be deleted. Move it back to review to delete.'
-                : null,
+                : this.isLocked
+                  ? `${this.lockedBy} is editing this script. Unlock it to delete it.`
+                  : null,
               command: () => {
                 this.delete()
               },
@@ -1806,6 +1811,11 @@ export default {
   watch: {
     isLocked: function (val) {
       this.showEditingToast = val
+      // A running script keeps its buttons and read-only editor until
+      // scriptComplete, which accounts for the lock
+      if (this.scriptActive) {
+        return
+      }
       if (!this.suiteRunner) {
         this.startOrGoDisabled = val
       }
@@ -1814,6 +1824,12 @@ export default {
       } else {
         this.editor.setReadOnly(true)
       }
+    },
+    // Every way of changing the open script (opening, recent files, Save As,
+    // New, Delete, connecting to a running script) releases the lock on the
+    // script that was open
+    filename: function (filename) {
+      this.lockFileChanged(filename)
     },
     scriptApproved: function (val) {
       if (!this.editor) {
@@ -2075,6 +2091,9 @@ export default {
     // cursor was in the editor, which made saving feel inconsistent after
     // using a menu, button, or dialog. Removed in beforeUnmount.
     window.addEventListener('keydown', this.keydown)
+    // Closing or reloading the browser tab doesn't unmount the component, so
+    // release the lock when the page goes away. Removed in beforeUnmount.
+    window.addEventListener('pagehide', this.onPageHide)
 
     this.cable = new Cable('/script-api/cable')
 
@@ -2125,13 +2144,14 @@ export default {
       sessionStorage.setItem('script_runner__script_id', this.scriptId)
     }
     window.removeEventListener('keydown', this.keydown)
+    window.removeEventListener('pagehide', this.onPageHide)
     this.editorResizeObserver.disconnect()
     this.explorerSplitObserver?.disconnect()
     this.editor.destroy()
     this.editor.container.remove()
   },
   unmounted() {
-    this.unlockFile()
+    this.releaseLock()
     if (this.updateInterval != null) {
       clearInterval(this.updateInterval)
     }
@@ -2613,6 +2633,10 @@ export default {
       }
       if (this.editor.session.getUndoManager().canUndo()) {
         this.fileModified = '*'
+        // Editing takes the lock, so no one else edits the script meanwhile
+        if (this.heldLock !== this.filename) {
+          this.claimLock()
+        }
       } else {
         this.fileModified = ''
       }
@@ -2657,6 +2681,25 @@ export default {
           }
           this.$dialog.alert(alertText.trim(), { html: true })
         })
+    },
+    // Undoes initScriptStart when the script can't start because someone else
+    // holds the lock. Unlike scriptComplete this doesn't reload the file,
+    // which would throw away the user's unsaved changes.
+    cancelScriptStart() {
+      this.state = 'start failed'
+      this.disableSuiteButtons = false
+      this.startOrGoButton = START
+      this.startOrGoDisabled = this.suiteRunner || this.isLocked
+      this.envDisabled = false
+      if (
+        !this.readOnlyUser &&
+        !this.inline &&
+        !this.scriptApproved &&
+        !this.isLocked
+      ) {
+        this.editor.setReadOnly(false)
+      }
+      this.executionPhase = 'idle'
     },
     initScriptStart() {
       this.executionPhase = 'active'
@@ -2799,10 +2842,18 @@ export default {
       // Note: reloadFile bumps sessionEpoch, invalidating any in-flight
       // per-line file fetches (processLine) from the finished run
       await this.reloadFile() // Make sure the right file is shown
+      // Release the lock taken to run the script. Done after reloadFile so the
+      // reload can't see our own lock as someone else's.
+      this.releaseRunLock()
       // We may have changed the contents (if there were sub-scripts)
       // so don't let the undo manager think this is a change
       this.editor.session.getUndoManager().reset()
-      if (!this.readOnlyUser && !this.inline && !this.scriptApproved) {
+      if (
+        !this.readOnlyUser &&
+        !this.inline &&
+        !this.scriptApproved &&
+        !this.isLocked
+      ) {
         this.editor.setReadOnly(false)
       }
 
@@ -2813,8 +2864,8 @@ export default {
       this.disableSuiteButtons = false
       this.startOrGoButton = START
       this.pauseOrRetryButton = PAUSE
-      // Disable start if suiteRunner
-      this.startOrGoDisabled = this.suiteRunner
+      // Disable start if suiteRunner or someone else holds the lock
+      this.startOrGoDisabled = this.suiteRunner || this.isLocked
       this.envDisabled = false
       // Overrides can be set from a script
       this.updateOverridesCount()
@@ -2840,7 +2891,12 @@ export default {
       // This prevents delays in the backend from delaying frontend changes
       // like disabling start which could allow users to click start twice.
       this.initScriptStart()
-      await this.saveFile('start')
+      // Saving takes the lock, so no one edits or runs the script until it
+      // completes. saveFile returns false if someone else holds the lock.
+      if ((await this.saveFile('start')) === false) {
+        this.cancelScriptStart()
+        return
+      }
       this.saveAllowed = false
       let filename = this.filename
       if (this.filename === NEW_FILENAME) {
@@ -3644,7 +3700,6 @@ export default {
       // late response can't reinstall the old file over the blank editor --
       // especially after delete(), which lands here
       this.sessionEpoch++
-      this.unlockFile()
       this.filename = NEW_FILENAME
       this.currentFilename = null
       this.tempFilename = null
@@ -3765,7 +3820,7 @@ export default {
           }
           const locked = response.data.locked
           const breakpoints = response.data.breakpoints
-          this.setFile({ file, locked, breakpoints }, true) // Sets saveAllowed
+          this.setFile({ file, locked, breakpoints })
         })
         .catch((error) => {
           if (epoch !== this.sessionEpoch) {
@@ -3782,7 +3837,7 @@ export default {
         })
     },
     // Called by the FileOpenDialog to set the file contents
-    setFile({ file, locked, breakpoints }, local = false) {
+    setFile({ file, locked, breakpoints }) {
       // New authoritative content: invalidate older in-flight loads so
       // their late responses can't overwrite what we install here
       this.sessionEpoch++
@@ -3793,13 +3848,10 @@ export default {
       this.files = {} // Clear the cached file list
       // Strip the '*' which indicates a file is modified on the server
       let newFilename = file.name.replace(/\*$/, '')
-      if (local === false) {
-        // We only need to unlock if the file is different
-        if (this.filename !== newFilename) {
-          this.unlockFile() // first unlock what was just being edited
-          this.lockedBy = locked
-        }
-      }
+      // Show who holds the lock. The server can't tell this tab's lock from
+      // anyone else's, so don't show our own when reloading a script we hold.
+      // The filename watcher releases our lock on the script we're leaving.
+      this.lockedBy = this.heldLock === newFilename ? null : locked || null
       this.filename = newFilename
       // Saved scripts resolve their venv from the file path, so clear
       // any manually selected python venv. Keep it for temp scripts
@@ -3847,7 +3899,8 @@ export default {
         this.startOrGoDisabled = true
       } else {
         this.suiteRunner = false
-        this.startOrGoDisabled = false
+        // The isLocked watcher doesn't fire if the same user still holds it
+        this.startOrGoDisabled = this.isLocked
       }
       if (file.error) {
         this.suiteError = file.error
@@ -3929,6 +3982,11 @@ export default {
             this.addToRecent(this.filename)
           }
         }
+        // Saving is editing, so make sure this tab holds the lock. If someone
+        // else has it, don't save over their changes.
+        if (!(await this.claimLock({ forRun: type === 'start' }))) {
+          return false
+        }
         this.showSave = true
         const data = {
           text: this.editor.getValue(), // Pass in the raw file text
@@ -3973,7 +4031,6 @@ export default {
               this.alertText = `Error saving file. Code: ${response.status} Text: ${response.statusText}`
               this.showAlert = true
             }
-            this.lockFile() // Ensure this file is locked for editing
             this.doResize()
           })
           .catch(({ response }) => {
@@ -4018,11 +4075,6 @@ export default {
     async copyScript(source, filename) {
       try {
         const response = await Api.get(`/script-api/scripts/${source}`)
-        // Reading a script locks it for us. We only wanted the contents so
-        // release the lock unless someone else already held it.
-        if (!response.data.locked) {
-          Api.post(`/script-api/scripts/${source}/unlock`).catch(console.error)
-        }
         await Api.post(`/script-api/scripts/${filename}`, {
           data: { text: response.data.contents, breakpoints: [] },
           headers: {
@@ -4048,8 +4100,7 @@ export default {
         await this.copyScript(source, filename)
         return
       }
-      // We're done editing the old file so release its lock
-      if (filename !== this.filename) this.unlockFile()
+      // The filename watcher releases the old file's lock
       this.filename = filename
       this.currentFilename = null
       // The lifecycle state belongs to the file, not the editor contents,
@@ -4245,26 +4296,43 @@ export default {
             cancelText: 'Cancel',
           },
         )
-        .then(() => {
-          this.lockedBy = null
-          return this.lockFile() // Re-lock it as this user so it's locked for anyone else who opens it
+        .then(async () => {
+          if (!this.canLock()) {
+            // Users who can't edit only clear the lock here so they can run
+            this.lockedBy = null
+            return
+          }
+          // Take the lock from its holder, so it's ours until we close the
+          // script and anyone else who opens it sees we're editing it
+          await this.acquireLock(this.filename, { force: true })
         })
+        .catch(() => {}) // Cancelled
     },
-    lockFile: function () {
-      if (!this.readOnlyUser) {
-        return Api.post(`/script-api/scripts/${this.filename}/lock`)
-      }
+    // Whether this tab takes locks on the open script
+    canLock: function () {
+      return (
+        this.lockingEnabled &&
+        !this.readOnlyUser &&
+        !this.inline &&
+        this.filename !== NEW_FILENAME
+      )
     },
-    unlockFile: function () {
-      if (
-        this.filename !== NEW_FILENAME &&
-        !this.readOnly &&
-        !this.readOnlyUser
-      ) {
-        Api.post(`/script-api/scripts/${this.filename}/unlock`).catch(
-          console.error,
-        )
+    // Takes the lock on the open script when the user edits or runs it.
+    // Resolves false when someone else holds it, which makes the editor
+    // read-only.
+    claimLock: async function ({ forRun = false } = {}) {
+      if (!this.canLock()) {
+        return true
       }
+      const claimed = await this.acquireLock(this.filename, { forRun })
+      if (!claimed) {
+        // Show the toast again, even if it was dismissed for the same user
+        this.showEditingToast = true
+      }
+      return claimed
+    },
+    onPageHide: function () {
+      this.releaseLock({ keepalive: true })
     },
     onVersionRestored: function () {
       this.reloadFile()
