@@ -19,3 +19,9 @@ export function itemKey(item) {
   if (item.mode === 'DECOM') key += `__${item.valueType}`
   return key
 }
+
+// Key DataViewer subscribes to an item with. It keeps the item's cmdOrTlm so a
+// command item isn't streamed from a telemetry packet with the same names.
+export function itemSubscriptionKey(item) {
+  return `DECOM__${item.cmdOrTlm}__${item.targetName}__${item.packetName}__${item.itemName}__${item.valueType}`
+}

@@ -844,6 +844,53 @@ test('displays items in a table', async ({ page, utils }) => {
     .toBeGreaterThan(1)
 })
 
+// Send a command through the JSON-RPC API as the user signed in on this page
+async function sendCmd(page, command: string) {
+  const error = await page.evaluate(async (command) => {
+    const response = await fetch('/openc3-api/api', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json-rpc',
+        Authorization: localStorage.openc3Token,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'cmd',
+        params: [command],
+        id: 1,
+        keyword_params: { scope: 'DEFAULT' },
+      }),
+    })
+    return (await response.json()).error
+  }, command)
+  expect(error).toBeUndefined()
+}
+
+// Command items were subscribed to as telemetry, so they showed the values of
+// a telemetry packet with the same names, or nothing when there wasn't one
+test('displays command items in a table', async ({ page, utils }) => {
+  await page.locator('[data-test="data-viewer-file"]').click()
+  await page.getByText('Reset Configuration').click()
+
+  await chooseItemTable(page)
+  await page.locator('[data-test=command-packet-radio]').click()
+  await utils.selectTargetPacketItem('INST', 'COLLECT', 'DURATION')
+  await page.locator('button:has-text("Add Item")').click()
+  await page.locator('[data-test=add-component]').click()
+  await page.locator('[data-test="start-button"]').click()
+
+  const table = page.locator('[data-test=item-table]')
+  await expect(table.locator('thead th')).toHaveText([
+    'PACKET TIME',
+    'DURATION',
+  ])
+  // No other test sends this duration so the row is from this command
+  await sendCmd(page, 'INST COLLECT with TYPE NORMAL, DURATION 7.75')
+  await expect(
+    table.getByRole('cell', { name: '7.75', exact: true }),
+  ).toBeVisible()
+})
+
 test('displays only changed items in a table', async ({ page, utils }) => {
   await page.locator('[data-test="data-viewer-file"]').click()
   await page.getByText('Reset Configuration').click()

@@ -293,7 +293,7 @@ import DumpComponent from '@/tools/DataViewer/DumpComponent'
 import EventMessageComponent from '@/tools/DataViewer/EventMessageComponent'
 import ItemTableComponent from '@/tools/DataViewer/ItemTableComponent'
 import { componentFor } from '@/tools/DataViewer/componentFor'
-import { itemKey } from '@/tools/DataViewer/itemKey'
+import { itemKey, itemSubscriptionKey } from '@/tools/DataViewer/itemKey'
 import ValueComponent from '@/tools/DataViewer/ValueComponent'
 
 export default {
@@ -813,10 +813,7 @@ export default {
       if (packet.mode === 'DECOM') key += `__${packet.valueType}`
       return key
     },
-    itemSubscriptionKey: function (item) {
-      let key = `DECOM__TLM__${item.targetName}__${item.packetName}__${item.itemName}__${item.valueType}`
-      return key
-    },
+    itemSubscriptionKey,
     // Each tab subscribes to its items under its own item key, which the
     // stream returns the values under. Otherwise the history replayed when
     // one tab adds an item would also go to the other tabs showing it.
