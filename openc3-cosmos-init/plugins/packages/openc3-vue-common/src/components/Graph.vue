@@ -2027,7 +2027,8 @@ export default {
     },
     createSeriesConfig: function (item) {
       const config = {
-        spanGaps: true,
+        // uPlot spans undefined alignment slots, but breaks at explicit nulls.
+        spanGaps: false,
         item: item,
         label: this.formatLabel(item),
         stroke: (u, seriesIdx) => this.items[seriesIdx - 1].color,
@@ -2061,7 +2062,8 @@ export default {
     },
     createOverviewSeriesConfig: function () {
       return {
-        spanGaps: true,
+        // uPlot spans undefined alignment slots, but breaks at explicit nulls.
+        spanGaps: false,
         stroke: (u, seriesIdx) => this.items[seriesIdx - 1].color,
       }
     },
@@ -2132,7 +2134,7 @@ export default {
     clearData: function (itemArray) {
       for (const key of itemArray.map(this.subscriptionKey)) {
         let index = this.indexes[key]
-        this.data[index] = Array(this.data[0].length).fill(null)
+        this.data[index] = Array(this.data[0].length).fill(undefined)
         this.graph.setData(this.data)
         if (this.overview) {
           this.overview.setData(this.data)
@@ -2296,7 +2298,7 @@ export default {
         if (length === 0 || xAxisVal > this.data[0][length - 1]) {
           // Nominal case - append new data to end
           for (let j = 0; j < this.data.length; j++) {
-            this.data[j].push(null)
+            this.data[j].push(undefined)
           }
           this.setDataAtIndex(this.data[0].length - 1, xAxisVal, data[i])
         } else if (xAxisVal === this.data[0][length - 1]) {
@@ -2308,10 +2310,10 @@ export default {
             // Found a slot with the exact same time value - merge data into it
             this.setDataAtIndex(index, xAxisVal, data[i])
           } else {
-            // Insert a new null slot at the ideal index for a new out-of-order timestamp
+            // Insert an alignment slot at the ideal index for an out-of-order timestamp
             const idealIndex = -index - 1
             for (let j = 0; j < this.data.length; j++) {
-              this.data[j].splice(idealIndex, 0, null)
+              this.data[j].splice(idealIndex, 0, undefined)
             }
             this.setDataAtIndex(idealIndex, xAxisVal, data[i])
           }
