@@ -19,6 +19,7 @@ require 'redis'
 require 'hiredis-client'
 require 'json'
 require 'connection_pool'
+require 'openc3/utilities/db_shard_resolver'
 
 module OpenC3
   class StoreConnectionPool < ConnectionPool
@@ -49,11 +50,6 @@ module OpenC3
     # Variable that holds the singleton instances per db_shard
     @instances = []
 
-    # DB_Shard cache: { "scope__target_name" => [db_shard_number, Time] }
-    @@db_shard_cache = {}
-    @@db_shard_cache_mutex = Mutex.new
-    DB_SHARD_CACHE_TIMEOUT = 60 # seconds
-
     # Maximum number of entries read_topics returns PER STREAM when the caller
     # does not pass a count. XREAD without COUNT returns everything from the
     # offset to the tail of the stream, which for a consumer that has fallen
@@ -70,42 +66,16 @@ module OpenC3
     attr_reader :db_shard
 
     # Look up the db_shard number for a target with a 1-minute cache.
-    # Reads directly from Redis db_shard 0 to avoid circular deps with TargetModel.
     # Non-target-specific data (nil target_name) always returns db_shard 0.
+    # See DbShardResolver.for_target.
     def self.db_shard_for_target(target_name, scope: "DEFAULT")
-      return 0 unless target_name
-
-      cache_key = "#{scope}__#{target_name}"
-      now = Time.now
-
-      @@db_shard_cache_mutex.synchronize do
-        cached = @@db_shard_cache[cache_key]
-        if cached
-          db_shard, cached_at = cached
-          return db_shard if (now - cached_at) < DB_SHARD_CACHE_TIMEOUT
-        end
-      end
-
-      begin
-        json = Store.instance(db_shard: 0).hget("#{scope}__openc3_targets", target_name)
-        db_shard = json ? JSON.parse(json)['db_shard'].to_i : 0
-      rescue
-        db_shard = 0
-      end
-
-      @@db_shard_cache_mutex.synchronize do
-        @@db_shard_cache[cache_key] = [db_shard, now]
-      end
-
-      db_shard
+      DbShardResolver.for_target(target_name, scope: scope)
     end
 
     # Drops a target's cached db_shard so the next db_shard_for_target reads it
     # from the store, e.g. after the target is reinstalled on another db_shard.
     def self.clear_db_shard_for_target(target_name, scope: "DEFAULT")
-      @@db_shard_cache_mutex.synchronize do
-        @@db_shard_cache.delete("#{scope}__#{target_name}")
-      end
+      DbShardResolver.clear_target(target_name, scope: scope)
     end
 
     # Get the singleton instance

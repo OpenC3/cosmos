@@ -9,6 +9,7 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import os
 import sys
 import tempfile
 import threading
@@ -464,6 +465,36 @@ class TestScriptrunnerPuts(unittest.TestCase):
         self.running_script.scriptrunner_puts("Cannot execute selection")
         self.mock_publish.assert_called_once()
         self.message_log.write.assert_not_called()
+
+
+class TestMessageLogDir(unittest.TestCase):
+    def setUp(self):
+        # Imported here rather than using the module globals so ty sees the
+        # real types (setUpModule has already imported it)
+        from openc3.utilities import running_script as rs
+
+        self.rs = rs
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved_log = rs.RunningScript.my_message_log
+        self.saved_instance = rs.RunningScript.instance
+        rs.RunningScript.my_message_log = None
+        rs.RunningScript.instance = None
+
+    def tearDown(self):
+        self.rs.RunningScript.my_message_log = self.saved_log
+        self.rs.RunningScript.instance = self.saved_instance
+        self.tmp.cleanup()
+
+    def test_tolerates_log_dir_created_by_another_script(self):
+        # Scripts started at the same time race to create tmp/script_logs. The
+        # loser sees it missing, then finds it exists when it creates it.
+        os.makedirs(os.path.join(self.tmp.name, "tmp", "script_logs"))
+        with (
+            patch.object(self.rs, "RAILS_ROOT", self.tmp.name),
+            patch.object(self.rs.os.path, "exists", return_value=False),
+            patch.object(self.rs, "MessageLog") as message_log,
+        ):
+            self.assertIs(self.rs.RunningScript.message_log(), message_log.return_value)
 
 
 if __name__ == "__main__":

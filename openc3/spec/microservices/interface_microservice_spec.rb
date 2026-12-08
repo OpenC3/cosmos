@@ -258,6 +258,23 @@ module OpenC3
       end
     end
 
+    describe "shutdown directive" do
+      it "clears the interface's topics using its own db_shard for non-target topics" do
+        im = InterfaceMicroservice.new("DEFAULT__INTERFACE__INST_INT")
+        interface = im.instance_variable_get(:@interface)
+        handler = InterfaceCmdHandlerThread.new(interface, double("tlm").as_null_object, db_shard: 2, scope: "DEFAULT")
+        allow(InterfaceTopic).to receive(:receive_commands) do |*_args, **_kwargs, &block|
+          block.call("{DEFAULT__CMD}INTERFACE__INST_INT", "#{(Time.now.to_f * 1000).to_i}-0", { 'shutdown' => 'true' }, nil)
+        end
+        # A spy since im's own handler thread also clears its topics when im shuts down
+        allow(InterfaceTopic).to receive(:clear_topics)
+        handler.run
+        expect(InterfaceTopic).to have_received(:clear_topics).with(InterfaceTopic.topics(interface, scope: "DEFAULT"), non_target_db_shard: 2)
+        im.shutdown
+        sleep 0.1 # Allow threads to exit
+      end
+    end
+
     describe "interface_details directive" do
       # Drive the command handler block directly. receive_commands is stubbed so
       # the block runs once with a crafted message and its return value (which

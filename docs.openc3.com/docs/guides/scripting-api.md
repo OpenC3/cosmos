@@ -774,11 +774,13 @@ These methods notify the user that something has occurred.
 
 Displays a message to the user and waits for them to press an ok button. If the user clicks Cancel instead, the script is paused but remains at the prompt line. Pressing Go re-displays the prompt.
 
+To show the user a large block of text, such as a CSV or JSON file, save it to a bucket and pass its path as `bucket_file`. Script Runner widens the dialog and displays the file in a scrollable monospace area that keeps newlines and leading whitespace.
+
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
 ```python
-prompt("<Message>")
+prompt("<Message>", bucket_file=<bucket_file>)
 ```
 
 </TabItem>
@@ -786,21 +788,26 @@ prompt("<Message>")
 <TabItem value="ruby" label="Ruby Syntax">
 
 ```ruby
-prompt("<Message>")
+prompt("<Message>", bucket_file: <bucket_file>)
 ```
 
 </TabItem>
 </Tabs>
 
-| Parameter | Description                      |
-| --------- | -------------------------------- |
-| Message   | Message to prompt the user with. |
+| Parameter | Description |
+| --------- | ----------- |
+| Message | Message to prompt the user with. |
+| bucket_file <span class="badge badge--secondary">Since _Coming Soon_</span> | Path of a text file to display, in the form `bucket/path/to/file.ext` (e.g. `config/DEFAULT/targets_modified/INST/data/dump.csv`). The file is read by the user's browser, so per-scope bucket permissions apply. Optional parameter, defaults to nil. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
 prompt("Press OK to continue")
+
+# Write a file to the bucket and show it to the user
+put_target_file("INST/data/dump.csv", csv_text)
+prompt("Review the dump", bucket_file="config/DEFAULT/targets_modified/INST/data/dump.csv")
 ```
 
 </TabItem>
@@ -809,6 +816,10 @@ prompt("Press OK to continue")
 
 ```ruby
 prompt("Press OK to continue")
+
+# Write a file to the bucket and show it to the user
+put_target_file("INST/data/dump.csv", csv_text)
+prompt("Review the dump", bucket_file: "config/DEFAULT/targets_modified/INST/data/dump.csv")
 ```
 
 </TabItem>
@@ -3476,20 +3487,34 @@ values = get_tlm_values(<Items>, stale_time: 30, cache_timeout: 0.1, start_time:
 </TabItem>
 </Tabs>
 
-| Parameter     | Description                                                                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| items         | Array of strings of the form ['TGT__PKT__ITEM__TYPE', ... ]                                                                       |
-| stale_time    | Time in seconds from now that data will be marked stale. Default is 30.                                                           |
-| cache_timeout | Time in seconds to cache the current value table lookup. Default is 0.1.                                                          |
-| start_time    | Optional start of a historical query. If given, values are read from the time series database instead of the current value table. |
-| end_time      | Optional end of a historical query. If not given, the latest single row is returned.                                              |
+| Parameter     | Description                                                                                                                                                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| items         | Array of strings of the form ['TGT__PKT__ITEM__TYPE', ... ]. A `None` (Python) or `nil` (Ruby) entry, as returned by [get_tlm_available](#get_tlm_available) for an item that doesn't exist, returns `[None, None]` in its place. |
+| stale_time    | Time in seconds from now that data will be marked stale. Default is 30.                                                                                                                                                           |
+| cache_timeout | Time in seconds to cache the current value table lookup. Default is 0.1.                                                                                                                                                          |
+| start_time    | Optional ISO 8601 time string, such as `"2026-12-03T00:00:00Z"`. If given, values are read from the time series database instead of the current value table.                                                                      |
+| end_time      | Optional ISO 8601 time string. If not given, the last row recorded before `start_time` is returned. If given, rows from `start_time` up to, but not including, `end_time` are returned. See below for how rows are chosen.        |
+
+The result has one `[value, limits_state]` pair for each requested item, in the same order as `items`. The limits state is the item's limits state, such as `GREEN` or `RED_LOW`, or `None` (`nil` in Ruby) if the item has no limits. If the packet was last received more than `stale_time` seconds ago, the limits state is `STALE`, even for an item without limits. An item in a packet that hasn't been received yet returns `[None, None]` (`[nil, nil]` in Ruby). A target or packet that doesn't exist raises an error. An item that doesn't exist in a packet returns `[None, None]` in a current value lookup, but with `start_time` it raises a time series database error such as `Invalid column`. Check item names with [get_tlm_available](#get_tlm_available) if you aren't sure of them.
+
+With `start_time`, pass the items through [get_tlm_available](#get_tlm_available) first. It replaces each value type with one the time series database has, and adds `__LIMITS` to items that have limits. The time series database returns a limits state only for items that end in `__LIMITS`. Without `end_time`, the result has the same shape as a current value lookup. With `end_time`, the result is a list of rows, each a list of `[value, limits_state]` pairs; if the range holds only one row, that row is returned on its own. If the time series database has no data for the query, the result is empty: `{}` in Python and Ruby.
+
+In a range lookup, the packet of the first item sets the rows: there is one row each time that packet was received in the range. Every other item shows its latest value at or before that row's time, which can be from before `start_time`. Changes to other packets between those times don't add rows.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
 values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED", "INST__HEALTH_STATUS__TEMP2__RAW"])
-print(values) # [[-100.0, 'RED_LOW'], [0, None]]
+print(values) # [[-100.0, 'RED_LOW'], [0, None]] (TEMP1 is -100.0 and RED_LOW, TEMP2 is 0 with no limits state)
+
+# Last value recorded before a time, read from the time series database
+items = get_tlm_available(["INST__HEALTH_STATUS__TEMP1__CONVERTED"]) # ['INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS']
+values = get_tlm_values(items, start_time="2026-12-03T00:00:00Z")
+if values:
+    print(values) # [[-100.0, 'RED_LOW']]
+else:
+    print("No data recorded before that time")
 ```
 
 </TabItem>
@@ -3498,7 +3523,16 @@ print(values) # [[-100.0, 'RED_LOW'], [0, None]]
 
 ```ruby
 values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED", "INST__HEALTH_STATUS__TEMP2__RAW"])
-puts values.inspect # [[-100.0, :RED_LOW], [0, nil]]
+puts values.inspect # [[-100.0, :RED_LOW], [0, nil]] (TEMP1 is -100.0 and RED_LOW, TEMP2 is 0 with no limits state)
+
+# Last value recorded before a time, read from the time series database
+items = get_tlm_available(["INST__HEALTH_STATUS__TEMP1__CONVERTED"]) # ["INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS"]
+values = get_tlm_values(items, start_time: "2026-12-03T00:00:00Z")
+if values.empty?
+  puts "No data recorded before that time"
+else
+  puts values.inspect # [[-100.0, "RED_LOW"]]
+end
 ```
 
 </TabItem>

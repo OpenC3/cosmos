@@ -186,12 +186,7 @@ module OpenC3
       cached = @active_db_shards_cache[scope]
       return cached[1] if use_cache and cached and now < cached[0]
 
-      db_shards = Set.new([0])
-      Store.hgetall("#{scope}__openc3_targets").each do |_name, json|
-        parsed = JSON.parse(json, allow_nan: true, create_additions: true)
-        db_shards << (parsed['db_shard'] || 0).to_i
-      end
-      db_shards.freeze
+      db_shards = DbShardResolver.active_db_shards(["#{scope}__openc3_targets"]).freeze
       @active_db_shards_cache[scope] = [now + ACTIVE_DB_SHARDS_CACHE_TIMEOUT, db_shards]
       db_shards
     end

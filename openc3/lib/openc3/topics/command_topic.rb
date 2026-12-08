@@ -34,9 +34,8 @@ module OpenC3
                    stored: packet.stored.to_s,
                    buffer: packet.buffer(false) }
       msg_hash[:extra] = JSON.generate(packet.extra.as_json, allow_nan: true) if packet.extra
-      db_shard = Store.db_shard_for_target(packet.target_name, scope: scope)
       minid = Topic.log_stream_safety_minid(packet.target_name, :CMD, scope: scope)
-      EphemeralStoreQueued.instance(db_shard: db_shard).write_topic(topic, msg_hash, minid: minid)
+      Topic.write_topic(topic, msg_hash, minid: minid, queued: true)
     end
 
     # @param command [Hash] Command hash structure read to be written to a topic
@@ -50,24 +49,22 @@ module OpenC3
       command['extra'] = JSON.generate(extra.as_json, allow_nan: true) if extra
       OpenC3.inject_context(command)
 
-      db_shard = Store.db_shard_for_target(command['target_name'], scope: scope)
-
       # Fire-and-forget mode: skip ACK waiting when timeout <= 0
       if timeout <= 0
-        Topic.write_topic("{#{scope}__CMD}TARGET__#{command['target_name']}", command, '*', 100, db_shard: db_shard)
+        Topic.write_topic("{#{scope}__CMD}TARGET__#{command['target_name']}", command, '*', 100)
         command["cmd_params"] = cmd_params # Restore the original cmd_params Hash
         command['extra'] = extra if extra
         return command
       end
 
       ack_topic = "{#{scope}__ACKCMD}TARGET__#{command['target_name']}"
-      Topic.update_topic_offsets([ack_topic], db_shard: db_shard)
-      cmd_id = Topic.write_topic("{#{scope}__CMD}TARGET__#{command['target_name']}", command, '*', 100, db_shard: db_shard)
+      Topic.update_topic_offsets([ack_topic])
+      cmd_id = Topic.write_topic("{#{scope}__CMD}TARGET__#{command['target_name']}", command, '*', 100)
       command["cmd_params"] = cmd_params # Restore the original cmd_params Hash
       command['extra'] = extra if extra
       time = Time.now
       while (Time.now - time) < timeout
-        Topic.read_topics([ack_topic], db_shard: db_shard) do |_topic, _msg_id, msg_hash, _redis|
+        Topic.read_topics([ack_topic]) do |_topic, _msg_id, msg_hash, _redis|
           if msg_hash["id"] == cmd_id
             if msg_hash["result"] == "SUCCESS"
               return command

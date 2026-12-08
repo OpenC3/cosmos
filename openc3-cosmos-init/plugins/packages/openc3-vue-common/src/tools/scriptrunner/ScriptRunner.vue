@@ -761,6 +761,7 @@
     :details="prompt.details"
     :description="prompt.description"
     :hazardous="prompt.hazardous"
+    :bucket-file="prompt.bucketFile"
     :buttons="prompt.buttons"
     :layout="prompt.layout"
     :multiple="prompt.multiple"
@@ -936,7 +937,7 @@ const RETRY = 'Retry'
 // rate is expensive during output-heavy scripts.
 const OUTPUT_FLUSH_INTERVAL_MS = 500
 // Narrowest the explorer can get (px) and still fit its header buttons
-const EXPLORER_MIN_WIDTH = 200
+const EXPLORER_MIN_WIDTH = 220
 // Matches is_complete in script_status_model
 const TERMINAL_STATES = new Set([
   'completed',
@@ -1246,6 +1247,7 @@ export default {
         details: '',
         description: '',
         hazardous: '',
+        bucketFile: '',
         buttons: null,
         layout: 'horizontal',
         callback: () => {},
@@ -3435,6 +3437,7 @@ export default {
       this.prompt.details = ''
       this.prompt.description = ''
       this.prompt.hazardous = ''
+      this.prompt.bucketFile = ''
       this.prompt.buttons = []
       this.prompt.multiple = null
       // Shared optional kwargs (only the prompt-family dialogs read these;
@@ -3496,6 +3499,7 @@ export default {
           break
         case 'prompt':
           this.prompt.message = data.args[0]
+          this.prompt.bucketFile = data.kwargs?.bucket_file || ''
           this.prompt.buttons = [{ text: 'Ok', value: 'Ok' }]
           this.prompt.callback = this.promptDialogCallback
           this.prompt.show = true
