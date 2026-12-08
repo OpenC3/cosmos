@@ -5319,6 +5319,10 @@ Disables limits monitoring on a set of telemetry items specified in a limits gro
 
 The target name and cascade parameters are available since 7.6.0. Without a target name the group name must only be defined by one target.
 
+To check a group's saved state, read its `_ENABLED` item in the LIMITS_GROUP packet (see [Limits](#limits)). It's FALSE once limits are disabled on every item in the group, or right away for a group disabled with `cascade=False` (`cascade: false` in Ruby), even if its nested groups still have limits enabled. COSMOS updates this packet shortly after the call, so wait for the value with `wait_check` rather than reading it right away. The decom microservices apply the change separately, so they can still check limits for a moment after the value is FALSE. The call is also logged in the Limits Monitor [Limits Log](../tools/limits-monitor.md#limits-log).
+
+Disabled limits stay disabled, including across COSMOS restarts, until they're enabled again. Uninstalling a target removes the saved state of that target's own items, but items of other targets in its groups keep their saved state. Deleting all data with `openc3.sh cleanup` removes the saved state of every item. Disable the group again after the target is installed.
+
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
@@ -5353,6 +5357,8 @@ disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
 # Only SYSTEM PAYLOAD itself and its own items, not its nested groups
 disable_limits_group("SYSTEM", "PAYLOAD", cascade=False)
+# Confirm every item in INST SAFE_MODE has limits disabled
+wait_check("INST LIMITS_GROUP SAFE_MODE_ENABLED == 'FALSE'", 5)
 ```
 
 </TabItem>
@@ -5364,6 +5370,8 @@ disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
 # Only SYSTEM PAYLOAD itself and its own items, not its nested groups
 disable_limits_group("SYSTEM", "PAYLOAD", cascade: false)
+# Confirm every item in INST SAFE_MODE has limits disabled
+wait_check("INST LIMITS_GROUP SAFE_MODE_ENABLED == 'FALSE'", 5)
 ```
 
 </TabItem>
