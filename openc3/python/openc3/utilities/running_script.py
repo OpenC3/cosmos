@@ -363,8 +363,8 @@ class RunningScript:
             tags = []
 
         log_dir = os.path.join(RAILS_ROOT, "tmp", "script_logs")
-        if not os.path.exists(log_dir):
-            os.mkdir(log_dir)
+        # exist_ok since scripts started together race to create it
+        os.makedirs(log_dir, exist_ok=True)
 
         cls.my_message_log = MessageLog("sr", log_dir, tags=tags, scope=scope)
         return cls.my_message_log
@@ -1135,8 +1135,8 @@ class RunningScript:
             self.suite_report = SuiteRunner.suite_results.report()
             # Write out the report to a local file
             log_dir = os.path.join(RAILS_ROOT, "tmp", "script_logs")
-            if not os.path.exists(log_dir):
-                os.mkdir(log_dir)
+            # exist_ok since scripts started together race to create it
+            os.makedirs(log_dir, exist_ok=True)
             filename = os.path.join(log_dir, build_timestamped_filename(["sr", "__".join(parts)]))
             with open(filename, "wb") as file:
                 file.write(SuiteRunner.suite_results.report().encode())
