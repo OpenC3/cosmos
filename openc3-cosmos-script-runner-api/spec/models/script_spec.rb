@@ -97,18 +97,6 @@ RSpec.describe Script, type: :model do
       Script.try_lock("DEFAULT", "script.rb", "anonymous", lock_id: "tab1")
       expect(Script.try_lock("DEFAULT", "script.rb", "anonymous", lock_id: "tab2")).to eq "anonymous"
     end
-
-    it "retries when another lock change interrupts the transaction" do
-      redis = OpenC3::Store.instance.redis_pool.with { |r| r }
-      calls = 0
-      allow(redis).to receive(:multi).and_wrap_original do |original, &block|
-        calls += 1
-        calls == 1 ? nil : original.call(&block)
-      end
-      expect(Script.try_lock("DEFAULT", "script.rb", "user1", lock_id: "tab1")).to be true
-      expect(calls).to eq 2
-      expect(Script.locked?("DEFAULT", "script.rb")).to eq "user1"
-    end
   end
 
   describe "self.unlock" do

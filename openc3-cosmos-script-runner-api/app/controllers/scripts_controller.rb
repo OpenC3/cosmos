@@ -300,9 +300,6 @@ class ScriptsController < ApplicationController
       end
     end
     render status: :ok
-  rescue => e
-    log_error(e)
-    render json: { status: 'error', message: e.message }, status: :internal_server_error
   end
 
   # Releases the lock only if this user holds it, and with a lock_id only if
@@ -317,9 +314,6 @@ class ScriptsController < ApplicationController
 
     Script.unlock(scope, name, username: username(), lock_id: lock_id)
     render status: :ok
-  rescue => e
-    log_error(e)
-    render json: { status: 'error', message: e.message }, status: :internal_server_error
   end
 
   def destroy

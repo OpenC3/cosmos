@@ -40,10 +40,6 @@ class Script < OpenC3::TargetFile
     super(scope, nil, target: target) # No path matchers
   end
 
-  # Times try_lock and unlock retry when another lock change in the scope
-  # interrupts their transaction
-  LOCK_RETRIES = 10
-
   # Script locks say who is editing or running a script. Each is stored as JSON
   # with the username and the lock_id of the Script Runner tab that holds it.
   # The lock_id is nil for locks taken by script_lock, which can't tell tabs
@@ -58,46 +54,22 @@ class Script < OpenC3::TargetFile
   # Takes the lock unless someone else holds it. Returns true when the caller
   # holds the lock, otherwise the username of the holder.
   def self.try_lock(scope, name, username, lock_id: nil)
-    key = lock_key(scope)
-    field = strip_modified(name)
-    value = lock_value(username, lock_id)
-    OpenC3::Store.instance.redis_pool.with do |redis|
-      LOCK_RETRIES.times do
-        redis.watch(key) do
-          holder = parse_lock(redis.hget(key, field))
-          if holder and !(holder['username'] == username and holder['id'] == lock_id)
-            redis.unwatch
-            return holder['username']
-          end
-          # multi returns nil if another lock change in the scope got in first
-          return true if redis.multi { |multi| multi.hset(key, field, value) }
-        end
-      end
-    end
-    raise "Unable to lock #{name}, please try again"
+    holder = parse_lock(OpenC3::Store.hget(lock_key(scope), strip_modified(name)))
+    return holder['username'] if holder and !(holder['username'] == username and holder['id'] == lock_id)
+
+    lock(scope, name, username, lock_id: lock_id)
+    true
   end
 
   # Without a username, releases the lock whoever holds it. With a username,
   # releases it only if that user holds it, and with a lock_id only if that
   # tab holds it. Returns true if the lock was released.
   def self.unlock(scope, name, username: nil, lock_id: nil)
-    key = lock_key(scope)
-    field = strip_modified(name)
-    return OpenC3::Store.hdel(key, field) > 0 unless username
-
-    OpenC3::Store.instance.redis_pool.with do |redis|
-      LOCK_RETRIES.times do
-        redis.watch(key) do
-          holder = parse_lock(redis.hget(key, field))
-          if holder.nil? or holder['username'] != username or (lock_id and holder['id'] != lock_id)
-            redis.unwatch
-            return false
-          end
-          return true if redis.multi { |multi| multi.hdel(key, field) }
-        end
-      end
+    if username
+      holder = parse_lock(OpenC3::Store.hget(lock_key(scope), strip_modified(name)))
+      return false if holder.nil? or holder['username'] != username or (lock_id and holder['id'] != lock_id)
     end
-    raise "Unable to unlock #{name}, please try again"
+    OpenC3::Store.hdel(lock_key(scope), strip_modified(name)) > 0
   end
 
   # Returns the username holding the lock, or false if the script is unlocked
