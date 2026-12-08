@@ -596,11 +596,9 @@ class LoggedStreamingThread < StreamingThread
       selects = [OpenC3::QuestDBClient.timestamp_select(@time_type)]
       column_mapping = {} # Maps result column name to [item_key, reduced_type, value_type]
 
-      # CONVERTED requests need the table's column types so we can fall back to the raw
-      # column when an item has no converted (__C) column (e.g. it only has a format string)
-      # or a non-numeric one (e.g. a states column stored as VARCHAR).
-      need_converted = items_to_query.any? { |_, info| info[:value_types].include?(:CONVERTED) }
-      existing_columns = need_converted ? OpenC3::QuestDBClient.table_columns(table_name, db_shard: db_shard) : nil
+      # Column types select the non-finite guard for floats and the raw fallback
+      # for missing or non-numeric converted columns.
+      existing_columns = OpenC3::QuestDBClient.table_columns(table_name, db_shard: db_shard)
 
       items_to_query.each do |item_name, info|
         safe_item_name = OpenC3::QuestDBClient.sanitize_column_name(item_name)
@@ -864,9 +862,9 @@ class LoggedStreamingThread < StreamingThread
       pkt_type = (first_object.cmd_or_tlm == :CMD) ? :CMD : :TLM
       packet_def = OpenC3::QuestDBClient.fetch_packet_def(first_object.target_name, first_object.packet_name, type: pkt_type, scope: @scope)
 
-      # CONVERTED requests need the table's column types to fall back to raw columns for
-      # items that have no converted (__C) column or a non-numeric one.
-      existing_columns = (value_type == :CONVERTED) ? OpenC3::QuestDBClient.table_columns(table_name, db_shard: db_shard) : nil
+      # Column types select the non-finite guard for floats and the raw fallback
+      # for missing or non-numeric converted columns.
+      existing_columns = OpenC3::QuestDBClient.table_columns(table_name, db_shard: db_shard)
       selects, has_items = OpenC3::QuestDBClient.build_packet_reduced_selects(packet_def, value_type, existing_columns: existing_columns, time_type: @time_type)
       unless has_items
         OpenC3::Logger.warn("No numeric items found for reduced packet query on #{table_name}")

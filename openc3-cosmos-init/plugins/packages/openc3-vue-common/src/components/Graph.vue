@@ -2356,9 +2356,9 @@ export default {
         const keyIndex = this.indexes[key]
         if (keyIndex) {
           let array = this.data[keyIndex]
-          // NaN and Infinite values are sent as objects with raw attribute set
-          // to 'NaN', '-Infinity', or 'Infinity', just set data to null
-          if (value?.raw) {
+          // Unavailable reduced values and non-finite values are graph gaps.
+          // The latter are sent as objects with raw set to NaN or infinity.
+          if (value === null || value?.raw) {
             array[index] = null
           } else if (typeof value !== 'number') {
             // Can only graph numbers so just set to null

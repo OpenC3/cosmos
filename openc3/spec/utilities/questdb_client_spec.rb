@@ -243,7 +243,7 @@ module OpenC3
 
     describe "build_aggregation_selects" do
       it "aggregates the raw column for RAW value type" do
-        selects, mapping = QuestDBClient.build_aggregation_selects("TEMP1", :RAW)
+        selects, mapping = QuestDBClient.build_aggregation_selects("TEMP1", :RAW, existing_columns: { "TEMP1" => "INT" })
         expect(selects).to eq([
           'min("TEMP1") as "TEMP1__N"',
           'max("TEMP1") as "TEMP1__X"',
@@ -254,7 +254,7 @@ module OpenC3
       end
 
       it "aggregates the __C column for CONVERTED value type" do
-        selects, mapping = QuestDBClient.build_aggregation_selects("TEMP1", :CONVERTED)
+        selects, mapping = QuestDBClient.build_aggregation_selects("TEMP1", :CONVERTED, existing_columns: { "TEMP1__C" => "LONG" })
         expect(selects).to eq([
           'min("TEMP1__C") as "TEMP1__CN"',
           'max("TEMP1__C") as "TEMP1__CX"',
@@ -267,7 +267,8 @@ module OpenC3
       it "aggregates the __C column when it exists and is numeric" do
         existing = { "TEMP1" => "FLOAT", "TEMP1__C" => "DOUBLE", "TEMP1__F" => "VARCHAR" }
         selects, = QuestDBClient.build_aggregation_selects("TEMP1", :CONVERTED, existing_columns: existing)
-        expect(selects.first).to eq('min("TEMP1__C") as "TEMP1__CN"')
+        expect(selects.first).to start_with('CASE WHEN max(CASE WHEN CAST("TEMP1__C" AS DOUBLE)')
+        expect(selects.first).to end_with('THEN NULL ELSE min("TEMP1__C") END as "TEMP1__CN"')
       end
 
       # Items without a read_conversion (e.g. POSPROGRESS, which only has a format
@@ -276,12 +277,9 @@ module OpenC3
       it "falls back to the raw column when the __C column does not exist" do
         existing = { "POSPROGRESS" => "FLOAT", "POSPROGRESS__F" => "VARCHAR" }
         selects, mapping = QuestDBClient.build_aggregation_selects("POSPROGRESS", :CONVERTED, existing_columns: existing)
-        expect(selects).to eq([
-          'min("POSPROGRESS") as "POSPROGRESS__CN"',
-          'max("POSPROGRESS") as "POSPROGRESS__CX"',
-          'avg("POSPROGRESS") as "POSPROGRESS__CA"',
-          'stddev("POSPROGRESS") as "POSPROGRESS__CS"',
-        ])
+        expect(selects.length).to eq(4)
+        expect(selects).to all(start_with('CASE WHEN max(CASE WHEN CAST("POSPROGRESS" AS DOUBLE)'))
+        expect(selects[2]).to end_with('THEN NULL ELSE avg("POSPROGRESS") END as "POSPROGRESS__CA"')
         # The mapping value type stays CONVERTED so the requested object still matches.
         expect(mapping["POSPROGRESS__CN"]).to eq(["POSPROGRESS", :MIN, :CONVERTED])
       end
@@ -295,9 +293,32 @@ module OpenC3
       end
 
       it "uses the original item name in the mapping when provided" do
-        selects, mapping = QuestDBClient.build_aggregation_selects("ARY", :RAW, item_name: "ARY[0]")
+        selects, mapping = QuestDBClient.build_aggregation_selects("ARY", :RAW, item_name: "ARY[0]", existing_columns: { "ARY" => "INT" })
         expect(selects.first).to eq('min("ARY") as "ARY__N"')
         expect(mapping["ARY__N"]).to eq(["ARY[0]", :MIN, :RAW])
+      end
+
+      it "guards floating-point and unknown column types against applicable sentinels" do
+        ["FLOAT", "DOUBLE", nil].each do |type|
+          columns = type ? { "TEMP1" => type } : nil
+          selects, mapping = QuestDBClient.build_aggregation_selects("TEMP1", :RAW, existing_columns: columns)
+          expect(selects.length).to eq(4)
+          expect(selects).to all(start_with('CASE WHEN max(CASE WHEN CAST("TEMP1" AS DOUBLE)'))
+          expect(selects[2]).to end_with('THEN NULL ELSE avg("TEMP1") END as "TEMP1__A"')
+          expect(selects[2]).to include(" IN (", QuestDBClient::FLOAT32_NAN_STORED.to_s)
+          if type == "FLOAT"
+            expect(selects[2]).not_to include(QuestDBClient::FLOAT64_NAN_SENTINEL.to_s)
+          else
+            expect(selects[2]).to include(QuestDBClient::FLOAT64_NAN_SENTINEL.to_s)
+          end
+          expect(mapping["TEMP1__A"]).to eq(["TEMP1", :AVG, :RAW])
+        end
+      end
+
+      it "does not decode computed statistics as storage sentinels" do
+        value = QuestDBClient::FLOAT64_NAN_SENTINEL
+        row = [["PACKET_TIMESECONDS", 0], ["TEMP1__A", value], ["TEMP2__A", nil]]
+        expect(QuestDBClient.decode_reduced_row(row)).to eq({ "__time" => 0, "TEMP1__A" => value, "TEMP2__A" => nil })
       end
 
       it "raises for FORMATTED value type since strings cannot be aggregated" do
@@ -321,8 +342,8 @@ module OpenC3
         selects, has_items = QuestDBClient.build_packet_reduced_selects(packet_def, :RAW)
         expect(has_items).to be true
         expect(selects.first).to eq(QuestDBClient::TIMESTAMP_SELECT)
-        expect(selects).to include('avg("TEMP1") as "TEMP1__A"')
-        expect(selects).to include('avg("POSPROGRESS") as "POSPROGRESS__A"')
+        expect(selects).to include(end_with('THEN NULL ELSE avg("TEMP1") END as "TEMP1__A"'))
+        expect(selects).to include(end_with('THEN NULL ELSE avg("POSPROGRESS") END as "POSPROGRESS__A"'))
         expect(selects.join).to_not include("LABEL")
       end
 
@@ -330,8 +351,8 @@ module OpenC3
         existing = { "TEMP1" => "FLOAT", "TEMP1__C" => "DOUBLE", "POSPROGRESS" => "FLOAT" }
         selects, = QuestDBClient.build_packet_reduced_selects(packet_def, :CONVERTED, existing_columns: existing)
         # TEMP1 has a numeric __C column, POSPROGRESS does not
-        expect(selects).to include('avg("TEMP1__C") as "TEMP1__CA"')
-        expect(selects).to include('avg("POSPROGRESS") as "POSPROGRESS__CA"')
+        expect(selects).to include(end_with('THEN NULL ELSE avg("TEMP1__C") END as "TEMP1__CA"'))
+        expect(selects).to include(end_with('THEN NULL ELSE avg("POSPROGRESS") END as "POSPROGRESS__CA"'))
       end
 
       it "returns no items for an empty packet definition" do
