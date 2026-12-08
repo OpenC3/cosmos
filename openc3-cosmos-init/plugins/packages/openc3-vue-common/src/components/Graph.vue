@@ -2134,7 +2134,7 @@ export default {
     clearData: function (itemArray) {
       for (const key of itemArray.map(this.subscriptionKey)) {
         let index = this.indexes[key]
-        this.data[index] = Array(this.data[0].length).fill(undefined)
+        this.data[index] = new Array(this.data[0].length).fill(undefined)
         this.graph.setData(this.data)
         if (this.overview) {
           this.overview.setData(this.data)
