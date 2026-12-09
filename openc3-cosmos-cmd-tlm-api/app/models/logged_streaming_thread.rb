@@ -59,6 +59,13 @@ class LoggedStreamingThread < StreamingThread
     end
   end
 
+  # QuestDBClient keeps one connection per thread (per db_shard). Close this
+  # thread's connections when it exits, otherwise every historical request
+  # leaves a QuestDB connection open until GC collects the dead thread.
+  def release_resources
+    OpenC3::QuestDBClient.disconnect
+  end
+
   def setup_thread_body(objects)
     first_object = objects[0]
 
