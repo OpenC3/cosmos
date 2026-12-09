@@ -19,6 +19,7 @@
 require 'spec_helper'
 require 'openc3/microservices/text_log_microservice'
 require 'openc3/models/microservice_model'
+require 'openc3/utilities/bucket_utilities'
 
 module OpenC3
   describe TextLogMicroservice do
@@ -31,17 +32,17 @@ module OpenC3
       allow_any_instance_of(Microservice).to receive(:at_exit)
       MicroserviceModel.new(name: 'DEFAULT__OPENC3__LOG', options: [['CYCLE_TIME', 600], ['CYCLE_SIZE', 50_000_000]],
                             topics: [DEFAULT_TOPIC, NOSCOPE_TOPIC], scope: 'DEFAULT').create
-      @writers = {}
-      @on_write = nil # Called before each write, e.g. to raise a write error
-      allow(TextLogWriter).to receive(:new) do |remote_log_directory, *_args|
-        writer = double("TextLogWriter #{remote_log_directory}", shutdown: [], cleanup: nil)
-        @writers[remote_log_directory] = writer
-        written = []
-        allow(writer).to receive(:write) do |_time, data, _topic, _msg_id|
-          @on_write&.call
-          written << JSON.parse(data)['message']
+      # Real writers, so a write error goes through TextLogWriter#write's own rescue
+      allow(BucketUtilities).to receive(:move_log_file_to_bucket).and_return(nil)
+      @written = Hash.new { |hash, key| hash[key] = [] }
+      @on_write_entry = nil # Called before each entry is written, e.g. to raise a write error
+      allow(TextLogWriter).to receive(:new).and_wrap_original do |original, remote_log_directory, *args|
+        writer = original.call(remote_log_directory, *args, cycle_thread: false)
+        allow(writer).to receive(:write_entry).and_wrap_original do |write_entry, time, data|
+          @on_write_entry&.call
+          write_entry.call(time, data)
+          @written[remote_log_directory] << JSON.parse(data)['message']
         end
-        allow(writer).to receive(:written).and_return(written)
         writer
       end
       @tlm = TextLogMicroservice.new('DEFAULT__OPENC3__LOG')
@@ -92,8 +93,8 @@ module OpenC3
       @tlm.run
 
       expect(blocked_ms.call).to eql 0
-      expect(@writers['DEFAULT/text_logs/openc3_log_messages'].written).to eql Array.new(3000) { |i| "DEFAULT #{i}" }
-      expect(@writers['NOSCOPE/text_logs/openc3_log_messages'].written).to eql ['NOSCOPE 0']
+      expect(@written['DEFAULT/text_logs/openc3_log_messages']).to eql Array.new(3000) { |i| "DEFAULT #{i}" }
+      expect(@written['NOSCOPE/text_logs/openc3_log_messages']).to eql ['NOSCOPE 0']
     end
 
     it "starts its counters at 0 under the names the metrics API sums" do
@@ -115,18 +116,17 @@ module OpenC3
     it "doesn't count messages that fail to be written" do
       fake_xread({ DEFAULT_TOPIC => messages('DEFAULT', 3), NOSCOPE_TOPIC => [] })
       calls = 0
-      @on_write = lambda do
+      @on_write_entry = lambda do
         calls += 1
-        raise "Disk full" if calls == 2
+        raise Errno::ENOSPC if calls == 2
       end
-      allow(@tlm.logger).to receive(:error)
 
       @tlm.run
 
+      expect(@written['DEFAULT/text_logs/openc3_log_messages']).to eql ['DEFAULT 0', 'DEFAULT 2']
       expect(@tlm.count).to eql 2
       expect(@tlm.instance_variable_get(:@metric).data['text_log_total']['value']).to eql 2
       expect(@tlm.instance_variable_get(:@metric).data['text_log_error_total']['value']).to eql 1
-      expect(@tlm.logger).to have_received(:error).with(/Disk full/)
     end
   end
 end

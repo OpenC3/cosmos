@@ -75,12 +75,20 @@ module OpenC3
 
     def log_data(topic, msg_id, msg_hash, redis)
       update_topic_lag(topic, msg_id, metric_name: 'text_log_topic_delta_seconds', help: 'Delta time between data written to stream and text log start')
-      @tlws[topic].write(msg_hash["time"].to_i, msg_hash.as_json(allow_nan: true).to_json(allow_nan: true), topic, msg_id)
-      @count += 1
-      @metric.set(name: 'text_log_total', value: @count, type: 'counter')
+      # TextLogWriter#write logs and rescues its own write errors, so count from its result
+      if @tlws[topic].write(msg_hash["time"].to_i, msg_hash.as_json(allow_nan: true).to_json(allow_nan: true), topic, msg_id)
+        @count += 1
+        @metric.set(name: 'text_log_total', value: @count, type: 'counter')
+      else
+        count_error()
+      end
     rescue => err
       @error = err
       @logger.error("#{@name} error: #{err.formatted}")
+      count_error()
+    end
+
+    def count_error
       @error_count += 1
       @metric.set(name: 'text_log_error_total', value: @error_count, type: 'counter')
     end
