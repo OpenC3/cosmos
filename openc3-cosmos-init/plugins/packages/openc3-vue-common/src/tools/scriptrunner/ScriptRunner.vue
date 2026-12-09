@@ -1518,6 +1518,15 @@ export default {
     lockColor: function () {
       return { mine: 'success', other: 'orange' }[this.lockState]
     },
+    deleteFileTooltip: function () {
+      if (this.scriptApproved) {
+        return 'Script is approved and cannot be deleted. Move it back to review to delete.'
+      }
+      if (this.isLocked) {
+        return `${this.lockedBy} is editing this script. Unlock it to delete it.`
+      }
+      return null
+    },
     lockTooltip: function () {
       switch (this.lockState) {
         case 'mine':
@@ -1678,11 +1687,7 @@ export default {
                 this.readOnlyUser ||
                 this.scriptApproved ||
                 this.isLocked,
-              tooltip: this.scriptApproved
-                ? 'Script is approved and cannot be deleted. Move it back to review to delete.'
-                : this.isLocked
-                  ? `${this.lockedBy} is editing this script. Unlock it to delete it.`
-                  : null,
+              tooltip: this.deleteFileTooltip,
               command: () => {
                 this.delete()
               },
@@ -2185,7 +2190,8 @@ export default {
 
     this.cable = new Cable('/script-api/cable')
     if (!this.inline) {
-      this.subscribeLocks()
+      // Doesn't reject: subscribeLocks handles its own errors
+      void this.subscribeLocks()
     }
 
     if (!this.inline && localStorage['script_runner__explorer']) {
@@ -2730,9 +2736,10 @@ export default {
       // fire after a save, which would mark the saved script modified again.
       if (!this.editor.session.getUndoManager().isClean()) {
         this.fileModified = '*'
-        // Editing takes the lock, so no one else edits the script meanwhile
+        // Editing takes the lock, so no one else edits the script meanwhile.
+        // Not awaited: claimLock doesn't reject, and shows a conflict itself.
         if (this.heldLock !== this.filename) {
-          this.claimLock()
+          void this.claimLock()
         }
       } else {
         this.fileModified = ''
@@ -4461,21 +4468,27 @@ export default {
     // with Force Unlock, or when the person editing a script closes it.
     subscribeLocks: async function () {
       const self = this
-      this.lockSubscription = await this.cable.createSubscription(
-        'AllScriptsChannel',
-        window.openc3Scope,
-        {
-          // Not an arrow function, like RunningScriptChannel's connected
-          connected(data) {
-            // Changes pushed while disconnected are lost, so check a lock
-            // this tab holds is still its own
-            if (data?.reconnected && self.heldLock === self.filename) {
-              self.claimLock()
-            }
+      try {
+        this.lockSubscription = await this.cable.createSubscription(
+          'AllScriptsChannel',
+          window.openc3Scope,
+          {
+            // Not an arrow function, like RunningScriptChannel's connected
+            connected(data) {
+              // Changes pushed while disconnected are lost, so check a lock
+              // this tab holds is still its own
+              if (data?.reconnected && self.heldLock === self.filename) {
+                void self.claimLock()
+              }
+            },
+            received: (event) => this.lockReceived(event),
           },
-          received: (event) => this.lockReceived(event),
-        },
-      )
+        )
+      } catch (error) {
+        // The tab still finds out about a lock when it edits, saves or
+        // reloads, so carry on without the pushed changes
+        console.error('Failed to subscribe to script lock changes', error)
+      }
     },
     lockReceived: function (event) {
       // The channel also carries script starts and completes, and is shared
@@ -4489,7 +4502,7 @@ export default {
       // A change to a lock this tab holds is checked with the server, which
       // takes the lock away (lockedBy, read-only editor) if someone forced it
       if (this.lockChanged(event, this.filename)) {
-        this.claimLock()
+        void this.claimLock()
       }
     },
     lockButtonClicked: async function () {

@@ -70,8 +70,12 @@ async function openByUrl(page: Page, file: string, contents: string) {
   })
   expect((await loaded).status()).toBe(200)
   await expect(page.locator('.ace_content')).toContainText(contents)
-  // Let the lock message render (or not) after the contents land
-  await page.waitForTimeout(500)
+  // The lock state is set with the contents, so once the lock button shows
+  // it, the "is editing" toast has its answer too
+  await expect(lockButton(page)).toHaveAttribute(
+    'data-lock-state',
+    /^(none|mine|other)$/,
+  )
 }
 
 // Starts a new script, which releases the lock on the saved script that was
