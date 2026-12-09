@@ -340,6 +340,112 @@ one()`)
   ).toHaveClass(/v-list-item--disabled/)
 })
 
+// Create (or overwrite) a script through the Script Runner API
+async function saveScript(page: Page, name: string, text: string) {
+  const status = await page.evaluate(
+    async ({ name, text }) => {
+      const response = await fetch(
+        `/script-api/scripts/${name}?scope=DEFAULT`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: localStorage.openc3Token,
+          },
+          body: JSON.stringify({ text }),
+        },
+      )
+      return response.status
+    },
+    { name, text },
+  )
+  expect(status, `failed to create ${name}`).toBe(200)
+}
+
+async function deleteScript(page: Page, name: string) {
+  await page.evaluate(async (name) => {
+    await fetch(`/script-api/scripts/${name}/delete?scope=DEFAULT`, {
+      method: 'POST',
+      headers: { Authorization: localStorage.openc3Token },
+    })
+  }, name)
+}
+
+// While paused, the Filename dropdown holds every file on the call stack.
+// Picking a calling file must mark the line that called into the next file,
+// not the line number the script is paused on in the innermost file.
+test('shows the calling line when changing the stack file', async ({
+  page,
+  utils,
+}) => {
+  const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`
+  const caller = `INST/procedures/stack_caller_${id}.rb`
+  const utility = `INST/procedures/stack_utility_${id}.rb`
+  // Paused on line 3 of the utility, called from line 6 of the caller
+  await saveScript(
+    page,
+    utility,
+    `def stack_utility
+  puts "in utility"
+  prompt("Paused in utility")
+end
+`,
+  )
+  await saveScript(
+    page,
+    caller,
+    `load_utility '${utility}'
+puts "caller line 2"
+puts "caller line 3"
+puts "caller line 4"
+puts "caller line 5"
+stack_utility()
+puts "caller done"
+`,
+  )
+
+  try {
+    await page.goto(`/tools/scriptrunner?file=${caller}`, {
+      waitUntil: 'domcontentloaded',
+    })
+    await expect(page.locator('#sr-controls')).toContainText(caller)
+    await page.locator('[data-test=start-button]').click()
+    await expect(page.locator('.v-dialog')).toContainText('Paused in utility', {
+      timeout: 20000,
+    })
+    await page.locator('.v-dialog >> button:has-text("Cancel")').click()
+    await expect(page.locator('[data-test=state] input')).toHaveValue(
+      /paused \d+s/,
+    )
+    await expect(page.locator('[data-test=filename] input')).toHaveValue(
+      utility,
+    )
+    await expect(page.locator('.ace_gutter-active-line')).toHaveText('3')
+
+    await page.locator('[data-test=filename]').click()
+    await page.getByRole('option', { name: caller, exact: true }).click()
+    await expect(page.locator('.ace_content')).toContainText('caller done')
+    await expect(page.locator('.ace_gutter-active-line')).toHaveText('6')
+    // A paused script republishes its line about once a second. That must
+    // not move the marker in the calling file to the utility's line number.
+    await utils.sleep(2500)
+    await expect(page.locator('[data-test=filename] input')).toHaveValue(caller)
+    await expect(page.locator('.ace_gutter-active-line')).toHaveText('6')
+
+    // Going back to the utility shows where the script is paused
+    await page.locator('[data-test=filename]').click()
+    await page.getByRole('option', { name: utility, exact: true }).click()
+    await expect(page.locator('.ace_content')).toContainText('in utility')
+    await expect(page.locator('.ace_gutter-active-line')).toHaveText('3')
+
+    await page.locator('[data-test=stop-button]').click()
+    await expect(page.locator('[data-test=state] input')).toHaveValue('stopped')
+  } finally {
+    await deleteScript(page, caller)
+    await deleteScript(page, utility)
+  }
+})
+
 test('displays disconnect icon', async ({ page, utils }) => {
   // Initialize the values so we know what we're comparing against
   await page
