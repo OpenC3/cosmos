@@ -22,6 +22,12 @@ test.use({
 
 const EDITING = 'is editing this script'
 
+// The toast saying who is editing the script. The lock button's tooltip and
+// the Force Unlock dialog say it too.
+function editingToast(page: Page) {
+  return page.locator('.v-snackbar').getByText(EDITING)
+}
+
 function scriptResponse(page: Page, path: string, method: 'GET' | 'POST') {
   return page.waitForResponse(
     (response) =>
@@ -112,8 +118,8 @@ test('locks a script when it is edited, not when it is opened', async ({
   const other = await context.newPage()
   await openByUrl(page, file, contents)
   await openByUrl(other, file, contents)
-  await expect(page.getByText(EDITING)).not.toBeVisible()
-  await expect(other.getByText(EDITING)).not.toBeVisible()
+  await expect(editingToast(page)).not.toBeVisible()
+  await expect(editingToast(other)).not.toBeVisible()
 
   // Editing takes the lock
   let lock = scriptResponse(page, `${file}/lock`, 'POST')
@@ -125,12 +131,12 @@ test('locks a script when it is edited, not when it is opened', async ({
   lock = scriptResponse(other, `${file}/lock`, 'POST')
   await other.locator('textarea').fill('# edited by the other page\n')
   expect((await lock).status()).toBe(409)
-  await expect(other.getByText(EDITING)).toBeVisible()
+  await expect(editingToast(other)).toBeVisible()
   await expect(other.locator('[data-test=start-button]')).toBeDisabled()
 
   // Reopening the script from its URL shows the lock too
   await openByUrl(other, file, contents)
-  await expect(other.getByText(EDITING)).toBeVisible()
+  await expect(editingToast(other)).toBeVisible()
   await expect(other.locator('[data-test=start-button]')).toBeDisabled()
   // and the script can't be deleted out from under the page editing it
   await other.locator('[data-test=script-runner-file]').click()
@@ -146,7 +152,7 @@ test('locks a script when it is edited, not when it is opened', async ({
   await page.locator('button:has-text("Continue")').click()
   await unlocked
   await openByUrl(other, file, contents)
-  await expect(other.getByText(EDITING)).not.toBeVisible()
+  await expect(editingToast(other)).not.toBeVisible()
   await expect(other.locator('[data-test=start-button]')).toBeEnabled()
 
   await deleteScript(other, file)
@@ -221,10 +227,10 @@ test('keeps the open script when Save As targets a script someone is editing', a
   // edited.
   const other = await context.newPage()
   await openByUrl(other, file, 'theirs')
-  await expect(other.getByText(EDITING)).toBeVisible()
+  await expect(editingToast(other)).toBeVisible()
   await other.locator('[data-test=script-runner-file]').click()
   await other.locator('text=New File').click()
-  await expect(other.getByText(EDITING)).not.toBeVisible()
+  await expect(editingToast(other)).not.toBeVisible()
   await other.locator('textarea').fill('puts "mine"')
   await expect(other.locator('.ace_content')).toContainText('mine')
   await expect(other.locator('[data-test=start-button]')).toBeEnabled()
@@ -237,7 +243,7 @@ test('keeps the open script when Save As targets a script someone is editing', a
   await other.locator('[data-test=file-open-save-submit-btn]').click()
   await other.locator('button:has-text("Overwrite")').click()
   await expect(other.getByText(`is editing ${file}`)).toBeVisible()
-  await expect(other.getByText(EDITING)).not.toBeVisible()
+  await expect(editingToast(other)).not.toBeVisible()
   expect(other.url()).not.toContain('lock_save_as_')
   await other.locator('textarea').fill('# still editable\n')
   await expect(other.locator('.ace_content')).toContainText('still editable')
@@ -270,7 +276,7 @@ test('explains a start blocked by someone editing the script', async ({
   const conflict = scriptResponse(other, `${file}/lock`, 'POST')
   await other.locator('[data-test=start-button]').click()
   expect((await conflict).status()).toBe(409)
-  await expect(other.getByText(EDITING)).toBeVisible()
+  await expect(editingToast(other)).toBeVisible()
   await expect(other.locator('.ace_content')).toContainText('version 2')
   await expect(other.locator('[data-test=state] input')).toHaveValue('')
   await expect(other.locator('[data-test=start-button]')).toBeDisabled()
@@ -282,9 +288,134 @@ test('explains a start blocked by someone editing the script', async ({
   await expect(
     other.getByText('Are you sure you want to unlock'),
   ).not.toBeVisible()
-  await expect(other.getByText(EDITING)).toBeVisible()
+  await expect(editingToast(other)).toBeVisible()
   await expect(other.locator('[data-test=state] input')).toHaveValue('')
 
   await deleteScript(page, file)
   await other.close()
+})
+
+function lockButton(page: Page) {
+  return page.locator('[data-test=lock-button]')
+}
+
+test('shows and changes who holds the lock with the lock button', async ({
+  page,
+  utils,
+  context,
+}) => {
+  const file = `INST/procedures/lock_button_${Date.now()}.rb`
+  await createScript(page, utils, file, 'puts "lock button"')
+  await openByUrl(page, file, 'lock button')
+  // Opening doesn't lock it
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'none')
+
+  // Clicking takes the lock
+  let lock = scriptResponse(page, `${file}/lock`, 'POST')
+  await lockButton(page).click()
+  expect((await lock).status()).toBe(200)
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'mine')
+
+  // Someone opening it sees the lock
+  const other = await context.newPage()
+  await openByUrl(other, file, 'lock button')
+  await expect(lockButton(other)).toHaveAttribute('data-lock-state', 'other')
+  await expect(editingToast(other)).toBeVisible()
+  // and can still dismiss the toast and take the lock later
+  await other.locator('button:has-text("Dismiss")').click()
+  await expect(editingToast(other)).not.toBeVisible()
+
+  // Clicking our lock releases it
+  const unlocked = scriptResponse(page, `${file}/unlock`, 'POST')
+  await lockButton(page).click()
+  expect((await unlocked).status()).toBe(200)
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'none')
+
+  // The other page still thinks it's locked, until it tries: the lock is
+  // free now, so it takes it without asking to force it
+  lock = scriptResponse(other, `${file}/lock`, 'POST')
+  await lockButton(other).click()
+  expect((await lock).status()).toBe(200)
+  await expect(lockButton(other)).toHaveAttribute('data-lock-state', 'mine')
+  await expect(
+    other.getByText('Are you sure you want to unlock'),
+  ).not.toBeVisible()
+  await expect(other.locator('[data-test=start-button]')).toBeEnabled()
+  await other.locator('textarea').fill('# editable\n')
+  await expect(other.locator('.ace_content')).toContainText('editable')
+
+  // Editing on the first page now finds the other page's lock
+  lock = scriptResponse(page, `${file}/lock`, 'POST')
+  await page.locator('textarea').fill('# blocked\n')
+  expect((await lock).status()).toBe(409)
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'other')
+
+  await deleteScript(other, file)
+  await other.close()
+})
+
+test('forces the lock from its holder with the lock button', async ({
+  page,
+  utils,
+  context,
+}) => {
+  const file = `INST/procedures/lock_force_${Date.now()}.rb`
+  await createScript(page, utils, file, 'puts "force"')
+  await openByUrl(page, file, 'force')
+  await lockButton(page).click()
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'mine')
+
+  const other = await context.newPage()
+  await openByUrl(other, file, 'force')
+  await other.locator('button:has-text("Dismiss")').click()
+
+  // Someone still holds it, so taking it asks to force it
+  await lockButton(other).click()
+  await other.locator('button:has-text("Force Unlock")').click()
+  await expect(lockButton(other)).toHaveAttribute('data-lock-state', 'mine')
+
+  // Reloading on the first page finds the lock was taken from it
+  const lock = scriptResponse(page, `${file}/lock`, 'POST')
+  await page.locator('[aria-label="Reload File"]').click()
+  expect((await lock).status()).toBe(409)
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'other')
+  await expect(editingToast(page)).toBeVisible()
+
+  await deleteScript(other, file)
+  await other.close()
+})
+
+test('asks before unlocking a script with unsaved changes', async ({
+  page,
+  utils,
+}) => {
+  const file = `INST/procedures/lock_unsaved_${Date.now()}.rb`
+  await createScript(page, utils, file, 'puts "unsaved"')
+  await openByUrl(page, file, 'unsaved')
+  const lock = scriptResponse(page, `${file}/lock`, 'POST')
+  await page.locator('textarea').fill('# unsaved edit\n')
+  expect((await lock).status()).toBe(200)
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'mine')
+
+  await lockButton(page).click()
+  await expect(
+    page.getByText('You have unsaved changes. Unlocking'),
+  ).toBeVisible()
+  await page.locator('button:has-text("Cancel")').click()
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'mine')
+
+  const unlocked = scriptResponse(page, `${file}/unlock`, 'POST')
+  await lockButton(page).click()
+  await page.locator('button:has-text("Unlock")').click()
+  await unlocked
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'none')
+
+  // The next edit locks it again
+  const relocked = scriptResponse(page, `${file}/lock`, 'POST')
+  await page.locator('textarea').press('End')
+  await page.keyboard.type('x')
+  expect((await relocked).status()).toBe(200)
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'mine')
+
+  await deleteScript(page, file)
 })

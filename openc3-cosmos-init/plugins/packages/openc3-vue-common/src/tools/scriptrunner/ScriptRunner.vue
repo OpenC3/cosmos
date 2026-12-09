@@ -60,7 +60,7 @@
           color="danger"
           text="Unlock"
           data-test="unlock-button"
-          @click="confirmLocalUnlock"
+          @click="takeLock"
         />
         <v-btn
           variant="text"
@@ -180,8 +180,33 @@
                         density="compact"
                         :disabled="scriptActive || filename === NEW_FILENAME"
                         aria-label="Reload File"
-                        @click="reloadFile"
+                        @click="reloadClicked"
                       />
+                    </template>
+                  </v-tooltip>
+                  <v-tooltip
+                    v-if="lockState"
+                    :open-delay="600"
+                    location="top"
+                    :text="lockTooltip"
+                  >
+                    <template #activator="{ props }">
+                      <!-- The span shows the tooltip when the button is disabled -->
+                      <span v-bind="props">
+                        <v-btn
+                          :icon="lockIcon"
+                          :color="lockColor"
+                          variant="text"
+                          density="compact"
+                          class="ml-1"
+                          :disabled="lockButtonDisabled"
+                          :loading="lockBusy"
+                          :aria-label="lockTooltip"
+                          data-test="lock-button"
+                          :data-lock-state="lockState"
+                          @click="lockButtonClicked"
+                        />
+                      </span>
                     </template>
                   </v-tooltip>
                 </div>
@@ -1207,6 +1232,8 @@ export default {
       loadedContents: null,
       // The lock claim in flight, so an edit and a save share one claim
       claiming: null,
+      // A lock button click is being handled
+      lockBusy: false,
       showEditingToast: false,
       showSaveAs: false,
       showHelp: false,
@@ -1461,6 +1488,58 @@ export default {
         return false
       }
       return !!this.lockedBy
+    },
+    // The lock button's state: 'none' when no one is known to hold the
+    // script's lock, 'mine' when this tab holds it, 'other' when someone else
+    // does, or null to hide the button. Someone can take or release the lock
+    // without this tab knowing until it next claims the lock or reloads.
+    lockState: function () {
+      if (
+        !this.lockingEnabled ||
+        this.inline ||
+        this.filename === NEW_FILENAME
+      ) {
+        return null
+      }
+      if (this.heldLock === this.filename) {
+        return 'mine'
+      }
+      return this.isLocked ? 'other' : 'none'
+    },
+    lockIcon: function () {
+      return {
+        none: 'mdi-lock-open-variant-outline',
+        mine: 'mdi-lock',
+        other: 'mdi-lock-alert',
+      }[this.lockState]
+    },
+    lockColor: function () {
+      return { mine: 'success', other: 'orange' }[this.lockState]
+    },
+    lockTooltip: function () {
+      switch (this.lockState) {
+        case 'mine':
+          if (this.scriptActive) {
+            return 'Locked while the script runs'
+          }
+          return 'You have the lock, so no one else can edit or start this script. Click to unlock it.'
+        case 'other':
+          return `${this.lockedBy} is editing this script. Click to take the lock.`
+        default:
+          if (!this.canLock()) {
+            return 'Not locked'
+          }
+          return 'Not locked. Click to lock it so no one else can edit or start it. Editing or starting it also locks it.'
+      }
+    },
+    lockButtonDisabled: function () {
+      if (this.scriptActive || this.lockBusy) {
+        return true
+      }
+      // Anyone can take a lock someone else holds (Force Unlock), like the
+      // editing toast's Unlock button. Only users who edit take or release
+      // their own.
+      return this.lockState !== 'other' && !this.canLock()
     },
     // Users with only the script_run (runner) permission may only run
     // approved scripts when the lifecycle feature is enabled
@@ -4334,7 +4413,7 @@ export default {
       this.highlightedFilename = null
     },
     confirmLocalUnlock: function () {
-      this.$dialog
+      return this.$dialog
         .confirm(
           'Are you sure you want to unlock this script for editing? If another user is editing this script, your changes might conflict with each other.',
           {
@@ -4369,6 +4448,56 @@ export default {
           // since the editor stays read-only and Start disabled
           this.showEditingToast = this.isLocked
         })
+    },
+    lockButtonClicked: async function () {
+      this.lockBusy = true
+      try {
+        if (this.lockState === 'mine') {
+          await this.unlockScript()
+        } else {
+          await this.takeLock()
+        }
+      } finally {
+        this.lockBusy = false
+      }
+    },
+    // Takes the lock on the open script. Whoever held it may have closed the
+    // script since we last looked, so try that first, and only offer Force
+    // Unlock if someone still holds it.
+    takeLock: async function () {
+      if (this.canLock() && (await this.claimLock())) {
+        return
+      }
+      if (this.isLocked) {
+        await this.confirmLocalUnlock()
+      }
+    },
+    // Releases this tab's lock so others can edit or start the script. With
+    // unsaved changes, the next edit or save takes the lock again.
+    unlockScript: async function () {
+      if (this.fileModified === '*') {
+        const unlock = await this.$dialog
+          .confirm(
+            'You have unsaved changes. Unlocking lets someone else edit this script and save over them. Your next edit or save locks it again.',
+            { okText: 'Unlock', cancelText: 'Cancel' },
+          )
+          .then(
+            () => true,
+            () => false,
+          )
+        if (!unlock) {
+          return
+        }
+      }
+      this.releaseLock()
+    },
+    // The Reload File button. Also checks a lock this tab holds is still its
+    // own, in case someone forced it away, so the lock button is accurate.
+    reloadClicked: async function () {
+      await this.reloadFile()
+      if (this.heldLock === this.filename) {
+        await this.claimLock()
+      }
     },
     // Whether this tab takes locks on the open script
     canLock: function () {
