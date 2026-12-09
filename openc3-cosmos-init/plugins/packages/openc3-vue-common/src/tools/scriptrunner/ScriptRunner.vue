@@ -2239,7 +2239,7 @@ export default {
         this.editor.session.insert(position, `cmd("${commandString}")\n`)
       }
 
-      this.fileModified = true
+      this.fileModified = '*'
       this.commandEditor.show = false
     },
     closeCommandDialog: function () {
@@ -2638,7 +2638,11 @@ export default {
       if (this.scriptActive || this.editor.getReadOnly() === true) {
         return
       }
-      if (this.editor.session.getUndoManager().canUndo()) {
+      // Modified means changed since it was opened or last saved, which is
+      // where saveFile marks the undo history clean. Having undo history
+      // isn't enough: Ace keeps it across saves, and tokenizerUpdate can
+      // fire after a save, which would mark the saved script modified again.
+      if (!this.editor.session.getUndoManager().isClean()) {
         this.fileModified = '*'
         // Editing takes the lock, so no one else edits the script meanwhile
         if (this.heldLock !== this.filename) {
@@ -4005,6 +4009,15 @@ export default {
           return false
         }
         this.showSave = true
+        // The undo revision of the text being saved, marked clean once the
+        // save succeeds. startNewGroup ends the current undo group, so edits
+        // made while the save is in flight get a later revision (Ace merges
+        // typing into one group without changing its revision) and still
+        // count as modified. Opening another script meanwhile bumps
+        // sessionEpoch and resets the undo history, so don't mark it then.
+        const undoManager = this.editor.session.getUndoManager()
+        const savedRevision = undoManager.startNewGroup()
+        const savedEpoch = this.sessionEpoch
         const data = {
           text: this.editor.getValue(), // Pass in the raw file text
           breakpoints,
@@ -4037,8 +4050,11 @@ export default {
                 this.suiteError = response.data.error
                 this.showSuiteError = true
               }
-              this.fileModified = ''
-              this.loadedContents = data.text
+              if (savedEpoch === this.sessionEpoch) {
+                undoManager.markClean(savedRevision)
+                this.fileModified = undoManager.isClean() ? '' : '*'
+                this.loadedContents = data.text
+              }
               this.$refs.explorer?.refreshFile(this.filename)
               setTimeout(() => {
                 this.showSave = false

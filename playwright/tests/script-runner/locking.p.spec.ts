@@ -44,24 +44,11 @@ async function openByUrl(page: Page, file: string, contents: string) {
 }
 
 // Starts a new script, which releases the lock on the saved script that was
-// open. Ace can report a change after the save (tokenizerUpdate), marking the
-// script modified again, so continue past the unsaved changes prompt.
+// open
 async function closeSavedScript(page: Page, file: string) {
   const released = scriptResponse(page, `${file}/unlock`, 'POST')
   await page.locator('[data-test=script-runner-file]').click()
   await page.locator('text=New File').click()
-  const prompt = page.getByText('You have unsaved changes')
-  const done = await Promise.race([
-    released.then(() => 'released'),
-    prompt
-      .waitFor()
-      .then(() => 'prompt')
-      // Still waiting when the lock is released without a prompt
-      .catch(() => 'released'),
-  ])
-  if (done === 'prompt') {
-    await page.locator('button:has-text("Continue")').click()
-  }
   await released
 }
 
