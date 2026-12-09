@@ -1524,6 +1524,50 @@ RSpec.describe LoggedStreamingThread, :questdb do
       expect(results.map { |r| r[obj.item_key] }).to eq([2.0, 5.0])
     end
 
+    [32, 64].each do |bits|
+      it "returns unavailable reduced statistics for non-finite FLOAT #{bits} buckets" do
+        minute = ((rx_base / 60_000_000_000) * 60_000_000_000) - 180_000_000_000
+        special = { 'json_class' => 'Float', 'raw' => 'NaN' }
+        spec = {
+          'tables' => [{
+            'target' => 'RXTIME', 'packet' => "REDUCED_SPECIAL#{bits}", 'data_type' => 'FLOAT', 'bit_size' => bits,
+            'rows' => [10.0, 12.0, 10.0, special, 12.0, -1.0, 1.0].each_with_index.map do |value, i|
+              bucket = i < 2 ? 0 : (i < 5 ? 1 : 2)
+              { 'offset_ms' => i * 1000, 'rx_time_ns' => minute + (bucket * 60_000_000_000) + (i * 1_000_000_000),
+                'values' => { 'VALUE' => value } }
+            end,
+          }],
+        }
+        params = write_multi_table_data(spec)
+        expect(params['success']).to be true
+        table = params['tables'][0]
+        window = { start_time: minute, end_time: minute + 180_000_000_000 }
+        [:RAW, :CONVERTED].each do |value_type|
+          obj = rx_objects(params, **window)[0]
+          obj.value_type = value_type
+          obj.stream_mode = :REDUCED_MINUTE
+          obj.reduced_type = :AVG
+          streaming_api.clear
+          create_thread([obj]).send(:stream_reduced_items, { obj.topic => [obj] })
+          results = streaming_api.transmitted_results
+          expect(results.map { |r| r['__time'] }).to eq([minute, minute + 60_000_000_000, minute + 120_000_000_000])
+          expect(results.map { |r| r.fetch(obj.item_key) }).to eq([11.0, nil, 0.0])
+
+          obj.item_name = nil
+          streaming_api.clear
+          create_thread([obj]).send(:stream_reduced_packets_from_tsdb, { obj.topic => [obj] })
+          suffixes = value_type == :RAW ? %w(N X A S) : %w(CN CX CA CS)
+          results = streaming_api.transmitted_results
+          expect(results.length).to eq(3)
+          expect(suffixes.map { |s| results[1].fetch("VALUE__#{s}") }).to eq([nil, nil, nil, nil])
+          expect(results[0].fetch("VALUE__#{suffixes[2]}")).to eq(11.0)
+          expect(results[2].fetch("VALUE__#{suffixes[2]}")).to eq(0.0)
+        end
+      ensure
+        cleanup_table(table['table_name']) if table
+      end
+    end
+
     it 'streams decom packets by received time' do
       spec = {
         'tables' => [

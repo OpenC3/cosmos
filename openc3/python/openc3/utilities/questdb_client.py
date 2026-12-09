@@ -24,12 +24,16 @@ import threading
 import time
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import numpy
 import psycopg
 from psycopg.rows import dict_row
 from questdb import Protocol, QuestDBError, Sender, TimestampNanos
+
+
+if TYPE_CHECKING:
+    from openc3.api.api_types import ValueType
 
 
 # Sentinel values for storing float special values (inf, -inf, nan) in QuestDB.
@@ -843,7 +847,36 @@ class QuestDBClient:
         return result
 
     @staticmethod
-    def build_aggregation_selects(safe_item_name, value_type, item_name=None, existing_columns=None):
+    def reduced_aggregate(column: str, reduced_type: str, column_type: str | None) -> str:
+        """Build an aggregate that returns NULL for encoded non-finite samples.
+
+        Args:
+            column: Sanitized column name.
+            reduced_type: MIN, MAX, AVG or STDDEV.
+            column_type: QuestDB column type, or None if unknown.
+
+        Returns:
+            SQL aggregate expression.
+        """
+        aggregate = f'{reduced_type.lower()}("{column}")'
+        column_type = str(column_type).upper() if column_type else None
+        if column_type and column_type not in ("FLOAT", "DOUBLE"):
+            return aggregate
+
+        # DOUBLE columns can also contain widened FLOAT sentinels.
+        sentinels = [FLOAT32_POS_INF_STORED, FLOAT32_NEG_INF_STORED, FLOAT32_NAN_STORED]
+        if column_type != "FLOAT":
+            sentinels += [FLOAT64_POS_INF_SENTINEL, FLOAT64_NEG_INF_SENTINEL, FLOAT64_NAN_SENTINEL]
+        predicate = f'CAST("{column}" AS DOUBLE) IN ({", ".join(map(str, sentinels))})'
+        return f"CASE WHEN max(CASE WHEN {predicate} THEN 1 ELSE 0 END) = 1 THEN NULL ELSE {aggregate} END"
+
+    @staticmethod
+    def build_aggregation_selects(
+        safe_item_name: str,
+        value_type: "ValueType",
+        item_name: str | None = None,
+        existing_columns: dict[str, str] | None = None,
+    ) -> tuple[list[str], dict[str, list[str]]]:
         """Build aggregation SELECT columns (min/max/avg/stddev) for a single item.
 
         Args:
@@ -854,11 +887,12 @@ class QuestDBClient:
             existing_columns: Optional dict mapping column name to QuestDB column type for the
                 table. When provided and a converted (__C) column is absent or non-numeric
                 (e.g. a states column stored as VARCHAR), CONVERTED aggregation falls back to
-                the raw column (mirrors the non-reduced read path).
+                the raw column (mirrors the non-reduced read path). Column types also
+                determine which non-finite sentinel values need to be checked.
 
         Returns:
-            Tuple of (select_fragments_list, column_mapping_dict)
-            column_mapping maps result column alias to [item_name, reduced_type, value_type]
+            A pair of SELECT fragments and a mapping of result aliases to
+            [item_name, reduced_type, value_type].
         """
         if item_name is None:
             item_name = safe_item_name
@@ -868,7 +902,8 @@ class QuestDBClient:
             col = safe_item_name
             for suffix, reduced_type in [("N", "MIN"), ("X", "MAX"), ("A", "AVG"), ("S", "STDDEV")]:
                 alias_name = f"{safe_item_name}__{suffix}"
-                selects.append(f'{reduced_type.lower()}("{col}") as "{alias_name}"')
+                aggregate = QuestDBClient.reduced_aggregate(col, reduced_type, (existing_columns or {}).get(col))
+                selects.append(f'{aggregate} as "{alias_name}"')
                 mapping[alias_name] = [item_name, reduced_type, "RAW"]
         elif value_type == "CONVERTED":
             # The converted (__C) column only exists, and is only numerically aggregatable, when
@@ -880,7 +915,8 @@ class QuestDBClient:
                 col = safe_item_name
             for suffix, reduced_type in [("CN", "MIN"), ("CX", "MAX"), ("CA", "AVG"), ("CS", "STDDEV")]:
                 alias_name = f"{safe_item_name}__{suffix}"
-                selects.append(f'{reduced_type.lower()}("{col}") as "{alias_name}"')
+                aggregate = QuestDBClient.reduced_aggregate(col, reduced_type, (existing_columns or {}).get(col))
+                selects.append(f'{aggregate} as "{alias_name}"')
                 mapping[alias_name] = [item_name, reduced_type, "CONVERTED"]
         return selects, mapping
 

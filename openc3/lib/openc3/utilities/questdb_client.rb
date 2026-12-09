@@ -505,6 +505,23 @@ module OpenC3
       map
     end
 
+    # A reduced value is unavailable if the bucket contains an encoded non-finite
+    # sample. Do not aggregate storage sentinels as measurements, or silently drop
+    # those samples. Use both sets because existing FLOAT columns can be widened
+    # to DOUBLE and the ordinary read path recognizes both sets.
+    def self.reduced_aggregate(column, reduced_type, column_type)
+      aggregate = "#{reduced_type.to_s.downcase}(\"#{column}\")"
+      column_type = column_type&.to_s&.upcase
+      return aggregate if column_type && !['FLOAT', 'DOUBLE'].include?(column_type)
+
+      sentinels = [FLOAT32_POS_INF_STORED, FLOAT32_NEG_INF_STORED, FLOAT32_NAN_STORED]
+      unless column_type == 'FLOAT'
+        sentinels += [FLOAT64_POS_INF_SENTINEL, FLOAT64_NEG_INF_SENTINEL, FLOAT64_NAN_SENTINEL]
+      end
+      predicate = "CAST(\"#{column}\" AS DOUBLE) IN (#{sentinels.join(', ')})"
+      "CASE WHEN max(CASE WHEN #{predicate} THEN 1 ELSE 0 END) = 1 THEN NULL ELSE #{aggregate} END"
+    end
+
     # Build aggregation SELECT columns (min/max/avg/stddev) for a single item.
     # Returns the SELECT fragments and a column_mapping hash.
     #
@@ -528,7 +545,7 @@ module OpenC3
         col = safe_item_name
         { 'N' => :MIN, 'X' => :MAX, 'A' => :AVG, 'S' => :STDDEV }.each do |suffix, reduced_type|
           alias_name = "#{safe_item_name}__#{suffix}"
-          selects << "#{reduced_type.to_s.downcase}(\"#{col}\") as \"#{alias_name}\""
+          selects << "#{reduced_aggregate(col, reduced_type, existing_columns&.[](col))} as \"#{alias_name}\""
           mapping[alias_name] = [item_name, reduced_type, :RAW]
         end
       when :CONVERTED
@@ -545,7 +562,7 @@ module OpenC3
         end
         { 'CN' => :MIN, 'CX' => :MAX, 'CA' => :AVG, 'CS' => :STDDEV }.each do |suffix, reduced_type|
           alias_name = "#{safe_item_name}__#{suffix}"
-          selects << "#{reduced_type.to_s.downcase}(\"#{col}\") as \"#{alias_name}\""
+          selects << "#{reduced_aggregate(col, reduced_type, existing_columns&.[](col))} as \"#{alias_name}\""
           mapping[alias_name] = [item_name, reduced_type, :CONVERTED]
         end
       else
@@ -1011,7 +1028,7 @@ module OpenC3
     end
 
     # Decode a single row from a SAMPLE BY aggregation query.
-    # All non-timestamp columns are decoded as DOUBLE (aggregation results are always numeric).
+    # Non-timestamp columns contain computed numeric values or NULL.
     # The bucket timestamp column is PACKET_TIMESECONDS or RECEIVED_TIMESECONDS
     # depending on the time type passed to timestamp_select.
     #
@@ -1025,7 +1042,8 @@ module OpenC3
         if STORED_TIMESTAMP_ITEMS.include?(col_name)
           entry['__time'] = value.to_i
         else
-          entry[col_name] = decode_value(value, data_type: 'DOUBLE', array_size: nil)
+          # These are computed statistics, not encoded telemetry samples.
+          entry[col_name] = value
         end
       end
       entry

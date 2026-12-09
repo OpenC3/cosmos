@@ -74,6 +74,8 @@ OpenC3Auth.updateToken(OpenC3Auth.defaultMinValidity).then(() => {
 
 The values in the item name are separated by double underscores, e.g. `<MODE>__<CMD or TLM>__<TARGET NAME>__<PACKET NAME>__<ITEM NAME>__<VALUE TYPE>__<REDUCED TYPE>`. Mode is either RAW, DECOM, REDUCED_MINUTE, REDUCED_HOUR, or REDUCED_DAY. The next parameter is CMD or TLM followed by the target, packet and item names. The Value Type is one of RAW, CONVERTED or FORMATTED. The last parameter is optional if you want to use the reduced data types. Reduced Type is one of SAMPLE, MIN, MAX, AVG, or STDDEV.
 
+For MIN, MAX, AVG and STDDEV, a reduced floating-point item is returned as `null` if the sample bucket contains a stored NaN or infinity sentinel. This avoids presenting an aggregate of encoded non-finite values as a valid measurement. Use DECOM to inspect the individual measurements. Existing storage sentinel encodings cannot distinguish a finite value equal to a reserved sentinel from the corresponding non-finite value.
+
 Adding packets to stream is done as follows:
 
 ```javascript
