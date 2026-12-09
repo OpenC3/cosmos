@@ -1290,10 +1290,19 @@ class Packet(Structure):
             green_high = None
         limits_state = None
 
+        # Any of the red and yellow limits can be None. A missing yellow limit
+        # goes straight from green to red like a yellow limit equal to the red
+        # limit. A missing red limit never goes red. With neither, that side
+        # never leaves green.
+        if yellow_low is None:
+            yellow_low = red_low
+        if yellow_high is None:
+            yellow_high = red_high
+
         # Determine the limits_state based on the limits values and the current
         # value of the item
-        if value > yellow_low:
-            if value < yellow_high:
+        if yellow_low is None or value > yellow_low:
+            if yellow_high is None or value < yellow_high:
                 if green_low is not None:
                     if value < green_high:
                         if value > green_low:
@@ -1304,12 +1313,12 @@ class Packet(Structure):
                         limits_state = "GREEN_HIGH"
                 else:
                     limits_state = "GREEN"
-            elif value < red_high:
+            elif red_high is None or value < red_high:
                 limits_state = "YELLOW_HIGH"
             else:
                 limits_state = "RED_HIGH"
         else:  # value <= yellow_low
-            if value > red_low:
+            if red_low is None or value > red_low:
                 limits_state = "YELLOW_LOW"
             else:
                 limits_state = "RED_LOW"

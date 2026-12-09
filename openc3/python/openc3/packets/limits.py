@@ -150,10 +150,11 @@ class Limits:
             limits_for_set = limits.values[limits_set]
         while len(limits_for_set) < 6:
             limits_for_set.append(None)
-        limits_for_set[0] = float(red_low)
-        limits_for_set[1] = float(yellow_low)
-        limits_for_set[2] = float(yellow_high)
-        limits_for_set[3] = float(red_high)
+        # Any of the red and yellow limits can be None if that limit isn't defined
+        limits_for_set[0] = None if red_low is None else float(red_low)
+        limits_for_set[1] = None if yellow_low is None else float(yellow_low)
+        limits_for_set[2] = None if yellow_high is None else float(yellow_high)
+        limits_for_set[3] = None if red_high is None else float(red_high)
         if green_low is not None and green_high is not None:
             limits_for_set[4] = float(green_low)
             limits_for_set[5] = float(green_high)

@@ -269,6 +269,27 @@ class TestDecomMicroservice(unittest.TestCase):
                 stdout.getvalue(),
             )
 
+    def test_shows_the_green_range_of_undefined_none_limits(self):
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        packet.received_time = datetime.now(timezone.utc)
+        temp4 = packet.get_item("TEMP4")
+        original = temp4.limits.values
+        try:
+            for values, limits_range in [
+                ([None, -70.0, 60.0, None], "(-70.0 to 60.0)"),
+                ([-80.0, None, None, 80.0], "(-80.0 to 80.0)"),
+                ([None, None, 60.0, 80.0], "(-Infinity to 60.0)"),
+                ([-80.0, -70.0, None, None], "(-70.0 to Infinity)"),
+            ]:
+                temp4.limits.values = {"DEFAULT": values}
+                temp4.limits.state = "GREEN"
+                for stdout in capture_io():
+                    self.dm.limits_change_callback(packet, temp4, "RED_LOW", 0.0, True)
+                    self.assertIn(f"INST HEALTH_STATUS TEMP4 = 0.0 is GREEN {limits_range}", stdout.getvalue())
+        finally:
+            temp4.limits.values = original
+            temp4.limits.state = None
+
     @patch("openc3.microservices.decom_microservice.System.limits_set")
     def test_falls_back_to_default_limits_set_for_green_and_blue_states(self, mock_limits_set):
         """When the system limits set is not defined for an item and the state

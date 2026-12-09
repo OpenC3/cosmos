@@ -1647,6 +1647,50 @@ class PacketCheckLimitsValues(unittest.TestCase):
             self.p.check_limits(ignore_persistence=True)
             self.assertEqual(test4.limits.state, state, f"value {value}")
 
+    def test_undefined_none_limits(self):
+        # A value equal to a limit is in the outer (more severe) state
+        cases = {
+            "yellow only": (
+                [None, -2, 4, None],
+                {-100: "YELLOW_LOW", -2: "YELLOW_LOW", -1: "GREEN", 3: "GREEN", 4: "YELLOW_HIGH", 100: "YELLOW_HIGH"},
+            ),
+            "high only": (
+                [None, None, 4, 6],
+                {-100: "GREEN", 3: "GREEN", 4: "YELLOW_HIGH", 5: "YELLOW_HIGH", 6: "RED_HIGH", 100: "RED_HIGH"},
+            ),
+            "low only": (
+                [-4, -2, None, None],
+                {-100: "RED_LOW", -4: "RED_LOW", -3: "YELLOW_LOW", -2: "YELLOW_LOW", -1: "GREEN", 100: "GREEN"},
+            ),
+            "red only": (
+                [-4, None, None, 6],
+                {-5: "RED_LOW", -4: "RED_LOW", -3: "GREEN", 5: "GREEN", 6: "RED_HIGH", 7: "RED_HIGH"},
+            ),
+            "red high only": ([None, None, None, 6], {-100: "GREEN", 5: "GREEN", 6: "RED_HIGH"}),
+            "yellow only with green": (
+                [None, -2, 4, None, 0, 2],
+                {
+                    -3: "YELLOW_LOW",
+                    -1: "GREEN_LOW",
+                    0: "GREEN_LOW",
+                    1: "BLUE",
+                    2: "GREEN_HIGH",
+                    3: "GREEN_HIGH",
+                    4: "YELLOW_HIGH",
+                },
+            ),
+        }
+        self.p.append_item("test4", 16, "INT")
+        test4 = self.p.get_item("TEST4")
+        self.p.enable_limits("TEST4")
+        for description, (values, expected) in cases.items():
+            test4.limits.values = {"DEFAULT": values}
+            self.p.update_limits_items_cache(test4)
+            for value, state in expected.items():
+                self.p.write("TEST4", value)
+                self.p.check_limits(ignore_persistence=True)
+                self.assertEqual(test4.limits.state, state, f"{description} value {value}")
+
     def test_clears_persistence_case_initial_state_is_None(self):
         self.p.get_item("TEST1").limits.persistence_count = 2
         self.p.get_item("TEST2").limits.persistence_count = 3
