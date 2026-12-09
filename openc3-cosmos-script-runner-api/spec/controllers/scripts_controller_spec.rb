@@ -281,6 +281,24 @@ RSpec.describe ScriptsController, type: :controller do
       expect(JSON.parse(response.body)).to eq([])
     end
 
+    # Scope "DEFAULT_" is valid, and its venvs ("DEFAULT___demo") match the
+    # "DEFAULT__*" glob too
+    it "leaves out the venvs of a scope that ends in '_'" do
+      allow(File).to receive(:directory?).with('/gems/plugin_venvs').and_return(true)
+      allow(Dir).to receive(:glob).with('/gems/plugin_venvs/DEFAULT__*/').and_return(
+        ['/gems/plugin_venvs/DEFAULT__demo/', '/gems/plugin_venvs/DEFAULT___demo/']
+      )
+      %w(DEFAULT__demo DEFAULT___demo).each do |name|
+        allow(File).to receive(:exist?).with("/gems/plugin_venvs/#{name}/.uv_managed").and_return(true)
+        allow(File).to receive(:directory?).with("/gems/plugin_venvs/#{name}/.venv").and_return(true)
+      end
+
+      get :plugin_python_venvs, params: { scope: "DEFAULT" }
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body).map { |venv| venv["name"] }).to eq(["DEFAULT__demo"])
+    end
+
     it "returns empty array when plugin_venvs directory does not exist" do
       allow(File).to receive(:directory?).with('/gems/plugin_venvs').and_return(false)
 
@@ -296,6 +314,8 @@ RSpec.describe ScriptsController, type: :controller do
       allow(Dir).to receive(:glob).with('/gems/plugin_venvs/DEFAULT__*/').and_return(
         ['/gems/plugin_venvs/DEFAULT__no_marker/']
       )
+      # A partial venv: uvinstall created .venv but never finished
+      allow(File).to receive(:directory?).with('/gems/plugin_venvs/DEFAULT__no_marker/.venv').and_return(true)
       allow(File).to receive(:exist?).with('/gems/plugin_venvs/DEFAULT__no_marker/.uv_managed').and_return(false)
 
       get :plugin_python_venvs, params: {scope: "DEFAULT"}
@@ -372,6 +392,44 @@ RSpec.describe ScriptsController, type: :controller do
       expect(Script).to receive(:run).and_return(1)
 
       post :run, params: {scope: "DEFAULT", name: "INST/procedures/test.rb"}
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "passes the environment through to Script.run" do
+      environment = [{"key" => "MYVAR", "value" => "foo"}]
+      expect(Script).to receive(:run) do |*args|
+        expect(args[4].map { |env| env.to_unsafe_h }).to eql(environment)
+        1
+      end
+      post :run, params: {scope: "DEFAULT", name: "INST/procedures/test.rb", environment: environment}, as: :json
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "rejects environment names reserved by COSMOS" do
+      expect(Script).not_to receive(:run)
+      post :run, params: {scope: "DEFAULT", name: "INST/procedures/test.rb",
+                          environment: [{"key" => "MYVAR", "value" => "foo"}, {"key" => "OPENC3_API_HOSTNAME", "value" => "other"}]}, as: :json
+      expect(response).to have_http_status(:bad_request)
+      expect(response.body).to include("'OPENC3_API_HOSTNAME' is reserved")
+    end
+
+    it "rejects an environment that isn't an array" do
+      expect(Script).not_to receive(:run)
+      post :run, params: {scope: "DEFAULT", name: "INST/procedures/test.rb", environment: {"OPENC3_API_HOSTNAME" => "other"}}, as: :json
+      expect(response).to have_http_status(:bad_request)
+    end
+
+    it "rejects a blank environment that isn't an array" do
+      expect(Script).not_to receive(:run)
+      [false, " "].each do |environment|
+        post :run, params: {scope: "DEFAULT", name: "INST/procedures/test.rb", environment: environment}, as: :json
+        expect(response).to have_http_status(:bad_request)
+      end
+    end
+
+    it "treats an empty environment array as no environment" do
+      expect(Script).to receive(:run).with("DEFAULT", "INST/procedures/test.rb", nil, false, nil, "Anonymous", "anonymous", 1, nil, nil).and_return(1)
+      post :run, params: {scope: "DEFAULT", name: "INST/procedures/test.rb", environment: []}, as: :json
       expect(response).to have_http_status(:ok)
     end
 
@@ -519,6 +577,46 @@ RSpec.describe ScriptsController, type: :controller do
       json = JSON.parse(response.body)
       expect(json["contents"]).to eq(script_content)
       expect(json).to_not have_key("suites")
+    end
+
+    it "does not lock the script for a script_view user lacking script_edit" do
+      script_content = "puts 'Hello World'"
+
+      # A read-only viewer can open a script but must not take the edit lock,
+      # or other users would see the script as locked by someone who can't edit it.
+      allow(controller).to receive(:authorize) do |args|
+        raise OpenC3::ForbiddenError.new("script_edit required") if args[:permission] == 'script_edit'
+
+        'authorized_user'
+      end
+      expect(Script).to receive(:body).with("DEFAULT", "INST/procedures/test.rb").and_return(script_content)
+      expect(Script).to receive(:locked?).with("DEFAULT", "INST/procedures/test.rb").and_return(false)
+      expect(Script).not_to receive(:lock)
+      expect(Script).to receive(:get_breakpoints).with("DEFAULT", "INST/procedures/test.rb").and_return([])
+
+      get :body, params: { scope: "DEFAULT", name: "INST/procedures/test.rb" }
+
+      expect(response).to have_http_status(:ok)
+      json = JSON.parse(response.body)
+      expect(json["contents"]).to eq(script_content)
+      expect(json["locked"]).to eq(false)
+    end
+
+    it "reports the lock holder to a script_view user lacking script_edit" do
+      allow(controller).to receive(:authorize) do |args|
+        raise OpenC3::ForbiddenError.new("script_edit required") if args[:permission] == 'script_edit'
+
+        'authorized_user'
+      end
+      expect(Script).to receive(:body).with("DEFAULT", "INST/procedures/test.rb").and_return("puts 'Hello World'")
+      expect(Script).to receive(:locked?).with("DEFAULT", "INST/procedures/test.rb").and_return("editor_user")
+      expect(Script).not_to receive(:lock)
+      expect(Script).to receive(:get_breakpoints).with("DEFAULT", "INST/procedures/test.rb").and_return([])
+
+      get :body, params: { scope: "DEFAULT", name: "INST/procedures/test.rb" }
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)["locked"]).to eq("editor_user")
     end
 
     it "returns not found when script does not exist" do

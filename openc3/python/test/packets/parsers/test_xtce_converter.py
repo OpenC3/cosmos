@@ -207,6 +207,37 @@ class TestXtceConverter(unittest.TestCase):
             self.assertIsNotNone(int_type)
             self.assertEqual(int_type.get("signed"), "false")
 
+    def test_xtce_undefined_none_limits_are_one_sided_alarm_ranges(self):
+        """Test that undefined (None) limits are left out of the alarm ranges"""
+        self.process_config(
+            'TELEMETRY TGT1 PKT1 LITTLE_ENDIAN "Test"\n'
+            '  APPEND_ITEM YELLOW_ONLY 16 INT "No red limits"\n'
+            "    LIMITS DEFAULT 1 ENABLED NONE -70.0 60.0 NONE\n"
+            '  APPEND_ITEM HIGH_ONLY 16 INT "Only high limits"\n'
+            "    LIMITS DEFAULT 1 ENABLED NONE NONE 60.0 80.0\n"
+        )
+
+        with tempfile.TemporaryDirectory() as output_dir:
+            XtceConverter.convert(self.pc.commands, self.pc.telemetry, output_dir)
+
+            xtce_file = os.path.join(output_dir, "TGT1", "cmd_tlm", "tgt1.xtce")
+            self.assert_schema_valid(xtce_file)
+            tree = etree.parse(xtce_file)
+            nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
+
+            def ranges(name):
+                item_type = tree.find(f'.//xtce:IntegerParameterType[@name="{name}_Type"]', namespaces=nsmap)
+                return {
+                    element.tag.split("}")[1]: dict(element.attrib)
+                    for element in item_type.iterfind(".//xtce:StaticAlarmRanges/*", namespaces=nsmap)
+                }
+
+            self.assertEqual(ranges("YELLOW_ONLY"), {"WarningRange": {"minInclusive": "-70.0", "maxInclusive": "60.0"}})
+            self.assertEqual(
+                ranges("HIGH_ONLY"),
+                {"WarningRange": {"maxInclusive": "60.0"}, "CriticalRange": {"maxInclusive": "80.0"}},
+            )
+
     def test_xtce_int_item_type(self):
         """Test that INT items are converted correctly"""
         self.process_config('TELEMETRY TGT1 PKT1 LITTLE_ENDIAN "Test"\n  APPEND_ITEM ITEM1 16 INT "Item"\n')
@@ -302,6 +333,33 @@ class TestXtceConverter(unittest.TestCase):
             # Find Enumeration elements
             enums = enum_list.findall(".//xtce:Enumeration", namespaces=nsmap)
             self.assertEqual(len(enums), 2)
+
+    def test_xtce_id_comparison_uses_raw_value_for_states(self):
+        """ID Comparisons on items with states turn off useCalibratedValue so the value is raw"""
+        self.process_config(
+            'TELEMETRY TGT1 PKT1 BIG_ENDIAN "Test"\n'
+            '  APPEND_ID_ITEM MODE 8 UINT 2 "Mode"\n'
+            '    STATE "2" 1\n'
+            "    STATE OTHER 2\n"
+            'TELEMETRY TGT1 PKT2 BIG_ENDIAN "Test"\n'
+            '  APPEND_ID_ITEM ID 8 UINT 1 "Identifier"\n'
+        )
+
+        with tempfile.TemporaryDirectory() as output_dir:
+            XtceConverter.convert(self.pc.commands, self.pc.telemetry, output_dir)
+
+            xtce_file = os.path.join(output_dir, "TGT1", "cmd_tlm", "tgt1.xtce")
+            self.assert_schema_valid(xtce_file)
+            tree = etree.parse(xtce_file)
+            nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
+
+            mode = tree.find('.//xtce:Comparison[@parameterRef="MODE"]', namespaces=nsmap)
+            self.assertEqual(mode.get("value"), "2")
+            self.assertEqual(mode.get("useCalibratedValue"), "false")
+
+            id_comparison = tree.find('.//xtce:Comparison[@parameterRef="ID"]', namespaces=nsmap)
+            self.assertEqual(id_comparison.get("value"), "1")
+            self.assertIsNone(id_comparison.get("useCalibratedValue"))
 
     def test_xtce_command_metadata(self):
         """Test that command metadata is created correctly"""

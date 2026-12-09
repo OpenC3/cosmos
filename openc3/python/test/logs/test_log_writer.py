@@ -17,23 +17,23 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from openc3.logs.log_writer import LogWriter
-from openc3.topics.topic import Topic
 from openc3.utilities.bucket_utilities import BucketUtilities
+from openc3.utilities.store import EphemeralStore
 from test.test_helper import BucketMock, mock_redis, set_target_db_shard
 
 
 class TestLogWriterDbShardForTopic(unittest.TestCase):
-    @patch("openc3.logs.log_writer.Store.db_shard_for_target", return_value=2)
+    @patch("openc3.utilities.db_shard_resolver.DbShardResolver.for_target", return_value=2)
     def test_looks_up_target_in_hashtag(self, mock_lookup):
         self.assertEqual(LogWriter.db_shard_for_topic("OTHER__TELEMETRY__{INST}__HEALTH_STATUS"), 2)
         mock_lookup.assert_called_once_with("INST", scope="OTHER")
 
-    @patch("openc3.logs.log_writer.Store.db_shard_for_target", return_value=1)
+    @patch("openc3.utilities.db_shard_resolver.DbShardResolver.for_target", return_value=1)
     def test_handles_underscores_in_target(self, mock_lookup):
         self.assertEqual(LogWriter.db_shard_for_topic("DEFAULT__DECOM__{MY_TARGET}__PKT"), 1)
         mock_lookup.assert_called_once_with("MY_TARGET", scope="DEFAULT")
 
-    @patch("openc3.logs.log_writer.Store.db_shard_for_target")
+    @patch("openc3.utilities.db_shard_resolver.DbShardResolver.for_target")
     def test_returns_zero_without_target(self, mock_lookup):
         self.assertEqual(LogWriter.db_shard_for_topic("DEFAULT__openc3_log_messages"), 0)
         mock_lookup.assert_not_called()
@@ -62,11 +62,14 @@ class TestLogWriterCleanupOffsets(unittest.TestCase):
             # Make the cleanup due and run one cycle pass
             writer.cleanup_times = [datetime.now(UTC) - timedelta(seconds=1)]
             with (
-                patch("openc3.logs.log_writer.Store.db_shard_for_target", return_value=3),
-                patch("openc3.logs.log_writer.Topic.trim_topic") as trim,
+                patch("openc3.utilities.db_shard_resolver.DbShardResolver.for_target", return_value=3),
+                patch.object(EphemeralStore, "trim_topic", autospec=True) as trim,
             ):
                 writer.trim_due_cleanups(datetime.now(UTC))
-            trim.assert_called_once_with("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", "100-0", db_shard=3)
+            trim.assert_called_once()
+            store, topic, minid = trim.call_args.args[0:3]
+            self.assertEqual(store.db_shard, 3)
+            self.assertEqual((topic, minid), ("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", "100-0"))
             self.assertEqual(writer.cleanup_offsets, [])
         finally:
             writer.shutdown()
@@ -129,10 +132,11 @@ class TestLogWriterMultipleDbShards(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.trimmed = queue.Queue()
 
-        def trim_topic(topic, minid, approximate=True, limit=0, db_shard=0):
-            self.trimmed.put((db_shard, topic, minid))
+        # Record the db_shard of the store each topic is actually trimmed on
+        def trim_topic(store, topic, minid, approximate=True, limit=0):
+            self.trimmed.put((store.db_shard, topic, minid))
 
-        patcher = patch.object(Topic, "trim_topic", side_effect=trim_topic)
+        patcher = patch.object(EphemeralStore, "trim_topic", autospec=True, side_effect=trim_topic)
         patcher.start()
         self.addCleanup(patcher.stop)
 

@@ -919,7 +919,14 @@ module OpenC3
           # Only skip if key is explicitly set (different from item name) - this distinguishes
           # JsonAccessor (key="$.field") from TemplateAccessor (key=name="FIELD")
           next if item.key and item.key != item.name and @template and use_template
-          write_item(item, item.default, :CONVERTED, buffer) unless skip_item_names and upcase_skip_item_names.include?(item.name)
+          next if skip_item_names and upcase_skip_item_names.include?(item.name)
+
+          begin
+            write_item(item, item.default, :CONVERTED, buffer)
+          rescue ArgumentError => e
+            # Name the item since the accessor error doesn't
+            raise ArgumentError, "#{@target_name} #{@packet_name} #{item.name} default value: #{e.message}", e.backtrace
+          end
         end
       end
     end
@@ -984,8 +991,14 @@ module OpenC3
     def disable_limits(name)
       item = get_item(name)
       item.limits.enabled = false
-      unless item.limits.state == :STALE
-        old_limits_state = item.limits.state
+      # Forget the previous values so change limits restart cleanly when re-enabled
+      item.limits.last_value = nil
+      item.limits.last_stored_value = nil
+      old_limits_state = item.limits.state
+      # Only report an actual change. Disabling an item that is already disabled
+      # (nil) must not fire the callback, because sync_system re-disables every
+      # persisted-disabled item and each callback publishes a limits event.
+      unless old_limits_state.nil?
         item.limits.state = nil
         @limits_change_callback.call(self, item, old_limits_state, nil, false) if @limits_change_callback
       end
@@ -996,7 +1009,7 @@ module OpenC3
     # This is an optimization so we don't have to iterate through all the items when
     # checking for limits.
     def update_limits_items_cache(item)
-      if item.limits_values || item.state_colors
+      if item.limits_values || item.limits_change_type || item.state_colors
         @limits_items ||= []
         @limits_items_hash ||= {}
         unless @limits_items_hash[item]
@@ -1060,6 +1073,8 @@ module OpenC3
           # Handle state monitoring and value monitoring differently
           if item.states
             handle_limits_states(item, value)
+          elsif item.limits.change_type
+            handle_limits_change(item, value, ignore_persistence)
           elsif item.limits.values
             handle_limits_values(item, value, limits_set, ignore_persistence)
           end
@@ -1482,10 +1497,17 @@ module OpenC3
       green_high  = limits[5]
       limits_state = nil
 
+      # Any of the red and yellow limits can be nil. A missing yellow limit
+      # goes straight from green to red like a yellow limit equal to the red
+      # limit. A missing red limit never goes red. With neither, that side
+      # never leaves green.
+      yellow_low = red_low if yellow_low.nil?
+      yellow_high = red_high if yellow_high.nil?
+
       # Determine the limits_state based on the limits values and the current
       # value of the item
-      if value > yellow_low
-        if value < yellow_high
+      if yellow_low.nil? || value > yellow_low
+        if yellow_high.nil? || value < yellow_high
           if green_low
             if value < green_high
               if value > green_low
@@ -1499,19 +1521,75 @@ module OpenC3
           else
             limits_state = :GREEN
           end
-        elsif value < red_high
+        elsif red_high.nil? || value < red_high
           limits_state = :YELLOW_HIGH
         else
           limits_state = :RED_HIGH
         end
       else # value <= yellow_low
-        if value > red_low
+        if red_low.nil? || value > red_low
           limits_state = :YELLOW_LOW
         else
           limits_state = :RED_LOW
         end
       end
 
+      update_limits_state(item, value, limits_state, ignore_persistence)
+    end
+
+    # Determine the limits state of an item with change limits (SEQUENCE,
+    # CHANGE, or STATIC) by comparing the value to the previous value.
+    # Stored packets are compared against the previous stored value so a
+    # stored telemetry dump doesn't interleave with realtime values.
+    def handle_limits_change(item, value, ignore_persistence)
+      if @stored
+        last_value = item.limits.last_stored_value
+        item.limits.last_stored_value = value
+      else
+        last_value = item.limits.last_value
+        item.limits.last_value = value
+      end
+
+      if last_value.nil?
+        # The first value has nothing to compare against so it is GREEN
+        ok = true
+      else
+        case item.limits.change_type
+        when :SEQUENCE
+          ok = (value.is_a?(Numeric) && last_value.is_a?(Numeric) && value == next_sequence_value(item, last_value))
+        when :CHANGE
+          ok = (value != last_value)
+        else # :STATIC
+          ok = (value == last_value)
+        end
+      end
+      limits_state = ok ? :GREEN : item.limits.change_color
+
+      update_limits_state(item, value, limits_state, ignore_persistence)
+    end
+
+    # @return [Numeric] The value expected after last_value in a SEQUENCE.
+    #   Raw integer items roll over at the limit of their bit size.
+    def next_sequence_value(item, last_value)
+      next_value = last_value + item.limits.sequence_step
+      if !item.read_conversion && item.bit_size > 0
+        case item.data_type
+        when :UINT
+          return next_value % (2**item.bit_size)
+        when :INT
+          half = 2**(item.bit_size - 1)
+          return ((next_value + half) % (2**item.bit_size)) - half
+        else
+          # FLOAT and DERIVED values don't roll over
+          return next_value
+        end
+      end
+      next_value
+    end
+
+    # Update the item limits state, applying persistence, and call the
+    # limits_change_callback if the state changes
+    def update_limits_state(item, value, limits_state, ignore_persistence)
       if item.limits.state != limits_state # limits state has changed
         # Save old limits state for use in the callback
         old_limits_state = item.limits.state

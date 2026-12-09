@@ -268,17 +268,14 @@ def mock_redis
   # allow(ConnectionPool).to receive(:new).and_return(pool)
   OpenC3::Store.instance_variable_set(:@instances, [])
   OpenC3::EphemeralStore.instance_variable_set(:@instances, [])
-  OpenC3::Store.class_variable_set(:@@db_shard_cache, {})
-  # QuestDBClient keeps its own db_shard cache
-  OpenC3::QuestDBClient.instance_variable_set(:@db_shard_cache, {}) if defined?(OpenC3::QuestDBClient)
   OpenC3::StoreQueued.instance_variable_set(:@instances, [])
   OpenC3::EphemeralStoreQueued.instance_variable_set(:@instances, [])
   OpenC3::StoreQueued.instance_variable_set(:@update_interval, nil)
   OpenC3::EphemeralStoreQueued.instance_variable_set(:@update_interval, nil)
-  # Forget target db_shards cached by a previous test (cached for a minute) so
+  # Forget db_shards cached by a previous test (cached for a minute) so
   # targets it put on a db_shard aren't looked for there
-  OpenC3::Store.class_variable_set(:@@db_shard_cache, {})
-  OpenC3::QuestDBClient.instance_variable_set(:@db_shard_cache, {}) if defined?(OpenC3::QuestDBClient)
+  OpenC3::DbShardResolver.clear_cache
+  OpenC3::LimitsEventTopic.clear_active_db_shards_cache if defined?(OpenC3::LimitsEventTopic)
   require 'openc3/models/auth_model'
   OpenC3::AuthModel.set($openc3_password, nil)
   $openc3_token = OpenC3::AuthModel.generate_session()
@@ -301,7 +298,8 @@ def mock_redis_db_shards
   OpenC3::EphemeralStore.instance_variable_set(:@instances, [])
   OpenC3::StoreQueued.instance_variable_set(:@instances, [])
   OpenC3::EphemeralStoreQueued.instance_variable_set(:@instances, [])
-  OpenC3::Store.class_variable_set(:@@db_shard_cache, {})
+  OpenC3::DbShardResolver.clear_cache
+  OpenC3::LimitsEventTopic.clear_active_db_shards_cache if defined?(OpenC3::LimitsEventTopic)
   require 'openc3/models/auth_model'
   OpenC3::AuthModel.set($openc3_password, nil)
   $openc3_token = OpenC3::AuthModel.generate_session()
@@ -312,7 +310,8 @@ end
 # reads the target json from db_shard 0)
 def set_target_db_shard(target_name, db_shard, scope: 'DEFAULT')
   OpenC3::Store.instance(db_shard: 0).hset("#{scope}__openc3_targets", target_name, JSON.generate({ 'name' => target_name, 'db_shard' => db_shard }))
-  OpenC3::Store.class_variable_set(:@@db_shard_cache, {})
+  OpenC3::DbShardResolver.clear_cache
+  OpenC3::LimitsEventTopic.clear_active_db_shards_cache if defined?(OpenC3::LimitsEventTopic)
 end
 
 OpenC3.disable_warnings do
@@ -369,6 +368,22 @@ def capture_io(output = false)
     # Restore the $stdout global to be STDOUT
     $stdout = saved_dollar_stdout
     puts stdout.string if output # Print the capture for debugging
+  end
+end
+
+# Poll until the block returns truthy or the timeout expires.
+#
+# Call this instead of sleeping a fixed amount when waiting on a background
+# microservice thread to process telemetry. A sleep that is long enough on a
+# developer machine can be too short on a loaded CI runner, which makes the
+# expectation that follows it flaky. Does not fail on timeout: the caller's
+# expectation still runs so its failure message stays useful.
+def wait_for(timeout: 5, interval: 0.005)
+  start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  while (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start) < timeout
+    return if yield
+
+    sleep interval
   end
 end
 

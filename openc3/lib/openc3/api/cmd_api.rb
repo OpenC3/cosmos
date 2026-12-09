@@ -20,6 +20,7 @@
 
 require 'openc3/api/interface_api'
 require 'openc3/models/queue_model'
+require 'openc3/models/shared_resource_model'
 require 'openc3/models/target_model'
 require 'openc3/topics/command_topic'
 require 'openc3/topics/command_decom_topic'
@@ -170,6 +171,7 @@ module OpenC3
       interface['cmd_target_names'].each do |target_name|
         authorize(permission: 'cmd_raw', interface_name: interface_name, target_name: target_name, manual: manual, scope: scope, token: token)
       end
+      SharedResourceModel.check_interface_active('INTERFACE', interface_name, scope: scope)
       InterfaceTopic.write_raw(interface_name, data, scope: scope)
     end
 
@@ -183,8 +185,7 @@ module OpenC3
       authorize(permission: 'cmd_info', target_name: target_name, packet_name: command_name, manual: manual, scope: scope, token: token)
       TargetModel.packet(target_name, command_name, type: :CMD, scope: scope)
       topic = "#{scope}__COMMAND__{#{target_name}}__#{command_name}"
-      db_shard = Store.db_shard_for_target(target_name, scope: scope)
-      msg_id, msg_hash = Topic.get_newest_message(topic, db_shard: db_shard)
+      msg_id, msg_hash = Topic.get_newest_message(topic)
       if msg_id
         msg_hash['buffer'] = msg_hash['buffer'].b
         return msg_hash
@@ -447,7 +448,7 @@ module OpenC3
 
     # NOTE: When adding new keywords to this method, make sure to update script/commands.rb
     def _cmd_implementation(method_name, *args, range_check:, hazardous_check:, raw:, timeout: nil, log_message: nil, manual: false, validate: true, queue: nil,
-                            queue_username: nil, scope: $openc3_scope, token: $openc3_token, **kwargs)
+                            queue_username: nil, extra: nil, scope: $openc3_scope, token: $openc3_token, **kwargs)
       extract_string_kwargs_to_args(args, kwargs)
       unless [nil, true, false].include?(log_message)
         raise "Invalid log_message parameter: #{log_message}. Must be true or false."
@@ -458,6 +459,9 @@ module OpenC3
         rescue ArgumentError, TypeError
           raise "Invalid timeout parameter: #{timeout}. Must be numeric."
         end
+      end
+      unless extra.nil? || extra.is_a?(Hash)
+        raise "Invalid extra parameter: #{extra}. Must be a Hash."
       end
 
       case args.length
@@ -479,6 +483,7 @@ module OpenC3
       cmd_name = cmd_name.upcase
       cmd_params = cmd_params.transform_keys(&:upcase)
       user = authorize(permission: 'cmd', target_name: target_name, packet_name: cmd_name, manual: manual, scope: scope, token: token)
+      SharedResourceModel.check_target_active(target_name, scope: scope)
       if user.nil?
         user = {}
         user['username'] = ENV.fetch('OPENC3_MICROSERVICE_NAME', nil)
@@ -532,6 +537,7 @@ module OpenC3
         'log_message' => log_message.to_s,
         'obfuscated_items' => packet['obfuscated_items'].to_s
       }
+      command['extra'] = extra unless extra.nil?
       # Record the original queuing user (author) separately from 'username' (the
       # user or process that actually executed the command). Command History shows
       # 'username' as "Executed By" and queue_username as "Queued By".
@@ -547,6 +553,7 @@ module OpenC3
           target_name: target_name,
           cmd_name: cmd_name,
           cmd_params: cmd_params,
+          extra: extra,
           validate: validate,
           timeout: timeout,
           username: username,

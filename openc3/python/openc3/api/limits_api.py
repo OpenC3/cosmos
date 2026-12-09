@@ -10,6 +10,7 @@
 # if purchased from OpenC3, Inc.
 
 from datetime import UTC, datetime
+from typing import Any
 
 from openc3.api import WHITELIST
 from openc3.api.tlm_api import _tlm_packet_names, _tlm_process_args, _tlm_process_args_all_packets
@@ -17,7 +18,9 @@ from openc3.environment import OPENC3_SCOPE
 from openc3.models.cvt_model import CvtModel
 from openc3.models.target_model import TargetModel
 from openc3.packets.packet_item import PacketItem
+from openc3.packets.packet_item_limits import PacketItemLimits
 from openc3.topics.limits_event_topic import LimitsEventTopic
+from openc3.utilities import limits_rollup
 from openc3.utilities.authorization import authorize
 from openc3.utilities.logger import Logger
 from openc3.utilities.time import to_nsec_from_epoch
@@ -45,92 +48,97 @@ WHITELIST.extend(
 )
 
 
-# Return an array of arrays indicating all items in the packet that are out of limits
-#   [[target name, packet name, item name, item limits state], ...]
-#
-# @return [Array<Array<String, String, String, String>>]
-def get_out_of_limits(scope=OPENC3_SCOPE):
+def get_out_of_limits(scope: str = OPENC3_SCOPE) -> list[list[str]]:
+    """Return all telemetry items which are currently out of limits.
+
+    Args:
+        scope: COSMOS scope.
+
+    Returns:
+        A [target_name, packet_name, item_name, limits_state] list for each
+        item which is YELLOW or RED.
+    """
     authorize(permission="tlm", scope=scope)
     return LimitsEventTopic.out_of_limits(scope=scope)
 
 
-# Get the overall limits state which is the worse case of all limits items.
-# For example if any limits are YELLOW_LOW or YELLOW_HIGH then the overall limits state is YELLOW.
-# If a single limit item then turns RED_HIGH the overall limits state is RED.
-#
-# @param ignored_items [Array<Array<String, String, String|nil>>] Array of [TGT, PKT, ITEM] strings
-#   to ignore when determining overall state. Note, ITEM can be nil to indicate to ignore entire packet.
-# @return [String] The overall limits state for the system, one of 'GREEN', 'YELLOW', 'RED'
-def get_overall_limits_state(ignored_items=None, scope=OPENC3_SCOPE):
+def get_overall_limits_state(ignored_items: list[Any] | None = None, scope: str = OPENC3_SCOPE) -> str:
+    """Return the overall limits state, which is the worst state of all items.
+
+    For example if any item is YELLOW_LOW or YELLOW_HIGH the overall state is
+    YELLOW. If a single item then turns RED_HIGH the overall state is RED.
+
+    Args:
+        ignored_items: [TGT, PKT, ITEM] lists to ignore when determining the
+            overall state. ITEM can be None to ignore the entire packet.
+        scope: COSMOS scope.
+
+    Returns:
+        The overall limits state: GREEN, YELLOW or RED.
+
+    Raises:
+        RuntimeError: If an ignored item does not have exactly three elements.
+    """
     # We only need to check out of limits items so call get_out_of_limits() which authorizes
     out_of_limits = get_out_of_limits(scope=scope)
-    overall = "GREEN"
 
-    # Build easily matchable ignore list
+    # Build easily matchable ignore list without modifying the caller's list
+    ignored_keys = []
     if ignored_items is not None:
-        new_items = []
         for item in ignored_items:
             if len(item) != 3:
                 raise RuntimeError(f"Invalid ignored item: {item}. Must be [TGT, PKT, ITEM] where ITEM can be None.")
-            if item[2] is None:
-                item[2] = ""
-            new_items.append("__".join(item))
-        ignored_items = new_items
-    else:
-        ignored_items = []
+            ignored_keys.append(f"{item[0]}__{item[1]}__{item[2] or ''}")
 
+    states = []
     for target_name, packet_name, item_name, limits_state in out_of_limits:
-        # Ignore this item if we match one of the ignored items
-        for item in ignored_items:
-            if item in f"{target_name}__{packet_name}__{item_name}":
-                break
-        else:  # Executed if 'for item in ignored_items:' did NOT break
-            if limits_state == "RED" or limits_state == "RED_HIGH" or limits_state == "RED_LOW":
-                overall = limits_state
-                break  # Red is as high as we go so no need to look for more
-
-            # If our overall state is currently blue or green we can go to any state
-            if overall in ["BLUE", "GREEN", "GREEN_HIGH", "GREEN_LOW"]:
-                overall = limits_state
-            # else YELLOW - Stay at YELLOW until we find a red
-
-    if overall == "GREEN_HIGH" or overall == "GREEN_LOW" or overall == "BLUE":
-        overall = "GREEN"
-    if overall == "YELLOW_HIGH" or overall == "YELLOW_LOW":
-        overall = "YELLOW"
-    if overall == "RED_HIGH" or overall == "RED_LOW":
-        overall = "RED"
-    return overall
+        # Ignore this item if we match one of the ignored items. A key ending in __
+        # has no item so it matches every item in the packet, otherwise the item must
+        # match exactly so ignoring TEMP1 does not also ignore TEMP10.
+        full_name = f"{target_name}__{packet_name}__{item_name}"
+        if any(full_name.startswith(key) if key.endswith("__") else full_name == key for key in ignored_keys):
+            continue
+        states.append(limits_state)
+    overall = limits_rollup.worst(states)
+    # The overall state has never been BLUE
+    return "GREEN" if overall is None or overall == "BLUE" else overall
 
 
-# Whether the limits are enabled for the given item
-#
-# Accepts two different calling styles:
-#   limits_enabled("TGT PKT ITEM")
-#   limits_enabled('TGT','PKT','ITEM')
-#
-# Favor the first syntax where possible as it is more succinct.
-#
-# @param args [String|Array<String>] See the description for calling style
-# @return [Boolean] Whether limits are enable for the item
-def limits_enabled(*args, scope=OPENC3_SCOPE):
+def limits_enabled(*args: str, scope: str = OPENC3_SCOPE) -> bool:
+    """Return whether limits checking is enabled for a telemetry item.
+
+    Accepts two calling styles. Favor the first as it is more succinct::
+
+        limits_enabled("TGT PKT ITEM")
+        limits_enabled("TGT", "PKT", "ITEM")
+
+    Args:
+        *args: A single "TGT PKT ITEM" string, or the target, packet and item names.
+        scope: COSMOS scope.
+
+    Returns:
+        True if limits checking is enabled for the item.
+    """
     target_name, packet_name, item_name = _tlm_process_args(args, "limits_enabled", scope=scope)
     authorize(permission="tlm", target_name=target_name, packet_name=packet_name, scope=scope)
     item = TargetModel.packet_item(target_name, packet_name, item_name, scope=scope)
     return bool(item["limits"].get("enabled"))
 
 
-# Enable limits checking for a telemetry item
-#
-# Accepts two different calling styles:
-#   enable_limits("TGT PKT ITEM")
-#   enable_limits('TGT','PKT','ITEM')
-#
-# Favor the first syntax where possible as it is more succinct.
-#
-# @param args [String|Array<String>] See the description for calling style.
-#   A packet name of LATEST applies to every packet which contains the item.
-def enable_limits(*args, scope=OPENC3_SCOPE):
+def enable_limits(*args: str, scope: str = OPENC3_SCOPE) -> None:
+    """Enable limits checking for a telemetry item.
+
+    Accepts two calling styles. Favor the first as it is more succinct::
+
+        enable_limits("TGT PKT ITEM")
+        enable_limits("TGT", "PKT", "ITEM")
+
+    A packet name of LATEST applies to every packet which contains the item.
+
+    Args:
+        *args: A single "TGT PKT ITEM" string, or the target, packet and item names.
+        scope: COSMOS scope.
+    """
     target_name, packet_names, item_name = _tlm_process_args_all_packets(args, "enable_limits", scope=scope)
     for packet_name in packet_names:
         authorize(permission="tlm_set", target_name=target_name, packet_name=packet_name, scope=scope)
@@ -138,17 +146,20 @@ def enable_limits(*args, scope=OPENC3_SCOPE):
         _set_limits_enabled(target_name, packet_name, item_name, True, scope)
 
 
-# Disable limit checking for a telemetry item
-#
-# Accepts two different calling styles:
-#   disable_limits("TGT PKT ITEM")
-#   disable_limits('TGT','PKT','ITEM')
-#
-# Favor the first syntax where possible as it is more succinct.
-#
-# @param args [String|Array<String>] See the description for calling style.
-#   A packet name of LATEST applies to every packet which contains the item.
-def disable_limits(*args, scope=OPENC3_SCOPE):
+def disable_limits(*args: str, scope: str = OPENC3_SCOPE) -> None:
+    """Disable limits checking for a telemetry item.
+
+    Accepts two calling styles. Favor the first as it is more succinct::
+
+        disable_limits("TGT PKT ITEM")
+        disable_limits("TGT", "PKT", "ITEM")
+
+    A packet name of LATEST applies to every packet which contains the item.
+
+    Args:
+        *args: A single "TGT PKT ITEM" string, or the target, packet and item names.
+        scope: COSMOS scope.
+    """
     target_name, packet_names, item_name = _tlm_process_args_all_packets(args, "disable_limits", scope=scope)
     for packet_name in packet_names:
         authorize(permission="tlm_set", target_name=target_name, packet_name=packet_name, scope=scope)
@@ -156,16 +167,27 @@ def disable_limits(*args, scope=OPENC3_SCOPE):
         _set_limits_enabled(target_name, packet_name, item_name, False, scope)
 
 
-# Get a Hash of all the limits sets defined for an item. Hash keys are the limit
-# set name in uppercase (note there is always a DEFAULT) and the value is an array
-# of limit values: red low, yellow low, yellow high, red high, <green low, green high>.
-# Green low and green high are optional.
-#
-# For example: {'DEFAULT' => [-80, -70, 60, 80, -20, 20],
-#               'TVAC' => [-25, -10, 50, 55] }
-#
-# @return [Hash{String => Array<Number, Number, Number, Number, Number, Number>}]
-def get_limits(target_name, packet_name, item_name, scope=OPENC3_SCOPE):
+def get_limits(
+    target_name: str, packet_name: str, item_name: str, scope: str = OPENC3_SCOPE
+) -> dict[str, list[float | None]]:
+    """Return all the limits sets defined for a telemetry item.
+
+    Each value is a list of red low, yellow low, yellow high, red high and the
+    optional green low and green high limits. A red or yellow limit is None if
+    it isn't defined. For example::
+
+        {"DEFAULT": [-80, -70, 60, 80, -20, 20], "TVAC": [-25, -10, 50, 55]}
+
+    Args:
+        target_name: Target name.
+        packet_name: Packet name. LATEST reads the packet most recently
+            received which contains the item.
+        item_name: Item name.
+        scope: COSMOS scope.
+
+    Returns:
+        Uppercase limits set names (there is always a DEFAULT) mapped to the limits.
+    """
     target_name = target_name.upper()
     packet_name = packet_name.upper()
     item_name = item_name.upper()
@@ -176,7 +198,8 @@ def get_limits(target_name, packet_name, item_name, scope=OPENC3_SCOPE):
     limits = {}
     item = TargetModel.packet_item(target_name, packet_name, item_name, scope=scope)
     for key, vals in item["limits"].items():
-        if not isinstance(vals, dict):
+        # Skip non-numeric limits such as SEQUENCE, CHANGE, or STATIC change limits
+        if not isinstance(vals, dict) or "red_low" not in vals:
             continue
 
         limits[key] = [
@@ -190,24 +213,49 @@ def get_limits(target_name, packet_name, item_name, scope=OPENC3_SCOPE):
     return limits
 
 
-# Change the limits settings for a given item. By default, a new limits set called 'CUSTOM'
-# is created to avoid overriding existing limits. A packet name of LATEST
-# applies to every packet which contains the item.
 def set_limits(
-    target_name,
-    packet_name,
-    item_name,
-    red_low,
-    yellow_low,
-    yellow_high,
-    red_high,
-    green_low=None,
-    green_high=None,
-    limits_set="CUSTOM",
-    persistence=None,
-    enabled=True,
-    scope=OPENC3_SCOPE,
-):
+    target_name: str,
+    packet_name: str,
+    item_name: str,
+    red_low: float | None,
+    yellow_low: float | None,
+    yellow_high: float | None,
+    red_high: float | None,
+    green_low: float | None = None,
+    green_high: float | None = None,
+    limits_set: str = "CUSTOM",
+    persistence: int | None = None,
+    enabled: bool = True,
+    scope: str = OPENC3_SCOPE,
+) -> None:
+    """Change the limits settings for a telemetry item.
+
+    By default a new limits set called CUSTOM is created to avoid overriding
+    existing limits. Every packet is validated before any is changed, so a
+    validation error does not leave a partial update.
+
+    Args:
+        target_name: Target name.
+        packet_name: Packet name. LATEST applies to every packet which
+            contains the item.
+        item_name: Item name.
+        red_low: Red low limit. None for no red low limit.
+        yellow_low: Yellow low limit. None for no yellow low limit.
+        yellow_high: Yellow high limit. None for no yellow high limit.
+        red_high: Red high limit. None for no red high limit. At least one
+            of the red and yellow limits must be given.
+        green_low: Optional green low limit. Requires green_high.
+        green_high: Optional green high limit. Requires green_low.
+        limits_set: Name of the limits set to change.
+        persistence: Number of consecutive out of limits samples before the
+            limits state changes. None leaves the current setting.
+        enabled: Whether limits checking is enabled for the item.
+        scope: COSMOS scope.
+
+    Raises:
+        RuntimeError: If no red or yellow limit is given, the limits are not
+            nested correctly, or the item does not exist or has no limits.
+    """
     target_name = target_name.upper()
     packet_name = packet_name.upper()
     item_name = item_name.upper()
@@ -216,12 +264,10 @@ def set_limits(
     )
     for name in packet_names:
         authorize(permission="tlm_set", target_name=target_name, packet_name=name, scope=scope)
-    if (red_low > yellow_low) or (yellow_low >= yellow_high) or (yellow_high > red_high):
-        raise RuntimeError("Invalid limits specified. Ensure yellow limits are within red limits.")
-    if (green_low is not None and green_high is not None) and (
-        (yellow_low > green_low) or (green_low >= green_high) or (green_high > yellow_high)
-    ):
-        raise RuntimeError("Invalid limits specified. Ensure green limits are within yellow limits.")
+    try:
+        PacketItemLimits.check_values(red_low, yellow_low, yellow_high, red_high, green_low, green_high)
+    except ValueError as error:
+        raise RuntimeError(str(error)) from error
     # Validate every packet before changing any so an error doesn't leave a partial update.
     # TargetModel.packet returns a cached dict so it must not be modified until validated.
     items = []
@@ -232,6 +278,11 @@ def set_limits(
             raise RuntimeError(f"Item '{target_name} {name} {item_name}' does not exist while setting limits")
         if not item["limits"]:
             raise RuntimeError("Cannot set_limits on item without any limits")
+        default = item["limits"].get("DEFAULT")
+        if isinstance(default, dict) and default.get("change_type"):
+            raise RuntimeError(
+                f"Cannot set_limits on item '{target_name} {name} {item_name}' with {default['change_type']} limits"
+            )
         items.append((name, packet, item))
     for name, packet, item in items:
         if persistence:
@@ -280,17 +331,28 @@ def set_limits(
         LimitsEventTopic.write(event, scope=scope)
 
 
-# Change the color associated with a telemetry item state in realtime.
-# Items with states use the state color (GREEN, YELLOW, RED) to determine
-# their limits state rather than numeric red/yellow/green limits.
-#
-# @param target_name [str] Target name
-# @param packet_name [str] Packet name
-# @param item_name [str] Item name
-# @param state_name [str] Name of the state to change (e.g. 'CONNECTED')
-# @param color [str] New color for the state. Must be GREEN, YELLOW, or RED.
-# A packet name of LATEST applies to every packet which contains the item.
-def set_state_color(target_name, packet_name, item_name, state_name, color, scope=OPENC3_SCOPE):
+def set_state_color(
+    target_name: str, packet_name: str, item_name: str, state_name: str, color: str | None, scope: str = OPENC3_SCOPE
+) -> None:
+    """Change the color of a telemetry item state in realtime.
+
+    Items with states use the state color (GREEN, YELLOW, RED) to determine
+    their limits state rather than numeric limits. Setting a color also
+    enables limits checking for the item.
+
+    Args:
+        target_name: Target name.
+        packet_name: Packet name. LATEST applies to every packet which
+            contains the item.
+        item_name: Item name.
+        state_name: Name of the state to change, e.g. CONNECTED.
+        color: New color for the state: GREEN, YELLOW or RED. None clears the
+            state color.
+        scope: COSMOS scope.
+
+    Raises:
+        RuntimeError: If the color is invalid, or the item or state does not exist.
+    """
     target_name = target_name.upper()
     packet_name = packet_name.upper()
     item_name = item_name.upper()
@@ -349,42 +411,113 @@ def set_state_color(target_name, packet_name, item_name, state_name, color, scop
         LimitsEventTopic.write(event, scope=scope)
 
 
-# Returns all limits_groups and their members
-# @since 5.0.0 Returns hash with values
-# @return [Hash{String => Array<Array<String, String, String>>]
-def get_limits_groups(scope=OPENC3_SCOPE):
-    authorize(permission="tlm", scope=scope)
-    return TargetModel.limits_groups(scope=scope)
+def get_limits_groups(target_name: str | None = None, scope: str = OPENC3_SCOPE) -> dict[str, list[list[str]]]:
+    """Return limits groups and their members.
+
+    A nested group is the member [TARGET, "LIMITS_GROUP", GROUP].
+
+    With no target name the groups of every target are keyed by group name. A
+    group name defined by more than one target is keyed TARGET__GROUP instead
+    since the name alone doesn't identify the group.
+
+    Args:
+        target_name: Only return the groups defined by this target.
+        scope: COSMOS scope.
+
+    Returns:
+        Group names mapped to the [target_name, packet_name, item_name] of
+        each member.
+    """
+    # Like Ruby an empty target name is a target name, not an omitted one
+    if target_name is not None:
+        target_name = str(target_name).upper()
+    authorize(permission="tlm", target_name=target_name, scope=scope)
+    groups = []
+    for key, items in TargetModel.limits_groups(scope=scope).items():
+        group_target_name, group_name = LimitsEventTopic.split_limits_group_key(key)
+        groups.append((key, group_target_name, group_name, items))
+    if target_name is not None:
+        return {
+            group_name: items
+            for _key, group_target_name, group_name, items in groups
+            if group_target_name == target_name
+        }
+    counts = {}
+    for group in groups:
+        counts[group[2]] = counts.get(group[2], 0) + 1
+    return {(key if counts[group_name] > 1 else group_name): items for key, _target, group_name, items in groups}
 
 
-# Enables limits for all the items in the group
-#
-# @param group_name [String] Name of the group to enable
-def enable_limits_group(group_name, scope=OPENC3_SCOPE):
-    _limits_group(group_name, action="enable", scope=scope)
+def enable_limits_group(*args: str, cascade: bool = True, scope: str = OPENC3_SCOPE) -> None:
+    """Enable limits checking for all the items in a limits group.
+
+    Accepts two calling styles::
+
+        enable_limits_group("GROUP")
+        enable_limits_group("TGT", "GROUP")
+
+    A group name alone must only be defined by one target.
+
+    Args:
+        *args: The group name, or the target name and group name.
+        cascade: Whether to also enable the nested groups and their items.
+            When False only the group itself and the items directly in it
+            are enabled.
+        scope: COSMOS scope.
+
+    Raises:
+        RuntimeError: If the number of arguments is invalid or the group is
+            undefined or ambiguous.
+    """
+    _limits_group(args, "enable_limits_group", action="enable", cascade=cascade, scope=scope)
 
 
-# Disables limits for all the items in the group
-#
-# @param group_name [String] Name of the group to disable
-def disable_limits_group(group_name, scope=OPENC3_SCOPE):
-    _limits_group(group_name, action="disable", scope=scope)
+def disable_limits_group(*args: str, cascade: bool = True, scope: str = OPENC3_SCOPE) -> None:
+    """Disable limits checking for all the items in a limits group.
+
+    Accepts two calling styles::
+
+        disable_limits_group("GROUP")
+        disable_limits_group("TGT", "GROUP")
+
+    A group name alone must only be defined by one target.
+
+    Args:
+        *args: The group name, or the target name and group name.
+        cascade: Whether to also disable the nested groups and their items.
+            When False only the group itself and the items directly in it
+            are disabled.
+        scope: COSMOS scope.
+
+    Raises:
+        RuntimeError: If the number of arguments is invalid or the group is
+            undefined or ambiguous.
+    """
+    _limits_group(args, "disable_limits_group", action="disable", cascade=cascade, scope=scope)
 
 
-# Returns all defined limits sets
-#
-# @return [Array<String>] All defined limits sets
-def get_limits_sets(scope=OPENC3_SCOPE):
+def get_limits_sets(scope: str = OPENC3_SCOPE) -> list[str]:
+    """Return the names of all defined limits sets.
+
+    Args:
+        scope: COSMOS scope.
+
+    Returns:
+        Sorted limits set names.
+    """
     authorize(permission="tlm", scope=scope)
     sets = list(LimitsEventTopic.sets(scope=scope).keys())
     sets.sort()
     return sets
 
 
-# Changes the active limits set that applies to all telemetry
-#
-# @param limits_set [String] The name of the limits set
-def set_limits_set(limits_set, scope=OPENC3_SCOPE):
+def set_limits_set(limits_set: str, scope: str = OPENC3_SCOPE) -> None:
+    """Change the active limits set that applies to all telemetry.
+
+    Args:
+        limits_set: Name of the limits set.
+        scope: COSMOS scope.
+    """
     authorize(permission="tlm_set", scope=scope)
     message = f"Setting Limits Set: {limits_set}"
     Logger.info(message, scope=scope)
@@ -399,13 +532,21 @@ def set_limits_set(limits_set, scope=OPENC3_SCOPE):
     )
 
 
-# Deletes a limits set. The DEFAULT limits set and the currently active
-# limits set cannot be deleted. Use set_limits_set to change the active set
-# before deleting it. Note that the limits set is not removed from the
-# TargetModel packet definitions; that is cleaned up on the next plugin install.
-#
-# @param limits_set [String] The name of the limits set to delete
-def delete_limits_set(limits_set, scope=OPENC3_SCOPE):
+def delete_limits_set(limits_set: str, scope: str = OPENC3_SCOPE) -> None:
+    """Delete a limits set.
+
+    The DEFAULT limits set and the active limits set cannot be deleted. Use
+    `set_limits_set` to change the active set before deleting it. The limits
+    set is not removed from the target packet definitions; that is cleaned up
+    on the next plugin install.
+
+    Args:
+        limits_set: Name of the limits set to delete.
+        scope: COSMOS scope.
+
+    Raises:
+        RuntimeError: If the set is DEFAULT, is the active set, or does not exist.
+    """
     authorize(permission="tlm_set", scope=scope)
     limits_set = str(limits_set)
     if limits_set == "DEFAULT":
@@ -424,45 +565,69 @@ def delete_limits_set(limits_set, scope=OPENC3_SCOPE):
     Logger.info(message, scope=scope)
 
 
-# Returns the active limits set that applies to all telemetry
-#
-# @return [String] The current limits set
-def get_limits_set(scope=OPENC3_SCOPE):
+def get_limits_set(scope: str = OPENC3_SCOPE) -> str:
+    """Return the active limits set that applies to all telemetry.
+
+    Args:
+        scope: COSMOS scope.
+
+    Returns:
+        Name of the active limits set.
+    """
     authorize(permission="tlm", scope=scope)
     return LimitsEventTopic.current_set(scope=scope)
 
 
-# Returns limits events starting at the provided offset. Passing nil for an
-# offset will return the last received limits event and associated offset.
-#
-# @param offset [Integer] Offset to start reading limits events. Nil to return
-#   the last received limits event (if any).
-# @param count [Integer] The total number of events returned. Default is 100.
-# @return [Hash, Integer] Event hash followed by the offset. The offset can
-#   be used in subsequent calls to return events from where the last call left off.
-def get_limits_events(offset=None, count=100, scope=OPENC3_SCOPE):
+def get_limits_events(offset: str | None = None, count: int = 100, scope: str = OPENC3_SCOPE) -> list[list[Any]]:
+    """Return limits events starting at an offset.
+
+    Args:
+        offset: Offset to start reading events from, as returned by a previous
+            call. None returns the last received event (if any).
+        count: Maximum number of events to return.
+        scope: COSMOS scope.
+
+    Returns:
+        An [offset, event] list for each event. Pass the last offset to the
+        next call to continue where this call left off.
+    """
     authorize(permission="tlm", scope=scope)
     return LimitsEventTopic.read(offset, count=count, scope=scope)
 
 
 # Enables or disables a limits group
-def _limits_group(group_name, action, scope):
-    authorize(permission="tlm_set", scope=scope)
-    group_name = group_name.upper()
+def _limits_group(args: tuple[str, ...], method_name: str, action: str, cascade: bool, scope: str):
+    match len(args):
+        case 1:
+            target_name = None
+            group_name = args[0]
+        case 2:
+            target_name, group_name = args
+        case _:
+            # Invalid number of arguments
+            raise RuntimeError(f"ERROR: Invalid number of arguments ({len(args)}) passed to {method_name}()")
+    authorize(
+        permission="tlm_set", target_name=str(target_name).upper() if target_name is not None else None, scope=scope
+    )
+    key = LimitsEventTopic.find_limits_group(target_name, group_name, scope)
+    target_name, group_name = LimitsEventTopic.split_limits_group_key(key)
     # Items grouped by target and packet so each packet is read and written once
-    items = LimitsEventTopic.limits_group_items(group_name, scope)
-    if items is None:
-        raise RuntimeError(
-            f"LIMITS_GROUP {group_name} undefined. Ensure your telemetry definition contains the line: LIMITS_GROUP {group_name}"
-        )
+    cascade = bool(cascade)
+    items = LimitsEventTopic.limits_group_items(key, scope, cascade)
+    # Members can be items of other targets, directly or through nested groups,
+    # so check every target before changing any of them
+    for item_target_name in items:
+        authorize(permission="tlm_set", target_name=item_target_name, scope=scope)
 
     enabled = action == "enable"
-    message = f"{'Enabling' if enabled else 'Disabling'} Limits Group: {group_name}"
+    message = f"{'Enabling' if enabled else 'Disabling'} Limits Group: {' '.join(name for name in (target_name, group_name) if name)}"
+    if not cascade:
+        message += " (not nested groups)"
     Logger.info(message, scope=scope)
 
-    for target_name, packets in items.items():
+    for item_target_name, packets in items.items():
         for packet_name, item_names in packets.items():
-            packet = TargetModel.packet(target_name, packet_name, scope=scope)
+            packet = TargetModel.packet(item_target_name, packet_name, scope=scope)
             item_names_set = set(item_names)
             for item in packet["items"]:
                 if item["name"] in item_names_set:
@@ -470,7 +635,7 @@ def _limits_group(group_name, action, scope):
                         item["limits"]["enabled"] = True
                     else:
                         item["limits"].pop("enabled", None)
-            TargetModel.set_packet(target_name, packet_name, packet, scope=scope)
+            TargetModel.set_packet(item_target_name, packet_name, packet, scope=scope)
 
     # Write a single event for the entire group. Writing one event per item
     # floods the limits event stream, which is trimmed to ~1000 entries, so
@@ -484,10 +649,16 @@ def _limits_group(group_name, action, scope):
         "time_nsec": to_nsec_from_epoch(datetime.now(UTC)),
         "message": message,
     }
+    # Groups stored before they were owned by a target have no target name
+    if target_name:
+        event["target_name"] = target_name
+    # Readers expand nested groups unless the event says not to
+    if not cascade:
+        event["cascade"] = False
     LimitsEventTopic.write(event, scope=scope)
 
 
-def _set_limits_enabled(target_name, packet_name, item_name, enabled, scope):
+def _set_limits_enabled(target_name: str, packet_name: str, item_name: str, enabled: bool, scope: str):
     packet = TargetModel.packet(target_name, packet_name, scope=scope)
     item = next((packet_item for packet_item in packet["items"] if packet_item["name"] == item_name), None)
     if item is None:

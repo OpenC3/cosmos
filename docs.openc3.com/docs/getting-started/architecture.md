@@ -10,15 +10,28 @@ sidebar_custom_props:
 
 ## COSMOS Core Architecture
 
-![COSMOS Core Architecture](/img/core-architecture.png)
+![COSMOS Core Architecture](/img/core-architecture.svg)
 
 COSMOS Core is a cloud native, containerized, microservice oriented command and control system deployed with Docker Compose. The **init** container seeds the initial configuration and plugin data into the system on startup. The **operator** manages the lifecycle of all COSMOS microservices including interfaces that connect to external embedded systems (Targets). Two Rails-based APIs power the system: **cmd-tlm-api** provides the REST API for command and telemetry operations, while **script-runner-api** handles script execution. The **traefik** reverse proxy routes all user browser traffic to the appropriate API. Two **Valkey** (Redis) data stores are used: **redis** holds persistent configuration and the current value table, while **redis-ephemeral** handles real-time data streams. The **buckets** service provides S3-compatible object storage (powered by Versitygw) for plugins, targets, configuration data, text logs, and binary logs of all raw data. The time-series database (**tsdb**), powered by [QuestDB](https://questdb.io/), stores all decommutated command and telemetry data for fast historical queries.
 
+When you install a plugin, the microservices for its targets and interfaces all run inside the **operator** container. The operator starts each microservice as a separate process and restarts it if it dies. Each interface and router gets its own process, which uses threads to read telemetry and send commands at the same time. By default, a target's decommutation, logging, and cleanup microservices run as threads in a single process, and its TSDB microservice runs in its own process (as does decommutation for Python targets). You can split them into more processes with [TARGET_MICROSERVICE](/docs/configuration/plugins#target_microservice), or save memory by running several targets' microservices in shared processes with [MICROSERVICE_GROUP](/docs/configuration/plugins#microservice_group).
+
 ## COSMOS Enterprise Architecture
 
-![COSMOS Enterprise Architecture](/img/enterprise-architecture.png)
+![COSMOS Enterprise Architecture](/img/enterprise-architecture.svg)
 
-COSMOS Enterprise extends Core with additional services and is optionally deployed on a Kubernetes cluster using **Helm** charts as shown above. The core services (cmd-tlm-api, script-runner-api, traefik, init, operator) remain the same and are deployed by the **openc3** chart. Data services (tsdb, buckets, redis, redis-ephemeral) are deployed by a separate **openc3-db** chart. Enterprise adds **Keycloak** for full identity and access management with role-based permissions, backed by a **PostgreSQL** database. A **Grafana** instance and **metrics** collector provide system monitoring and observability dashboards. The **COSMOS NFS** chart provides shared network file storage across the cluster. All services are orchestrated by Kubernetes, enabling horizontal scaling, high availability, and production-grade deployment.
+COSMOS Enterprise extends Core with additional services and is optionally deployed on a Kubernetes cluster using **Helm** charts as shown above. The core services (cmd-tlm-api, script-runner-api, traefik, init, operator) remain the same and are deployed by the **openc3** chart. Data services (tsdb, buckets, redis, redis-ephemeral) are deployed by a separate **openc3-db** chart. Enterprise adds **Keycloak** for full identity and access management with role-based permissions, backed by a **PostgreSQL** database. Instead of deploying the bundled Keycloak and PostgreSQL, several COSMOS Enterprise installations can share one standalone Keycloak for single sign-on (see [Multiple Enterprise Instances](/docs/guides/multiple-enterprise-instances)). A **Grafana** instance and **metrics** collector provide system monitoring and observability dashboards. The **COSMOS NFS** chart provides shared network file storage across the cluster.
+
+In Kubernetes, the Helm `operator.shards` value chooses how plugin microservices run. Most deployments should use the default of `0`.
+
+- **`shards: 0` (default):** A single operator uses the Kubernetes API to deploy microservices automatically. It doesn't run plugin microservices itself. Instead it creates a separate Kubernetes Deployment, and therefore a separate pod, for each interface, router, target, and plugin microservice. It also creates a Kubernetes Service for any microservice that exposes ports. Each pod uses the `openc3-enterprise-gem` image by default, or the plugin's own image if one is set with [CONTAINER](/docs/configuration/plugins#container). Running each microservice in its own pod means Kubernetes can schedule them across nodes and set CPU and memory limits for each one.
+- **`shards: N`:** Use this only if COSMOS can't have access to the Kubernetes API, for example when your cluster policy doesn't allow COSMOS to create Deployments. The operator is deployed as a StatefulSet of N pods, `operator-0` through `operator-(N-1)`. Each operator pod runs the microservices assigned to its shard as processes, the same way the Core operator does. Assign a target's microservices to an operator with the target's [SHARD](/docs/configuration/plugins#shard-1), and an interface, router, or microservice with its own [SHARD](/docs/configuration/plugins#shard). Anything without a `SHARD` runs on `operator-0`.
+
+Either way, interfaces connect to targets outside the cluster. When COSMOS Enterprise runs with Docker Compose instead of Kubernetes, the operator runs microservices as processes, the same as Core.
+
+The data stores can be sharded separately from the operator. The **tsdb**, **redis**, and **redis-ephemeral** StatefulSets in the openc3-db chart each run one instance per database shard (set by their `replicas` values). Use the target's [DB_SHARD](/docs/configuration/plugins#db_shard-1) to choose which database shard holds a target's packet definitions, current values, data streams, and time-series data. Everything else, including system configuration, stays on database shard 0. Buckets and PostgreSQL are not sharded.
+
+All services are orchestrated by Kubernetes, enabling horizontal scaling, high availability, and production-grade deployment.
 
 ## Terminology
 
@@ -46,11 +59,11 @@ The main COSMOS [repo](https://github.com/OpenC3/cosmos) contains all the source
 
 ### Images
 
-Per [Docker](https://docs.docker.com/get-started/overview/#images), "An image is a read-only template with instructions for creating a Docker container." The base operating system COSMOS uses is called [Alpine Linux](https://www.alpinelinux.org/). It is a simple and compact image with a full package system that allows us to install our dependencies. Starting with Alpine, we create a [Dockerfile](https://docs.docker.com/engine/reference/builder/) to add Ruby and Python and a few other packages to create our own docker image. We further build upon that image to create a NodeJS image to support our frontend and additional images to support our backend.
+Per [Docker](https://docs.docker.com/get-started/overview/#images), "An image is a read-only template with instructions for creating a Docker container." The base operating system COSMOS uses is [Debian](https://www.debian.org/) (the `trixie-slim` image), with [Red Hat UBI](https://catalog.redhat.com/software/base-images) minimal images available as an alternative. These are small images with a full package system that allows us to install our dependencies. Starting with the base OS image, we create a [Dockerfile](https://docs.docker.com/engine/reference/builder/) to add Ruby and Python and a few other packages to create our own docker image. We further build upon that image to create a NodeJS image to support our frontend and additional images to support our backend.
 
 The following diagram shows all the COSMOS Core and Enterprise container images. Images are built from the bottom up in the Dockerfile using [FROM](https://docs.docker.com/reference/dockerfile/#from). Images referenced with "Uses" are used during the build stage.
 
-![COSMOS Images](/img/cosmos-images.png)
+![COSMOS Images](/img/cosmos-images.svg)
 
 ### Containers
 
@@ -82,7 +95,7 @@ The container list for [COSMOS Enterprise](https://openc3.com/cosmos-enterprise)
 
 A diagram of the running containers is shown below:
 
-![COSMOS Images](/img/cosmos-containers.png)
+![COSMOS Containers](/img/cosmos-containers.svg)
 
 ### Docker Compose
 
@@ -106,7 +119,7 @@ The COSMOS frontend is fully browser native and is implemented in the Vue.js fra
 
 ### Single-Spa
 
-While COSMOS itself is written in Vue.js, we utilize a technology called [single-spa](https://single-spa.js.org/) to allow COSMOS developers to create applications in any javascript framework they choose. Single-spa is a micro frontend framework and acts as a top level router to render the application being requested. COSMOS provides sample applications ready to plug into single-spa in Angular, React, Svelte, and Vue.
+While COSMOS itself is written in Vue.js, we utilize a technology called [single-spa](https://single-spa.js.org/) to allow COSMOS developers to create applications in any javascript framework they choose. Single-spa is a micro frontend framework and acts as a top level router to render the application being requested. COSMOS provides a Vue.js tool generator ready to plug into single-spa. Older Angular, React, and Svelte templates are archived in the [tool_templates](https://github.com/OpenC3/tool_templates) repo.
 
 ### Astro UX
 
@@ -128,7 +141,7 @@ The COSMOS API and Script Runner backends are powered by [Ruby on Rails](https:/
 
 ### QuestDB
 
-COSMOS uses [QuestDB](https://questdb.io/) as its time-series database (TSDB) for long-term telemetry storage. This includes storage of all the COSMOS [telemetry types](/docs/guides/scripting-api#telemetry-types): `RAW`, `CONVERTED`, and `FORMATTED`. COSMOS still stores the raw packet data as binary files in the object storage (versitygw or cloud native). The storage of raw binary files can be controlled by the [`CMD_LOG_RETAIN_TIME`](/docs/configuration/plugins#cmd_log_retain_time) and [`TLM_LOG_RETAIN_TIME`](/docs/configuration/plugins#tlm_log_retain_time). QuestDB is a high-performance database optimized for time-series data, offering fast ingestion rates and efficient querying of large datasets. Data is ingested into QuestDB via the [ILP HTTP protocol](https://questdb.io/docs/reference/api/ilp/overview/).
+COSMOS uses [QuestDB](https://questdb.io/) as its time-series database (TSDB) for long-term telemetry storage. This includes storage of all the COSMOS [telemetry types](/docs/guides/scripting-api#telemetry-types): `RAW`, `CONVERTED`, and `FORMATTED`. COSMOS still stores the raw packet data as binary files in the object storage (versitygw or cloud native). The storage of raw binary files can be controlled by the [`CMD_LOG_RETAIN_TIME`](/docs/configuration/plugins#cmd_log_retain_time) and [`TLM_LOG_RETAIN_TIME`](/docs/configuration/plugins#tlm_log_retain_time). QuestDB is a high-performance database optimized for time-series data, offering fast ingestion rates and efficient querying of large datasets. Data is ingested into QuestDB with [QWP](https://questdb.com/docs/connect/wire-protocols/qwp-ingress-websocket/), QuestDB's binary wire protocol over WebSocket. The COSMOS QuestDB image enables QuestDB's [adaptive commit mode](https://questdb.com/docs/concepts/durability), which flushes each commit's write-ahead log to disk before acknowledging it, so a power loss can't corrupt tables. A power loss can still lose acknowledged data that QuestDB hasn't yet recorded in its transaction log, which it normally does within 50 ms (the group-commit window) but can take longer under heavy load or on slow storage.
 
 While Valkey stores real-time streaming data and the current value table, QuestDB provides persistent storage for historical telemetry. This enables users to query telemetry data over extended time periods using standard SQL syntax. Each telemetry and command packet gets its own QuestDB table using the naming convention `SCOPE__TLM__TARGET__PACKET` or `SCOPE__CMD__TARGET__PACKET`. Note that all COSMOS tools using the [Streaming API](/docs/development/streaming-api) including Command History, Data Extractor, Data Viewer, Telemetry Grapher, Grafana all now use QuestDB to pull engineering data.
 
@@ -167,7 +180,7 @@ These sentinels allow special float values to be stored and retrieved without da
 
 - Integer `MIN_VALUE` is used as NULL sentinel in QuestDB
 - Arrays are always stored as JSON-serialized strings for consistency
-- 64-bit integer values are sent as strings via ILP; QuestDB casts them to DECIMAL
+- 64-bit integer values are sent as strings; QuestDB casts them to DECIMAL
 
 #### Packet Structure Changes
 
@@ -182,6 +195,8 @@ QuestDB tables are partitioned by day, so individual partitions can be detached 
 ### Keycloak (Enterprise)
 
 [COSMOS Enterprise](https://openc3.com/cosmos-enterprise) uses [Keycloak](https://www.keycloak.org/) as its Single Sign-On (SSO) solution. Keycloak is an open-source Identity and Access Management system that provides authentication, authorization, and user federation capabilities. Keycloak implements the OAuth 2.0 and OpenID Connect protocols and issues several types of tokens to manage user sessions.
+
+Each COSMOS Enterprise installation deploys its own Keycloak by default. If you run more than one installation, you can point them all at one standalone Keycloak instead, so users have a single account and log in once for every installation, and you never have to migrate users between them. See [Shared Keycloak for Single Sign-On](/docs/guides/multiple-enterprise-instances#shared-keycloak-for-single-sign-on).
 
 #### Access Token
 
@@ -221,10 +236,12 @@ Important notes on idle timeout behavior:
 
 #### Default Token Lifespans
 
-| Token Type    | Setting      | Default Value |
-| ------------- | ------------ | ------------- |
-| Access Token  | Lifespan     | 5 minutes     |
-| Refresh Token | Idle Timeout | 30 minutes    |
-| Refresh Token | Max Lifespan | 10 hours      |
-| Offline Token | Idle Timeout | 30 days       |
-| Offline Token | Max Lifespan | Not enforced  |
+| Token Type    | Setting      | Keycloak Setting      | Default Value |
+| ------------- | ------------ | --------------------- | ------------- |
+| Access Token  | Lifespan     | Access Token Lifespan | 5 minutes     |
+| Refresh Token | Idle Timeout | SSO Session Idle      | 30 minutes    |
+| Refresh Token | Max Lifespan | SSO Session Max       | 10 hours      |
+| Offline Token | Idle Timeout | Offline Session Idle  | 30 days       |
+| Offline Token | Max Lifespan | Offline Session Max   | Not enforced  |
+
+To change these values, for example to keep users logged in longer, see [Session Length and Automatic Logout](/docs/getting-started/security#session-length-and-automatic-logout).

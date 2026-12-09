@@ -75,7 +75,7 @@ class TestLimits(unittest.TestCase):
         self.assertEqual(sets, ["DEFAULT", "TVAC"])
 
     def test_returns_the_limits_groups(self):
-        self.assertEqual(list(self.limits.groups().keys()), ["GROUP1", "GROUP2"])
+        self.assertEqual(list(self.limits.groups()["SYSTEM"].keys()), ["GROUP1", "GROUP2"])
 
     def test_sets_the_underlying_configuration(self):
         tf = tempfile.NamedTemporaryFile(mode="w")
@@ -84,7 +84,7 @@ class TestLimits(unittest.TestCase):
         pc = PacketConfig()
         pc.process_file(tf.name, "SYSTEM")
         self.assertIn("TVAC", self.limits.sets())
-        self.assertEqual(list(self.limits.groups().keys()), ["GROUP1", "GROUP2"])
+        self.assertEqual(list(self.limits.groups()["SYSTEM"].keys()), ["GROUP1", "GROUP2"])
         self.limits.config = pc
         self.assertEqual(self.limits.sets(), ["DEFAULT"])
         self.assertEqual(self.limits.groups(), ({}))
@@ -169,10 +169,27 @@ class TestLimits(unittest.TestCase):
             [None, None, None, None, None, None, None, None, None],
         )
 
+    def test_set_complains_about_items_with_change_limits(self):
+        self.tlm.packet("TGT1", "PKT1").get_item("ITEM5").limits.change_type = "SEQUENCE"
+        with self.assertRaisesRegex(
+            RuntimeError, "Cannot set numeric limits on TGT1 PKT1 ITEM5 which has SEQUENCE limits"
+        ):
+            self.limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4, None, None, "DEFAULT")
+
     def test_sets_limits_for_an_item(self):
         self.assertEqual(
             self.limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4, None, None, "DEFAULT"),
             ["DEFAULT", 1, True, 1.0, 2.0, 3.0, 4.0, None, None],
+        )
+
+    def test_keeps_undefined_none_red_and_yellow_limits(self):
+        self.assertEqual(
+            self.limits.set("TGT1", "PKT1", "ITEM1", None, 2, 3, None, None, None, "TVAC"),
+            ["TVAC", 1, True, None, 2.0, 3.0, None, None, None],
+        )
+        self.assertEqual(
+            self.limits.set("TGT1", "PKT1", "ITEM1", None, None, 3, 4, None, None, "TVAC"),
+            ["TVAC", 1, True, None, None, 3.0, 4.0, None, None],
         )
 
     def test_enforces_setting_default_limits_first(self):

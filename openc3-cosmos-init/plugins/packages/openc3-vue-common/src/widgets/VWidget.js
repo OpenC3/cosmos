@@ -49,7 +49,7 @@ export default {
       default: 'local',
     },
   },
-  emits: ['addItem', 'deleteItem', 'open'],
+  emits: ['addItem', 'open'],
   data() {
     return {
       appliedTimeZone: 'local',
@@ -197,11 +197,6 @@ export default {
       } else {
         this.appliedTimeZone = this.timeZone
       }
-    }
-  },
-  destroyed() {
-    if (this.value === null || this.limitsState === null) {
-      this.$emit('deleteItem', this.valueId)
     }
   },
   methods: {

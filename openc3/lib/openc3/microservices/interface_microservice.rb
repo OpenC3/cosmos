@@ -105,7 +105,7 @@ module OpenC3
             @metric.set(name: 'interface_directive_total', value: @directive_count, type: 'counter') if @metric
             if msg_hash['shutdown']
               @logger.info "#{@interface.name}: Shutdown requested"
-              InterfaceTopic.clear_topics(InterfaceTopic.topics(@interface, scope: @scope), db_shard: @db_shard)
+              InterfaceTopic.clear_topics(InterfaceTopic.topics(@interface, scope: @scope), non_target_db_shard: @db_shard)
               return
             end
             if msg_hash['connect']
@@ -197,6 +197,28 @@ module OpenC3
               # Note: intentional fall through below this point
               critical_model = CriticalCmdModel.get_model(name: msg_hash['release_critical'], scope: @scope)
               if critical_model
+                # Claim the release so the command is sent at most once. Refuses a
+                # duplicate release message and one whose approval was undone.
+                # Nothing reads the ack for a release so log why it was refused.
+                begin
+                  claimed = critical_model.claim_release
+                rescue => e
+                  message = "Critical command '#{msg_hash['release_critical']}' not released: #{e.message}"
+                  @logger.error("#{@interface.name}: #{message}", scope: @scope)
+                  next message
+                end
+                unless claimed
+                  if critical_model.released
+                    # A duplicate release message, the command was already sent
+                    message = "Critical command '#{msg_hash['release_critical']}' not released: already released"
+                    @logger.warn("#{@interface.name}: #{message}", scope: @scope)
+                  else
+                    # An approved command that won't be sent, e.g. its approval was undone
+                    message = "Critical command '#{msg_hash['release_critical']}' not released: #{critical_model.status}"
+                    @logger.error("#{@interface.name}: #{message}", scope: @scope)
+                  end
+                  next message
+                end
                 msg_hash = critical_model.cmd_hash
                 release_critical = true
               else
@@ -284,18 +306,15 @@ module OpenC3
               # An unidentified buffer is sent as UNKNOWN on behalf of the target it was sent to
               enabled_target_name = command.target_name
               enabled_target_name = target_name if enabled_target_name == 'UNKNOWN' and target_name
-              if @interface.cmd_target_enabled[enabled_target_name]
-                orig_command = System.commands.packet(command.target_name, command.packet_name)
-                orig_command.received_count = TargetModel.increment_command_count(command.target_name, command.packet_name, 1, scope: @scope)
-                command.received_count = orig_command.received_count
-                command.received_time = Time.now
-              else
+              unless @interface.cmd_target_enabled[enabled_target_name]
                 next "Target #{command.target_name} is disabled" if release_critical
+
                 next nil # Don't ack disabled targets
               end
-            rescue RangeError => e
-              # Command parameter out of range is a user error, not a bug,
-              # so only log the message and not the full stack trace
+            rescue RangeError, ArgumentError => e
+              # A command parameter that is out of range, can't be written, or
+              # is required but not given is a user error, not a bug, so only
+              # log the message and not the full stack trace
               @logger.error "#{@interface.name}: #{e.message}"
               next e.message
             rescue => e
@@ -305,6 +324,14 @@ module OpenC3
             end
 
             command.extra ||= {}
+            if msg_hash['extra']
+              # Caller metadata lives under its own key so it can't collide with keys
+              # COSMOS sets (cmd_string, username, approver, ...) or that the packet's
+              # accessor sets during build_cmd (e.g. HttpAccessor's HTTP_PATH,
+              # HTTP_METHOD, HTTP_HEADERS, HTTP_QUERIES which HttpClientInterface
+              # uses to build the outgoing request)
+              command.extra['metadata'] = JSON.parse(msg_hash['extra'], allow_nan: true, create_additions: true)
+            end
             command.extra['cmd_string'] = msg_hash['cmd_string']
             command.extra['username'] = msg_hash['username']
             command.extra['interface_name'] = @interface.name
@@ -324,9 +351,13 @@ module OpenC3
             # Check for Critical Command
             if @critical_commanding and @critical_commanding != 'OFF' and not release_critical
               restricted = command.restricted
-              if hazardous or restricted or (@critical_commanding == 'ALL' and manual)
+              # Command Sender treats any command as hazardous when range checks are
+              # ignored or parameter conversions are disabled, so require approval
+              # for those manual commands too. Scripts that send this way aren't held.
+              mode_hazardous = manual && (!range_check || raw)
+              if hazardous or mode_hazardous or restricted or (@critical_commanding == 'ALL' and manual)
                 cmd_type = 'NORMAL'
-                if hazardous
+                if hazardous or mode_hazardous
                   cmd_type = 'HAZARDOUS'
                 elsif restricted
                   cmd_type = 'RESTRICTED'
@@ -337,6 +368,14 @@ module OpenC3
                 next "CriticalCmdError\n#{model.name}"
               end
             end
+
+            # Count the command only once it's going to the interface. A command
+            # returned for hazardous confirmation or held for critical approval
+            # isn't counted until it's resent or released.
+            orig_command = System.commands.packet(command.target_name, command.packet_name)
+            orig_command.received_count = TargetModel.increment_command_count(command.target_name, command.packet_name, 1, scope: @scope)
+            command.received_count = orig_command.received_count
+            command.received_time = Time.now
 
             validate = ConfigParser.handle_true_false(msg_hash['validate'], default: true)
             begin
@@ -454,7 +493,9 @@ module OpenC3
 
           if msg_hash['shutdown']
             @logger.info "#{@router.name}: Shutdown requested"
-            RouterTopic.clear_topics(RouterTopic.topics(@router, scope: @scope), db_shard: @db_shard)
+            # Only clear the router's own command topic. Its targets' TELEMETRY
+            # topics are still being read by the log and decom microservices.
+            RouterTopic.clear_topics([topic], db_shard: @db_shard)
             return
           end
           if msg_hash['connect']

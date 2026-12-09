@@ -64,7 +64,7 @@ export default {
     DetailsDialog,
   },
   mixins: [Widget],
-  emits: ['addItem', 'deleteItem'],
+  emits: ['addItem'],
   data() {
     return {
       valueId: null,
@@ -132,10 +132,7 @@ export default {
     },
     getClass() {
       let result = 'ledwidget mt-2'
-      if (
-        this.screenValues[this.valueId] &&
-        this.screenValues[this.valueId][1] === 'STALE'
-      ) {
+      if (this.screenValues[this.valueId]?.[1] === 'STALE') {
         result += ' stale'
       }
       return result
@@ -162,9 +159,6 @@ export default {
     }
     this.valueId = `${this.parameters[0]}__${this.parameters[1]}__${this.parameters[2]}__${this.parameters[3]}`
     this.$emit('addItem', this.valueId)
-  },
-  unmounted() {
-    this.$emit('deleteItem', this.valueId)
   },
   methods: {
     showContextMenu(e) {

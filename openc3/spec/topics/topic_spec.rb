@@ -193,11 +193,10 @@ module OpenC3
         allow(Process).to receive(:clock_gettime).and_call_original
         allow(Process).to receive(:clock_gettime).with(Process::CLOCK_REALTIME, :millisecond).and_return(1700000000000)
         expected = '1699998680000'
-        expect(Topic).to receive(:write_topic).with("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", kind_of(Hash), minid: expected, db_shard: 0)
+        expect(Topic).to receive(:write_topic).with("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", kind_of(Hash), minid: expected, queued: false)
         TelemetryTopic.write_packet(packet, scope: 'DEFAULT')
 
-        store_instance = EphemeralStoreQueued.instance(db_shard: 0)
-        expect(store_instance).to receive(:write_topic).with("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", kind_of(Hash), minid: expected)
+        expect(Topic).to receive(:write_topic).with("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", kind_of(Hash), minid: expected, queued: true)
         TelemetryTopic.write_packet(packet, queued: true, scope: 'DEFAULT')
       end
     end
@@ -264,6 +263,20 @@ module OpenC3
         _, msg = Topic.get_newest_message('{DEFAULT__ACKCMD}TARGET__INST', db_shard: 1)
         expect(msg).to eql({ 'result' => 'SUCCESS', 'id' => '1-0' })
         expect(shard(0).exists('{DEFAULT__ACKCMD}TARGET__INST')).to eql 0
+      end
+    end
+
+    describe "target_name_from_topic" do
+      it "extracts the target name from the hash tag" do
+        expect(Topic.target_name_from_topic('DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS')).to eql 'INST'
+        expect(Topic.target_name_from_topic('DEFAULT__openc3_log_messages')).to be_nil
+      end
+
+      it "handles pathological input in linear time" do
+        topic = '__{' + ('{|__{' * 50_000)
+        start = Time.now
+        expect(Topic.target_name_from_topic(topic)).to be_nil
+        expect(Time.now - start).to be < 1.0
       end
     end
 

@@ -32,6 +32,7 @@ require 'openc3/packets/packet_config'
 require 'openc3/packets/parsers/xtce_converter'
 require 'openc3/utilities/bucket'
 require 'openc3/utilities/cli_generator'
+require 'openc3/utilities/python_wheel_bundle'
 require 'openc3/utilities/local_mode'
 require 'ostruct'
 require 'optparse'
@@ -65,6 +66,7 @@ def print_usage
   puts "  cli irb                           # Runs irb in the local directory"
   puts "  cli script                        # Interact with scripts. Run with --help for more info."
   puts "  cli validate /PATH/FILENAME.gem SCOPE variables.json  # Validate a COSMOS plugin gem file"
+  puts "    OPTIONS: --plugin-hash plugin_hash.json validates a plugin hash of an uploaded gem (used by Admin)"
   puts "  cli load /PATH/FILENAME.gem SCOPE plugin_hash.json    # Loads a COSMOS plugin gem file"
   puts "    OPTIONS: --variables lets you pass a path to a JSON file containing your plugin's variables"
   puts "  cli list <SCOPE>                  # Lists installed plugins, SCOPE is DEFAULT if not given"
@@ -81,6 +83,9 @@ def print_usage
   puts "  cli setpassword                   # Set the initial password from OPENC3_API_PASSWORD env var"
   puts "  cli initsettings                  # Seed settings from OPENC3_SETTING_* env vars"
   puts "  cli migratetouv PLUGIN_NAME SCOPE # Migrate plugin to per-plugin UV virtual environment"
+  puts "  cli lock [PLUGIN_DIR]             # Lock a Python plugin's dependencies (uv lock), optionally then build"
+  puts "  cli bundlewheels [PLUGIN_DIR]     # Bundle Python wheels for [tool.openc3] offline_install"
+  puts "  cli verifywheels PLUGIN.gem       # Report whether a plugin's bundled Python wheels install offline"
   puts ""
 end
 
@@ -277,6 +282,52 @@ rescue => e
   result = ERROR_CODE
 ensure
   exit(result)
+end
+
+# Internal: run by PluginModel.modified_diff in a child process, like
+# load_plugin is for installs. Writes {"files": [...]} or {"error": "message"}
+# to result_file.
+def plugin_modified_diff(scope, plugin_hash_file, result_file)
+  plugin_hash = JSON.parse(File.read(plugin_hash_file), allow_nan: true)
+  files = OpenC3::PluginModel.install_phase2(plugin_hash, scope: scope, diff_only: true)
+  File.write(result_file, JSON.generate({ 'files' => files }))
+rescue Exception => e
+  File.write(result_file, JSON.generate({ 'error' => e.message })) rescue nil
+  puts e.formatted
+  exit(ERROR_CODE)
+end
+
+# Validate a plugin hash from the plugin dialog (its variables and possibly
+# edited plugin.txt lines) with a dry run install of its gem, which is fetched
+# from the gem server. Prints the result as JSON on the last line for
+# PluginModel.validate: {"valid":true} or {"valid":false,"error":"..."}
+def validate_plugin_hash(plugin_hash_file, scope:)
+  ENV['OPENC3_NO_STORE'] = '1' # Don't publish the dry run's log messages
+  OpenC3::Logger.stdout = false
+  plugin_hash = JSON.parse(File.read(plugin_hash_file), allow_nan: true, create_additions: true)
+  OpenC3::PluginModel.install_phase2(plugin_hash, scope: scope || 'DEFAULT', validate_only: true)
+  result = { 'valid' => true }
+rescue Exception => e # Anything the plugin's code raises is a validation error
+  result = { 'valid' => false, 'error' => OpenC3::PluginModel.validation_error(e) }
+ensure
+  $stdout.puts JSON.generate(result || { 'valid' => false, 'error' => 'Validation failed' })
+  $stdout.flush
+  exit(result && result['valid'] ? 0 : ERROR_CODE)
+end
+
+# Render the plugin.txt of a plugin hash from the plugin dialog for its
+# preview. Prints {"preview":{...}} on the last line for PluginModel.preview.
+def preview_plugin_hash(plugin_hash_file, scope:)
+  ENV['OPENC3_NO_STORE'] = '1'
+  OpenC3::Logger.stdout = false
+  plugin_hash = JSON.parse(File.read(plugin_hash_file), allow_nan: true, create_additions: true)
+  result = OpenC3::PluginModel.render_preview(plugin_hash, scope: scope || 'DEFAULT')
+rescue Exception => e
+  result = { 'error' => e.message }
+ensure
+  $stdout.puts JSON.generate({ 'preview' => result || { 'error' => 'Preview failed' } })
+  $stdout.flush
+  exit(0)
 end
 
 def update_plugin(plugin_file_path, plugin_name, variables: nil, plugin_txt_lines: nil, scope:, existing_plugin_name:, force: false, username: nil, version_history_files: nil)
@@ -501,6 +552,9 @@ def unload_plugin(plugin_name, scope:)
     begin
       plugin_model = OpenC3::PluginModel.get_model(name: plugin_name, scope: scope)
       plugin_model.destroy
+      # Uninstall-only, like the Version History below: an upgrade keeps the
+      # files uploaded for VARIABLE_FILE
+      OpenC3::PluginModel.cleanup_uploads(plugin_model.variables, scope: scope)
       OpenC3::LocalMode.remove_local_plugin(plugin_name, scope: scope)
       # Remove the backing gem now that no PluginModel references it,
       # so it disappears from the admin Packages tab.
@@ -1046,15 +1100,18 @@ if not ARGV[0].nil? # argument(s) given
       exit 0
     end
     # Now check for Rakefile existence
-    if File.exist?('Rakefile')
-      puts `rake #{ARGV[1..-1].join(' ')}`
-    else
-      puts "No Rakefile found! Only run 'rake' in the presence of a Rakefile which is typically at the root of your COSMOS project."
+    unless File.exist?('Rakefile')
+      abort("No Rakefile found! Only run 'rake' in the presence of a Rakefile which is typically at the root of your COSMOS project.")
     end
+    # Stream rake's output as it runs, and exit with its status so a failed
+    # build fails `openc3.sh cli rake` too
+    exit(1) unless system('rake', *ARGV[1..])
 
   when 'validate'
     if ARGV[1].nil? || ARGV[1] == '--help' || ARGV[1] == '-h'
-      puts "Usage: cli validate PLUGIN.gem [SCOPE] [VARIABLES.json]"
+      puts "Usage:"
+      puts "  cli validate PLUGIN.gem [SCOPE] [VARIABLES.json]"
+      puts "  cli validate --plugin-hash PLUGIN_HASH.json [SCOPE]"
       puts ""
       puts "Validate a COSMOS plugin gem file"
       puts ""
@@ -1064,8 +1121,23 @@ if not ARGV[0].nil? # argument(s) given
       puts "  VARIABLES.json    Variables JSON file (optional)"
       puts ""
       puts "Options:"
+      puts "  --plugin-hash PLUGIN_HASH.json"
+      puts "                    Validate a plugin hash (name, variables and plugin_txt_lines)"
+      puts "                    of a gem on the COSMOS gem server and print the result as JSON."
+      puts "                    Used by the Admin plugin dialog."
+      puts "  --preview PLUGIN_HASH.json"
+      puts "                    Render the plugin.txt of a plugin hash for the Admin plugin"
+      puts "                    dialog preview and print the result as JSON."
       puts "  -h, --help        Show this help message"
       exit(ARGV[1].nil? ? 1 : 0)
+    end
+    if ARGV[1] == '--preview'
+      abort("Usage: cli validate --preview PLUGIN_HASH.json [SCOPE]") unless ARGV[2]
+      preview_plugin_hash(ARGV[2], scope: ARGV[3])
+    end
+    if ARGV[1] == '--plugin-hash'
+      abort("Usage: cli validate --plugin-hash PLUGIN_HASH.json [SCOPE]") unless ARGV[2]
+      validate_plugin_hash(ARGV[2], scope: ARGV[3])
     end
     validate_plugin(ARGV[1], scope: ARGV[2], variables_file: ARGV[3])
 
@@ -1275,14 +1347,14 @@ if not ARGV[0].nil? # argument(s) given
     if ARGV[1].nil? || ARGV[1] == '--help' || ARGV[1] == '-h'
       puts "Usage: cli bridgeenroll BRIDGE_NAME APP_PUBLIC_KEY [SCOPE]"
       puts ""
-      puts "Authorize an openc3-app control identity for a bridge (Iroh hub) and"
-      puts "print that bridge's current connection ticket. Used by openc3-app to"
+      puts "Authorize an openc3-cosmos-app control identity for a bridge (Iroh hub) and"
+      puts "print that bridge's current connection ticket. Used by openc3-cosmos-app to"
       puts "auto-enroll over the local Docker control plane: the bridge then only"
       puts "accepts api/* control connections from the given app identity."
       puts ""
       puts "Arguments:"
       puts "  BRIDGE_NAME       Name of the bridge (hub)"
-      puts "  APP_PUBLIC_KEY    openc3-app's Iroh public key (EndpointId, hex)"
+      puts "  APP_PUBLIC_KEY    openc3-cosmos-app's Iroh public key (EndpointId, hex)"
       puts "  SCOPE             Scope (optional, default: OPENC3_SCOPE or DEFAULT)"
       puts ""
       puts "On success the bridge ticket is printed alone on stdout."
@@ -1304,7 +1376,7 @@ if not ARGV[0].nil? # argument(s) given
     old_app_public_key = model.app_public_key
     model.app_public_key = app_public_key
     model.update
-    # Print ONLY the ticket so openc3-app can capture it from stdout.
+    # Print ONLY the ticket so openc3-cosmos-app can capture it from stdout.
     puts model.ticket
 
   when 'bridgegem'
@@ -1662,6 +1734,16 @@ if not ARGV[0].nil? # argument(s) given
   when 'migratepassword'
     migrate_password_hash()
 
+  when 'modifieddiff'
+    # Internal, used by PluginModel.modified_diff (not listed in print_usage)
+    if ARGV[1].nil? || ARGV[3].nil? || ARGV[1] == '--help' || ARGV[1] == '-h'
+      puts "Usage: cli modifieddiff SCOPE PLUGIN_HASH.json RESULT.json"
+      puts ""
+      puts "Internal: list modified target files that installing the plugin would supersede"
+      exit(ARGV[1].nil? ? 1 : 0)
+    end
+    plugin_modified_diff(ARGV[1], ARGV[2], ARGV[3])
+
   when 'migratetouv'
     if ARGV[1].nil? || ARGV[1] == '--help' || ARGV[1] == '-h'
       puts "Usage: cli migratetouv PLUGIN_NAME [SCOPE]"
@@ -1691,6 +1773,128 @@ if not ARGV[0].nil? # argument(s) given
       end
     rescue => e
       abort("Error migrating plugin: #{e.formatted}")
+    end
+
+  when 'lock'
+    if ARGV[1] == '--help' || ARGV[1] == '-h'
+      puts "Usage: cli lock [PLUGIN_DIR] [--upgrade] [--upgrade-package NAME]... [--build VERSION]"
+      puts ""
+      puts "Lock a Python plugin's dependencies: runs 'uv lock' in the plugin directory, which writes"
+      puts "uv.lock from pyproject.toml. Runs in the COSMOS image, so uv need not be installed locally."
+      puts "Versions already in uv.lock are kept unless pyproject.toml no longer allows them or an"
+      puts "upgrade option is given."
+      puts ""
+      puts "Arguments:"
+      puts "  PLUGIN_DIR                Plugin source directory (optional, default: current directory)"
+      puts ""
+      puts "Options:"
+      puts "  --upgrade                 Upgrade every dependency to the newest version pyproject.toml allows"
+      puts "  --upgrade-package NAME    Upgrade only NAME (repeatable)"
+      puts "  --build VERSION           Then build the plugin gem, as 'rake build VERSION=VERSION'"
+      puts "  -h, --help                Show this help message"
+      exit(0)
+    end
+    plugin_dir = nil
+    upgrade = false
+    upgrade_packages = []
+    build_version = nil
+    args = ARGV[1..]
+    until args.empty?
+      arg = args.shift
+      case arg
+      when '--upgrade'
+        upgrade = true
+      when '--upgrade-package', '--build'
+        value = args.shift
+        abort("ERROR: #{arg} needs a value") if value.nil? || value.start_with?('-')
+        if arg == '--build'
+          build_version = value
+        else
+          upgrade_packages << value
+        end
+      else
+        abort("ERROR: unknown option #{arg}") if arg.start_with?('-')
+        abort("ERROR: give only one PLUGIN_DIR") if plugin_dir
+        plugin_dir = arg
+      end
+    end
+    plugin_dir = File.expand_path(plugin_dir || Dir.pwd)
+    begin
+      OpenC3::PythonWheelBundle.lock(plugin_dir, upgrade: upgrade, upgrade_packages: upgrade_packages)
+    rescue OpenC3::PythonWheelBundle::Error => e
+      abort("ERROR: #{e.message}")
+    end
+    if build_version
+      abort("ERROR: #{plugin_dir} has no Rakefile to build with") unless File.exist?(File.join(plugin_dir, 'Rakefile'))
+      exit(1) unless system('rake', 'build', "VERSION=#{build_version}", chdir: plugin_dir)
+    end
+
+  when 'bundlewheels'
+    if ARGV[1] == '--help' || ARGV[1] == '-h'
+      puts "Usage: cli bundlewheels [PLUGIN_DIR]"
+      puts ""
+      puts "Bundle the Python wheels a plugin's uv.lock pins into PLUGIN_DIR/#{OpenC3::PythonWheelBundle::WHEELS_DIR}/"
+      puts "so the plugin installs with no package index. Runs only when the plugin's"
+      puts "pyproject.toml sets offline_install = true; otherwise bundles nothing and warns"
+      puts "if a #{OpenC3::PythonWheelBundle::WHEELS_DIR}/ is left over, since the gem would still package it."
+      puts "The plugin Rakefile runs this before 'gem build'."
+      puts ""
+      puts "  [tool.openc3]"
+      puts "  offline_install = true"
+      puts "  # Optional, default is the machine running the build:"
+      puts "  python_platforms = [\"x86_64-manylinux_2_28\", \"aarch64-manylinux_2_28\"]"
+      puts "  python_version = \"3.13\""
+      puts ""
+      puts "Arguments:"
+      puts "  PLUGIN_DIR        Plugin source directory (optional, default: current directory)"
+      puts ""
+      puts "Options:"
+      puts "  -h, --help        Show this help message"
+      exit(0)
+    end
+    begin
+      OpenC3::PythonWheelBundle.build(ARGV[1] || Dir.pwd)
+    rescue OpenC3::PythonWheelBundle::Error => e
+      abort("ERROR: #{e.message}")
+    end
+
+  when 'verifywheels'
+    if ARGV[1].nil? || ARGV[1] == '--help' || ARGV[1] == '-h'
+      puts "Usage: cli verifywheels PLUGIN.gem [--python-platform PLATFORM]... [--python-version VERSION]"
+      puts ""
+      puts "Report whether a plugin built with [tool.openc3] offline_install can install its Python"
+      puts "dependencies from its bundled wheels alone. Checks every bundled wheel against the sha256"
+      puts "in the gem's uv.lock, then installs offline for each target and lists the wheel that"
+      puts "serves each locked package. Needs no network. Exits 1 if any check fails."
+      puts ""
+      puts "Arguments:"
+      puts "  PLUGIN.gem        Plugin gem file, or plugin source directory (required)"
+      puts ""
+      puts "Options:"
+      puts "  --python-platform PLATFORM  Check this uv --python-platform instead of the plugin's"
+      puts "                              python_platforms (repeatable). Without either, checks this machine."
+      puts "  --python-version VERSION    Check this Python version instead of the plugin's python_version"
+      puts "  -h, --help                  Show this help message"
+      exit(ARGV[1].nil? ? 1 : 0)
+    end
+    platforms = []
+    version = nil
+    args = ARGV[2..]
+    until args.empty?
+      option = args.shift
+      value = args.shift
+      abort("ERROR: #{option} needs a value") if value.nil?
+      case option
+      when '--python-platform' then platforms << value
+      when '--python-version' then version = value
+      else abort("ERROR: unknown option #{option}")
+      end
+    end
+    begin
+      passed = OpenC3::PythonWheelBundle.verify(ARGV[1], python_platforms: platforms.empty? ? nil : platforms, python_version: version)
+      exit(1) unless passed
+    rescue OpenC3::PythonWheelBundle::Error => e
+      abort("ERROR: #{e.message}")
     end
 
   else # Unknown task

@@ -19,6 +19,14 @@ require 'openc3/system/system'
 
 module OpenC3
   module InterfaceDecomCommon
+    # Names of the length items owned by the variable sized items in item_names
+    def variable_length_item_names(packet, item_names)
+      item_names.filter_map do |name|
+        item = packet.items[name.to_s.upcase]
+        item.variable_bit_size['length_item_name'].upcase if item&.variable_bit_size
+      end
+    end
+
     def handle_inject_tlm(inject_tlm_json)
       inject_tlm_hash = JSON.parse(inject_tlm_json, allow_nan: true, create_additions: true)
       target_name = inject_tlm_hash['target_name']
@@ -27,7 +35,12 @@ module OpenC3
       type = inject_tlm_hash['type'].to_s.intern
       packet = System.telemetry.packet(target_name, packet_name)
       if item_hash
+        length_item_names = variable_length_item_names(packet, item_hash.keys)
         item_hash.each do |name, value|
+          # Writing the variable sized item sets its length item, and writing the
+          # length item first would make the item's current size disagree with the buffer
+          next if length_item_names.include?(name.to_s.upcase)
+
           packet.write(name.to_s, value, type)
         end
       end
@@ -42,8 +55,7 @@ module OpenC3
     def handle_inject_tlm_with_ack(inject_tlm_json, msg_id)
       inject_tlm_hash = JSON.parse(inject_tlm_json, allow_nan: true, create_additions: true)
       target_name = inject_tlm_hash['target_name']
-      # Ack on the db_shard of the target where DecomInterfaceTopic.inject_tlm waits for it
-      db_shard = Store.db_shard_for_target(target_name, scope: @scope)
+      # The ack topic routes to the target's db_shard where DecomInterfaceTopic.inject_tlm waits for it
       ack_topic = "{#{@scope}__ACKCMD}TARGET__#{target_name}"
       begin
         handle_inject_tlm(inject_tlm_json)
@@ -58,7 +70,7 @@ module OpenC3
           result: error.message
         }
       end
-      Topic.write_topic(ack_topic, msg_hash, db_shard: db_shard)
+      Topic.write_topic(ack_topic, msg_hash)
     end
 
     def handle_build_cmd(build_cmd_json, msg_id)
@@ -68,7 +80,6 @@ module OpenC3
       cmd_params = build_cmd_hash['cmd_params']
       range_check = build_cmd_hash['range_check']
       raw = build_cmd_hash['raw']
-      db_shard = Store.db_shard_for_target(target_name, scope: @scope)
       ack_topic = "{#{@scope}__ACKCMD}TARGET__#{target_name}"
       begin
         command = System.commands.build_cmd(target_name, cmd_name, cmd_params, range_check, raw)
@@ -90,14 +101,13 @@ module OpenC3
           result: error.message
         }
       end
-      Topic.write_topic(ack_topic, msg_hash, db_shard: db_shard)
+      Topic.write_topic(ack_topic, msg_hash)
     end
 
     def handle_get_tlm_buffer(get_tlm_buffer_json, msg_id)
       get_tlm_buffer_hash = JSON.parse(get_tlm_buffer_json, allow_nan: true, create_additions: true)
       target_name = get_tlm_buffer_hash['target_name']
       packet_name = get_tlm_buffer_hash['packet_name']
-      db_shard = Store.db_shard_for_target(target_name, scope: @scope)
       ack_topic = "{#{@scope}__ACKCMD}TARGET__#{target_name}"
       begin
         packet = System.telemetry.packet(target_name, packet_name)
@@ -122,7 +132,7 @@ module OpenC3
           result: error.message
         }
       end
-      Topic.write_topic(ack_topic, msg_hash, db_shard: db_shard)
+      Topic.write_topic(ack_topic, msg_hash)
     end
   end
 end

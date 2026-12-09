@@ -19,9 +19,9 @@ from openc3.config.config_parser import ConfigParser
 from openc3.top_level import kill_thread
 from openc3.topics.topic import Topic
 from openc3.utilities.bucket_utilities import BucketUtilities
+from openc3.utilities.db_shard_resolver import DbShardResolver
 from openc3.utilities.logger import Logger
 from openc3.utilities.sleeper import Sleeper
-from openc3.utilities.store import Store
 from openc3.utilities.string import build_timestamped_filename
 from openc3.utilities.time import from_nsec_from_epoch, to_timestamp
 
@@ -51,14 +51,16 @@ class LogWriter:
     cycle_sleeper = None
 
     @staticmethod
-    def db_shard_for_topic(redis_topic):
-        """The db_shard of a target topic like DEFAULT__DECOM__{INST}__HEALTH_STATUS
-        or db_shard 0 for a topic without a target"""
-        scope, _, rest = redis_topic.removeprefix("{").partition("__")
-        # The target is a {TARGET} part between two others, e.g. DECOM__{INST}__HEALTH_STATUS
-        parts = rest.split("__")[1:-1]
-        target = next((part for part in parts if len(part) > 2 and part[0] == "{" and part[-1] == "}"), None)
-        return Store.db_shard_for_target(target[1:-1], scope=scope) if scope and target else 0
+    def db_shard_for_topic(redis_topic: str) -> int:
+        """Return the db_shard of a topic, see DbShardResolver.for_topic.
+
+        Args:
+            redis_topic: A target topic like DEFAULT__DECOM__{INST}__HEALTH_STATUS.
+
+        Returns:
+            The target's db_shard or 0 for a topic without a target.
+        """
+        return DbShardResolver.for_topic(redis_topic)
 
     # self.param remote_log_directory [String] The path to store the log files
     # self.param logging_enabled [Boolean] Whether to start with logging enabled
@@ -234,16 +236,22 @@ class LogWriter:
             if self.cancel_threads or LogWriter.cycle_sleeper.sleep(sleep_time):
                 break
 
-    # Trims the Redis streams for log files whose cleanup delay has expired
-    # Assumes the instance mutex has already been taken
-    def trim_due_cleanups(self, utc_now):
+    def trim_due_cleanups(self, utc_now: datetime) -> None:
+        """Trim the Redis streams for log files whose cleanup delay has expired.
+
+        Each stream is trimmed on its own db_shard. Assumes the instance mutex has
+        already been taken.
+
+        Args:
+            utc_now: The current time, compared against the cleanup times.
+        """
         indexes_to_clear = []
         for index, cleanup_time in enumerate(self.cleanup_times):
             if cleanup_time <= utc_now:
                 # Now that the file is in S3, trim the Redis stream up until the previous file.
                 # This keeps one minute of data in Redis
                 for redis_topic, cleanup_offset in self.cleanup_offsets[index].items():
-                    Topic.trim_topic(redis_topic, cleanup_offset, db_shard=LogWriter.db_shard_for_topic(redis_topic))
+                    Topic.trim_topic(redis_topic, cleanup_offset)
                 indexes_to_clear.append(index)
         if len(indexes_to_clear) > 0:
             for index in indexes_to_clear:
@@ -299,14 +307,14 @@ class LogWriter:
                 self.enforce_time_order
                 and self.previous_time_nsec_since_epoch
                 and (self.previous_time_nsec_since_epoch > time_nsec_since_epoch)
+                and not self.out_of_order
             ):
                 # Warning= Creating new files here can cause lots of files to be created if packets make it through out of order:
                 # Changed to just a warning to prevent file thrashing
-                if not self.out_of_order:
-                    Logger.warn(
-                        f"Log writer out of order time detected (increase buffer depth?): {from_nsec_from_epoch(self.previous_time_nsec_since_epoch)} {from_nsec_from_epoch(time_nsec_since_epoch)}"
-                    )
-                    self.out_of_order = True
+                Logger.warn(
+                    f"Log writer out of order time detected (increase buffer depth?): {from_nsec_from_epoch(self.previous_time_nsec_since_epoch)} {from_nsec_from_epoch(time_nsec_since_epoch)}"
+                )
+                self.out_of_order = True
         # This is needed for the redis offset marker entry at the end of the log file
         if redis_topic and redis_offset:
             self.last_offsets[redis_topic] = redis_offset

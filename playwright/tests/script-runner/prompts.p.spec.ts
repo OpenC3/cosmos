@@ -15,6 +15,7 @@
 import type { Page } from '@playwright/test'
 import type { Utilities } from '../../utilities'
 import { expect, test } from '../fixture'
+import { openFile } from './helpers'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -118,6 +119,7 @@ const languages = [
       `puts "${label}:#{${v}} #{${v}.class}"`,
     types: { int: 'Integer', float: 'Float', string: 'String' },
     multiOut: 'Multiple input: ["abc123", "ghi789"]',
+    kwarg: (name: string, value: string) => `${name}: ${value}`,
   },
   {
     name: 'python',
@@ -133,6 +135,7 @@ const languages = [
       `print(f"${label}:{${v}} {type(${v}).__name__}")`,
     types: { int: 'int', float: 'float', string: 'str' },
     multiOut: "Multiple input: ['abc123', 'ghi789']",
+    kwarg: (name: string, value: string) => `${name}=${value}`,
   },
 ]
 const cancelCases = [
@@ -347,6 +350,36 @@ ${L.typed('string', 'value')}`,
           'Ok',
         )
       })
+
+      test('prompt displays a bucket file preformatted', async ({
+        page,
+        utils,
+      }) => {
+        // One file per language since the tests run in parallel
+        const file = `INST/tmp/prompt_bucket_file_${L.name}.txt`
+        const bucketFile = `config/DEFAULT/targets_modified/${file}`
+        await scriptWithDialogCompletes(
+          page,
+          `put_target_file("${file}", "line 1\\n    indented line 2\\n")
+value = prompt("Review file", ${L.kwarg('bucket_file', `"${bucketFile}"`)})
+delete_target_file("${file}")
+${L.print('value')}`,
+          async () => {
+            await expect(page.locator('.v-dialog')).toContainText(
+              'Review file',
+              { timeout: 20000 },
+            )
+            const content = page.locator('[data-test=prompt-bucket-file]')
+            await expect(content).toBeVisible()
+            // Leading whitespace and newlines are kept exactly
+            expect(await content.textContent()).toBe(
+              'line 1\n    indented line 2\n',
+            )
+            await page.locator('.v-dialog >> button:has-text("Ok")').click()
+          },
+          'Ok',
+        )
+      })
     })
 
     test.describe('canceling prompts', () => {
@@ -383,27 +416,6 @@ ${L.print('value')}`)
       }
     })
   })
-}
-
-async function openFile(page: Page, utils: Utilities, filename: string) {
-  await page.locator('[data-test=script-runner-file]').click()
-  await page.locator('text=Open File').click()
-  await utils.sleep(500) // Allow background data to fetch
-  await expect(
-    page.locator('.v-dialog').getByText('INST2', { exact: true }),
-  ).toBeVisible()
-  await page.locator('[data-test=file-open-save-search] input').fill(filename)
-  await page.locator(`text=${filename}`).click()
-  await page.locator('[data-test=file-open-save-submit-btn]').click()
-  await expect(page.locator('.v-dialog')).not.toBeVisible()
-
-  // Check for potential "<User> is editing this script"
-  // This can happen if we had to do a retry on this test
-  const someone = page.getByText('is editing this script')
-  if (await someone.isVisible()) {
-    await page.locator('[data-test="unlock-button"]').click()
-    await page.locator('[data-test="confirm-dialog-force unlock"]').click()
-  }
 }
 
 // Open the file chooser, select files and click Ok.

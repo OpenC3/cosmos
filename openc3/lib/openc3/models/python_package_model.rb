@@ -16,6 +16,7 @@ require 'open3'
 require 'set'
 require 'openc3/utilities/process_manager'
 require 'openc3/utilities/pypi_url'
+require 'openc3/utilities/python_venv'
 require 'openc3/api/api'
 require 'pathname'
 require 'json'
@@ -29,10 +30,12 @@ module OpenC3
     extend Api
 
     DIST_INFO =  '.dist-info'
-    PLUGIN_VENVS_DIR = '/gems/plugin_venvs'       # Per-plugin isolated venvs created by uvinstall
+    PLUGIN_VENVS_DIR = PythonVenv::PLUGIN_VENVS_DIR # Per-plugin isolated venvs created by uvinstall
     SYSTEM_VENV_DIR = '/openc3/python/.venv'       # Core openc3 Python library venv (read-only)
     DEFAULT_UV_CACHE_DIR = '/gems/uv'              # UV wheel cache, seeded from the Docker image at init
     UPLOADS_DIR_NAME = 'uploads'                   # Subdirectory under UV cache for uploaded .whl files
+    # UV cache wheel buckets keyed by a digest of their source, one level deeper than pypi/
+    HASHED_UV_BUCKETS = %w(index url path).freeze
 
     # Normalize a package name to lowercase with hyphens (PEP 503 canonical form)
     def self.normalize_pkg_name(name)
@@ -72,7 +75,8 @@ module OpenC3
       [name, version]
     end
 
-    def self.names
+    # @param scope [String] only plugin venvs in this scope are listed
+    def self.names(scope:)
       result = {}
 
       # Collect all packages available in the UV download cache
@@ -82,17 +86,11 @@ module OpenC3
       result['cached'] = cached.sort unless cached.empty?
 
       # Collect packages from per-plugin venvs
-      if File.directory?(PLUGIN_VENVS_DIR)
-        Dir.glob("#{PLUGIN_VENVS_DIR}/*/").each do |plugin_dir|
-          plugin_name = File.basename(plugin_dir)
-          venv_dir = File.join(plugin_dir, '.venv')
-          next unless File.directory?(venv_dir)
-
-          # Always include plugin venvs even if empty so they remain visible
-          # in the Admin UI and selectable as install targets
-          packages = packages_in_venv(venv_dir)
-          result[plugin_name] = packages.sort
-        end
+      each_scope_venv(scope) do |plugin_name, venv_dir|
+        # Always include plugin venvs even if empty so they remain visible
+        # in the Admin UI and selectable as install targets
+        packages = packages_in_venv(venv_dir)
+        result[plugin_name] = packages.sort
       end
 
       # Also collect packages from the shared venv for backwards compatibility
@@ -131,16 +129,18 @@ module OpenC3
     end
 
     # List unique packages in the UV download cache.
-    # UV cache structure: wheels-v<N>/<registry>/<package-name>/<version-pytag-abitag-platform>
+    # UV cache structure for PyPI: wheels-v<N>/pypi/<package-name>/<version-pytag-abitag-platform>
     # e.g. wheels-v6/pypi/numpy/2.4.6-cp312-cp312-musllinux_1_2_aarch64
+    # Every other index (a PYPI_URL mirror, a private index, or the find-links
+    # directory of a plugin's bundled wheels) is filed one level deeper under a
+    # hash of its URL: wheels-v<N>/index/<digest>/<package-name>/<version-entry>
     # Also scans the uploads/ subdirectory for user-uploaded .whl files.
     def self.cached_packages
       cache_dir = ENV.fetch('UV_CACHE_DIR', DEFAULT_UV_CACHE_DIR)
       return [] unless File.directory?(cache_dir)
 
       packages = Set.new
-      # Glob 4 levels deep: wheels-v<N>/<registry>/<package-name>/<version-entry>
-      Dir.glob("#{cache_dir}/wheels-v*/*/*/*").each do |entry|
+      add_version_entry = lambda do |entry|
         basename = File.basename(entry)
         # Skip UV metadata sidecar files (.http, .msgpack)
         next if basename.end_with?('.http', '.msgpack')
@@ -152,6 +152,18 @@ module OpenC3
         # Parent directory name is the package name
         pkg_name = File.basename(File.dirname(entry)).tr('_', '-').downcase
         packages.add("#{pkg_name}-#{match[1]}")
+      end
+      # Glob 4 levels deep: wheels-v<N>/<bucket>/<package-name or digest>/<version-entry or package-name>
+      Dir.glob("#{cache_dir}/wheels-v*/*/*/*").each do |entry|
+        bucket = File.basename(File.dirname(File.dirname(entry)))
+        if HASHED_UV_BUCKETS.include?(bucket)
+          # entry is <bucket>/<digest>/<package-name>; its children are the versions
+          next unless File.directory?(entry)
+
+          Dir.children(entry).each { |child| add_version_entry.call(File.join(entry, child)) }
+        else
+          add_version_entry.call(entry)
+        end
       end
 
       # Scan uploaded wheels stored at <cache_dir>/uploads/*.whl
@@ -198,6 +210,8 @@ module OpenC3
     end
 
     def self.put(package_file_path, package_install: true, scope:, plugin: nil)
+      # Reject a bad venv name before the upload is copied into the shared cache
+      plugin_venv_dir(plugin, scope: scope) if plugin
       if File.file?(package_file_path)
         package_filename = File.basename(package_file_path)
         FileUtils.mkdir_p("#{ENV.fetch('PYTHONUSERBASE')}/cache") unless Dir.exist?("#{ENV.fetch('PYTHONUSERBASE')}/cache")
@@ -250,8 +264,10 @@ module OpenC3
       pip_args = PypiUrl.build_args(pypi_url) + [package_file_path]
       spawn_env = {}
       if plugin
-        venv_path = "#{PLUGIN_VENVS_DIR}/#{plugin}/.venv"
-        spawn_env['PIPINSTALL_VENV'] = venv_path
+        spawn_env['PIPINSTALL_VENV'] = plugin_venv_dir(plugin, scope: scope)
+        # The install runs in the background, so pipinstall does the purge that
+        # PluginModel.install_phase2 does with PythonVenv.purge_reserved_packages
+        spawn_env['PIPINSTALL_RESERVED_PACKAGES'] = PythonVenv::RESERVED_PACKAGES.join(' ')
       end
       result = OpenC3::ProcessManager.instance.spawn(["/openc3/bin/pipinstall"] + pip_args, "package_install", package_filename, Time.now + 3600.0, scope: scope, env: spawn_env)
       return result.name
@@ -264,33 +280,57 @@ module OpenC3
       Logger.info "Uninstalling package: #{name}"
       pip_args = [package_name]
       spawn_env = {}
-      if plugin
-        venv_path = "#{PLUGIN_VENVS_DIR}/#{plugin}/.venv"
-        spawn_env['PIPINSTALL_VENV'] = venv_path
-      end
+      spawn_env['PIPINSTALL_VENV'] = plugin_venv_dir(plugin, scope: scope) if plugin
       result = OpenC3::ProcessManager.instance.spawn(["/openc3/bin/pipuninstall"] + pip_args, "package_uninstall", name, Time.now + 3600.0, scope: scope, env: spawn_env)
       return result.name
     end
 
-    # Returns a hash of plugin_name => "uv pip list" text output for each plugin venv.
-    def self.trees
+    # Returns a hash of plugin_name => "uv pip list" text output for each plugin
+    # venv in +scope+.
+    def self.trees(scope:)
       result = {}
 
-      if File.directory?(PLUGIN_VENVS_DIR)
-        Dir.glob("#{PLUGIN_VENVS_DIR}/*/").each do |plugin_dir|
-          plugin_name = File.basename(plugin_dir)
-          venv_dir = File.join(plugin_dir, '.venv')
-          next unless File.directory?(venv_dir)
-
-          stdout, status = Open3.capture2('uv', 'pip', 'list', '--python', venv_dir)
-          if status.success? && stdout.lines.length > 2
-            result[plugin_name] = stdout.rstrip
-          end
+      each_scope_venv(scope) do |plugin_name, venv_dir|
+        stdout, status = Open3.capture2('uv', 'pip', 'list', '--python', venv_dir)
+        if status.success? && stdout.lines.length > 2
+          result[plugin_name] = stdout.rstrip
         end
       end
 
       result
     end
+
+    # Yield the directory name and .venv path of each finished plugin venv in
+    # +scope+. A venv uvinstall didn't finish is skipped: scripts and
+    # microservices never use it, so packages listed or uploaded there would
+    # have no effect.
+    def self.each_scope_venv(scope)
+      return unless File.directory?(PLUGIN_VENVS_DIR)
+
+      Dir.glob("#{PLUGIN_VENVS_DIR}/*/").each do |plugin_dir|
+        plugin_name = File.basename(plugin_dir)
+        next unless PythonVenv.scope_venv_name?(plugin_name, scope)
+
+        venv_dir = PythonVenv.complete_venv(plugin_name)
+        yield plugin_name, venv_dir if venv_dir
+      end
+    end
+    private_class_method :each_scope_venv
+
+    # The .venv path for a plugin venv named by the client. The name must be one
+    # PythonVenv.venv_name could have built for this scope, which keeps it
+    # inside PLUGIN_VENVS_DIR and out of other scopes' venvs, and the venv must
+    # be one uvinstall finished, the only kind a plugin uses.
+    def self.plugin_venv_dir(plugin, scope:)
+      plugin = plugin.to_s
+      raise "Plugin '#{plugin}' is not a python venv in scope #{scope}" unless PythonVenv.scope_venv_name?(plugin, scope)
+
+      venv_dir = PythonVenv.complete_venv(plugin)
+      raise "Plugin venv '#{plugin}' was not finished by its install, so the plugin does not use it" unless venv_dir
+
+      venv_dir
+    end
+    private_class_method :plugin_venv_dir
 
     def self.extract_name_and_version(name)
       split_name = name.split('-')

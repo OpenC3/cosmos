@@ -316,6 +316,19 @@ class TestCvtModel(unittest.TestCase):
         self.assertEqual(result[0][0], 1)
         self.assertEqual(result[0][1], "GREEN")
 
+    def test_never_marks_limits_group_values_stale(self):
+        self.update_temp1(rxtime=(time.time() - 10))
+        CvtModel.set(
+            {"TEMPS": 2, "TEMPS__C": "RED", "TEMPS__L": "RED", "RECEIVED_TIMESECONDS": time.time() - 10},
+            "GRP",
+            "LIMITS_GROUP",
+            scope="DEFAULT",
+        )
+        values = [["GRP", "LIMITS_GROUP", "TEMPS", "CONVERTED"], ["INST", "HEALTH_STATUS", "TEMP1", "RAW"]]
+        result = CvtModel.get_tlm_values(values, stale_time=9)
+        self.assertEqual(result[0], ["RED", "RED"])
+        self.assertEqual(result[1][1], "STALE")
+
     def test_returns_overridden_values(self):
         self.update_temp1()
         json_hash = {}
@@ -404,6 +417,33 @@ class TestCvtModel(unittest.TestCase):
         self.assertEqual(
             CvtModel.get_item("INST", "HEALTH_STATUS", "TEMP1", type="WITH_UNITS", scope="DEFAULT"),
             "0",
+        )
+        CvtModel.normalize("INST", "HEALTH_STATUS", "TEMP1", type="ALL", scope="DEFAULT")
+
+    def test_set_item_and_override_store_a_none_formatted_value_as_an_empty_string(self):
+        # Matches Ruby's nil.to_s rather than str(None) which is "None"
+        self.update_temp1()
+        CvtModel.set_item("INST", "HEALTH_STATUS", "TEMP1", None, type="FORMATTED", scope="DEFAULT")
+        self.assertEqual(
+            CvtModel.get_item("INST", "HEALTH_STATUS", "TEMP1", type="FORMATTED", scope="DEFAULT"),
+            "",
+        )
+        CvtModel.set_item("INST", "HEALTH_STATUS", "TEMP1", None, type="ALL", scope="DEFAULT")
+        self.assertEqual(
+            CvtModel.get_item("INST", "HEALTH_STATUS", "TEMP1", type="FORMATTED", scope="DEFAULT"),
+            "",
+        )
+        self.update_temp1()
+        CvtModel.override("INST", "HEALTH_STATUS", "TEMP1", None, type="FORMATTED", scope="DEFAULT")
+        self.assertEqual(
+            CvtModel.get_item("INST", "HEALTH_STATUS", "TEMP1", type="FORMATTED", scope="DEFAULT"),
+            "",
+        )
+        CvtModel.normalize("INST", "HEALTH_STATUS", "TEMP1", type="ALL", scope="DEFAULT")
+        CvtModel.override("INST", "HEALTH_STATUS", "TEMP1", None, type="ALL", scope="DEFAULT")
+        self.assertEqual(
+            CvtModel.get_item("INST", "HEALTH_STATUS", "TEMP1", type="FORMATTED", scope="DEFAULT"),
+            "",
         )
         CvtModel.normalize("INST", "HEALTH_STATUS", "TEMP1", type="ALL", scope="DEFAULT")
 
@@ -625,6 +665,57 @@ class TestCvtModel(unittest.TestCase):
         self.assertNotEqual(packet_name, None)
 
 
+class TestCvtModelDetermineLatestPackets(unittest.TestCase):
+    def setUp(self):
+        self.redis = mock_redis(self)
+        setup_system()
+        patch_caches(self)
+        patcher = patch.object(TargetModel, "item_map_cache", {})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        Store.set(
+            "DEFAULT__INST__item_to_packet_map",
+            json.dumps({"A": ["P1", "P2", "P3"], "B": ["P1", "P2", "P3"], "C": ["P3"]}),
+        )
+        Store.hset("DEFAULT__tlm__INST", "P1", json.dumps({"PACKET_TIMESECONDS": 20.0}))
+        Store.hset("DEFAULT__tlm__INST", "P2", json.dumps({"PACKET_TIMESECONDS": 30.0}))
+        Store.hset("DEFAULT__tlm__INST", "P3", json.dumps({"PACKET_TIMESECONDS": None}))
+
+    def test_returns_the_packet_received_most_recently_for_each_item(self):
+        latest = CvtModel.determine_latest_packets_for_items("INST", ["A", "B", "C"], scope="DEFAULT")
+        # C's only packet was never received so it's returned anyway
+        self.assertEqual(latest, {"A": "P2", "B": "P2", "C": "P3"})
+
+    def test_reads_every_candidate_packet_once_in_a_single_call_however_many_items_share_it(self):
+        packets = {}
+        with (
+            patch.object(self.redis, "hmget", wraps=self.redis.hmget) as hmget,
+            patch.object(self.redis, "hget", wraps=self.redis.hget) as hget,
+        ):
+            CvtModel.determine_latest_packets_for_items("INST", ["A", "B", "C"], scope="DEFAULT", packets=packets)
+        hmget.assert_called_once_with("DEFAULT__tlm__INST", ["P1", "P2", "P3"])
+        self.assertFalse([call for call in hget.call_args_list if call.args[0] == "DEFAULT__tlm__INST"])
+        # The dicts read are returned so values can be looked up without reading them again
+        self.assertCountEqual(packets.keys(), ["P1", "P2", "P3"])
+        self.assertEqual(packets["P2"], {"PACKET_TIMESECONDS": 30.0})
+
+    def test_uses_packets_read_within_the_cache_timeout(self):
+        CvtModel.determine_latest_packets_for_items("INST", ["A"], cache_timeout=10, scope="DEFAULT")
+        with patch.object(self.redis, "hmget", wraps=self.redis.hmget) as hmget:
+            latest = CvtModel.determine_latest_packets_for_items("INST", ["B"], cache_timeout=10, scope="DEFAULT")
+        self.assertEqual(latest, {"B": "P2"})
+        hmget.assert_not_called()
+
+    def test_complains_about_items_which_dont_exist(self):
+        with self.assertRaisesRegex(RuntimeError, "Item 'INST LATEST NOPE' does not exist for scope: DEFAULT"):
+            CvtModel.determine_latest_packets_for_items("INST", ["A", "NOPE"], scope="DEFAULT")
+
+    def test_complains_about_packets_with_no_current_values(self):
+        Store.hdel("DEFAULT__tlm__INST", "P2")
+        with self.assertRaisesRegex(RuntimeError, "Packet 'INST P2' has no current values in CVT"):
+            CvtModel.determine_latest_packets_for_items("INST", ["A"], scope="DEFAULT")
+
+
 # INST is installed on db_shard 1 while SYSTEM stays on db_shard 0. The current
 # values and overrides of a target must live on its db_shard.
 class TestCvtModelMultipleDbShards(unittest.TestCase):
@@ -653,6 +744,16 @@ class TestCvtModelMultipleDbShards(unittest.TestCase):
 
         CvtModel.delete("INST", "HEALTH_STATUS", scope="DEFAULT")
         self.assertIsNone(self.shard1.hget("DEFAULT__tlm__INST", "HEALTH_STATUS"))
+
+    def test_determine_latest_packets_for_items_uses_the_target_db_shard(self):
+        patcher = patch.object(TargetModel, "item_map_cache", {})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.shard1.set("DEFAULT__INST__item_to_packet_map", json.dumps({"A": ["P1", "P2"]}))
+        self.shard1.hset("DEFAULT__tlm__INST", "P1", json.dumps({"PACKET_TIMESECONDS": 50.0}))
+        self.shard1.hset("DEFAULT__tlm__INST", "P2", json.dumps({"PACKET_TIMESECONDS": 40.0}))
+        self.shard0.hset("DEFAULT__tlm__INST", "P2", json.dumps({"PACKET_TIMESECONDS": 60.0}))
+        self.assertEqual(CvtModel.determine_latest_packets_for_items("INST", ["A"], scope="DEFAULT"), {"A": "P1"})
 
     def test_set_item_and_get_item_use_the_target_db_shard(self):
         CvtModel.set_item("INST", "HEALTH_STATUS", "TEMP1", 5, type="ALL", scope="DEFAULT")

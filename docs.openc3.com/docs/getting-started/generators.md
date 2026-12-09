@@ -25,7 +25,8 @@ Different generators handle the `--ruby` / `--python` language flag differently:
 | `target` | Optional. Language is resolved from: (1) the `--ruby`/`--python` flag, (2) the `OPENC3_LANGUAGE` environment variable, (3) the `# LANGUAGE` comment in `plugin.txt`. If none of these are present, the generator aborts. |
 | `microservice` | Same resolution chain as `target`. |
 | `widget` | Ignored. Widgets are JavaScript-only — passing a language flag prints a notice and is otherwise ignored. |
-| `tool`, `tool_vue`, `tool_angular`, `tool_react`, `tool_svelte` | Ignored. Tools are JavaScript-only — the flag is accepted but ignored with a notice. |
+| `panel` | Ignored. Panels are JavaScript-only — passing a language flag prints a notice and is otherwise ignored. |
+| `tool`, `tool_vue` | Ignored. Tools are JavaScript-only — the flag is accepted but ignored with a notice. |
 | `conversion`, `processor`, `limits_response`, `command_validator` | Ignored. Language is inherited from the target's `target.txt` (`LANGUAGE` keyword). Passing the flag prints a notice and is otherwise ignored. |
 
 The language flag must appear **after** the NAME positional argument. `cli generate plugin --python` (with no name) is rejected — use `cli generate plugin MyPlugin --python` instead.
@@ -51,15 +52,19 @@ This creates the following files:
 | Name                      | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | .gitignore                | Tells git to ignore any node_modules directory (for tool development)                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| justfile                  | [just](https://just.systems) recipes that run through `openc3.sh`: `just build X.X.X` builds the plugin. A Python plugin also gets `lock` and `verify` for [offline installs](../configuration/plugins#offline-installs-with-bundled-wheels), plus `sync`, `test`, `lint`, `format`, `typecheck` and `check`. Run `just` to list them. |
 | LICENSE.md                | License for the plugin. COSMOS Plugins should be licensed using the OpenC3 Builder License (OpenC3), MIT or the Apache License.                                                                                                                                                                                                                                                                                                                                                           |
 | openc3-cosmos-gse.gemspec | Gemspec file which should be edited to add user specific information like description, authors, emails, homepage, etc. The name of this file is used in compiling the plugin contents into the final corresponding gem file: e.g. openc3-cosmos-gse-1.0.0.gem. COSMOS plugins should always begin with the openc3-cosmos prefix to make them easily identifiable in the Rubygems repository. The file is formatted as documented at: https://guides.rubygems.org/specification-reference/ |
 | plugin.txt                | COSMOS specific file for Plugin creation. Learn more [here](../configuration/plugins).                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Rakefile                  | Ruby Rakefile configured to support building the plugin by running "openc3.sh cli rake build VERSION=X.X.X" where X.X.X is the plugin version number                                                                                                                                                                                                                                                                                                                                      |
 | README.md                 | Markdown file used to document the plugin                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| requirements.txt          | Python dependencies file (only for Python plugins). You can replace this with a `pyproject.toml` (recommended) and optionally a `uv.lock` for reproducible installs. See note below.                                                                                                                                                                                                                                                                                                      |
+| pyproject.toml            | Python dependencies (only for Python plugins). Add your plugin's dependencies under `dependencies`, then run `uv lock` and commit the `uv.lock` for reproducible installs. See note below.                                                                                                                                                                                                                                                                                                |
+| lib/openc3_cosmos_gse/    | Python package for code shared across the plugin (only for Python plugins). It is named after the plugin, so it does not collide with a same-named module in another plugin's `lib/`.                                                                                                                                                                                                                                                                                                     |
+| .github/workflows/        | GitHub Actions workflows: `unit-tests.yml` runs the plugin's tests, `playwright.yml` installs the plugin into COSMOS and checks it, and `release.yml` builds the gem and creates a release.                                                                                                                                                                                                                                                                                               |
+| .python-version           | Pins the Python version uv uses while you develop the plugin (only for Python plugins). The generator writes the Python minor version of the COSMOS image, so it only creates this file when it runs inside COSMOS, such as with `openc3.sh cli generate`. After upgrading to a COSMOS release with a newer Python, update it with `uv python pin <version>`.                                                                                                                             |
 
 :::note[Python Dependency Management]
-Python plugins can declare dependencies using either `pyproject.toml` (recommended) or `requirements.txt`. When a plugin is installed, COSMOS creates an isolated UV virtual environment for it, so each plugin's dependencies are fully isolated from other plugins.
+Python plugins declare dependencies in `pyproject.toml`. `requirements.txt` is deprecated: COSMOS still installs it for existing plugins, but new plugins should not use it. See [plugin Python dependencies](../configuration/plugins.md#phase-2-deploy) to convert one. When a plugin is installed, COSMOS creates an isolated UV virtual environment for it, so each plugin's dependencies are fully isolated from other plugins.
 
 If you use `pyproject.toml`, you can include a `uv.lock` file alongside it to enable reproducible installs via `uv sync --frozen`. This ensures the exact same package versions are installed every time.
 
@@ -113,6 +118,8 @@ This creates the following files and directories:
 | targets/GSE/screens                        | Contains telemetry [screens](../configuration/telemetry-screens.md) for the target                                                                                                                                                                                                                                                                                                                                             |
 | targets/GSE/screens/status.txt             | Example [screen](../configuration/telemetry-screens.md) to display telemetry values                                                                                                                                                                                                                                                                                                                                            |
 | targets/GSE/target.txt                     | [Target](../configuration/target) configuration such as ignoring command and telemetry items and how to process the cmd/tlm files                                                                                                                                                                                                                                                                                              |
+
+A Python target in a plugin that has no `pyproject.toml` yet, such as a Ruby plugin, also gets the Python files the plugin generator creates: `pyproject.toml`, `lib/<package>/__init__.py`, and `.python-version`. The gemspec is updated to package `pyproject.toml` and `uv.lock`. The generator never creates a `requirements.txt`, which is deprecated. If the plugin already has one, the generator leaves it in place and prints a warning.
 
 It also updates the plugin.txt file to add the new target:
 
@@ -240,9 +247,40 @@ It also updates the plugin.txt file to add the new widget:
 WIDGET Helloworld
 ```
 
+## Panel Generator
+
+The panel generator creates the scaffolding for a new panel type for Dashboards. For more information see the [Custom Panels](/docs/guides/custom-panels) guide. It must operate inside an existing COSMOS plugin and requires a CapitalCase panel name ending in `Panel`. The panel type is the name without `Panel`, uppercased. Panels are JavaScript-only, so a `--ruby`/`--python` flag is not required and will be ignored if supplied. For example:
+
+```bash
+openc3-cosmos-gse % openc3.sh cli generate panel
+Usage: cli generate panel NAME
+...
+
+openc3-cosmos-gse % openc3.sh cli generate panel BatteryPanel
+Panel BatteryPanel successfully generated!
+Use it in a dashboard as PANEL BATTERY. Be sure BATTERY does not overlap a built-in panel type: https://docs.openc3.com/docs/guides/custom-panels
+```
+
+This creates the following files and directories:
+
+| Name                        | Description                                                                                                                                         |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| src/BatteryPanel.js         | The panel type definition: label, icon, size, what the panel dialog edits and the panel's settings. Dashboards calls it with the panel SDK.         |
+| src/BatteryPanel.vue        | Fully functional panel which displays one telemetry value with its limits status, using the Composition API and the panel SDK's `useTlmPanel`.      |
+| src/panelSdk.js             | Holds the panel SDK for the plugin's panel components. Shared by every panel in the plugin and only created by the first one.                       |
+| vite-BatteryPanel.config.js | Builds the panel into tools/panels/BATTERY/BATTERY.js.                                                                                              |
+| package.json                | Build script and dependencies. When the plugin already has one, the panel's build is added to its `build` script instead.                           |
+| Rakefile                    | Runs the pnpm build before building the gem. Not changed when the plugin already has a package.json.                                                |
+
+It also updates the plugin.txt file to add the new panel:
+
+```cosmos
+PANEL BATTERY
+```
+
 ## Tool Generator
 
-The tool generator creates the scaffolding for a new COSMOS Tool. It must operate inside an existing COSMOS plugin and requires a tool name. Developing a custom tool requires intensive knowledge of a Javascript framework such as Vue.js, Angular, React, or Svelte. Since all the COSMOS tools are built in Vue.js, that is the recommended framework for new tool development. For additional help on frontend development, see [Running a Frontend Application](../development/developing#running-a-frontend-application). Tools are JavaScript-only, so a `--ruby`/`--python` flag is not required and will be ignored if supplied.
+The tool generator creates the scaffolding for a new COSMOS Tool. It must operate inside an existing COSMOS plugin and requires a tool name. Developing a custom tool requires intensive knowledge of a Javascript framework. The generator creates a Vue.js tool, which is the framework all the COSMOS tools are built in and the recommended framework for new tool development. Older Angular, React, and Svelte templates are archived in the [tool_templates](https://github.com/OpenC3/tool_templates) repo but are no longer maintained. For additional help on frontend development, see [Running a Frontend Application](../development/developing#running-a-frontend-application). Tools are JavaScript-only, so a `--ruby`/`--python` flag is not required and will be ignored if supplied.
 
 ```bash
 openc3-cosmos-gse % openc3.sh cli generate tool

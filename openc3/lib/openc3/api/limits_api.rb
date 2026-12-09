@@ -18,6 +18,8 @@
 require 'openc3/api/target_api'
 require 'openc3/models/cvt_model'
 require 'openc3/packets/packet_item'
+require 'openc3/packets/packet_item_limits'
+require 'openc3/utilities/limits_rollup'
 
 module OpenC3
   module Api
@@ -61,11 +63,10 @@ module OpenC3
     def get_overall_limits_state(ignored_items = nil, manual: false, scope: $openc3_scope, token: $openc3_token)
       # We only need to check out of limits items so call get_out_of_limits() which authorizes
       out_of_limits = get_out_of_limits(scope: scope, token: token)
-      overall = 'GREEN'
 
-      # Build easily matchable ignore list
+      # Build easily matchable ignore list without modifying the caller's list
       if ignored_items
-        ignored_items.map! do |item|
+        ignored_items = ignored_items.map do |item|
           raise "Invalid ignored item: #{item}. Must be [TGT, PKT, ITEM] where ITEM can be nil." if item.length != 3
 
           item.join('__')
@@ -74,27 +75,19 @@ module OpenC3
         ignored_items = []
       end
 
+      states = []
       out_of_limits.each do |target_name, packet_name, item_name, limits_state|
-        # Ignore this item if we match one of the ignored items. Checking against /^#{item}/
-        # allows us to detect matches against a TGT__PKT__ with no item defined.
-        next if ignored_items.detect { |item| "#{target_name}__#{packet_name}__#{item_name}" =~ /^#{item}/ }
+        # Ignore this item if we match one of the ignored items. A key ending in __
+        # has no item so it matches every item in the packet, otherwise the item must
+        # match exactly so ignoring TEMP1 does not also ignore TEMP10.
+        full_name = "#{target_name}__#{packet_name}__#{item_name}"
+        next if ignored_items.detect { |item| item.end_with?('__') ? full_name.start_with?(item) : full_name == item }
 
-        if limits_state == 'RED' || limits_state == 'RED_HIGH' || limits_state == 'RED_LOW'
-          overall = limits_state
-          break # Red is as high as we go so no need to look for more
-        end
-
-        case overall
-          # If our overall state is currently blue or green we can go to any state
-        when 'BLUE', 'GREEN', 'GREEN_HIGH', 'GREEN_LOW'
-          overall = limits_state
-        # else YELLOW - Stay at YELLOW until we find a red
-        end
+        states << limits_state
       end
-      overall = 'GREEN' if overall == 'GREEN_HIGH' || overall == 'GREEN_LOW' || overall == 'BLUE'
-      overall = 'YELLOW' if overall == 'YELLOW_HIGH' || overall == 'YELLOW_LOW'
-      overall = 'RED' if overall == 'RED_HIGH' || overall == 'RED_LOW'
-      return overall
+      overall = LimitsRollup.worst(states)
+      # The overall state has never been BLUE
+      return (overall.nil? or overall == 'BLUE') ? 'GREEN' : overall
     end
 
     # Whether the limits are enabled for the given item
@@ -157,7 +150,7 @@ module OpenC3
     # Get a Hash of all the limits sets defined for an item. Hash keys are the limit
     # set name in uppercase (note there is always a DEFAULT) and the value is an array
     # of limit values: red low, yellow low, yellow high, red high, <green low, green high>.
-    # Green low and green high are optional.
+    # Green low and green high are optional. A red or yellow limit is nil if it isn't defined.
     #
     # For example: {'DEFAULT' => [-80, -70, 60, 80, -20, 20],
     #               'TVAC' => [-25, -10, 50, 55] }
@@ -175,7 +168,8 @@ module OpenC3
       limits = {}
       item = TargetModel.packet_item(target_name, packet_name, item_name, scope: scope)
       item['limits'].each do |key, vals|
-        next unless vals.is_a?(Hash)
+        # Skip non-numeric limits such as SEQUENCE, CHANGE, or STATIC change limits
+        next unless vals.is_a?(Hash) && vals.key?('red_low')
 
         limits[key] = [vals['red_low'], vals['yellow_low'], vals['yellow_high'], vals['red_high']]
         limits[key].concat([vals['green_low'], vals['green_high']]) if vals['green_low']
@@ -196,11 +190,10 @@ module OpenC3
       packet_names.each do |name|
         authorize(permission: 'tlm_set', target_name: target_name, packet_name: name, manual: manual, scope: scope, token: token)
       end
-      if (red_low > yellow_low) || (yellow_low >= yellow_high) || (yellow_high > red_high)
-        raise "Invalid limits specified. Ensure yellow limits are within red limits."
-      end
-      if (green_low && green_high) && ((yellow_low > green_low) || (green_low >= green_high) || (green_high > yellow_high))
-        raise "Invalid limits specified. Ensure green limits are within yellow limits."
+      begin
+        PacketItemLimits.check_values(red_low, yellow_low, yellow_high, red_high, green_low, green_high)
+      rescue ArgumentError => e
+        raise e.message
       end
       # Validate every packet before changing any so an error doesn't leave a partial update.
       # TargetModel.packet returns a cached hash so it must not be modified until validated.
@@ -209,6 +202,12 @@ module OpenC3
         item = packet['items'].find { |packet_item| packet_item['name'] == item_name }
         raise "Item '#{target_name} #{name} #{item_name}' does not exist while setting limits" unless item
         raise "Cannot set_limits on item without any limits" unless item['limits']
+
+        default = item['limits']['DEFAULT']
+        if default.is_a?(Hash) && default['change_type']
+          raise "Cannot set_limits on item '#{target_name} #{name} #{item_name}' with #{default['change_type']} limits"
+        end
+
         [name, packet, item]
       end
       items.each do |name, packet, item|
@@ -223,7 +222,7 @@ module OpenC3
         limits['green_high'] = green_high if green_low && green_high
         item['limits'][limits_set] = limits
 
-        message = "Setting '#{target_name} #{name} #{item_name}' limits to #{red_low} #{yellow_low} #{yellow_high} #{red_high}"
+        message = "Setting '#{target_name} #{name} #{item_name}' limits to #{[red_low, yellow_low, yellow_high, red_high].map { |value| value.nil? ? 'nil' : value }.join(' ')}"
         message << " #{green_low} #{green_high}" if green_low && green_high
         message << " in set #{limits_set} with persistence #{persistence} as enabled #{enabled}"
         Logger.info(message, scope: scope)
@@ -305,26 +304,58 @@ module OpenC3
       end
     end
 
-    # Returns all limits_groups and their members
+    # Returns limits groups and their members. A nested group is the member
+    # <TARGET> LIMITS_GROUP <GROUP>.
+    #
+    # With no target name the groups of every target are keyed by group name. A
+    # group name defined by more than one target is keyed TARGET__GROUP instead
+    # since the name alone doesn't identify the group.
+    #
     # @since 5.0.0 Returns hash with values
+    # @param target_name [String, nil] Only return the groups defined by this target
     # @return [Hash{String => Array<Array<String, String, String>>]
-    def get_limits_groups(manual: false, scope: $openc3_scope, token: $openc3_token)
-      authorize(permission: 'tlm', manual: manual, scope: scope, token: token)
-      TargetModel.limits_groups(scope: scope)
+    def get_limits_groups(target_name = nil, manual: false, scope: $openc3_scope, token: $openc3_token)
+      target_name = target_name.to_s.upcase if target_name
+      authorize(permission: 'tlm', target_name: target_name, manual: manual, scope: scope, token: token)
+      groups = TargetModel.limits_groups(scope: scope).map do |key, items|
+        group_target_name, group_name = LimitsEventTopic.split_limits_group_key(key)
+        [key, group_target_name, group_name, items]
+      end
+      if target_name
+        groups.select { |_key, group_target_name, _group_name, _items| group_target_name == target_name }
+              .to_h { |_key, _group_target_name, group_name, items| [group_name, items] }
+      else
+        counts = groups.map { |group| group[2] }.tally
+        groups.to_h { |key, _group_target_name, group_name, items| [counts[group_name] > 1 ? key : group_name, items] }
+      end
     end
 
     # Enables limits for all the items in the group
     #
-    # @param group_name [String] Name of the group to enable
-    def enable_limits_group(group_name, manual: false, scope: $openc3_scope, token: $openc3_token)
-      _limits_group(group_name, action: :enable, manual: manual, scope: scope, token: token)
+    # Usage:
+    #   enable_limits_group(group_name)
+    #   enable_limits_group(target_name, group_name)
+    #
+    # A group name alone must only be defined by one target
+    #
+    # @param cascade [Boolean] Whether to also enable the nested groups and their items.
+    #   When false only the group itself and the items directly in it are enabled.
+    def enable_limits_group(*args, cascade: true, manual: false, scope: $openc3_scope, token: $openc3_token)
+      _limits_group(args, 'enable_limits_group', action: :enable, cascade: cascade, manual: manual, scope: scope, token: token)
     end
 
     # Disables limits for all the items in the group
     #
-    # @param group_name [String] Name of the group to disable
-    def disable_limits_group(group_name, manual: false, scope: $openc3_scope, token: $openc3_token)
-      _limits_group(group_name, action: :disable, manual: manual, scope: scope, token: token)
+    # Usage:
+    #   disable_limits_group(group_name)
+    #   disable_limits_group(target_name, group_name)
+    #
+    # A group name alone must only be defined by one target
+    #
+    # @param cascade [Boolean] Whether to also disable the nested groups and their items.
+    #   When false only the group itself and the items directly in it are disabled.
+    def disable_limits_group(*args, cascade: true, manual: false, scope: $openc3_scope, token: $openc3_token)
+      _limits_group(args, 'disable_limits_group', action: :disable, cascade: cascade, manual: manual, scope: scope, token: token)
     end
 
     # Returns all defined limits sets
@@ -397,25 +428,42 @@ module OpenC3
     ###########################################################################
 
     # Enables or disables a limits group
-    def _limits_group(group_name, action:, manual:, scope:, token:)
-      authorize(permission: 'tlm_set', manual: manual, scope: scope, token: token)
-      group_name.upcase!
+    def _limits_group(args, method_name, action:, cascade:, manual:, scope:, token:)
+      case args.length
+      when 1
+        target_name = nil
+        group_name = args[0]
+      when 2
+        target_name, group_name = args
+      else
+        # Invalid number of arguments
+        raise "ERROR: Invalid number of arguments (#{args.length}) passed to #{method_name}()"
+      end
+      authorize(permission: 'tlm_set', target_name: target_name&.to_s&.upcase, manual: manual, scope: scope, token: token)
+      key = LimitsEventTopic.find_limits_group(target_name, group_name, scope: scope)
+      target_name, group_name = LimitsEventTopic.split_limits_group_key(key)
       # Items grouped by target and packet so each packet is read and written once
-      items = LimitsEventTopic.limits_group_items(group_name, scope: scope)
-      raise "LIMITS_GROUP #{group_name} undefined. Ensure your telemetry definition contains the line: LIMITS_GROUP #{group_name}" unless items
+      cascade = cascade ? true : false
+      items = LimitsEventTopic.limits_group_items(key, cascade: cascade, scope: scope)
+      # Members can be items of other targets, directly or through nested groups,
+      # so check every target before changing any of them
+      items.each_key do |item_target_name|
+        authorize(permission: 'tlm_set', target_name: item_target_name, manual: manual, scope: scope, token: token)
+      end
 
       enabled = (action == :enable)
-      message = "#{enabled ? 'Enabling' : 'Disabling'} Limits Group: #{group_name}"
+      message = "#{enabled ? 'Enabling' : 'Disabling'} Limits Group: #{[target_name, group_name].compact.join(' ')}"
+      message += " (not nested groups)" unless cascade
       Logger.info(message, scope: scope)
 
-      items.each do |target_name, packets|
+      items.each do |item_target_name, packets|
         packets.each do |packet_name, item_names|
-          packet = TargetModel.packet(target_name, packet_name, scope: scope)
+          packet = TargetModel.packet(item_target_name, packet_name, scope: scope)
           item_names_hash = item_names.to_h { |name| [name, true] }
           packet['items'].each do |item|
             item['limits']['enabled'] = enabled if item_names_hash[item['name']]
           end
-          TargetModel.set_packet(target_name, packet_name, packet, scope: scope)
+          TargetModel.set_packet(item_target_name, packet_name, packet, scope: scope)
         end
       end
 
@@ -426,6 +474,10 @@ module OpenC3
       # small no matter how many items the group contains.
       event = { type: :LIMITS_GROUP_ENABLE_STATE, group_name: group_name,
                 enabled: enabled, time_nsec: Time.now.to_nsec_from_epoch, message: message }
+      # Groups stored before they were owned by a target have no target name
+      event[:target_name] = target_name if target_name
+      # Readers expand nested groups unless the event says not to
+      event[:cascade] = false unless cascade
       LimitsEventTopic.write(event, scope: scope)
     end
 

@@ -17,6 +17,7 @@
 
 require 'json'
 require 'openc3/utilities/script'
+require 'openc3/utilities/script_env'
 require 'openc3/utilities/config_overlay'
 require 'openc3/models/setting_model'
 require 'openc3/models/target_model'
@@ -61,16 +62,17 @@ class ScriptsController < ApplicationController
     venvs_dir = OpenC3::PythonVenv::PLUGIN_VENVS_DIR
     result = []
     if File.directory?(venvs_dir)
-      # Venv directories are named "<scope>__<plugin>" by
-      # PluginModel.plugin_venv_name, so match that prefix to keep each scope's
-      # venvs private to it. The same tr() the name is built with is applied
-      # here, which also leaves no glob metacharacters in the pattern.
-      prefix = "#{scope}__".tr('^a-zA-Z0-9_-', '_')
+      # Matching the scope prefix keeps each scope's venvs private to it. The
+      # prefix is sanitized like a venv name, so it has no glob metacharacters.
+      prefix = OpenC3::PythonVenv.scope_prefix(scope)
       Dir.glob("#{venvs_dir}/#{prefix}*/").each do |plugin_dir|
         name = File.basename(plugin_dir)
-        next unless File.exist?(File.join(plugin_dir, '.uv_managed'))
-        next unless File.directory?(File.join(plugin_dir, '.venv'))
-        result << { name: name, venv: File.join(plugin_dir, '.venv') }
+        # The glob also matches scope "<scope>_"'s venvs, so check the name too
+        next unless OpenC3::PythonVenv.scope_venv_name?(name, scope)
+
+        # Only venvs whose uvinstall finished, the same ones scripts can run in
+        venv = OpenC3::PythonVenv.complete_venv(name)
+        result << { name: name, venv: venv } if venv
       end
     end
     render json: result
@@ -99,8 +101,11 @@ class ScriptsController < ApplicationController
         plugin = OpenC3::TargetModel.plugin_version_label(name.split('/')[0], scope: scope)
         ::VersionStore.seed_initial_if_empty(scope: scope, name: name, body: file, plugin: plugin)
       end
+      # Users who can edit take the lock on open so no one else edits the script
+      # at the same time. Read-only users never take it, so they can view a
+      # script without locking out the people who can edit it.
       locked = Script.locked?(scope, name)
-      unless locked
+      if !locked and authorized?('script_edit')
         Script.lock(scope, name, username())
       end
       breakpoints = Script.get_breakpoints(scope, name)
@@ -128,7 +133,7 @@ class ScriptsController < ApplicationController
     return unless authorization('script_view')
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
-    unless lifecycle_enabled?()
+    unless Script.lifecycle_enabled?
       render json: { status: 'error', message: 'Script lifecycle is not enabled' }, status: :bad_request
       return
     end
@@ -142,7 +147,7 @@ class ScriptsController < ApplicationController
     return unless authorization('script_edit')
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
-    unless lifecycle_enabled?()
+    unless Script.lifecycle_enabled?
       render json: { status: 'error', message: 'Script lifecycle is not enabled' }, status: :bad_request
       return
     end
@@ -188,7 +193,7 @@ class ScriptsController < ApplicationController
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
     return unless authorize_overlay_write(name)
-    if lifecycle_enabled?() and lifecycle_state(scope, name) == 'approved'
+    if Script.lifecycle_enabled? and lifecycle_state(scope, name) == 'approved'
       render json: { status: 'error', message: 'Script is approved and cannot be modified. Move it back to review to edit.' }, status: :forbidden
       return
     end
@@ -229,7 +234,7 @@ class ScriptsController < ApplicationController
     return unless authorization('script_run', target_name: target_name)
     # Users with only the script_run (runner) permission may only run
     # approved scripts. Users who can edit may run any lifecycle state.
-    if lifecycle_enabled?() and (state = lifecycle_state(scope, name)) and state != 'approved' and !authorization('script_edit')
+    if Script.lifecycle_enabled? and (state = lifecycle_state(scope, name)) and state != 'approved' and !authorization('script_edit')
       return
     end
     # TODO 7.0: Should suiteRunner be snake case?
@@ -246,6 +251,21 @@ class ScriptsController < ApplicationController
     end
     disconnect = params[:disconnect] == 'disconnect'
     environment = params[:environment]
+    # Check the type before presence, which turns false and " " into nil
+    unless environment.nil? or environment.is_a?(Array)
+      render json: { status: 'error', message: 'environment must be an array of key / value pairs' }, status: :bad_request
+      return
+    end
+    environment = environment.presence
+    # Reserved names (OPENC3_*, LD_*, proxies, etc.) are also skipped when the
+    # script spawns, but reject them here so the caller sees why
+    if environment
+      key_error = environment.lazy.filter_map { |env| OpenC3::ScriptEnv.key_error(env.respond_to?(:key?) ? env['key'] : nil) }.first
+      if key_error
+        render json: { status: 'error', message: key_error }, status: :bad_request
+        return
+      end
+    end
     python_venv = params[:pythonVenv]
     running_script_id = Script.run(scope, name, suite_runner, disconnect, environment, user_full_name(), username(), line_no, end_line_no, python_venv)
     if running_script_id
@@ -281,7 +301,7 @@ class ScriptsController < ApplicationController
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
     return unless authorize_overlay_write(name)
-    if lifecycle_enabled?() and lifecycle_state(scope, name) == 'approved'
+    if Script.lifecycle_enabled? and lifecycle_state(scope, name) == 'approved'
       render json: { status: 'error', message: 'Script is approved and cannot be deleted. Move it back to review to delete.' }, status: :forbidden
       return
     end
@@ -398,16 +418,6 @@ class ScriptsController < ApplicationController
       return "Invalid method: #{method.inspect}"
     end
     nil
-  end
-
-  # Whether the Script Lifecycle feature is active: the Admin/Settings flag is
-  # on AND the git-backed version store is available (Enterprise). Both are
-  # required since the lifecycle is tracked as git commits/tags.
-  def lifecycle_enabled?
-    return false unless Script.lifecycle_enabled?
-    setting = OpenC3::SettingModel.get(name: 'script_runner_lifecycle')
-    return false unless setting
-    setting['data'] == true or setting['data'] == 'true'
   end
 
   # Current lifecycle state for the create/run/destroy gates. The lookup hits

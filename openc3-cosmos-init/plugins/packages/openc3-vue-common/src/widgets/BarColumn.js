@@ -13,6 +13,7 @@
 
 import Widget from './Widget'
 import { OpenC3Api } from '@openc3/js-common/services'
+import { fillLimitsForBar, LIMITS_COLORS } from '../util/limitsDisplay'
 
 export default {
   mixins: [Widget],
@@ -27,6 +28,10 @@ export default {
       yellowHigh: 0,
       redHigh: 0,
       blue: 0,
+      // Colors of the outer zones, which are yellow or green rather than red
+      // when the red or yellow limits aren't defined
+      lowEdgeColor: LIMITS_COLORS.red,
+      highEdgeColor: LIMITS_COLORS.red,
       api: null,
       limitsSettings: {
         DEFAULT: [],
@@ -57,6 +62,8 @@ export default {
         '--greenlow-width': this.greenLow + '%',
         '--greenhigh-width': this.greenHigh + '%',
         '--blue-width': this.blue + '%',
+        '--redlow-color': this.lowEdgeColor,
+        '--redhigh-color': this.highEdgeColor,
       }
     },
     selectedLimitsSet: function () {
@@ -97,8 +104,7 @@ export default {
 
     this.$emit('addItem', this.valueId)
   },
-  destroyed() {
-    this.$emit('deleteItem', this.valueId)
+  unmounted() {
     clearInterval(this.currentSetRefreshInterval)
   },
   methods: {
@@ -106,6 +112,12 @@ export default {
       if (!limitsSettings) {
         return
       }
+      // Fill in undefined (null) limits. This returns a copy so the
+      // limitsSettings from the server aren't modified below.
+      const filled = fillLimitsForBar(limitsSettings)
+      limitsSettings = filled.limits
+      this.lowEdgeColor = LIMITS_COLORS[filled.lowEdge]
+      this.highEdgeColor = LIMITS_COLORS[filled.highEdge]
       // By default the red bars take 10% of the display
       this.redLow = 10
       this.redHigh = 10

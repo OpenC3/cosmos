@@ -208,13 +208,15 @@ class XtceConverter:
                 )
                 comparison_list = etree.SubElement(restriction, f"{{{self.XTCE_NAMESPACE}}}ComparisonList")
                 for item in packet.id_items:
+                    comparison_attrs = {"parameterRef": item.name, "value": str(item.id_value)}
+                    # The value is the raw ID value. useCalibratedValue defaults to true, which
+                    # makes the value a state name for an enumerated parameter.
+                    if item.states:
+                        comparison_attrs["useCalibratedValue"] = "false"
                     etree.SubElement(
                         comparison_list,
                         f"{{{self.XTCE_NAMESPACE}}}Comparison",
-                        attrib={
-                            "parameterRef": item.name,
-                            "value": str(item.id_value),
-                        },
+                        attrib=comparison_attrs,
                     )
             else:
                 container = etree.SubElement(
@@ -752,19 +754,15 @@ class XtceConverter:
             if limits_set == "DEFAULT":
                 alarm = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}DefaultAlarm")
                 ranges = etree.SubElement(alarm, f"{{{self.XTCE_NAMESPACE}}}StaticAlarmRanges")
-                etree.SubElement(
-                    ranges,
-                    f"{{{self.XTCE_NAMESPACE}}}WarningRange",
-                    attrib={
-                        "minInclusive": str(limits_values[1]),
-                        "maxInclusive": str(limits_values[2]),
-                    },
-                )
-                etree.SubElement(
-                    ranges,
-                    f"{{{self.XTCE_NAMESPACE}}}CriticalRange",
-                    attrib={
-                        "minInclusive": str(limits_values[0]),
-                        "maxInclusive": str(limits_values[3]),
-                    },
-                )
+                # Undefined (None) limits are left out to create one sided ranges
+                for range_name, low, high in [
+                    ("WarningRange", limits_values[1], limits_values[2]),
+                    ("CriticalRange", limits_values[0], limits_values[3]),
+                ]:
+                    attrib = {}
+                    if low is not None:
+                        attrib["minInclusive"] = str(low)
+                    if high is not None:
+                        attrib["maxInclusive"] = str(high)
+                    if attrib:
+                        etree.SubElement(ranges, f"{{{self.XTCE_NAMESPACE}}}{range_name}", attrib=attrib)

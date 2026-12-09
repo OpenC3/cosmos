@@ -17,8 +17,12 @@
 
 import contextlib
 import json
+import warnings
+from collections.abc import Sequence
+from typing import Any
 
 from openc3.api import WHITELIST
+from openc3.api.api_types import OverrideValueType, ValueType
 from openc3.environment import OPENC3_SCOPE
 from openc3.models.cvt_model import CvtModel
 from openc3.models.interface_model import InterfaceModel
@@ -33,7 +37,7 @@ from openc3.utilities.extract import (
     extract_fields_from_tlm_text,
 )
 from openc3.utilities.questdb_client import TlmItem
-from openc3.utilities.store import Store
+from openc3.utilities.store import Store  # noqa: F401 - kept for star imports
 
 
 WHITELIST.extend(
@@ -68,52 +72,99 @@ WHITELIST.extend(
 )
 
 
-# Request a telemetry item from a packet.
-#
-# Accepts two different calling styles:
-#   tlm("TGT PKT ITEM")
-#   tlm('TGT','PKT','ITEM')
-#
-# Favor the first syntax where possible as it is more succinct.
-#
-# @param args [String|Array<String>] See the description for calling style
-# @param type [Symbol] Telemetry type, :RAW, :CONVERTED (default), :FORMATTED
-# @return [Object] The telemetry value formatted as requested
-def tlm(*args, type="CONVERTED", cache_timeout=0.1, scope=OPENC3_SCOPE):
+def tlm(*args: str, type: ValueType = "CONVERTED", cache_timeout: float = 0.1, scope: str = OPENC3_SCOPE) -> Any:
+    """Request a telemetry item from a packet.
+
+    Accepts two calling styles. Favor the first as it is more succinct::
+
+        tlm("TGT PKT ITEM")
+        tlm("TGT", "PKT", "ITEM")
+
+    A packet name of LATEST reads the item from the packet with the latest
+    packet time which contains it.
+
+    Args:
+        *args (str|List[str]): A single "TGT PKT ITEM" string, or the target, packet and item names.
+        type (str): Value type to return: RAW, CONVERTED (default) or FORMATTED.
+        cache_timeout (float): Seconds a cached current value table read stays valid.
+        scope (str): COSMOS scope.
+
+    Returns:
+        The telemetry value in the requested type.
+    """
     target_name, packet_name, item_name = _tlm_process_args(args, "tlm", cache_timeout=cache_timeout, scope=scope)
     authorize(permission="tlm", target_name=target_name, packet_name=packet_name, scope=scope)
     return CvtModel.get_item(target_name, packet_name, item_name, type, cache_timeout, scope)
 
 
-def tlm_raw(*args, cache_timeout=0.1, scope=OPENC3_SCOPE):
+def tlm_raw(*args: str, cache_timeout: float = 0.1, scope: str = OPENC3_SCOPE) -> Any:
+    """Request the RAW value of a telemetry item. See `tlm` for the calling styles.
+
+    Args:
+        *args (str|List[str]): A single "TGT PKT ITEM" string, or the target, packet and item names.
+        cache_timeout (float): Seconds a cached current value table read stays valid.
+        scope (str): COSMOS scope.
+
+    Returns:
+        The RAW telemetry value.
+    """
     return tlm(*args, type="RAW", cache_timeout=cache_timeout, scope=scope)
 
 
-def tlm_formatted(*args, cache_timeout=0.1, scope=OPENC3_SCOPE):
+def tlm_formatted(*args: str, cache_timeout: float = 0.1, scope: str = OPENC3_SCOPE) -> Any:
+    """Request the FORMATTED value of a telemetry item. See `tlm` for the calling styles.
+
+    Args:
+        *args (str|List[str]): A single "TGT PKT ITEM" string, or the target, packet and item names.
+        cache_timeout (float): Seconds a cached current value table read stays valid.
+        scope (str): COSMOS scope.
+
+    Returns:
+        The FORMATTED telemetry value.
+    """
     return tlm(*args, type="FORMATTED", cache_timeout=cache_timeout, scope=scope)
 
 
-# DEPRECATED
-def tlm_with_units(*args, cache_timeout=0.1, scope=OPENC3_SCOPE):
+def tlm_with_units(*args: str, cache_timeout: float = 0.1, scope: str = OPENC3_SCOPE) -> Any:
+    """Request the FORMATTED value of a telemetry item.
+
+    .. deprecated:: 7.0.0
+       WITH_UNITS was removed, use tlm_formatted instead.
+
+    Args:
+        *args (str|List[str]): A single "TGT PKT ITEM" string, or the target, packet and item names.
+        cache_timeout (float): Seconds a cached current value table read stays valid.
+        scope (str): COSMOS scope.
+
+    Returns:
+        The FORMATTED telemetry value.
+    """
+    warnings.warn("tlm_with_units is deprecated, use tlm_formatted", FutureWarning, stacklevel=2)
     return tlm(*args, type="FORMATTED", cache_timeout=cache_timeout, scope=scope)
 
 
-# Set a telemetry item in the current value table.
-#
-# Note: If this is done while OpenC3 is currently receiving telemetry,
-# this value could get overwritten at any time. Thus this capability is
-# best used for testing or for telemetry items that are not received
-# regularly through the target interface.
-#
-# Accepts two different calling styles:
-#   set_tlm("TGT PKT ITEM = 1.0")
-#   set_tlm('TGT','PKT','ITEM', 10.0)
-#
-# Favor the first syntax where possible as it is more succinct.
-#
-# @param args [String|Array<String>] See the description for calling style
-# @param type [Symbol] Telemetry type, :RAW, :CONVERTED (default), :FORMATTED
-def set_tlm(*args, type="CONVERTED", cache_timeout=0.1, scope=OPENC3_SCOPE):
+def set_tlm(
+    *args: str, type: OverrideValueType = "CONVERTED", cache_timeout: float = 0.1, scope: str = OPENC3_SCOPE
+) -> None:
+    """Set a telemetry item in the current value table.
+
+    If COSMOS is receiving telemetry for the packet, the next packet can
+    overwrite this value at any time. This is best used for testing or for
+    items which are not received regularly through the target interface.
+
+    Accepts two calling styles. Favor the first as it is more succinct::
+
+        set_tlm("TGT PKT ITEM = 1.0")
+        set_tlm("TGT", "PKT", "ITEM", 10.0)
+
+    Args:
+        *args (str|List[str]): A single "TGT PKT ITEM = value" string, or the target, packet
+            and item names followed by the value.
+        type (str): Value type to set: RAW, CONVERTED (default), FORMATTED, or ALL
+            to set every value type.
+        cache_timeout (float): Seconds a cached current value table read stays valid.
+        scope (str): COSMOS scope.
+    """
     target_name, packet_name, item_name, value = _set_tlm_process_args(
         args, "set_tlm", cache_timeout=cache_timeout, scope=scope
     )
@@ -123,26 +174,37 @@ def set_tlm(*args, type="CONVERTED", cache_timeout=0.1, scope=OPENC3_SCOPE):
         packet_name=packet_name,
         scope=scope,
     )
-    CvtModel.set_item(target_name, packet_name, item_name, value, type, scope)
+    CvtModel.set_item(target_name, packet_name, item_name, value, type, scope=scope)
 
 
-# Injects a packet into the system as if it was received from an interface
-#
-# @param target_name [String] Target name of the packet
-# @param packet_name [String] Packet name of the packet
-# @param item_hash [Hash] Hash of item_name and value for each item you want to change from the current value table
-# @param type [Symbol] Telemetry type, :RAW, :CONVERTED (default), :FORMATTED
-# @param received_time [Integer|None] Optional received time as nanoseconds since Unix epoch
 def inject_tlm(
-    target_name,
-    packet_name,
-    item_hash=None,
-    type="CONVERTED",
-    stored=False,
-    scope=OPENC3_SCOPE,
-    received_time=None,
-):
+    target_name: str,
+    packet_name: str,
+    item_hash: dict[str, Any] | None = None,
+    type: ValueType = "CONVERTED",
+    stored: bool = False,
+    scope: str = OPENC3_SCOPE,
+    *,
+    received_time: int | None = None,
+) -> None:
+    """Inject a packet into the system as if it was received from an interface.
+
+    Items not in item_hash keep their current value from the current value table.
+
+    Args:
+        target_name (str): Target name of the packet.
+        packet_name (str): Packet name. LATEST is not supported.
+        item_hash (dict): Item names mapped to the values to change.
+        type (str): Value type of the item_hash values: RAW, CONVERTED (default) or FORMATTED.
+        stored (bool): Whether to flag the packet as stored (historical) telemetry.
+        scope (str): COSMOS scope.
+        received_time (int|None): Received time in nanoseconds since the Unix epoch. Defaults to now.
+
+    Raises:
+        RuntimeError: If the type is unknown or a CONVERTED value is not a valid state.
+    """
     _tlm_reject_latest(str(packet_name).upper(), "inject_tlm")
+    _tlm_reject_read_only(str(target_name).upper(), str(packet_name).upper(), "inject_tlm")
     authorize(
         permission="tlm_set",
         target_name=target_name,
@@ -201,22 +263,25 @@ def inject_tlm(
         )
 
 
-# Override the current value table such that a particular item always
-# returns the same value (for a given type) even when new telemetry
-# packets are received from the target.
-#
-# Accepts two different calling styles:
-#   override_tlm("TGT PKT ITEM = 1.0")
-#   override_tlm('TGT','PKT','ITEM', 10.0)
-#
-# Favor the first syntax where possible as it is more succinct.
-#
-# @param args The args must either be a string followed by a value or
-#   three strings followed by a value (see the calling style in the
-#   description). A packet name of LATEST overrides the item in every
-#   packet which contains it.
-# @param type [Symbol] Telemetry type, :ALL (default), :RAW, :CONVERTED, :FORMATTED
-def override_tlm(*args, type="ALL", scope=OPENC3_SCOPE):
+def override_tlm(*args: str, type: OverrideValueType = "ALL", scope: str = OPENC3_SCOPE) -> None:
+    """Override an item in the current value table so it always returns the same value.
+
+    The override persists when new packets are received from the target.
+    Call `normalize_tlm` to remove it.
+
+    Accepts two calling styles. Favor the first as it is more succinct::
+
+        override_tlm("TGT PKT ITEM = 1.0")
+        override_tlm("TGT", "PKT", "ITEM", 10.0)
+
+    A packet name of LATEST overrides the item in every packet which contains it.
+
+    Args:
+        *args (str|List[str]): A single "TGT PKT ITEM = value" string, or the target, packet
+            and item names followed by the value.
+        type (str): Value type to override: ALL (default), RAW, CONVERTED or FORMATTED.
+        scope (str): COSMOS scope.
+    """
     target_name, packet_names, item_name, value = _set_tlm_process_args_all_packets(args, "override_tlm", scope=scope)
     for packet_name in packet_names:
         authorize(permission="tlm_set", target_name=target_name, packet_name=packet_name, scope=scope)
@@ -224,27 +289,35 @@ def override_tlm(*args, type="ALL", scope=OPENC3_SCOPE):
         CvtModel.override(target_name, packet_name, item_name, value, type=type, scope=scope)
 
 
-# Get the list of CVT overrides
-def get_overrides(scope=OPENC3_SCOPE):
+def get_overrides(scope: str = OPENC3_SCOPE) -> list[dict[str, Any]]:
+    """Return the current value table overrides set by `override_tlm`.
+
+    Args:
+        scope (str): COSMOS scope.
+
+    Returns:
+        One dict per override with target_name, packet_name, item_name,
+        value_type and value keys.
+    """
     authorize(permission="tlm", scope=scope)
     return CvtModel.overrides(scope=scope)
 
 
-# Normalize a telemetry item in a packet to its default behavior. Called
-# after override_tlm to restore standard processing.
-#
-# Accepts two different calling styles:
-#   normalize_tlm("TGT PKT ITEM")
-#   normalize_tlm('TGT','PKT','ITEM')
-#
-# Favor the first syntax where possible as it is more succinct.
-#
-# @param args The args must either be a string or three strings
-#   (see the calling style in the description). A packet name of LATEST
-#   normalizes the item in every packet which contains it.
-# @param type [Symbol] Telemetry type, :ALL (default), :RAW, :CONVERTED, :FORMATTED
-#   Also takes :ALL which means to normalize all telemetry types
-def normalize_tlm(*args, type="ALL", scope=OPENC3_SCOPE):
+def normalize_tlm(*args: str, type: OverrideValueType = "ALL", scope: str = OPENC3_SCOPE) -> None:
+    """Remove an override set by `override_tlm` to restore normal telemetry processing.
+
+    Accepts two calling styles. Favor the first as it is more succinct::
+
+        normalize_tlm("TGT PKT ITEM")
+        normalize_tlm("TGT", "PKT", "ITEM")
+
+    A packet name of LATEST normalizes the item in every packet which contains it.
+
+    Args:
+        *args (str|List[str]): A single "TGT PKT ITEM" string, or the target, packet and item names.
+        type (str): Value type to normalize: ALL (default), RAW, CONVERTED or FORMATTED.
+        scope (str): COSMOS scope.
+    """
     target_name, packet_names, item_name = _tlm_process_args_all_packets(args, "normalize_tlm", scope=scope)
     for packet_name in packet_names:
         authorize(permission="tlm_set", target_name=target_name, packet_name=packet_name, scope=scope)
@@ -252,41 +325,60 @@ def normalize_tlm(*args, type="ALL", scope=OPENC3_SCOPE):
         CvtModel.normalize(target_name, packet_name, item_name, type=type, scope=scope)
 
 
-# Returns the raw buffer for a telemetry packet.
-#
-# @param target_name [String] Name of the target
-# @param packet_name [String] Name of the packet
-# @return [Hash] telemetry hash with last telemetry buffer
-def get_tlm_buffer(*args, scope=OPENC3_SCOPE, timeout=5):
+def get_tlm_buffer(*args: str, scope: str = OPENC3_SCOPE, timeout: float = 5) -> dict[str, Any] | None:
+    """Return the most recent raw buffer for a telemetry packet.
+
+    Accepts two calling styles::
+
+        get_tlm_buffer("TGT PKT")
+        get_tlm_buffer("TGT", "PKT")
+
+    Args:
+        *args (str|List[str]): A single "TGT PKT" string, or the target and packet names.
+        scope (str): COSMOS scope.
+        timeout (int|float): Seconds to wait for a subpacket buffer from the decom microservice.
+
+    Returns:
+        The packet message with the raw bytes under the "buffer" key, or None
+        if the packet has not been received.
+    """
     target_name, packet_name = _extract_target_packet_names("get_tlm_buffer", *args)
     authorize(permission="tlm", target_name=target_name, packet_name=packet_name, scope=scope)
     model = TargetModel.packet(target_name, packet_name, scope=scope)
     if model.get("subpacket"):
-        msg_hash = DecomInterfaceTopic.get_tlm_buffer(target_name, packet_name, timeout=timeout, scope=scope)
-        return {k.decode(): v for (k, v) in msg_hash.items()}
+        # DecomInterfaceTopic.get_tlm_buffer already decodes the keys
+        return DecomInterfaceTopic.get_tlm_buffer(target_name, packet_name, timeout=timeout, scope=scope)
     else:
         topic = f"{scope}__TELEMETRY__{{{target_name}}}__{packet_name}"
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
-        msg_id, msg_hash = Topic.get_newest_message(topic, db_shard=db_shard)
+        msg_id, msg_hash = Topic.get_newest_message(topic)
         if msg_id:
             # Decode the keys for user convenience
             return {k.decode(): v for (k, v) in msg_hash.items()}
     return None
 
 
-def get_tlm_packet(*args, stale_time: int = 30, type: str = "CONVERTED", scope: str = OPENC3_SCOPE):
-    """Returns all the values (along with their limits state) for a packet.
+def get_tlm_packet(
+    *args: str, stale_time: int = 30, type: ValueType = "CONVERTED", scope: str = OPENC3_SCOPE
+) -> list[list[Any]]:
+    """Return all the values, along with their limits state, for a packet.
+
+    Accepts two calling styles::
+
+        get_tlm_packet("TGT PKT")
+        get_tlm_packet("TGT", "PKT")
 
     Args:
-        target_name (str) Name of the target
-        packet_name (str) Name of the packet
-        stale_time (int) Time in seconds from Time.now that packet will be marked stale
-        type (str) Types returned, :RAW, :CONVERTED (default), :FORMATTED
+        *args (str|List[str]): A single "TGT PKT" string, or the target and packet names.
+        stale_time (int): Seconds since the packet was received before it is marked stale.
+        type (str): Value type to return: RAW, CONVERTED (default) or FORMATTED.
+        scope (str): COSMOS scope.
 
-    Return:
-        (List[String, Object, Symbol|None]) Returns an Array consisting of
-        [item name, item value, item limits state] where the item limits state
-        can be one of {OpenC3::Limits::LIMITS_STATES}
+    Returns:
+        One [item name, value, limits state] list per item, where the limits
+        state is a string such as "GREEN", "RED_LOW" or "STALE", or None.
+
+    Raises:
+        TypeError: If the type is unknown.
     """
     target_name, packet_name = _extract_target_packet_names("get_tlm_packet", *args)
     authorize(permission="tlm", target_name=target_name, packet_name=packet_name, scope=scope)
@@ -305,49 +397,66 @@ def get_tlm_packet(*args, stale_time: int = 30, type: str = "CONVERTED", scope: 
     return [[cvt_items[index].item_name, item[0], item[1]] for index, item in enumerate(current_values)]
 
 
-def get_tlm_available(items, manual=False, scope=OPENC3_SCOPE):
-    """Returns available telemetry items with proper type conversion based on item configuration.
+def get_tlm_available(items: list[str], manual: bool = False, scope: str = OPENC3_SCOPE) -> list[str | None]:
+    """Return the value type actually available for each requested telemetry item.
+
+    For example an item without a format string or units requested as
+    FORMATTED is available as CONVERTED or RAW. The result can be passed
+    directly to `get_tlm_values`.
 
     Args:
-        items: List of items formatted as TGT__PKT__ITEM__TYPE
-        manual: Whether this is a manual request (unused in Python version)
-        scope: Scope to use for the request
+        items: Items formatted as TGT__PKT__ITEM__TYPE.
+        manual: Whether this is a manual request. Unused in Python.
+        scope: COSMOS scope.
 
     Returns:
-        List of available items with proper type suffixes, or None for unavailable items
+        One TGT__PKT__ITEM__TYPE string per item with the available type,
+        suffixed with __LIMITS if the item has limits, or None if the item
+        does not exist.
+
+    Raises:
+        ValueError: If an item is not formatted as TGT__PKT__ITEM__TYPE.
     """
-    results = []
+    parsed = []
     for item in items:
-        item_upcase = str(item).upper()
         try:
-            target_name, orig_packet_name, item_name, value_type = item_upcase.split("__")
+            target_name, packet_name, item_name, value_type = str(item).upper().split("__")
         except ValueError:
             raise ValueError("items must be formatted as TGT__PKT__ITEM__TYPE") from None
-
+        parsed.append((target_name, packet_name, item_name, value_type))
+    # We can have a large cache_timeout of 1 because all we're trying to do is lookup a packet
+    latest_packets = _tlm_latest_packets(parsed, 1, scope)
+    # LATEST items share their candidate packets, so authorize and index each packet once
+    authorized = set()
+    packet_items_by_name = {}
+    results = []
+    for target_name, orig_packet_name, item_name, value_type in parsed:
         packet_name = orig_packet_name
         if orig_packet_name == "LATEST":
             # A LATEST item can come from any packet containing it. Report the best value
             # type and limits of any of them since the CVT falls back to the available
             # type and historical lookups check the type available in each packet.
-            # We can have a large cache_timeout of 1 because all we're trying to do is lookup a packet
-            packet_name = CvtModel.determine_latest_packet_for_item(
-                target_name, item_name, cache_timeout=1, scope=scope
-            )
+            packet_name = latest_packets[target_name][item_name]
             packet_names = _tlm_packet_names(target_name, orig_packet_name, item_name, scope)
         else:
             packet_names = [packet_name]
 
         # Authorize every packet whose definition is read below, not just the latest one
         for name in dict.fromkeys([*packet_names, packet_name]):
+            if (target_name, name) in authorized:
+                continue
             authorize(
                 permission="tlm",
                 target_name=target_name,
                 packet_name=name,
                 scope=scope,
             )
+            authorized.add((target_name, name))
 
         try:
-            item_configs = [TargetModel.packet_item(target_name, name, item_name, scope=scope) for name in packet_names]
+            item_configs = [
+                _tlm_packet_item(packet_items_by_name, target_name, name, item_name, scope) for name in packet_names
+            ]
             available_type = max(
                 (_tlm_available_value_type(item_config, item_name, value_type) for item_config in item_configs),
                 key=VALUE_TYPE_ORDER.index,
@@ -365,34 +474,47 @@ def get_tlm_available(items, manual=False, scope=OPENC3_SCOPE):
     return results
 
 
-# Returns all the item values (along with their limits state). The items
-# can be from any target and packet and thus must be fully qualified with
-# their target and packet names.
-#
-# @param items [Array<String>] Array of items consisting of 'tgt__pkt__item__type'
-# @param stale_time [Integer] Time in seconds from Time.now that data will be marked stale
-# @return [Array<Object, Symbol>]
-#   Array consisting of the item value and limits state
-#   given as symbols such as :RED, :YELLOW, :STALE
 def get_tlm_values(
-    items,
-    stale_time=30,
-    cache_timeout=0.1,
-    start_time=None,
-    end_time=None,
-    scope=OPENC3_SCOPE,
-):
+    items: list[str | None],
+    stale_time: int = 30,
+    cache_timeout: float = 0.1,
+    start_time: str | None = None,
+    end_time: str | None = None,
+    scope: str = OPENC3_SCOPE,
+) -> Any:
+    """Return the values, along with their limits state, of items from any packets.
+
+    Items must be fully qualified with their target and packet names. A packet
+    name of LATEST reads the item from the packet with the latest packet time
+    which contains it.
+
+    Args:
+        items (List[str]): Items formatted as TGT__PKT__ITEM__TYPE, optionally suffixed with
+            __LIMITS. None entries (from `get_tlm_available`) return [None, None].
+        stale_time (int): Seconds since the packet was received before an item is marked stale.
+        cache_timeout (float): Seconds a cached current value table read stays valid.
+        start_time (str|None): Read historical values from the time series database at
+            this ISO 8601 time instead of the current values.
+        end_time (str|None): With start_time, read every value up to this ISO 8601 time.
+        scope (str): COSMOS scope.
+
+    Returns:
+        Without start_time, one [value, limits state] list per item, where the
+        limits state is a string such as "GREEN", "RED_LOW" or "STALE", or None.
+        With start_time, the historical rows from the time series database.
+
+    Raises:
+        TypeError: If items is not a non-empty list of strings.
+        ValueError: If an item is not formatted as TGT__PKT__ITEM__TYPE.
+    """
     if not isinstance(items, list) or len(items) == 0:
         raise TypeError("items must be array of strings: ['TGT__PKT__ITEM__TYPE', ...]")
-    packets = []
-    cvt_items = []
-    # Index of each historical LATEST item in cvt_items => every packet containing the item
-    latest_candidates = {}
+    parsed: list[list[str] | None] = []
     for item in items:
         # get_tlm_available returns None for items which don't exist and its result is
         # passed directly here, so None is a placeholder which returns a None value
         if item is None:
-            cvt_items.append(TlmItem(None, None, None, None, None))
+            parsed.append(None)
             continue
         if not isinstance(item, str):
             raise TypeError("items must be array of strings: ['TGT__PKT__ITEM__TYPE', ...]")
@@ -401,6 +523,24 @@ def get_tlm_values(
         parts = item.upper().split("__")
         if len(parts) < 4 or len(parts) > 5:
             raise ValueError("items must be formatted as TGT__PKT__ITEM__TYPE")
+        parsed.append(parts)
+    # The packet dicts read to resolve LATEST, so the CVT lookup doesn't read them again
+    cvt_packets: dict[str, dict[str, dict[str, Any]]] = {}
+    # Historical lookups resolve LATEST per candidate packet below
+    latest_packets = (
+        {}
+        if start_time is not None
+        else _tlm_latest_packets([parts for parts in parsed if parts], cache_timeout, scope, cvt_packets)
+    )
+    packet_items_by_name = {}
+    packets = set()
+    cvt_items = []
+    # Index of each historical LATEST item in cvt_items => every packet containing the item
+    latest_candidates = {}
+    for parts in parsed:
+        if parts is None:
+            cvt_items.append(TlmItem(None, None, None, None, None))
+            continue
         target_name, packet_name, item_name, value_type = parts[0:4]
         limits = parts[4] if len(parts) == 5 else None
         if packet_name == "LATEST":
@@ -410,54 +550,68 @@ def get_tlm_values(
                 # Each packet must be queried for the value type and limits it has or the query fails
                 candidates = []
                 for candidate in _tlm_packet_names(target_name, packet_name, item_name, scope):
-                    packets.append([target_name, candidate])
-                    candidate_item = TargetModel.packet_item(target_name, candidate, item_name, scope=scope)
+                    packets.add((target_name, candidate))
+                    candidate_item = _tlm_packet_item(packet_items_by_name, target_name, candidate, item_name, scope)
                     candidate_limits = limits if limits and candidate_item.get("limits", {}).get("DEFAULT") else None
                     candidate_type = _tlm_available_value_type(candidate_item, item_name, value_type)
                     candidates.append(TlmItem(target_name, candidate, item_name, candidate_type, candidate_limits))
                 latest_candidates[len(cvt_items)] = candidates
                 cvt_items.append(TlmItem(target_name, packet_name, item_name, value_type, limits))
                 continue
-            packet_name = CvtModel.determine_latest_packet_for_item(target_name, item_name, cache_timeout, scope)
+            packet_name = latest_packets[target_name][item_name]
         # NOTE: limits is required by the historical (start_time) QuestDB lookup
         cvt_items.append(TlmItem(target_name, packet_name, item_name, value_type, limits))
-        packets.append([target_name, packet_name])
-    # Make the array of arrays unique
-    packets = [list(x) for x in {tuple(x) for x in packets}]
-    for name in packets:
+        packets.add((target_name, packet_name))
+    for target, packet in packets:
         authorize(
             permission="tlm",
-            target_name=name[0],
-            packet_name=name[1],
+            target_name=target,
+            packet_name=packet,
             scope=scope,
         )
-    if latest_candidates:
+    if latest_candidates and start_time is not None:
         return _tlm_latest_history(cvt_items, latest_candidates, start_time, end_time, cache_timeout, scope)
-    return CvtModel.get_tlm_values(cvt_items, stale_time, cache_timeout, start_time, end_time, scope)
+    return CvtModel.get_tlm_values(
+        cvt_items, stale_time, cache_timeout, start_time, end_time, scope, packets=cvt_packets
+    )
 
 
-# Returns an array of all the telemetry packet hashes
-#
-# @param target_name [String] Name of the target
-# @return [Array<Hash>] Array of all telemetry packet hashes
-def get_all_tlm(target_name, scope=OPENC3_SCOPE):
+def get_all_tlm(target_name: str, scope: str = OPENC3_SCOPE) -> list[dict[str, Any]]:
+    """Return the definitions of all the telemetry packets in a target.
+
+    Args:
+        target_name (str): Name of the target.
+        scope (str): COSMOS scope.
+
+    Returns:
+        One packet definition dict per telemetry packet.
+    """
     target_name = target_name.upper()
     authorize(permission="tlm", target_name=target_name, scope=scope)
     return TargetModel.packets(target_name, type="TLM", scope=scope)
 
 
-# get_all_telemetry is DEPRECATED
-get_all_telemetry = get_all_tlm
+def get_all_telemetry(target_name: str, scope: str = OPENC3_SCOPE) -> list[dict[str, Any]]:
+    """Returns a list of all the telemetry packet dicts.
+
+    .. deprecated:: 5.13.0
+       Use get_all_tlm instead.
+    """
+    warnings.warn("get_all_telemetry is deprecated, use get_all_tlm", FutureWarning, stacklevel=2)
+    return get_all_tlm(target_name, scope)
 
 
-def get_all_tlm_names(target_name: str, hidden: bool = False, scope: str = OPENC3_SCOPE):
-    """Returns an array of all the telemetry packet names
+def get_all_tlm_names(target_name: str, hidden: bool = False, scope: str = OPENC3_SCOPE) -> list[str]:
+    """Return the names of all the telemetry packets in a target.
 
     Args:
-        target_name [] Name of the target
+        target_name (str): Name of the target.
+        hidden (bool): Whether to include packets marked HIDDEN.
+        scope (str): COSMOS scope.
 
-    Return:
-        List[str] Array of all telemetry packet names
+    Returns:
+        The packet names, or an empty list if the target does not exist or
+        the user is not authorized.
     """
     target_name = target_name.upper()
     # Only the names are needed so avoid parsing every packet definition
@@ -472,14 +626,16 @@ def get_all_tlm_names(target_name: str, hidden: bool = False, scope: str = OPENC
     return names
 
 
-def get_all_tlm_item_names(target_name: str, hidden: bool = False, scope: str = OPENC3_SCOPE):
-    """Returns an array of all the item names for every packet in a target
+def get_all_tlm_item_names(target_name: str, hidden: bool = False, scope: str = OPENC3_SCOPE) -> list[str]:
+    """Return the names of all the telemetry items in every packet of a target.
 
     Args:
-        target_name (str) Name of the target
+        target_name (str): Name of the target.
+        hidden (bool): Unused in Python.
+        scope (str): COSMOS scope.
 
-    Return:
-        List[str] Array of all telemetry item names
+    Returns:
+        The unique item names, or an empty list if the target does not exist.
     """
     authorize(permission="tlm", target_name=target_name, scope=scope)
     try:
@@ -489,36 +645,64 @@ def get_all_tlm_item_names(target_name: str, hidden: bool = False, scope: str = 
     return items
 
 
-# get_all_telemetry_names is DEPRECATED
-get_all_telemetry_names = get_all_tlm_names
+def get_all_telemetry_names(target_name: str, hidden: bool = False, scope: str = OPENC3_SCOPE) -> list[str]:
+    """Returns a list of all the telemetry packet names.
+
+    .. deprecated:: 5.13.0
+       Use get_all_tlm_names instead.
+    """
+    warnings.warn("get_all_telemetry_names is deprecated, use get_all_tlm_names", FutureWarning, stacklevel=2)
+    return get_all_tlm_names(target_name, hidden, scope)
 
 
-def get_tlm(*args, scope: str = OPENC3_SCOPE):
-    """Returns a telemetry packet hash
+def get_tlm(*args: str, scope: str = OPENC3_SCOPE) -> dict[str, Any]:
+    """Return the definition of a telemetry packet.
+
+    Accepts two calling styles::
+
+        get_tlm("TGT PKT")
+        get_tlm("TGT", "PKT")
 
     Args:
-        scope (str) Name of the scope
+        *args: A single "TGT PKT" string, or the target and packet names.
+        scope (str): COSMOS scope.
 
-    Return:
-        (dict) Telemetry packet hash
+    Returns:
+        The packet definition, including its items.
     """
     target_name, packet_name = _extract_target_packet_names("get_tlm", *args)
     authorize(permission="tlm", target_name=target_name, packet_name=packet_name, scope=scope)
     return TargetModel.packet(target_name, packet_name, scope=scope)
 
 
-# get_telemetry is DEPRECATED
-get_telemetry = get_tlm
+def get_telemetry(*args: str, scope: str = OPENC3_SCOPE) -> dict[str, Any]:
+    """Returns a telemetry packet definition dict.
+
+    .. deprecated:: 5.13.0
+       Use get_tlm instead.
+    """
+    warnings.warn("get_telemetry is deprecated, use get_tlm", FutureWarning, stacklevel=2)
+    return get_tlm(*args, scope=scope)
 
 
-def get_item(*args, scope: str = OPENC3_SCOPE, cache_timeout=0.1):
-    """Returns a telemetry packet item hash
+def get_item(*args: str, scope: str = OPENC3_SCOPE, cache_timeout: float = 0.1) -> dict[str, Any]:
+    """Return the definition of a telemetry item.
+
+    Accepts two calling styles::
+
+        get_item("TGT PKT ITEM")
+        get_item("TGT", "PKT", "ITEM")
+
+    A packet name of LATEST returns the item from the packet with the latest
+    packet time which contains it.
 
     Args:
-        scope (str) Name of the scope
+        *args: A single "TGT PKT ITEM" string, or the target, packet and item names.
+        scope (str): COSMOS scope.
+        cache_timeout (float): Seconds a cached LATEST packet lookup stays valid.
 
-    Return:
-        (dict) Telemetry packet hash
+    Returns:
+        The item definition.
     """
     target_name, packet_name, item_name = _extract_target_packet_item_names("get_item", *args)
     if packet_name == "LATEST":
@@ -533,15 +717,18 @@ def get_item(*args, scope: str = OPENC3_SCOPE, cache_timeout=0.1):
 SUBSCRIPTION_DELIMITER = "____"
 
 
-def subscribe_packets(packets, scope=OPENC3_SCOPE):
-    """Subscribe to a list of packets. An ID is returned which is passed to get_packets(id) to return packets.
+def subscribe_packets(packets: list[list[str]], scope: str = OPENC3_SCOPE) -> str:
+    """Subscribe to telemetry packets. Pass the returned ID to `get_packets`.
 
     Args:
-        packets (List[List[str]]) List of consisting of target name, packet name
-        scope (str) Name of the scope
+        packets (List[List[str]]): [target name, packet name] pairs. LATEST is not supported.
+        scope (str): COSMOS scope.
 
-    Return:
-        (str) ID which should be passed to get_packets
+    Returns:
+        Subscription ID to pass to `get_packets`.
+
+    Raises:
+        RuntimeError: If packets is not a nested list.
     """
     if not isinstance(packets, list) or not isinstance(packets[0], list):
         raise RuntimeError("packets must be nested array: [['TGT','PKT'],...]")
@@ -558,8 +745,7 @@ def subscribe_packets(packets, scope=OPENC3_SCOPE):
             scope=scope,
         )
         topic = f"{scope}__DECOM__{{{target_name}}}__{packet_name}"
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
-        id_, _ = Topic.get_newest_message(topic, db_shard=db_shard)
+        id_, _ = Topic.get_newest_message(topic)
         result[topic] = id_ if id_ else "0-0"
 
     mylist = []
@@ -568,8 +754,8 @@ def subscribe_packets(packets, scope=OPENC3_SCOPE):
     return SUBSCRIPTION_DELIMITER.join(mylist)
 
 
-def get_packets(id, count=1000, scope=OPENC3_SCOPE):
-    """Get packets based on ID returned from subscribe_packet.
+def get_packets(id: str, count: int = 1000, scope: str = OPENC3_SCOPE) -> tuple[str, list[dict[str, Any]]]:
+    """Return the packets received since the last call, using an ID from `subscribe_packets`.
 
     Packets are ordered within each subscribed packet stream (target/packet pair)
     but are NOT interleaved by time across streams. If chronological order across
@@ -579,12 +765,12 @@ def get_packets(id, count=1000, scope=OPENC3_SCOPE):
     across calls.
 
     Args:
-        id (str) ID returned from subscribe_packets or last call to get_packets
-        count (int) Maximum number of packets to return from EACH packet stream
-        scope ()
+        id (str): ID returned from `subscribe_packets` or the last call to get_packets.
+        count (int): Maximum number of packets to return from EACH packet stream.
+        scope (str): COSMOS scope.
 
-    Return:
-        [Array<String, Array<Hash>] Array of the ID and array of all packets found
+    Returns:
+        The ID to pass to the next call, and the decommutated packets found.
     """
     authorize(permission="tlm", scope=scope)
     # Split the list of topic, ID values and turn it into a hash for easy updates
@@ -592,40 +778,34 @@ def get_packets(id, count=1000, scope=OPENC3_SCOPE):
     # Convert it back into a dict to create a lookup
     lookup = dict(zip(items[::2], items[1::2], strict=False))
     packets = []
-    # Group topics by db_shard for multi-db_shard support
-    db_shard_groups = {}
-    for topic, offset in lookup.items():
-        target_name = Topic.target_name_from_topic(topic)
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
-        if db_shard not in db_shard_groups:
-            db_shard_groups[db_shard] = {"topics": [], "offsets": []}
-        db_shard_groups[db_shard]["topics"].append(topic)
-        db_shard_groups[db_shard]["offsets"].append(offset)
-    for db_shard, group in db_shard_groups.items():
-        for topic, topic_id, msg_hash, _ in Topic.read_topics(
-            group["topics"], group["offsets"], None, count, db_shard=db_shard
-        ):
-            lookup[topic] = topic_id  # save the new ID
-            # decode the binary string keys and values to strings
-            msg_hash = {k.decode(): v.decode() for (k, v) in msg_hash.items()}
-            json_hash = json.loads(msg_hash["json_data"])
-            msg_hash.pop("json_data")
-            packets.append(msg_hash | json_hash)
+    # Topic reads each topic from its target's db_shard. Always don't block.
+    for topic, topic_id, msg_hash, _ in Topic.read_topics(list(lookup.keys()), list(lookup.values()), None, count):
+        lookup[topic] = topic_id  # save the new ID
+        # decode the binary string keys and values to strings
+        msg_hash = {k.decode(): v.decode() for (k, v) in msg_hash.items()}
+        json_hash = json.loads(msg_hash["json_data"])
+        msg_hash.pop("json_data")
+        packets.append(msg_hash | json_hash)
     mylist = []
     for k, v in lookup.items():
         mylist += [k, v]
     return (SUBSCRIPTION_DELIMITER.join(mylist), packets)
 
 
-def get_tlm_cnt(*args, scope: str = OPENC3_SCOPE):
-    """Get the receive count for a telemetry packet
+def get_tlm_cnt(*args: str, scope: str = OPENC3_SCOPE) -> int:
+    """Return the receive count for a telemetry packet.
+
+    Accepts two calling styles::
+
+        get_tlm_cnt("TGT PKT")
+        get_tlm_cnt("TGT", "PKT")
 
     Args:
-        args (*args) target_name, packet_name (str) Packet name
-        scope (str) Name of the scope
+        *args: A single "TGT PKT" string, or the target and packet names.
+        scope (str): COSMOS scope.
 
-    Return:
-        [Numeric] Receive count for the telemetry packet
+    Returns:
+        Number of times the packet has been received.
     """
     target_name, packet_name = _extract_target_packet_names("get_tlm_cnt", *args)
     authorize(
@@ -638,28 +818,34 @@ def get_tlm_cnt(*args, scope: str = OPENC3_SCOPE):
     return TargetModel.get_telemetry_count(target_name, packet_name, scope=scope)
 
 
-def get_tlm_cnts(target_packets, scope=OPENC3_SCOPE):
-    """Get the transmit counts for telemetry packets
+def get_tlm_cnts(target_packets: list[list[str]], scope: str = OPENC3_SCOPE) -> list[int]:
+    """Return the receive counts for several telemetry packets.
 
     Args:
-        target_packets [Array<Array<String, String>>] Array of arrays containing target_name, packet_name
+        target_packets (List[List[str]]): [target name, packet name] pairs.
+        scope (str): COSMOS scope.
 
-    Return:
-        [Numeric] Transmit count for the command
+    Returns:
+        The receive count of each packet, in the same order.
     """
     authorize(permission="system", scope=scope)
     return TargetModel.get_telemetry_counts(target_packets, scope=scope)
 
 
-def get_packet_derived_items(*args, scope=OPENC3_SCOPE):
-    """Get the list of derived telemetry items for a packet
+def get_packet_derived_items(*args: str, scope: str = OPENC3_SCOPE) -> list[str]:
+    """Return the names of the DERIVED items in a telemetry packet.
+
+    Accepts two calling styles::
+
+        get_packet_derived_items("TGT PKT")
+        get_packet_derived_items("TGT", "PKT")
 
     Args:
-        args (*args) target_name, packet_name (str) Packet name
-        scope (str)
+        *args: A single "TGT PKT" string, or the target and packet names.
+        scope (str): COSMOS scope.
 
-    Return:
-        # @return [Array<String>] All the ignored telemetry items for a packet.
+    Returns:
+        The DERIVED item names.
     """
     target_name, packet_name = _extract_target_packet_names("get_packet_derived_items", *args)
     authorize(permission="tlm", target_name=target_name, packet_name=packet_name, scope=scope)
@@ -667,7 +853,7 @@ def get_packet_derived_items(*args, scope=OPENC3_SCOPE):
     return [item["name"] for item in packet["items"] if item["data_type"] == "DERIVED"]
 
 
-def _extract_target_packet_names(method_name, *args):
+def _extract_target_packet_names(method_name: str, *args: str):
     target_name = None
     packet_name = None
     match len(args):
@@ -691,12 +877,27 @@ def _extract_target_packet_names(method_name, *args):
 
 
 # LATEST picks a packet per item so it can't identify a whole packet
-def _tlm_reject_latest(packet_name, method_name):
+def _tlm_reject_latest(packet_name: str, method_name: str):
     if packet_name == "LATEST":
         raise RuntimeError(f"ERROR: LATEST is not supported by {method_name}(), specify a packet name")
 
 
-def _extract_target_packet_item_names(method_name, *args):
+def _tlm_reject_read_only(target_name: str, packet_name: str, method_name: str) -> None:
+    """Reject writes to <TARGET> LIMITS_GROUP, which the limits group microservice computes.
+
+    Args:
+        target_name: Upper case target name.
+        packet_name: Upper case packet name.
+        method_name: Name of the API method, for the error message.
+
+    Raises:
+        RuntimeError: If the packet is LIMITS_GROUP.
+    """
+    if packet_name == "LIMITS_GROUP":
+        raise RuntimeError(f"ERROR: {target_name} {packet_name} is read-only and is not supported by {method_name}()")
+
+
+def _extract_target_packet_item_names(method_name: str, *args: str):
     target_name = None
     packet_name = None
     item_name = None
@@ -719,7 +920,7 @@ def _extract_target_packet_item_names(method_name, *args):
     return target_name, packet_name, item_name
 
 
-def _validate_tlm_type(tlm_type):
+def _validate_tlm_type(tlm_type: str):
     match tlm_type:
         case "RAW":
             return ""
@@ -730,14 +931,17 @@ def _validate_tlm_type(tlm_type):
     return None
 
 
-def _tlm_process_args(args, method_name, cache_timeout=0.1, scope=OPENC3_SCOPE):
+def _tlm_process_args(args: tuple[str, ...], method_name: str, cache_timeout: float = 0.1, scope: str = OPENC3_SCOPE):
     target_name, packet_name, item_name = _tlm_extract_args(args, method_name)
     packet_name = _tlm_resolve_packet_name(target_name, packet_name, item_name, cache_timeout, scope)
     return target_name, packet_name, item_name
 
 
-def _set_tlm_process_args(args, method_name, cache_timeout=0.1, scope=OPENC3_SCOPE):
+def _set_tlm_process_args(
+    args: tuple[Any, ...], method_name: str, cache_timeout: float = 0.1, scope: str = OPENC3_SCOPE
+):
     target_name, packet_name, item_name, value = _set_tlm_extract_args(args, method_name)
+    _tlm_reject_read_only(target_name, packet_name, method_name)
     packet_name = _tlm_resolve_packet_name(target_name, packet_name, item_name, cache_timeout, scope)
     return target_name, packet_name, item_name, value
 
@@ -745,17 +949,18 @@ def _set_tlm_process_args(args, method_name, cache_timeout=0.1, scope=OPENC3_SCO
 # Like _tlm_process_args but returns a list of packet names where LATEST
 # expands to every packet containing the item. Used by APIs which change
 # an item so the change applies wherever the item appears.
-def _tlm_process_args_all_packets(args, method_name, scope=OPENC3_SCOPE):
+def _tlm_process_args_all_packets(args: tuple[str, ...], method_name: str, scope: str = OPENC3_SCOPE):
     target_name, packet_name, item_name = _tlm_extract_args(args, method_name)
     return target_name, _tlm_packet_names(target_name, packet_name, item_name, scope), item_name
 
 
-def _set_tlm_process_args_all_packets(args, method_name, scope=OPENC3_SCOPE):
+def _set_tlm_process_args_all_packets(args: tuple[Any, ...], method_name: str, scope: str = OPENC3_SCOPE):
     target_name, packet_name, item_name, value = _set_tlm_extract_args(args, method_name)
+    _tlm_reject_read_only(target_name, packet_name, method_name)
     return target_name, _tlm_packet_names(target_name, packet_name, item_name, scope), item_name, value
 
 
-def _tlm_extract_args(args, method_name):
+def _tlm_extract_args(args: tuple[str, ...], method_name: str):
     match len(args):
         case 1:
             target_name, packet_name, item_name = extract_fields_from_tlm_text(args[0])
@@ -769,7 +974,7 @@ def _tlm_extract_args(args, method_name):
     return target_name.upper(), packet_name.upper(), item_name.upper()
 
 
-def _set_tlm_extract_args(args, method_name):
+def _set_tlm_extract_args(args: tuple[Any, ...], method_name: str):
     match len(args):
         case 1:
             target_name, packet_name, item_name, value = extract_fields_from_set_tlm_text(args[0])
@@ -784,8 +989,10 @@ def _set_tlm_extract_args(args, method_name):
     return target_name.upper(), packet_name.upper(), item_name.upper(), value
 
 
-# Resolve LATEST to the most recently received packet containing the item
-def _tlm_resolve_packet_name(target_name, packet_name, item_name, cache_timeout=0.1, scope=OPENC3_SCOPE):
+# Resolve LATEST to the packet with the latest packet time containing the item
+def _tlm_resolve_packet_name(
+    target_name: str, packet_name: str, item_name: str, cache_timeout: float = 0.1, scope: str = OPENC3_SCOPE
+):
     if packet_name == "LATEST":
         return CvtModel.determine_latest_packet_for_item(target_name, item_name, cache_timeout, scope)
     # Determine if this item exists, it will raise appropriate errors if not
@@ -797,7 +1004,7 @@ VALUE_TYPE_ORDER = ["RAW", "CONVERTED", "FORMATTED"]
 
 
 # Returns the value type available for an item given the requested value type
-def _tlm_available_value_type(item_config, item_name, value_type):
+def _tlm_available_value_type(item_config: dict[str, Any], item_name: str, value_type: str):
     # Must request the raw value when dealing with the reserved items
     if item_name in Packet.RESERVED_ITEM_NAMES:
         return "RAW"
@@ -819,19 +1026,30 @@ def _tlm_available_value_type(item_config, item_name, value_type):
 
 # Historical lookup where some items are LATEST. latest_candidates maps the index
 # of each LATEST item in cvt_items to the item to look up in every packet which contains it.
-def _tlm_latest_history(cvt_items, latest_candidates, start_time, end_time, cache_timeout, scope):
+def _tlm_latest_history(
+    cvt_items: list[TlmItem],
+    latest_candidates: dict[int, list[TlmItem]],
+    start_time: str,
+    end_time: str | None,
+    cache_timeout: float,
+    scope: str,
+):
     regular = [index for index in range(len(cvt_items)) if index not in latest_candidates]
 
     # The QuestDB lookup ASOF JOINs every packet to the rows of the first, so
     # a range needs a regular item first to drive the rows. Without one keep
     # the realtime behavior of using the packet received most recently now.
     if end_time is not None and all(cvt_items[index].item_name is None for index in regular):
+        latest_packets = _tlm_latest_packets(
+            [(cvt_item.target_name, cvt_item.packet_name, cvt_item.item_name) for cvt_item in cvt_items],
+            cache_timeout,
+            scope,
+        )
         resolved = []
         for index, cvt_item in enumerate(cvt_items):
-            if cvt_item.packet_name == "LATEST":
-                packet_name = CvtModel.determine_latest_packet_for_item(
-                    cvt_item.target_name, cvt_item.item_name, cache_timeout, scope
-                )
+            # A LATEST item always has its target and item names
+            if cvt_item.packet_name == "LATEST" and cvt_item.target_name and cvt_item.item_name:
+                packet_name = latest_packets[cvt_item.target_name][cvt_item.item_name]
                 # Use the candidate so the query asks for the value type and limits that packet has
                 cvt_item = next(
                     (candidate for candidate in latest_candidates[index] if candidate.packet_name == packet_name),
@@ -858,7 +1076,7 @@ def _tlm_latest_history(cvt_items, latest_candidates, start_time, end_time, cach
         query = []
         query_index = {}
 
-        def _add_query_item(query_item):
+        def _add_query_item(query_item: TlmItem):
             if query_item not in query_index:
                 query_index[query_item] = len(query)
                 query.append(query_item)
@@ -936,15 +1154,86 @@ def _tlm_latest_history(cvt_items, latest_candidates, start_time, end_time, cach
 
 
 # Return the value with the newest time from (time, value) pairs, or None
-def _tlm_newest(candidates):
+def _tlm_newest(candidates: list[tuple[Any, Any]]):
     candidates = [candidate for candidate in candidates if candidate[0] is not None]
     if not candidates:
         return None
     return max(candidates, key=lambda candidate: candidate[0])[1]
 
 
+def _tlm_latest_packets(
+    parsed: Sequence[Sequence[str | None]],
+    cache_timeout: float | None,
+    scope: str,
+    packets: dict[str, dict[str, dict[str, Any]]] | None = None,
+) -> dict[str, dict[str, str]]:
+    """Resolve the packet of every LATEST item, reading each target's candidate packets once.
+
+    Args:
+        parsed: (target_name, packet_name, item_name, ...) per item.
+        cache_timeout: Seconds a cached current value table read stays valid.
+        scope: COSMOS scope.
+        packets: Filled with the packet dicts read, keyed by target then packet name.
+
+    Returns:
+        The latest packet name keyed by target name then item name.
+
+    Raises:
+        RuntimeError: If an item doesn't exist or a packet has no current values.
+    """
+    if packets is None:
+        packets = {}
+    latest_items: dict[str, list[str]] = {}
+    for target_name, packet_name, item_name, *_ in parsed:
+        if packet_name == "LATEST" and target_name is not None and item_name is not None:
+            latest_items.setdefault(target_name, []).append(item_name)
+    return {
+        target_name: CvtModel.determine_latest_packets_for_items(
+            target_name, item_names, cache_timeout, scope, packets.setdefault(target_name, {})
+        )
+        for target_name, item_names in latest_items.items()
+    }
+
+
+def _tlm_packet_item(
+    packet_items_by_name: dict[tuple[str, str], dict[str, dict[str, Any]]],
+    target_name: str,
+    packet_name: str,
+    item_name: str,
+    scope: str,
+) -> dict[str, Any]:
+    """Return an item definition like TargetModel.packet_item, indexing each packet once.
+
+    LATEST looks up many items in the same packets, so each packet's items are
+    indexed by name in packet_items_by_name for the rest of the request.
+
+    Args:
+        packet_items_by_name: Index of the packets read so far in this request.
+        target_name: Target name.
+        packet_name: Packet name.
+        item_name: Item name.
+        scope: COSMOS scope.
+
+    Returns:
+        The item definition.
+
+    Raises:
+        RuntimeError: If the packet or item doesn't exist.
+    """
+    key = (target_name, packet_name)
+    items = packet_items_by_name.get(key)
+    if items is None:
+        packet = TargetModel.packet(target_name, packet_name, scope=scope)
+        items = {item["name"]: item for item in packet["items"]}
+        packet_items_by_name[key] = items
+    item = items.get(str(item_name))
+    if item is None:
+        raise RuntimeError(f"Item '{target_name} {packet_name} {item_name}' does not exist (TargetModel)")
+    return item
+
+
 # Expand LATEST to every packet containing the item
-def _tlm_packet_names(target_name, packet_name, item_name, scope=OPENC3_SCOPE):
+def _tlm_packet_names(target_name: str, packet_name: str, item_name: str, scope: str = OPENC3_SCOPE):
     if packet_name == "LATEST":
         packet_names = TargetModel.get_item_to_packet_map(target_name, scope=scope).get(item_name)
         if packet_names is None:

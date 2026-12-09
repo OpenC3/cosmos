@@ -17,6 +17,7 @@
 
 require 'openc3'
 require 'openc3/models/microservice_model'
+require 'openc3/models/shared_resource_model'
 require 'openc3/operators/operator'
 require 'openc3/utilities/python_venv'
 require 'openc3/utilities/secrets'
@@ -222,7 +223,7 @@ module OpenC3
             # Remove regular microservice
             @removed_microservices[microservice_name] = microservice_config
           end
-        else
+        elsif enabled
           # Newly enabled microservice
           @new_microservices[microservice_name] = microservice_config
         end
@@ -249,16 +250,67 @@ module OpenC3
       end
     end
 
-    def update
-      @previous_microservices = @microservices.dup
-      # Get all the microservice configuration
-      @microservices = MicroserviceModel.all
+    # Confirm that shared resource members on this shard which are waiting to be
+    # released have stopped. Called at the start of a cycle so any process the
+    # previous cycle removed has already been shut down by remove_old.
+    #
+    # @param records [Hash] SharedResourceModel.all, updated in place
+    def acknowledge_shared_resources(records)
+      records.keys.each do |name|
+        record = records[name]
+        next unless record['state'] == SharedResourceModel::RELEASING
 
-      # Filter to just this shard
-      @microservices = @microservices.select do |microservice_name, microservice_config|
+        stopped = []
+        @mutex.synchronize do
+          (record['waiting'] || []).each do |member|
+            next unless member['shard'].to_i == @shard
+            next if @processes[member['name']] or @removed_processes[member['name']]
+            stopped << member['name']
+          end
+        end
+        next if stopped.empty?
+
+        Logger.info("Shared resource #{name} members stopped: #{stopped.join(', ')}")
+        updated = SharedResourceModel.acknowledge(name, stopped)
+        if updated
+          records[name] = updated
+        else
+          records.delete(name)
+        end
+      end
+    end
+
+    # Disable microservices belonging to a shared resource which isn't active in
+    # their scope. The rest of update then handles them like any other disabled
+    # microservice: killed if running and not spawned until enabled.
+    def apply_shared_resources(microservices, records)
+      microservices.each do |microservice_name, microservice_config|
+        resource = microservice_config['shared_resource']
+        next unless resource
+        scope = microservice_name.split("__")[0]
+        unless SharedResourceModel.active?(records[resource], scope)
+          microservice_config['enabled'] = false
+        end
+      end
+    end
+
+    def update
+      shared_resources = SharedResourceModel.all
+      acknowledge_shared_resources(shared_resources)
+
+      # Get all the microservice configuration for just this shard
+      microservices = MicroserviceModel.all.select do |_microservice_name, microservice_config|
         microservice_shard = microservice_config['shard'] || 0
         microservice_shard == @shard
       end
+      apply_shared_resources(microservices, shared_resources)
+      apply_disabled_scopes(microservices)
+
+      # Only move on to the new config once every lookup above has succeeded.
+      # Otherwise a failed cycle would leave the raw config (without disabled
+      # scopes applied) as the baseline the next cycle compares against.
+      @previous_microservices = @microservices
+      @microservices = microservices
 
       # Detect new and changed microservices
       @new_microservices = {}
@@ -266,8 +318,12 @@ module OpenC3
       @removed_microservices = {}
       @microservices.each do |microservice_name, microservice_config|
         if @previous_microservices[microservice_name]
-          if @previous_microservices[microservice_name] != microservice_config
-            if not microservice_config['ignore_changes']
+          previous_config = @previous_microservices[microservice_name]
+          if previous_config != microservice_config
+            # ignore_changes skips restarts for config changes (e.g. topics
+            # added by a dynamic packet) but must not keep a microservice
+            # running after it has been disabled, or stopped once re-enabled
+            if not microservice_config['ignore_changes'] or enabled_changed?(previous_config, microservice_config)
               handle_changed_microservice(microservice_name, microservice_config)
             end
           end
@@ -282,6 +338,12 @@ module OpenC3
           handle_removed_microservice(microservice_name, microservice_config)
         end
       end
+
+      # A child changing asks for its parent to be respawned, but a disabled
+      # parent (e.g. its scope is disabled) must stay stopped, and a parent
+      # being started already gets the new config (starting it from both
+      # queues would orphan the first process)
+      @changed_microservices.reject! { |name, config| config['enabled'] == false or @new_microservices.key?(name) }
 
       # Convert to processes
       @mutex.synchronize do
@@ -317,7 +379,12 @@ module OpenC3
         @removed_microservices.each do |microservice_name, _microservice_config|
           process = @processes[microservice_name]
           @processes.delete(microservice_name)
-          @removed_processes[microservice_name] = process
+          # Drop it from the per-cycle start queues so it isn't started (or
+          # restarted) after we've stopped tracking it
+          @new_processes.delete(microservice_name)
+          @changed_processes.delete(microservice_name)
+          # Nothing to stop if it was never started
+          @removed_processes[microservice_name] = process if process
         end
       end
     end

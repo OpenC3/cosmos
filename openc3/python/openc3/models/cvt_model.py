@@ -132,13 +132,13 @@ class CvtModel(Model):
         pkt_hash = cls.get(target_name, packet_name, cache_timeout=0.0, scope=scope)
         match type:
             case "FORMATTED" | "WITH_UNITS":
-                pkt_hash[f"{item_name}__F"] = str(value)  # FORMATTED should always be a string
+                pkt_hash[f"{item_name}__F"] = "" if value is None else str(value)  # FORMATTED should always be a string
             case "CONVERTED":
                 pkt_hash[f"{item_name}__C"] = value
             case "RAW":
                 pkt_hash[item_name] = value
             case "ALL":
-                pkt_hash[f"{item_name}__F"] = str(value)  # FORMATTED should always be a string
+                pkt_hash[f"{item_name}__F"] = "" if value is None else str(value)  # FORMATTED should always be a string
                 pkt_hash[f"{item_name}__C"] = value
                 pkt_hash[item_name] = value
             case _:
@@ -202,23 +202,34 @@ class CvtModel(Model):
         """Return the (target_name, packet_name) telemetry packets which have a TSDB table"""
         return QuestDBClient.tlm_packets_with_tables(packets, scope=scope)
 
-    # Return all item values and limit state from the CVT
-    #
-    # @param items [Array<String>] Items to return. Must be formatted as TGT__PKT__ITEM__TYPE
-    # @param stale_time [Integer] Time in seconds from Time.now that value will be marked stale
-    # @return [Array] Array of values
     @classmethod
     def get_tlm_values(
         cls,
         items: list,
         stale_time: int = 30,
         cache_timeout: float = 0.1,
-        start_time: str = None,
-        end_time: str = None,
+        start_time: str | None = None,
+        end_time: str | None = None,
         scope: str = OPENC3_SCOPE,
-    ):
+        packets: dict[str, dict[str, dict[str, Any]]] | None = None,
+    ) -> list[list[object | str | None]]:
+        """Return the value and limits state of each item from the CVT.
+
+        Args:
+            items: TlmItem per item with concrete packet names, or all None for a placeholder.
+            stale_time: Seconds since the packet was received before an item is marked stale.
+            cache_timeout: Seconds a cached current value table read stays valid.
+            start_time: Read historical values from the time series database at this time instead.
+            end_time: With start_time, read every value up to this time.
+            scope: COSMOS scope.
+            packets: Packet dicts already read in this request, keyed by target name then
+                packet name, which are used rather than read again.
+
+        Returns:
+            One [value, limits state] list per item, or the historical rows with start_time.
+        """
         now = time.time()
-        results = []
+        results: list[list[object | str | None]] = []
         lookups = []
         packet_lookup = {}
         overrides = {}
@@ -239,12 +250,16 @@ class CvtModel(Model):
                 continue
             target_packet_key, target_name, packet_name, value_keys = lookup
             if target_packet_key not in packet_lookup:
-                packet_lookup[target_packet_key] = cls.get(
-                    target_name,
-                    packet_name,
-                    cache_timeout,
-                    scope,
-                )
+                prefetched = (packets or {}).get(target_name, {}).get(packet_name)
+                if prefetched is not None:
+                    packet_lookup[target_packet_key] = prefetched
+                else:
+                    packet_lookup[target_packet_key] = cls.get(
+                        target_name,
+                        packet_name,
+                        cache_timeout,
+                        scope,
+                    )
             pkt_hash = packet_lookup[target_packet_key]
             item_result = []
             if isinstance(value_keys, dict):  # Set in _parse_item to indicate override
@@ -256,7 +271,9 @@ class CvtModel(Model):
                         break  # We want the first value
                 # If we were able to find a value, try to get the limits state
                 if len(item_result) > 0 and item_result[0] is not None:
-                    if now - pkt_hash["RECEIVED_TIMESECONDS"] > stale_time:
+                    # LIMITS_GROUP packets are only published when a value changes so their
+                    # age says nothing about whether they are current. Never mark them stale.
+                    if packet_name != "LIMITS_GROUP" and now - pkt_hash["RECEIVED_TIMESECONDS"] > stale_time:
                         item_result.insert(1, "STALE")
                     else:
                         # The last key is simply the name (RAW) so we can append __L
@@ -318,13 +335,13 @@ class CvtModel(Model):
             case "ALL":
                 pkt_hash[item_name] = value
                 pkt_hash[f"{item_name}__C"] = value
-                pkt_hash[f"{item_name}__F"] = str(value)
+                pkt_hash[f"{item_name}__F"] = "" if value is None else str(value)
             case "RAW":
                 pkt_hash[item_name] = value
             case "CONVERTED":
                 pkt_hash[f"{item_name}__C"] = value
             case "FORMATTED" | "WITH_UNITS":
-                pkt_hash[f"{item_name}__F"] = str(value)  # Always a String
+                pkt_hash[f"{item_name}__F"] = "" if value is None else str(value)  # Always a String
             case _:
                 raise RuntimeError(f"Unknown type '{type}' for {target_name} {packet_name} {item_name} (override)")
         tgt_pkt_key = f"{scope}__tlm__{target_name}__{packet_name}"
@@ -366,28 +383,135 @@ class CvtModel(Model):
             store.hset(f"{scope}__override__{target_name}", packet_name, json.dumps(pkt_hash))
 
     @classmethod
-    def determine_latest_packet_for_item(cls, target_name, item_name, cache_timeout=0.1, scope=OPENC3_SCOPE):
-        item_map = TargetModel.get_item_to_packet_map(target_name, scope=scope)
-        packet_names = item_map.get(item_name)
-        if packet_names is None:
-            raise RuntimeError(f"Item '{target_name} LATEST {item_name}' does not exist for scope: {scope}")
+    def determine_latest_packet_for_item(
+        cls,
+        target_name: str,
+        item_name: str,
+        cache_timeout: float | None = 0.1,
+        scope: str = OPENC3_SCOPE,
+    ) -> str:
+        """Return the name of the packet received most recently which contains the item.
 
-        latest = -1
-        latest_packet_name = None
+        Args:
+            target_name: Target name.
+            item_name: Item name.
+            cache_timeout: Seconds a cached current value table read stays valid.
+            scope: COSMOS scope.
+
+        Returns:
+            The packet name, or the first packet containing the item if none were received.
+
+        Raises:
+            RuntimeError: If the item doesn't exist or a packet has no current values.
+        """
+        return cls.determine_latest_packets_for_items(target_name, [item_name], cache_timeout, scope)[item_name]
+
+    @classmethod
+    def determine_latest_packets_for_items(
+        cls,
+        target_name: str,
+        item_names: list[str],
+        cache_timeout: float | None = 0.1,
+        scope: str = OPENC3_SCOPE,
+        packets: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, str]:
+        """Resolve LATEST for many items of one target at once.
+
+        An item name can be in many packets, so this reads each candidate packet
+        once rather than once per item.
+
+        Args:
+            target_name: Target name.
+            item_names: Item names to resolve.
+            cache_timeout: Seconds a cached current value table read stays valid.
+            scope: COSMOS scope.
+            packets: Filled with the packet dicts read, keyed by packet name, so the
+                caller can look up values without reading them again.
+
+        Returns:
+            The name of the packet received most recently keyed by item name. An item
+            whose packets were never received gets the first packet containing it.
+
+        Raises:
+            RuntimeError: If an item doesn't exist or a packet has no current values.
+        """
+        if packets is None:
+            packets = {}
+        item_map = TargetModel.get_item_to_packet_map(target_name, scope=scope)
+        candidates: dict[str, list[str]] = {}
+        for item_name in item_names:
+            if item_name in candidates:
+                continue
+            packet_names = item_map.get(item_name)
+            if packet_names is None:
+                raise RuntimeError(f"Item '{target_name} LATEST {item_name}' does not exist for scope: {scope}")
+            candidates[item_name] = packet_names
+        all_packet_names = list(dict.fromkeys(name for names in candidates.values() for name in names))
+        cls.get_packets(target_name, all_packet_names, cache_timeout, scope, packets)
+
+        latest_packets = {}
+        for item_name, packet_names in candidates.items():
+            latest = -1
+            latest_packet_name = None
+            for packet_name in packet_names:
+                packet_time = packets[packet_name].get("PACKET_TIMESECONDS")
+                if packet_time is not None and packet_time > latest:
+                    latest = packet_time
+                    latest_packet_name = packet_name
+            # Return the first packet name if no packets have been received
+            latest_packets[item_name] = latest_packet_name or packet_names[0]
+        return latest_packets
+
+    @classmethod
+    def get_packets(
+        cls,
+        target_name: str,
+        packet_names: list[str],
+        cache_timeout: float | None = 0.1,
+        scope: str = OPENC3_SCOPE,
+        packets: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        """Return the dicts of several packets of one target in the CVT with a single read.
+
+        Args:
+            target_name: Target name.
+            packet_names: Packet names to read.
+            cache_timeout: Seconds a cached current value table read stays valid.
+            scope: COSMOS scope.
+            packets: Filled with the packet dicts keyed by packet name. Packets
+                already in it aren't read again.
+
+        Returns:
+            packets
+
+        Raises:
+            RuntimeError: If a packet has no current values, like `get`.
+        """
+        if packets is None:
+            packets = {}
+        key = f"{scope}__tlm__{target_name}"
+        now = time.time()
+        to_read = []
         for packet_name in packet_names:
-            pkt_hash = cls.get(
-                target_name,
-                packet_name,
-                cache_timeout,
-                scope,
-            )
-            if pkt_hash["PACKET_TIMESECONDS"] and pkt_hash["PACKET_TIMESECONDS"] > latest:
-                latest = pkt_hash["PACKET_TIMESECONDS"]
-                latest_packet_name = packet_name
-        # Return the first packet name if no packets have been received
-        if latest == -1:
-            latest_packet_name = packet_names[0]
-        return latest_packet_name
+            if packet_name in packets:
+                continue
+            if cache_timeout:
+                cached = CvtModel.packet_cache.get(f"{key}__{packet_name}")
+                if cached is not None and (now - cached[0]) < cache_timeout:
+                    packets[packet_name] = cached[1]
+                    continue
+            to_read.append(packet_name)
+        if not to_read:
+            return packets
+
+        jsons = cls._store_for_target(target_name, scope).hmget(key, to_read)
+        for packet_name, packet_json in zip(to_read, jsons, strict=True):
+            if packet_json is None:
+                raise RuntimeError(f"Packet '{target_name} {packet_name}' has no current values in CVT")
+            pkt_hash = json.loads(packet_json, cls=JsonDecoder)
+            CvtModel.packet_cache[f"{key}__{packet_name}"] = [now, pkt_hash]
+            packets[packet_name] = pkt_hash
+        return packets
 
     @classmethod
     def _handle_item_override(

@@ -1,7 +1,7 @@
 ARG OPENC3_DEPENDENCY_REGISTRY=docker.io
 ARG DEBIAN_RELEASE=trixie
 # Make sure to update build_multi_arch.sh with the same version when updating versitygw version
-ARG OPENC3_VERSITYGW_VERSION=v1.10.0
+ARG OPENC3_VERSITYGW_VERSION=v1.11.0
 
 FROM ${OPENC3_DEPENDENCY_REGISTRY}/debian:${DEBIAN_RELEASE}-slim
 
@@ -12,7 +12,7 @@ ARG APT_URL=http://deb.debian.org
 # pin this image to the previous one indefinitely. Bumping this busts that
 # layer; the dpkg check fails the build if apt fell short (stale APT_URL
 # mirror). scripts/release/package_audit.rb verifies it against deb.debian.org.
-ARG DEBIAN_POINT_RELEASE=13.7
+ARG DEBIAN_POINT_RELEASE=13.8
 ARG OPENC3_VERSITYGW_VERSION
 ARG TARGETARCH
 

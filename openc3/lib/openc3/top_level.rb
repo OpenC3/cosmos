@@ -76,9 +76,6 @@ module OpenC3
   PATH = File.expand_path(File.join(File.dirname(__FILE__), '../..'))
   PATH.freeze
 
-  # Header to put on all marshal files created by OpenC3
-  OPENC3_MARSHAL_HEADER = "ruby #{RUBY_VERSION} (#{RUBY_RELEASE_DATE} patchlevel #{RUBY_PATCHLEVEL}) [#{RUBY_PLATFORM}] OpenC3 #{OPENC3_VERSION}"
-
   # Disables the Ruby interpreter warnings such as when redefining a constant
   def self.disable_warnings
     saved_verbose = $VERBOSE
@@ -86,6 +83,23 @@ module OpenC3
     yield
   ensure
     $VERBOSE = saved_verbose
+  end
+
+  # Writes a "[DEPRECATION] message" line to $stderr. Use this rather than
+  # Kernel#warn for deprecation notices: Script Runner evaluates scripts inside
+  # disable_warnings ($VERBOSE = nil), which turns Kernel#warn into a no-op.
+  # Warning.warn ignores $VERBOSE but still goes through any Warning.warn override.
+  #
+  # @param message [String] What is deprecated and what to use instead
+  # @param uplevel [Integer|nil] Like Kernel#warn, prefix the location this many
+  #   frames above the caller (1 = whoever called the deprecated method)
+  def self.deprecation_warning(message, uplevel: nil)
+    location = ''
+    if uplevel
+      frame = caller_locations(uplevel + 1, 1)&.first
+      location = "#{frame.path}:#{frame.lineno}: " if frame
+    end
+    Warning.warn("#{location}[DEPRECATION] #{message}\n")
   end
 
   # Adds a path to the global Ruby search path
@@ -116,62 +130,6 @@ module OpenC3
   end
 
   require 'openc3/utilities/logger'
-
-  # Creates a marshal file by serializing the given obj
-  #
-  # @param marshal_filename [String] Name of the marshal file to create
-  # @param obj [Object] The object to serialize to the file
-  def self.marshal_dump(marshal_filename, obj)
-    File.open(marshal_filename, 'wb') do |file|
-      file.write(OPENC3_MARSHAL_HEADER)
-      file.write(Marshal.dump(obj))
-    end
-  rescue Exception => e
-    begin
-      File.delete(marshal_filename)
-    rescue Exception
-      # Oh well - we tried
-    end
-    if e.class == TypeError and e.message =~ /Thread::Mutex/
-      original_backtrace = e.backtrace
-      e = e.exception("Mutex exists in a packet.  Note: Packets must not be read during class initializers for Conversions, Limits Responses, etc.: #{e}")
-      e.set_backtrace(original_backtrace)
-    end
-    self.handle_fatal_exception(e)
-  end
-
-  # Loads the marshal file back into a Ruby object
-  #
-  # @param marshal_filename [String] Name of the marshal file to load
-  def self.marshal_load(marshal_filename)
-    openc3_marshal_header = nil
-    data = nil
-    File.open(marshal_filename, 'rb') do |file|
-      openc3_marshal_header = file.read(OPENC3_MARSHAL_HEADER.length)
-      data = file.read
-    end
-    if openc3_marshal_header == OPENC3_MARSHAL_HEADER
-      return Marshal.load(data)
-    else
-      Logger.warn "Marshal load failed with invalid marshal file: #{marshal_filename}"
-      return nil
-    end
-  rescue Exception => e
-    if File.exist?(marshal_filename)
-      Logger.error "Marshal load failed with exception: #{marshal_filename}\n#{e.formatted}"
-    else
-      Logger.info "Marshal file does not exist: #{marshal_filename}"
-    end
-
-    # Try to delete the bad marshal file
-    begin
-      File.delete(marshal_filename)
-    rescue Exception
-      # Oh well - we tried
-    end
-    self.handle_fatal_exception(e) if File.exist?(marshal_filename)
-    return nil
-  end
 
   # Executes the command in a new Ruby Thread.
   #

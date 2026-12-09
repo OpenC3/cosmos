@@ -85,6 +85,9 @@ module OpenC3
     # The allowable state colors
     STATE_COLORS = [:GREEN, :YELLOW, :RED]
 
+    # Default values (case insensitive) meaning a REQUIRED parameter has no default
+    NIL_DEFAULTS = ['NIL', 'NONE', 'NULL']
+
     # PacketItemLimits is created on first access since most items have no
     # limits and large definitions have hundreds of thousands of items.
     # @return [PacketItemLimits] All information regarding limits for this PacketItem
@@ -100,6 +103,11 @@ module OpenC3
     # @return [Hash, nil] The limits values without creating PacketItemLimits
     def limits_values
       @limits ? @limits.values : nil
+    end
+
+    # @return [Symbol, nil] The change limits type without creating PacketItemLimits
+    def limits_change_type
+      @limits ? @limits.change_type : nil
     end
 
     # @return [Boolean] Whether the parameter must be obfuscated from logs or not
@@ -421,15 +429,21 @@ module OpenC3
 
       if limits_values
         @limits.values.each do |limits_set, limits_values|
-          config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} #{limits_values[0]} #{limits_values[1]} #{limits_values[2]} #{limits_values[3]}"
+          # Undefined red and yellow limits are written as NONE
+          red_yellow = limits_values[0..3].map { |value| value.nil? ? 'NONE' : value }.join(' ')
+          config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} #{red_yellow}"
           if limits_values[4] && limits_values[5]
             config << " #{limits_values[4]} #{limits_values[5]}\n"
           else
             config << "\n"
           end
         end
-        config << @limits.response.to_config if @limits.response
+      elsif limits_change_type
+        config << "    LIMITS DEFAULT #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} #{@limits.change_type} #{@limits.change_color}"
+        config << " #{@limits.sequence_step}" if @limits.change_type == :SEQUENCE && @limits.sequence_step != 1
+        config << "\n"
       end
+      config << @limits.response.to_config if @limits && @limits.response
 
       if @meta
         @meta.each do |key, values|
@@ -476,25 +490,30 @@ module OpenC3
       config['limits'] ||= {}
       if @limits && @limits.enabled
         config['limits']['enabled'] = true
-      elsif limits_values || (self.state_colors && self.state_colors.length > 0)
+      elsif limits_values || limits_change_type || (self.state_colors && self.state_colors.length > 0)
         # Only set to false if there are limits or state colors
         # to avoid items without limits acting like they can be enabled
         config['limits']['enabled'] = false
       end
-      if limits_values
-        # Only set these if there are limits.values because persistence_setting has a default
+      if limits_values || limits_change_type
+        # Only set these if there are limits because persistence_setting has a default
         # and we don't want keys on the 'limits' hash if there aren't any limits
         config['limits']['persistence_setting'] = @limits.persistence_setting if @limits.persistence_setting
         config['limits']['response'] = @limits.response.to_s if @limits.response
-        @limits.values.each do |limits_set, limits_values|
-          limits = {}
-          limits['red_low'] =  limits_values[0]
-          limits['yellow_low'] = limits_values[1]
-          limits['yellow_high'] = limits_values[2]
-          limits['red_high'] = limits_values[3]
-          limits['green_low'] = limits_values[4] if limits_values[4]
-          limits['green_high'] = limits_values[5] if limits_values[5]
-          config['limits'][limits_set] = limits
+        if limits_values
+          @limits.values.each do |limits_set, limits_values|
+            limits = {}
+            limits['red_low'] =  limits_values[0]
+            limits['yellow_low'] = limits_values[1]
+            limits['yellow_high'] = limits_values[2]
+            limits['red_high'] = limits_values[3]
+            limits['green_low'] = limits_values[4] if limits_values[4]
+            limits['green_high'] = limits_values[5] if limits_values[5]
+            config['limits'][limits_set] = limits
+          end
+        else
+          config['limits']['DEFAULT'] = { 'change_type' => @limits.change_type.to_s, 'change_color' => @limits.change_color.to_s }
+          config['limits']['DEFAULT']['sequence_step'] = @limits.sequence_step if @limits.change_type == :SEQUENCE
         end
       end
 
@@ -515,7 +534,11 @@ module OpenC3
       end
       config << "#{@name.to_s.quote_if_necessary} #{@bit_offset} #{@bit_size} #{@data_type} "
 
-      if @data_type == :BLOCK || @data_type == :STRING
+      if value.nil?
+        # Only REQUIRED parameters have no default. Only numeric types have a range.
+        config << "#{calculate_range().join(' ')} " if [:INT, :UINT, :FLOAT].include?(@data_type)
+        val_string = 'nil'
+      elsif @data_type == :BLOCK || @data_type == :STRING
         unless value.is_printable?
           val_string = "0x" + value.simple_formatted
         else

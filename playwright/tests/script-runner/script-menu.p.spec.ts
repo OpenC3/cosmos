@@ -154,6 +154,31 @@ test('sets environment variables', async ({ page, utils }) => {
   await page.locator('[data-test="confirm-dialog-delete"]').click()
 })
 
+test('shows when a script fails to start', async ({ page, utils }) => {
+  await page.locator('textarea').fill(`puts "never runs"`)
+  // PATH is reserved, so the run request is rejected with a 400
+  await page.locator('[data-test="env-button"]').click()
+  await page.locator('[data-test="new-metadata-icon"]').click()
+  await page.locator('[data-test="key-0"] input').fill('PATH')
+  await page.locator('[data-test="value-0"] input').fill('x')
+  await page.locator('[data-test="environment-dialog-save"]').click()
+
+  await page.locator('[data-test=start-button]').click()
+  await expect(page.locator('[data-test=state] input')).toHaveValue(
+    'start failed',
+    {
+      timeout: 5000,
+    },
+  )
+  await expect(page.locator('[data-test=state]')).toHaveClass(
+    /script-state-red/,
+  )
+  await expect(page.locator('[data-test=start-button]')).toBeEnabled()
+  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
+    'never runs',
+  )
+})
+
 test('show overrides', async ({ page, utils }) => {
   await page.locator('textarea').fill(`
 set_tlm("INST HEALTH_STATUS COLLECTS = 5")
@@ -303,8 +328,11 @@ test('loads the script contents when connecting to a running script', async ({
   // to fetch the contents. That is the case where processLine caches an empty
   // placeholder (so it doesn't slam the API) while the fetch is in flight.
   const attachPage = await context.newPage()
-  // Go to a non-existent script first to prevent reloading the script cache
-  await attachPage.goto('/tools/scriptrunner/999')
+  // Go to a non-existent script first to prevent reloading the script cache.
+  // Script ids count up for the life of the stack, so use one far past any a
+  // test run reaches (a small one like 999 exists after enough runs).
+  const missingId = 999999999
+  await attachPage.goto(`/tools/scriptrunner/${missingId}`)
   await expect(attachPage.locator('.v-app-bar')).toContainText(
     'Script Runner',
     {
@@ -312,7 +340,7 @@ test('loads the script contents when connecting to a running script', async ({
     },
   )
   const toast = attachPage.locator('[data-test=toast]', {
-    hasText: 'Running Script 999 not found',
+    hasText: `Running Script ${missingId} not found`,
   })
   await expect(toast).toBeVisible()
   await toast.locator('button:has-text("Dismiss")').click()

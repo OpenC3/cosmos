@@ -25,15 +25,18 @@ require 'openc3/io/stderr'
 require 'childprocess'
 require 'openc3/script/suite_runner'
 require 'openc3/utilities/script'
+require 'openc3/utilities/script_message_signing'
 require 'openc3/utilities/store'
 require 'openc3/utilities/store_queued'
 require 'openc3/utilities/bucket_require'
 require 'openc3/utilities/python_venv'
+require 'openc3/utilities/script_env'
 require 'openc3/models/offline_access_model'
 require 'openc3/models/environment_model'
 require 'openc3/models/script_engine_model'
 require 'openc3/models/script_status_model'
 require 'fileutils'
+require 'prism'
 
 if not defined? RAILS_ROOT
   if ENV['RAILS_ROOT']
@@ -100,6 +103,9 @@ module OpenC3
       prompt_for_critical_cmd metadata_input open_file_dialog open_files_dialog open_bucket_dialog]
     SCRIPT_METHODS.each do |method|
       define_method(method) do |*args, **kwargs|
+        if method == :metadata_input
+          OpenC3.deprecation_warning("`metadata_input` is deprecated. Please use the user input methods followed by `inject_tlm` instead.", uplevel: 1)
+        end
         while true
           if RunningScript.instance
             RunningScript.instance.scriptrunner_puts("#{method}(#{args.join(', ')})")
@@ -150,6 +156,8 @@ module OpenC3
       def start(procedure_name, line_no: 1, end_line_no: nil, bind_variables: false, complete: false)
         RunningScript.instance.execute_while_paused_info = nil
         path = procedure_name
+        # Captured before end_line_no is filled in below for goto / run from line
+        runs_to_end = end_line_no.nil?
 
         # Decide if using script engine
         use_script_engine = false
@@ -179,7 +187,7 @@ module OpenC3
         else
           # Retrieve file
           text = ::Script.body(RunningScript.instance.scope, procedure_name)
-          raise "Unable to retrieve: #{procedure_name}" unless text
+          raise RunningScript::InvalidStartLineError, "Unable to retrieve: #{procedure_name}" unless text
           running_script_anycable_publish("running-script-channel:#{RunningScript.instance.id}", { type: :file, filename: procedure_name, text: text.to_utf8, breakpoints: breakpoints })
 
           # Cache instrumentation into RAM
@@ -192,28 +200,33 @@ module OpenC3
             end
             RunningScript.instrumented_cache[path] = [instrumented_script, text]
           else
-            if line_no > 1 or not end_line_no.nil?
+            # != rather than > so line 0 or below reaches the range check instead of
+            # running the whole file with a negative line offset
+            if line_no != 1 or not end_line_no.nil?
               text_lines = text.lines
 
               # Instrument only the specified lines
+              requested_end_line_no = end_line_no # nil means goto / run from line
               if end_line_no.nil?
                 end_line_no = text_lines.length
               end
 
               if line_no < 1 or line_no > text_lines.length
-                raise "Invalid start line number: #{line_no} for #{procedure_name}"
+                raise RunningScript::InvalidStartLineError, "Invalid start line number: #{line_no} for #{procedure_name}"
               end
 
               if end_line_no < 1 or end_line_no > text_lines.length
-                raise "Invalid end line number: #{end_line_no} for #{procedure_name}"
+                raise RunningScript::InvalidStartLineError, "Invalid end line number: #{end_line_no} for #{procedure_name}"
               end
 
               if line_no > end_line_no
-                raise "Start line number #{line_no} is greater than end line number #{end_line_no} for #{procedure_name}"
+                raise RunningScript::InvalidStartLineError, "Start line number #{line_no} is greater than end line number #{end_line_no} for #{procedure_name}"
               end
 
               if not use_script_engine
-                text = text_lines[(line_no - 1)...end_line_no].join
+                partial_text = text_lines[(line_no - 1)...end_line_no].join
+                RunningScript.validate_partial_script(text, partial_text, procedure_name, line_no, requested_end_line_no)
+                text = partial_text
               end
             end
 
@@ -233,27 +246,49 @@ module OpenC3
         running = ScriptStatusModel.all(scope: RunningScript.instance.scope, type: 'running')
         running_script_anycable_publish("all-scripts-channel", { type: :start, filename: procedure_name, active_scripts: running.length, scope: RunningScript.instance.scope })
 
-        if use_script_engine
-          if line_no != 1 or !end_line_no.nil?
-            if end_line_no.nil?
-              # Goto line
-              RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no)
+        # A file run by start() (e.g. a procedure calling another) can be returned to by goto.
+        # Goto, Run From Line, and Execute Selection runs (complete or end_line_no) are not.
+        returnable = (!complete and runs_to_end)
+        # The '*' modified marker is ignored so start("x.rb*") and goto("x.rb", 5) match
+        stack_name = OpenC3::TargetFile.strip_modified(procedure_name)
+        RunningScript.instance.start_stack.push(stack_name) if returnable
+        begin
+          if use_script_engine
+            if line_no != 1 or !end_line_no.nil?
+              if end_line_no.nil?
+                # Goto line
+                RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no)
+              else
+                # Execute selection
+                RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no, end_line_no: end_line_no)
+              end
             else
-              # Execute selection
-              RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no, end_line_no: end_line_no)
+              RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name)
             end
           else
-            RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name)
+            # eval and class_eval run the user's script, which is what start is for
+            if bind_variables
+              # nosec
+              eval(instrumented_script, RunningScript.instance.script_binding, path, line_no) # rubocop:disable Security/Eval -- runs the user's script
+            else
+              # nosec
+              Object.class_eval(instrumented_script, path, line_no)
+            end
           end
-        else
-          if bind_variables
-            eval(instrumented_script, RunningScript.instance.script_binding, path, line_no)
-          else
-            Object.class_eval(instrumented_script, path, line_no)
-          end
+        rescue RunningScript::GotoReturnError => e
+          # A goto finished the rest of this file, so return to our caller
+          raise unless returnable and e.procedure_name == stack_name
+        ensure
+          RunningScript.instance.start_stack.pop if returnable
         end
 
         if complete
+          # A goto in a file called by start() returns to that start() so its caller keeps
+          # running. Otherwise the goto ran the rest of the script so the script is done.
+          if runs_to_end and RunningScript.instance.start_stack.include?(stack_name)
+            raise RunningScript::GotoReturnError.new(stack_name)
+          end
+
           RunningScript.instance.script_status.state = 'completed'
           RunningScript.instance.script_status.end_time = Time.now.utc.iso8601
           RunningScript.instance.script_status.update(queued: true)
@@ -364,6 +399,43 @@ module OpenC3
 end
 
 class RunningScript
+  # In-memory HMAC key for signing/verifying control channel messages.
+  # Set by run_script.rb from stdin; never written to env or disk.
+  class << self
+    attr_accessor :signing_key
+  end
+
+  # Raised when Goto, Run From Line, or Execute Selection would start or end
+  # inside a method or block, so the lines can't run on their own
+  class InvalidStartLineError < StandardError; end
+
+  # Raised when a goto finishes the rest of a file that was called with start().
+  # It unwinds the file's original run so start() returns to its caller, which
+  # keeps running instead of the whole script stopping.
+  class GotoReturnError < OpenC3::StopScript
+    attr_reader :procedure_name
+
+    def initialize(procedure_name)
+      super("Goto completed #{procedure_name}")
+      @procedure_name = procedure_name
+    end
+  end
+
+  # Goto and Execute Selection run a slice of the file as its own code. A slice
+  # that starts inside a method or block leaves a dangling `end`, which used to
+  # surface as a confusing SyntaxError. Explain it instead. A whole file that
+  # doesn't parse is left to the normal SyntaxError.
+  def self.validate_partial_script(text, partial_text, filename, line_no, end_line_no)
+    return if Prism.parse(partial_text).success?
+    return unless Prism.parse(text).success?
+
+    if end_line_no
+      raise InvalidStartLineError, "Cannot run lines #{line_no}-#{end_line_no} of #{filename}: the selection starts or ends inside a method or block (def, if, do...end). Select complete statements instead and right-click Execute Selection."
+    else
+      raise InvalidStartLineError, "Cannot start at line #{line_no} of #{filename}: it is inside a method or block (def, if, do...end) that starts above it. Goto can only move to a line outside any method or block. Use Step to move through a method or right-click Execute Selection."
+    end
+  end
+
   def id
     return @script_status.id
   end
@@ -390,6 +462,9 @@ class RunningScript
   attr_reader :script_status
   attr_reader :suite_report
   attr_accessor :execute_while_paused_info
+  # Files currently running from start() calls, innermost last. Goto uses it
+  # to return to the caller when it finishes one of them.
+  attr_reader :start_stack
 
   # This REGEX is also found in scripts_controller.rb
   # Matches the following test cases:
@@ -410,6 +485,8 @@ class RunningScript
   @@file_cache = {}
   @@output_thread = nil
   @@pause_on_error = true
+  # Guards @execute_while_paused_info, which the debug thread sets and the run thread takes
+  @@execute_while_paused_mutex = Mutex.new
   @@error = nil
   @@output_sleeper = OpenC3::Sleeper.new
   @@cancel_output = false
@@ -463,6 +540,13 @@ class RunningScript
 
     running_script_id = OpenC3::Store.incr('running-script-id')
 
+    # Per-script key used to sign control-channel messages. Kept in a hash scripts
+    # cannot read (never on the script_status record, which they can). It is
+    # stored once the script status exists; see prune_signing_keys.
+    signing_key = SecureRandom.hex(32)
+    signing_keys = OpenC3::ScriptMessageSigning.keys_hash(scope)
+    prune_signing_keys(scope)
+
     # COSMOS Core username (Enterprise has the actual name)
     username ||= 'Anonymous'
     # COSMOS Core full name (Enterprise has the actual name)
@@ -471,7 +555,10 @@ class RunningScript
 
     begin
       process = ChildProcess.build(process_name, runner_path.to_s, running_script_id.to_s, scope)
+      # inherit! only wires stdout/stderr (childprocess 5.1.0), leaving stdin
+      # free for the duplex pipe used to deliver secrets
       process.io.inherit! # Helps with debugging
+      process.duplex = true
       script_cwd = File.join(RAILS_ROOT, 'tmp', "script_#{running_script_id}")
       FileUtils.mkdir_p(script_cwd)
       process.cwd = script_cwd
@@ -480,21 +567,18 @@ class RunningScript
       model = nil
       model = OpenC3::OfflineAccessModel.get_model(name: username, scope: scope) if username != 'Anonymous'
 
-      # Load the global environment variables
-      status_environment = {}
-      values = OpenC3::EnvironmentModel.all(scope: scope).values
-      values.each do |env|
-        process.environment[env['key']] = env['value']
-        status_environment[env['key']] = env['value']
-      end
+      # Load the global environment variables. Reserved names (OPENC3_*, LD_*,
+      # proxies, etc.) are configured by COSMOS and skipped here. The
+      # controllers reject them on create; this also covers entries stored
+      # before that check existed.
+      status_environment = OpenC3::ScriptEnv.apply_user_entries(
+        process.environment, OpenC3::EnvironmentModel.all(scope: scope).values, source: 'global', scope: scope
+      )
       # Load the script specific ENV vars set by the GUI
       # These can override the previously defined global env vars
-      if environment
-        environment.each do |env|
-          process.environment[env['key']] = env['value']
-          status_environment[env['key']] = env['value']
-        end
-      end
+      status_environment.merge!(
+        OpenC3::ScriptEnv.apply_user_entries(process.environment, environment, source: 'script', scope: scope)
+      )
 
       script_status = OpenC3::ScriptStatusModel.new(
         name: running_script_id.to_s, # Unique id for this script
@@ -519,23 +603,22 @@ class RunningScript
         scope: scope # Scope of the script
       )
       script_status.create()
+      # Stored after the status so prune_signing_keys never sees a key without
+      # a running status
+      OpenC3::Store.hset(signing_keys, running_script_id.to_s, signing_key)
 
-      # Set proper secrets for running script
-      process.environment['SECRET_KEY_BASE'] = nil
-      process.environment['OPENC3_REDIS_USERNAME'] = ENV.fetch('OPENC3_SR_REDIS_USERNAME', nil)
-      process.environment['OPENC3_REDIS_PASSWORD'] = ENV.fetch('OPENC3_SR_REDIS_PASSWORD', nil)
-      process.environment['OPENC3_BUCKET_USERNAME'] = ENV.fetch('OPENC3_SR_BUCKET_USERNAME', nil)
-      process.environment['OPENC3_BUCKET_PASSWORD'] = ENV.fetch('OPENC3_SR_BUCKET_PASSWORD', nil)
-      process.environment['OPENC3_SR_REDIS_USERNAME'] = nil
-      process.environment['OPENC3_SR_REDIS_PASSWORD'] = nil
-      process.environment['OPENC3_SR_BUCKET_USERNAME'] = nil
-      process.environment['OPENC3_SR_BUCKET_PASSWORD'] = nil
+      # Keep secrets out of the child's environment: /proc/<pid>/environ keeps the
+      # environment the process started with, even after the child deletes them
+      # from ENV. The child gets the ones it needs over stdin below. This also
+      # removes ANYCABLE_REDIS_URL, which embeds the all-keys 'openc3' Redis user
+      # and would expose every signing key.
+      OpenC3::ScriptEnv.scrub_spawn_environment(process.environment)
       process.environment['OPENC3_API_CLIENT'] = ENV.fetch('OPENC3_API_CLIENT', nil)
       if model and model.offline_access_token
         auth = OpenC3::OpenC3KeycloakAuthentication.new(ENV.fetch('OPENC3_KEYCLOAK_URL', nil))
         valid_token = auth.get_token_from_refresh_token(model.offline_access_token)
         if valid_token
-          process.environment['OPENC3_API_TOKEN'] = model.offline_access_token
+          auth_secret = { 'token' => model.offline_access_token }
         else
           model.offline_access_token = nil
           model.update
@@ -544,7 +627,14 @@ class RunningScript
       else
         process.environment['OPENC3_API_USER'] = ENV.fetch('OPENC3_API_USER', nil)
         if ENV['OPENC3_SERVICE_PASSWORD']
-          process.environment['OPENC3_API_PASSWORD'] = ENV.fetch('OPENC3_SERVICE_PASSWORD')
+          auth_secret = { 'user' => ENV.fetch('OPENC3_API_USER', nil), 'password' => ENV.fetch('OPENC3_SERVICE_PASSWORD') }
+        elsif username != 'Anonymous'
+          # Without a service password (Enterprise) a script authenticates with the
+          # user's offline access token. Script Runner only requests one for users
+          # who have the Keycloak offline_access role.
+          raise "No offline access token for user '#{username}'. Scripts run with the user's Keycloak offline access token. " \
+                "An administrator must assign the 'offline_access' realm role to '#{username}' in Keycloak, " \
+                "then the user must refresh the page."
         else
           raise "No authentication available for script"
         end
@@ -576,8 +666,18 @@ class RunningScript
 
       process.detach = true
       process.start
+      started = true
+      # Secrets go over stdin (not env, which is readable via /proc/<pid>/environ)
+      process.io.stdin.puts(JSON.generate({ 'signing_key' => signing_key, 'auth' => auth_secret, 'env' => OpenC3::ScriptEnv.stdin_secrets }))
+      process.io.stdin.close
       running_script_id
     rescue => e
+      begin
+        # Don't leave a detached child running without credentials
+        process.stop if started && process
+      rescue => stop_error
+        OpenC3::Logger.error("Failed to stop script process after spawn failure: #{stop_error.message}")
+      end
       begin
         # Clean up the orphaned script status record so the script
         # does not remain stuck in 'spawning' state forever.
@@ -587,8 +687,30 @@ class RunningScript
       rescue => cleanup_error
         OpenC3::Logger.error("Failed to cleanup after spawn failure: #{cleanup_error.message}")
       end
+      begin
+        OpenC3::Store.hdel(signing_keys, running_script_id.to_s)
+      rescue => del_error
+        OpenC3::Logger.error("Failed to delete signing key after spawn failure: #{del_error.message}")
+      end
       raise e
     end
+  end
+
+  # Signing keys have no expiry, so a key can never disappear while its script
+  # runs. Scripts that end on their own can't delete their key (their Redis user
+  # can't access the hash), so remove keys whose script is no longer running.
+  # Reads the keys before the running names so a script spawned in between keeps
+  # its key: spawn stores the key only after creating the running status.
+  def self.prune_signing_keys(scope)
+    signing_keys = OpenC3::ScriptMessageSigning.keys_hash(scope)
+    ids = OpenC3::Store.hkeys(signing_keys)
+    return if ids.empty?
+
+    stale = ids - OpenC3::ScriptStatusModel.names(scope: scope, type: 'running')
+    OpenC3::Store.hdel(signing_keys, *stale) unless stale.empty?
+  rescue => e
+    # Housekeeping only; never prevent a script from starting
+    OpenC3::Logger.error("Failed to prune script signing keys: #{e.message}")
   end
 
   def initialize(script_status)
@@ -604,6 +726,9 @@ class RunningScript
     @prompt_id = nil
     @line_offset = 0
     @output_io = StringIO.new('', 'r+')
+    @capturing_output = false
+    @executing_selection = false
+    @start_stack = []
     @output_io_mutex = Mutex.new
     @continue_after_error = true
     @debug_text = nil
@@ -766,6 +891,8 @@ class RunningScript
     @script_status.line_no = 0
     @current_file = nil
     @execute_while_paused_info = nil
+    @executing_selection = false
+    @start_stack = []
   end
 
   def unique_filename
@@ -988,6 +1115,9 @@ class RunningScript
       # Handle stopping mid-script if necessary
       raise OpenC3::StopScript if @stop
 
+      # Handle a goto requested while running
+      check_execute_while_paused(pause: false)
+
       handle_potential_tab_change(filename)
 
       # Adjust line number for offset in main script
@@ -1041,9 +1171,14 @@ class RunningScript
   def debug(debug_text)
     handle_output_io()
 
+    # GOTO 32 and Goto(32) call the goto script API, which hands off to
+    # execute_while_paused because debug doesn't run on the run thread
+    goto_text = RunningScript.normalize_debug_goto(debug_text)
+    debug_text = goto_text if goto_text
+
     use_script_engine = false
     extension = File.extname(current_filename()).to_s.downcase
-    if @script_engine and extension != ".py"
+    if @script_engine and extension != ".py" and !goto_text
       use_script_engine = true
     end
 
@@ -1109,16 +1244,40 @@ class RunningScript
 
   # bind_variables of nil binds only when filename is the currently running file
   def execute_while_paused(filename, line_no = 1, end_line_no = nil, bind_variables = nil)
-    if @script_status.state == 'paused' or @script_status.state == 'error' or @script_status.state == 'breakpoint'
-      @execute_while_paused_info = { filename: filename, line_no: line_no, end_line_no: end_line_no, bind_variables: bind_variables }
+    state = @script_status.state
+    if end_line_no.nil? and @executing_selection
+      # A goto inside Execute Selection would end the whole script when it completes
+      scriptrunner_puts("Cannot goto while Execute Selection is running")
+    elsif end_line_no.nil? and state == 'running' and !@use_instrumentation
+      # The goto would wait for the next instrumented line, which may be far away
+      scriptrunner_puts("Cannot goto while instrumentation is disabled")
+    # Goto while running jumps at the start of the next line (see pre_line_instrumentation)
+    elsif ['paused', 'error', 'breakpoint'].include?(state) or (state == 'running' and end_line_no.nil?)
+      @@execute_while_paused_mutex.synchronize do
+        @execute_while_paused_info = { filename: filename, line_no: line_no, end_line_no: end_line_no, bind_variables: bind_variables }
+      end
     else
-      scriptrunner_puts("Cannot execute selection or goto unless script is paused, breakpoint, or in error state")
+      scriptrunner_puts("Cannot execute selection unless script is paused, breakpoint, or in error state. Cannot goto unless script is running, paused, breakpoint, or in error state.")
     end
+  end
+
+  # The debug prompt accepts goto in any case: GOTO 32, Goto(32), goto "other.rb", 12
+  # Returns the text with goto lowercased so it calls the goto script API, or
+  # nil if the text is not a goto
+  def self.normalize_debug_goto(debug_text)
+    text = debug_text.strip
+    return nil unless /\Agoto(?=[\s(]|\z)/i.match?(text)
+
+    'goto' + text[4..]
   end
 
   def scriptrunner_puts(string, color = 'BLACK')
     line_to_write = Time.now.sys.formatted + " (SCRIPTRUNNER): " + string
-    $stdout.puts line_to_write
+    # Write to STDOUT rather than $stdout. While a script runs $stdout also
+    # feeds @output_io, so handle_output_io would publish this line a second
+    # time. Log it directly instead so the message log still has it.
+    STDOUT.puts line_to_write
+    message_log.write(line_to_write + "\n") if @capturing_output
     running_script_anycable_publish("running-script-channel:#{@script_status.id}", { type: :output, line: line_to_write, color: color })
   end
 
@@ -1187,7 +1346,11 @@ class RunningScript
     @go = false
     @prompt_id = prompt['id'] if prompt
     until (@go or @stop)
-      check_execute_while_paused()
+      if prompt
+        discard_goto_during_prompt()
+      else
+        check_execute_while_paused()
+      end
       sleep(0.01)
       count += 1
       if count % 100 == 0 # Approximately Every Second
@@ -1220,18 +1383,28 @@ class RunningScript
     raise error if error and !@continue_after_error
   end
 
-  def check_execute_while_paused
-    if @execute_while_paused_info
-      bind_variables = @execute_while_paused_info[:bind_variables]
+  # pause: true (the default) lands a goto paused on its line so the user can inspect
+  # it before Step or Go. pre_line_instrumentation passes false to jump while running.
+  def check_execute_while_paused(pause: true)
+    info = take_execute_while_paused_info()
+    if info
+      bind_variables = info[:bind_variables]
       if bind_variables.nil?
-        bind_variables = (@script_status.current_filename == @execute_while_paused_info[:filename])
+        bind_variables = (@script_status.current_filename == info[:filename])
       end
-      if @execute_while_paused_info[:end_line_no]
+      if info[:end_line_no]
         # Execute Selection While Paused
         state = @script_status.state
         current_filename = @script_status.current_filename
         line_no = @script_status.line_no
-        start(@execute_while_paused_info[:filename], line_no: @execute_while_paused_info[:line_no], end_line_no: @execute_while_paused_info[:end_line_no], bind_variables: bind_variables)
+        # Restore rather than clear because a selection can pause and run another
+        previous_executing_selection = @executing_selection
+        @executing_selection = true
+        begin
+          start(info[:filename], line_no: info[:line_no], end_line_no: info[:end_line_no], bind_variables: bind_variables)
+        ensure
+          @executing_selection = previous_executing_selection
+        end
         # Need to restore state after returning so that the correct line will be shown in ScriptRunner
         @script_status.state = state
         @script_status.current_filename = current_filename
@@ -1239,12 +1412,38 @@ class RunningScript
         @script_status.update(queued: true)
         running_script_anycable_publish("running-script-channel:#{@script_status.id}", { type: :line, filename: @script_status.current_filename, line_no: @script_status.line_no, state: @script_status.state })
       else
-        # Goto While Paused
-        start(@execute_while_paused_info[:filename], line_no: @execute_while_paused_info[:line_no], bind_variables: bind_variables, complete: true)
+        # Goto: pause before executing the first line at the new location
+        previous_pause = @pause
+        @pause = true if pause
+        begin
+          start(info[:filename], line_no: info[:line_no], bind_variables: bind_variables, complete: true)
+        rescue InvalidStartLineError => e
+          # Nothing ran, so stay where we are rather than entering the error state
+          @pause = previous_pause
+          scriptrunner_puts(e.message, 'RED')
+        end
       end
     end
-  ensure
-    @execute_while_paused_info = nil
+  end
+
+  # Return the queued goto or execute selection and clear it in one step. Reading
+  # and clearing separately could drop one the debug thread queues in between.
+  def take_execute_while_paused_info
+    @@execute_while_paused_mutex.synchronize do
+      info = @execute_while_paused_info
+      @execute_while_paused_info = nil
+      info
+    end
+  end
+
+  # A goto accepted while the script was running can still be queued when the
+  # script stops on a prompt. Running it there would leave the prompt open, so
+  # drop it and tell the user.
+  def discard_goto_during_prompt
+    info = take_execute_while_paused_info()
+    return unless info
+
+    scriptrunner_puts("Goto to line #{info[:line_no]} canceled because the script is waiting on a prompt. Answer the prompt and try again.", 'RED')
   end
 
   def mark_running
@@ -1321,7 +1520,11 @@ class RunningScript
       @script_status.update(queued: true)
       thread.join
     end
-    running_script_publish("cmd-running-script-channel:#{@script_status.id}", "shutdown")
+    shutdown_msg = "shutdown"
+    if RunningScript.signing_key
+      shutdown_msg = OpenC3::ScriptMessageSigning.sign(RunningScript.signing_key, "shutdown")
+    end
+    running_script_publish("cmd-running-script-channel:#{@script_status.id}", shutdown_msg)
   end
 
   def mark_breakpoint
@@ -1341,6 +1544,7 @@ class RunningScript
         # Capture STDOUT and STDERR
         $stdout.add_stream(@output_io)
         $stderr.add_stream(@output_io)
+        @capturing_output = true
 
         output = "Starting script: #{File.basename(@script_status.filename)}"
         output += " in DISCONNECT mode" if $disconnect
@@ -1401,6 +1605,7 @@ class RunningScript
         # $stderr to the IO constant
         $stdout.remove_stream(@output_io) if $stdout.respond_to? :remove_stream
         $stderr.remove_stream(@output_io) if $stderr.respond_to? :remove_stream
+        @capturing_output = false
 
         # Clear run thread and instance to indicate we are no longer running
         @@instance = saved_instance

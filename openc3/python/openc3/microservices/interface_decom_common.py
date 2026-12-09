@@ -20,8 +20,18 @@ from openc3.system.system import System
 from openc3.topics.telemetry_topic import TelemetryTopic
 from openc3.topics.topic import Topic
 from openc3.utilities.json import JsonDecoder, JsonEncoder
-from openc3.utilities.store import Store
+from openc3.utilities.logger import Logger
 from openc3.utilities.time import from_nsec_from_epoch, to_nsec_from_epoch
+
+
+def _variable_length_item_names(packet, item_names):
+    """Names of the length items owned by the variable sized items in item_names"""
+    length_item_names = set()
+    for name in item_names:
+        item = packet.items.get(str(name).upper())
+        if item is not None and item.variable_bit_size:
+            length_item_names.add(item.variable_bit_size["length_item_name"].upper())
+    return length_item_names
 
 
 def handle_inject_tlm(inject_tlm_json, scope):
@@ -32,7 +42,12 @@ def handle_inject_tlm(inject_tlm_json, scope):
     data_type = str(inject_tlm_hash["type"])
     packet = System.telemetry.packet(target_name, packet_name)
     if item_hash:
+        length_item_names = _variable_length_item_names(packet, item_hash.keys())
         for name, value in item_hash.items():
+            # Writing the variable sized item sets its length item, and writing the
+            # length item first would make the item's current size disagree with the buffer
+            if str(name).upper() in length_item_names:
+                continue
             packet.write(str(name), value, data_type)
     stored = inject_tlm_hash.get("stored", False)
     packet.stored = str(stored).lower() == "true"
@@ -44,11 +59,23 @@ def handle_inject_tlm(inject_tlm_json, scope):
     TelemetryTopic.write_packet(packet, scope)
 
 
-def handle_inject_tlm_with_ack(inject_tlm_json, msg_id, scope, logger=None):
+def handle_inject_tlm_with_ack(
+    inject_tlm_json: str | bytes, msg_id: str, scope: str, logger: Logger | None = None
+) -> None:
+    """Inject a telemetry packet and ack the request on the target's ACKCMD topic.
+
+    The ack topic routes to the target's db_shard where DecomInterfaceTopic.inject_tlm
+    waits for it. Errors are returned in the ack rather than raised.
+
+    Args:
+        inject_tlm_json: JSON of the inject_tlm request.
+        msg_id: Id of the request message, returned in the ack.
+        scope: Scope name.
+        logger: Logger for inject errors, None to not log them.
+    """
     inject_tlm_hash = json.loads(inject_tlm_json, cls=JsonDecoder)
     target_name = inject_tlm_hash["target_name"]
-    # Ack on the db_shard of the target where DecomInterfaceTopic.inject_tlm waits for it
-    db_shard = Store.db_shard_for_target(target_name, scope=scope)
+    # The ack topic routes to the target's db_shard where DecomInterfaceTopic.inject_tlm waits for it
     ack_topic = f"{{{scope}__ACKCMD}}TARGET__{target_name}"
     try:
         handle_inject_tlm(inject_tlm_json, scope)
@@ -57,17 +84,26 @@ def handle_inject_tlm_with_ack(inject_tlm_json, msg_id, scope, logger=None):
         if logger:
             logger.error(f"inject_tlm error due to {error}")
         msg_hash = {"id": msg_id, "result": str(error)}
-    Topic.write_topic(ack_topic, msg_hash, db_shard=db_shard)
+    Topic.write_topic(ack_topic, msg_hash)
 
 
-def handle_build_cmd(build_cmd_json, msg_id, scope):
+def handle_build_cmd(build_cmd_json: str | bytes, msg_id: str, scope: str) -> None:
+    """Build a command and ack the request with it on the target's ACKCMD topic.
+
+    The ack topic routes to the target's db_shard where DecomInterfaceTopic.build_cmd
+    waits for it. Errors are returned in the ack rather than raised.
+
+    Args:
+        build_cmd_json: JSON of the build_cmd request.
+        msg_id: Id of the request message, returned in the ack.
+        scope: Scope name.
+    """
     build_cmd_hash = json.loads(build_cmd_json, cls=JsonDecoder)
     target_name = build_cmd_hash["target_name"]
     cmd_name = build_cmd_hash["cmd_name"]
     cmd_params = build_cmd_hash["cmd_params"]
     range_check = build_cmd_hash["range_check"]
     raw = build_cmd_hash["raw"]
-    db_shard = Store.db_shard_for_target(target_name, scope=scope)
     ack_topic = f"{{{scope}__ACKCMD}}TARGET__{target_name}"
     try:
         command = System.commands.build_cmd(target_name, cmd_name, cmd_params, range_check, raw)
@@ -86,14 +122,23 @@ def handle_build_cmd(build_cmd_json, msg_id, scope):
     except Exception as error:
         # Return only the error message (not full traceback) to match Ruby behavior
         msg_hash = {"id": msg_id, "result": str(error)}
-    Topic.write_topic(ack_topic, msg_hash, db_shard=db_shard)
+    Topic.write_topic(ack_topic, msg_hash)
 
 
-def handle_get_tlm_buffer(get_tlm_buffer_json, msg_id, scope):
+def handle_get_tlm_buffer(get_tlm_buffer_json: str | bytes, msg_id: str, scope: str) -> None:
+    """Ack the request with a packet's current buffer on the target's ACKCMD topic.
+
+    The ack topic routes to the target's db_shard where DecomInterfaceTopic.get_tlm_buffer
+    waits for it. Errors are returned in the ack rather than raised.
+
+    Args:
+        get_tlm_buffer_json: JSON of the get_tlm_buffer request.
+        msg_id: Id of the request message, returned in the ack.
+        scope: Scope name.
+    """
     get_tlm_buffer_hash = json.loads(get_tlm_buffer_json, cls=JsonDecoder)
     target_name = get_tlm_buffer_hash["target_name"]
     packet_name = get_tlm_buffer_hash["packet_name"]
-    db_shard = Store.db_shard_for_target(target_name, scope=scope)
     ack_topic = f"{{{scope}__ACKCMD}}TARGET__{target_name}"
     try:
         packet = System.telemetry.packet(target_name, packet_name)
@@ -115,4 +160,4 @@ def handle_get_tlm_buffer(get_tlm_buffer_json, msg_id, scope):
     except Exception as error:
         # Return only the error message (not full traceback) to match Ruby behavior
         msg_hash = {"id": msg_id, "result": str(error)}
-    Topic.write_topic(ack_topic, msg_hash, db_shard=db_shard)
+    Topic.write_topic(ack_topic, msg_hash)

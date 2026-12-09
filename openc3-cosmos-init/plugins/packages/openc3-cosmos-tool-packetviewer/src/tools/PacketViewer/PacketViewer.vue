@@ -35,6 +35,16 @@
         </v-expansion-panel-text>
       </v-expansion-panel>
     </v-expansion-panels>
+    <v-alert
+      v-if="unavailable"
+      type="warning"
+      variant="tonal"
+      density="compact"
+      class="mb-1 flex-0-0"
+      data-test="packet-unavailable"
+    >
+      {{ unavailableMessage }}
+    </v-alert>
     <v-card
       class="d-flex flex-column flex-shrink-1"
       style="overflow: hidden !important"
@@ -74,14 +84,11 @@
       </v-card-title>
       <v-data-table-virtual
         class="overflow-hidden"
-        :search="search"
         :headers="headers"
         :header-props="{
           style: 'width: 50%',
         }"
-        :items="rows"
-        :custom-filter="filter"
-        :filter-keys="filterKeys"
+        :items="displayRows"
         :sort-by="sortBy"
         :loading="loading > 0"
         multi-sort
@@ -233,7 +240,8 @@ import {
 } from '@openc3/vue-common/components'
 import { ValueWidget } from '@openc3/vue-common/widgets'
 import { useContainerHeight } from '@openc3/vue-common/composables'
-import { tokenizedFilter } from '@openc3/js-common/utils'
+import { SerialUpdater } from '@openc3/vue-common/util'
+import { tokenizedSearch } from '@openc3/js-common/utils'
 
 // Used in the menu and openConfiguration lookup
 const valueTypeToRadioGroup = {
@@ -276,10 +284,6 @@ export default {
         },
         { title: 'Value', key: 'value' },
       ],
-      // Search the item name only, not the live telemetry value, which would
-      // make rows come and go as values change. Hoisted rather than written
-      // inline so it keeps the same identity across renders.
-      filterKeys: ['name'],
       sortBy: [{ key: 'pinned', order: 'desc' }],
       optionsDialog: false,
       optionsFormValid: true,
@@ -294,6 +298,17 @@ export default {
       ignoredItems: [],
       derivedItems: [],
       updater: null,
+      // 'target' or 'packet' when the polled target or packet no longer exists
+      // (e.g. its plugin was uninstalled or reinstalled under another name),
+      // otherwise null
+      unavailable: null,
+      checkingAvailability: false,
+      availabilityCheckDelay: 0,
+      nextAvailabilityCheck: 0,
+      // Incremented by each packetChanged so a slower, older call can tell
+      // that a newer selection replaced it while it was awaiting the API
+      selectionGeneration: 0,
+      unmounted: false,
       counter: 0,
       targetName: '',
       packetName: '',
@@ -314,8 +329,32 @@ export default {
     }
   },
   computed: {
+    // The rows matching the search, closest match first, with an item whose
+    // full name was typed at the top. Typos are only allowed when no name
+    // matches as typed. Only the item name is searched, not the live value,
+    // which would make rows come and go as values change.
+    displayRows: function () {
+      if (!this.search?.trim()) {
+        return this.rows
+      }
+      // Pinned items stay visible no matter what's typed
+      const pinned = this.rows.filter((row) => row.pinned)
+      const matches = tokenizedSearch(this.rows, this.search, 'name')
+      return pinned.concat(matches.filter((row) => !row.pinned))
+    },
     loading: function () {
       return this.loadingPacket || this.loadingTlmData
+    },
+    unavailableMessage: function () {
+      const target = this.targetName
+      const packet = this.packetName
+      if (this.unavailable === 'target') {
+        return `Target ${target} no longer exists, so ${target} ${packet} is not being updated. Updates resume if the target is reinstalled.`
+      }
+      if (packet === 'LATEST') {
+        return `Target ${target} has no telemetry packets, so ${target} LATEST is not being updated. Updates resume once it has packets.`
+      }
+      return `Packet ${target} ${packet} no longer exists, so it is not being updated. Updates resume if the packet is reinstalled.`
     },
     menus: function () {
       return [
@@ -483,11 +522,18 @@ export default {
       this.packetChanged({
         targetName: target.toUpperCase(),
         packetName: packet.toUpperCase(),
-      })
+      }).catch(console.error)
     },
   },
   async created() {
     this.api = new OpenC3Api()
+    // One request at a time: a large target (especially LATEST) can take
+    // longer than the refresh interval to answer, and polling regardless
+    // piles requests up on the server. Back off while requests are failing.
+    this.poller = new SerialUpdater((isStale) => this.fetchTlm(isStale), {
+      onError: (error) => this.handleUpdateError(error),
+      backoff: { min: 1000, max: 30000 },
+    })
     this.api
       .get_setting('time_zone')
       .then((response) => {
@@ -534,6 +580,9 @@ export default {
     }
   },
   beforeUnmount() {
+    // Stop pending packetChanged / checkAvailability calls from restarting polling
+    // or routing back to Packet Viewer after the user has left
+    this.unmounted = true
     if (this.updater != null) {
       clearInterval(this.updater)
       this.updater = null
@@ -572,12 +621,10 @@ export default {
           item.item === name,
       )
     },
-    filter(value, search, item) {
-      // Pinned items stay visible no matter what's typed
-      if (item?.raw?.pinned) return true
-      return tokenizedFilter(value, search)
-    },
-    async packetChanged(event, force = false) {
+    // Pass recovering when reloading a packet that became available again:
+    // if the target is gone once more it keeps waiting instead of clearing
+    // the selection
+    async packetChanged(event, force = false, recovering = false) {
       if (
         this.targetName === event.targetName &&
         this.packetName === event.packetName &&
@@ -587,12 +634,18 @@ export default {
       }
       // The chooser clears its selection when the target has no packets or the
       // request failed (e.g. no permission). Nothing to look up in that case.
-      if (!event.targetName || !event.packetName) {
+      if (!event.targetName || !event.packetName || this.unmounted) {
         return
       }
+      const generation = ++this.selectionGeneration
+      const isStale = () =>
+        generation !== this.selectionGeneration || this.unmounted
       try {
         this.loadingPacket = true
         const target = await this.api.get_target(event.targetName)
+        if (isStale()) {
+          return
+        }
         if (target) {
           this.ignoredItems = target.ignored_items
           this.targetName = event.targetName
@@ -608,6 +661,9 @@ export default {
               event.targetName,
               event.packetName,
             )
+            if (isStale()) {
+              return
+            }
             if (derived) {
               this.derivedItems = derived
             }
@@ -626,10 +682,17 @@ export default {
               query: this.$route.query,
             })
           }
+          // Cleared only once the reload succeeded so a failed recovery keeps
+          // waiting for the packet
+          this.unavailable = null
           this.changeUpdater(true)
+        } else if (recovering) {
+          // Gone again, e.g. mid-upgrade, so keep waiting for it
+          this.setUnavailable('target')
         } else {
           // Probably got here from an old config or URL params that point to something that no longer exists
           // (e.g. the plugin that defined this target was deleted). Unset these to avoid API errors.
+          this.unavailable = null
           this.targetName = null
           this.packetName = null
           this.$router.push({
@@ -638,7 +701,10 @@ export default {
           })
         }
       } finally {
-        this.loadingPacket = false
+        // A newer call owns the loading state if this one was superseded
+        if (generation === this.selectionGeneration) {
+          this.loadingPacket = false
+        }
       }
     },
     latestGetTlmValues(values) {
@@ -689,6 +755,9 @@ export default {
         this.rows = []
         this.latestAvailable = null
         this.latestItems = null
+        // Drop any response still coming for the previous packet and fetch the
+        // new one right away
+        this.poller.reset()
       }
       let loadingFirstTlm = false
       if (!this.rows.length) {
@@ -703,91 +772,17 @@ export default {
           }
           return // noop if target/packet aren't set
         }
-
-        // Handle LATEST packet using get_tlm_values
-        if (this.packetName === 'LATEST') {
-          if (this.latestAvailable) {
-            this.api
-              .get_tlm_values(this.latestAvailable, this.staleLimit)
-              .then((values) => {
-                this.latestGetTlmValues(values)
-              })
-              .catch(console.error)
-          } else {
-            this.api
-              .get_all_tlm_item_names(this.targetName)
-              .then((itemNames) => {
-                this.latestItemNames = itemNames
-                // Build items array in format TGT__LATEST__ITEM__TYPE
-                const items = itemNames.map(
-                  (item) =>
-                    `${this.targetName}__LATEST__${item}__${this.valueType}`,
-                )
-                return this.api.get_tlm_available(items)
-              })
-              .then((available) => {
-                this.latestAvailable = available
-                return this.api.get_tlm_values(available, this.staleLimit)
-              })
-              .then((values) => {
-                this.latestGetTlmValues(values)
-              })
-              .catch(console.error)
+        // While the target or packet is gone only check whether it has come
+        // back, with calls that return empty results rather than raising
+        // errors the API logs
+        if (this.unavailable) {
+          if (Date.now() >= this.nextAvailabilityCheck) {
+            void this.checkAvailability() // Handles its own errors
           }
-        } else {
-          // Regular packet handling using get_tlm_packet
-          this.api
-            .get_tlm_packet(
-              this.targetName,
-              this.packetName,
-              this.valueType,
-              this.staleLimit,
-            )
-            .then((data) => {
-              // Make sure data isn't null or undefined. Note this is the only valid use of == or !=
-              if (data != null) {
-                this.counter += 1
-                let derived = []
-                let other = []
-                data.forEach((value) => {
-                  if (
-                    !this.showIgnored &&
-                    this.ignoredItems.includes(value[0])
-                  ) {
-                    return
-                  }
-                  if (this.derivedItems.includes(value[0])) {
-                    derived.push({
-                      name: value[0],
-                      value: value[1],
-                      limitsState: value[2],
-                      derived: true,
-                      counter: this.counter,
-                      pinned: this.isPinned(value[0]),
-                    })
-                  } else {
-                    other.push({
-                      name: value[0],
-                      value: value[1],
-                      limitsState: value[2],
-                      derived: false,
-                      counter: this.counter,
-                      pinned: this.isPinned(value[0]),
-                    })
-                  }
-                })
-                if (this.derivedLast) {
-                  this.rows = other.concat(derived)
-                } else {
-                  this.rows = derived.concat(other)
-                }
-              }
-            })
-            // Catch errors but just log to the console
-            // We don't clear the updater because errors can happen on upgrade
-            // and we want to continue updating once the new plugin comes online
-            .catch(console.error)
+          return
         }
+
+        void this.poller.run() // Handles its own errors
         if (loadingFirstTlm) {
           loadingFirstTlm = false
           this.loadingTlmData = false
@@ -795,6 +790,171 @@ export default {
       }
       update() // Fetch immediately
       this.updater = setInterval(update, this.refreshInterval)
+    },
+    // Fetches the selected packet once. Run through this.poller, which calls
+    // handleUpdateError if this rejects. isStale() returns true once the
+    // selection changed, so a late response isn't shown for the new one.
+    fetchTlm(isStale) {
+      if (this.packetName === 'LATEST') {
+        return this.fetchLatest(isStale)
+      }
+      return this.api
+        .get_tlm_packet(
+          this.targetName,
+          this.packetName,
+          this.valueType,
+          this.staleLimit,
+        )
+        .then((data) => {
+          // Make sure data isn't null or undefined. Note this is the only valid use of == or !=
+          if (data == null || isStale()) {
+            return
+          }
+          this.counter += 1
+          let derived = []
+          let other = []
+          data.forEach((value) => {
+            if (!this.showIgnored && this.ignoredItems.includes(value[0])) {
+              return
+            }
+            if (this.derivedItems.includes(value[0])) {
+              derived.push({
+                name: value[0],
+                value: value[1],
+                limitsState: value[2],
+                derived: true,
+                counter: this.counter,
+                pinned: this.isPinned(value[0]),
+              })
+            } else {
+              other.push({
+                name: value[0],
+                value: value[1],
+                limitsState: value[2],
+                derived: false,
+                counter: this.counter,
+                pinned: this.isPinned(value[0]),
+              })
+            }
+          })
+          if (this.derivedLast) {
+            this.rows = other.concat(derived)
+          } else {
+            this.rows = derived.concat(other)
+          }
+        })
+    },
+    // LATEST has no packet to request, so find the target's items and the
+    // value type available for each once, then request their values
+    fetchLatest(isStale) {
+      if (this.latestAvailable) {
+        return this.api
+          .get_tlm_values(this.latestAvailable, this.staleLimit)
+          .then((values) => {
+            if (!isStale()) {
+              this.latestGetTlmValues(values)
+            }
+          })
+      }
+      const targetName = this.targetName
+      const valueType = this.valueType
+      let itemNames = null
+      return this.api
+        .get_all_tlm_item_names(targetName)
+        .then((names) => {
+          // get_all_tlm_item_names returns [] rather than raising when the
+          // target (or its packets, mid-upgrade) doesn't exist. Don't cache
+          // that as the item list: treat it as a failure so the target is
+          // checked and discovery is retried on the next update.
+          if (!names?.length) {
+            throw new Error(`No telemetry items found for ${targetName}`)
+          }
+          if (isStale()) {
+            return null
+          }
+          itemNames = names
+          // Build items array in format TGT__LATEST__ITEM__TYPE
+          const items = names.map(
+            (item) => `${targetName}__LATEST__${item}__${valueType}`,
+          )
+          return this.api.get_tlm_available(items)
+        })
+        .then((available) => {
+          if (!available || isStale()) {
+            return null
+          }
+          this.latestItemNames = itemNames
+          this.latestAvailable = available
+          return this.api.get_tlm_values(available, this.staleLimit)
+        })
+        .then((values) => {
+          if (values && !isStale()) {
+            this.latestGetTlmValues(values)
+          }
+        })
+    },
+    handleUpdateError(error) {
+      console.error(error)
+      void this.checkAvailability() // Handles its own errors
+    },
+    // A failed update can mean the target or packet was removed for good or
+    // that its plugin is being upgraded (which removes and re-adds the
+    // target). Stop requesting telemetry while it is gone, and reload the
+    // packet once it exists again.
+    async checkAvailability() {
+      // Skip if a check is already running (get_target can be slow) or a
+      // packet is loading, which starts its own updates
+      if (this.checkingAvailability || this.loadingPacket) {
+        return
+      }
+      this.checkingAvailability = true
+      const generation = this.selectionGeneration
+      const targetName = this.targetName
+      const packetName = this.packetName
+      try {
+        const unavailable = await this.findUnavailable(targetName, packetName)
+        if (generation !== this.selectionGeneration || this.unmounted) {
+          return // The user picked another packet or left while we checked
+        }
+        if (unavailable) {
+          this.setUnavailable(unavailable)
+        } else if (this.unavailable) {
+          // Reload so derived and ignored items match the reinstalled packet
+          await this.packetChanged({ targetName, packetName }, true, true)
+        }
+      } catch {
+        // The API may be restarting, or the reload failed because the plugin
+        // is still being installed. Keep checking.
+        if (this.unavailable) {
+          this.setUnavailable(this.unavailable)
+        }
+      } finally {
+        this.checkingAvailability = false
+      }
+    },
+    // Returns 'target' or 'packet' for whichever no longer exists, or null.
+    // These calls return null or [] rather than raising, so the API logs
+    // nothing however long the tab waits.
+    async findUnavailable(targetName, packetName) {
+      const target = await this.api.get_target(targetName)
+      if (!target) {
+        return 'target'
+      }
+      if (packetName === 'LATEST') {
+        const items = await this.api.get_all_tlm_item_names(targetName)
+        return items?.length ? null : 'packet'
+      }
+      const packets = await this.api.get_all_tlm_names(targetName, true) // include hidden
+      return packets?.includes(packetName) ? null : 'packet'
+    },
+    setUnavailable(kind) {
+      // Back off while it stays gone, since a tab can be left open for days
+      this.availabilityCheckDelay = this.unavailable
+        ? Math.min(this.availabilityCheckDelay * 2, 30000)
+        : this.refreshInterval
+      this.nextAvailabilityCheck = Date.now() + this.availabilityCheckDelay
+      this.unavailable = kind
+      this.rows = []
     },
     resetConfig: function () {
       this.refreshInterval = 1000

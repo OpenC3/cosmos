@@ -87,6 +87,48 @@ HORIZONTAL
     END
   END
 
+  # Rolled up limits state of the groups in cmd_tlm/limits_groups.txt.
+  # PAYLOAD nests TEMPS and GROUND.
+  VERTICALBOX "Limits Groups"
+    MATRIXBYCOLUMNS 2
+      LIMITSCOLOR <%= target_name %> LIMITS_GROUP PAYLOAD
+      VALUE <%= target_name %> LIMITS_GROUP PAYLOAD_ENABLED
+      LIMITSCOLOR <%= target_name %> LIMITS_GROUP TEMPS
+      VALUE <%= target_name %> LIMITS_GROUP TEMPS_ENABLED
+      LIMITSCOLOR <%= target_name %> LIMITS_GROUP GROUND
+      VALUE <%= target_name %> LIMITS_GROUP GROUND_ENABLED
+    END
+  END
+
+  # Items with only some limits defined (see YELLOW_ONLY, LOW_ONLY,
+  # HIGH_ONLY and RED_ONLY in cmd_tlm/inst_tlm.txt). They all read TEMP3.
+  VERTICALBOX "Partial Limits"
+    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS YELLOW_ONLY
+      SUBSETTING 1 WIDTH 130
+    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS LOW_ONLY
+      SUBSETTING 1 WIDTH 130
+    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS HIGH_ONLY
+      SUBSETTING 1 WIDTH 130
+    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS RED_ONLY
+      SUBSETTING 1 WIDTH 130
+    HORIZONTAL
+      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS YELLOW_ONLY
+        SETTING HEIGHT 100
+      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS LOW_ONLY
+        SETTING HEIGHT 100
+      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS HIGH_ONLY
+        SETTING HEIGHT 100
+      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS RED_ONLY
+        SETTING HEIGHT 100
+      VERTICAL
+        LIMITSCOLOR <%= target_name %> HEALTH_STATUS YELLOW_ONLY
+        LIMITSCOLOR <%= target_name %> HEALTH_STATUS LOW_ONLY
+        LIMITSCOLOR <%= target_name %> HEALTH_STATUS HIGH_ONLY
+        LIMITSCOLOR <%= target_name %> HEALTH_STATUS RED_ONLY
+      END
+    END
+  END
+
   # TODO: Not yet implemented
   #VERTICALBOX "Range Columns 0-100"
   #  HORIZONTAL

@@ -19,6 +19,7 @@ require 'redis'
 require 'hiredis-client'
 require 'json'
 require 'connection_pool'
+require 'openc3/utilities/db_shard_resolver'
 
 module OpenC3
   class StoreConnectionPool < ConnectionPool
@@ -49,11 +50,6 @@ module OpenC3
     # Variable that holds the singleton instances per db_shard
     @instances = []
 
-    # DB_Shard cache: { "scope__target_name" => [db_shard_number, Time] }
-    @@db_shard_cache = {}
-    @@db_shard_cache_mutex = Mutex.new
-    DB_SHARD_CACHE_TIMEOUT = 60 # seconds
-
     # Maximum number of entries read_topics returns PER STREAM when the caller
     # does not pass a count. XREAD without COUNT returns everything from the
     # offset to the tail of the stream, which for a consumer that has fallen
@@ -70,34 +66,16 @@ module OpenC3
     attr_reader :db_shard
 
     # Look up the db_shard number for a target with a 1-minute cache.
-    # Reads directly from Redis db_shard 0 to avoid circular deps with TargetModel.
     # Non-target-specific data (nil target_name) always returns db_shard 0.
+    # See DbShardResolver.for_target.
     def self.db_shard_for_target(target_name, scope: "DEFAULT")
-      return 0 unless target_name
+      DbShardResolver.for_target(target_name, scope: scope)
+    end
 
-      cache_key = "#{scope}__#{target_name}"
-      now = Time.now
-
-      @@db_shard_cache_mutex.synchronize do
-        cached = @@db_shard_cache[cache_key]
-        if cached
-          db_shard, cached_at = cached
-          return db_shard if (now - cached_at) < DB_SHARD_CACHE_TIMEOUT
-        end
-      end
-
-      begin
-        json = Store.instance(db_shard: 0).hget("#{scope}__openc3_targets", target_name)
-        db_shard = json ? JSON.parse(json)['db_shard'].to_i : 0
-      rescue
-        db_shard = 0
-      end
-
-      @@db_shard_cache_mutex.synchronize do
-        @@db_shard_cache[cache_key] = [db_shard, now]
-      end
-
-      db_shard
+    # Drops a target's cached db_shard so the next db_shard_for_target reads it
+    # from the store, e.g. after the target is reinstalled on another db_shard.
+    def self.clear_db_shard_for_target(target_name, scope: "DEFAULT")
+      DbShardResolver.clear_target(target_name, scope: scope)
     end
 
     # Get the singleton instance
@@ -130,7 +108,28 @@ module OpenC3
       @redis_key = ENV.fetch('OPENC3_REDIS_PASSWORD', nil)
       hostname = ENV['OPENC3_REDIS_HOSTNAME'].to_s.gsub("SHARDNUM", db_shard.to_s)
       @redis_url = "redis://#{hostname}:#{ENV.fetch('OPENC3_REDIS_PORT', 6379)}"
+      @pool_size = pool_size
       @redis_pool = StoreConnectionPool.new(size: pool_size) { build_redis() }
+    end
+
+    attr_reader :pool_size
+
+    # Grow the connection pool to at least pool_size connections. A MULTI
+    # microservice calls this before starting its children because each child
+    # holds a connection while it reads its topics, and a thread that can't get
+    # one within the pool timeout dies. Connections are still only opened as
+    # they are needed.
+    def ensure_pool_size(pool_size)
+      @@instance_mutex.synchronize do
+        return if @pool_size >= pool_size
+
+        old_pool = @redis_pool
+        @redis_pool = StoreConnectionPool.new(size: pool_size) { build_redis() }
+        @pool_size = pool_size
+        # Close the old pool's idle connections. It stays usable (reload, not
+        # shutdown) in case another thread was about to use it.
+        old_pool.reload { |redis| redis.close }
+      end
     end
 
     # cap/base for the equal-jitter reconnect backoff (seconds)
@@ -319,6 +318,7 @@ module OpenC3
       super(pool_size, db_shard: db_shard)
       hostname = ENV['OPENC3_REDIS_EPHEMERAL_HOSTNAME'].to_s.gsub("SHARDNUM", db_shard.to_s)
       @redis_url = "redis://#{hostname}:#{ENV.fetch('OPENC3_REDIS_EPHEMERAL_PORT', 6380)}"
+      @pool_size = pool_size
       @redis_pool = StoreConnectionPool.new(size: pool_size) { build_redis() }
     end
   end
@@ -327,7 +327,8 @@ end
 class Redis
   def xtrim_minid(key, minid, approximate: true, limit: nil)
     args = [:xtrim, key, :MINID, (approximate ? '~' : '='), minid]
-    args.concat([:LIMIT, limit]) if limit
+    # XTRIM only accepts LIMIT together with the ~ modifier
+    args.concat([:LIMIT, limit]) if limit and approximate
     send_command(args)
   end
 end

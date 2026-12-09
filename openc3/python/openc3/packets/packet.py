@@ -682,8 +682,9 @@ class Packet(Structure):
                 super().write_item(item, value, value_type, buffer)
             case "CONVERTED":
                 if item.states:
-                    # Convert from state to value if possible:
-                    state_value = item.states.get(str(value).upper())
+                    # Convert from state to value if possible. None never matches a state,
+                    # like Ruby's nil.to_s ("") and unlike str(None) ("None")
+                    state_value = item.states.get("" if value is None else str(value).upper())
                     if state_value is not None:
                         value = state_value
                 if item.write_conversion:
@@ -827,8 +828,15 @@ class Packet(Structure):
                 # JsonAccessor (key="$.field") from TemplateAccessor (key=name="FIELD")
                 if item.key and item.key != item.name and self.template is not None and use_template:
                     continue
-                if not (skip_item_names and item.name in upcase_skip_item_names):
+                if skip_item_names and item.name in upcase_skip_item_names:
+                    continue
+                try:
                     self.write_item(item, item.default, "CONVERTED", buffer)
+                except ValueError as error:
+                    # Name the item since the accessor error doesn't
+                    raise ValueError(
+                        f"{self.target_name} {self.packet_name} {item.name} default value: {error}"
+                    ) from error
 
     # Define the reserved items on the current telemetry packet
     def define_reserved_items(self):
@@ -928,8 +936,14 @@ class Packet(Structure):
     def disable_limits(self, name):
         item = self.get_item(name)
         item.limits.enabled = False
-        if item.limits.state != "STALE":
-            old_limits_state = item.limits.state
+        # Forget the previous values so change limits restart cleanly when re-enabled
+        item.limits.last_value = None
+        item.limits.last_stored_value = None
+        old_limits_state = item.limits.state
+        # Only report an actual change. Disabling an item that is already disabled
+        # (None) must not fire the callback, because sync_system re-disables every
+        # persisted-disabled item and each callback publishes a limits event.
+        if old_limits_state is not None:
             item.limits.state = None
             if self.limits_change_callback is not None:
                 self.limits_change_callback(self, item, old_limits_state, None, False)
@@ -939,7 +953,9 @@ class Packet(Structure):
     # This is an optimization so we don't have to iterate through all the items case
     # checking for limits.
     def update_limits_items_cache(self, item):
-        if (item.limits_values or item.state_colors) and not self.limits_items_hash.get(item.name):
+        if (item.limits_values or item.limits_change_type or item.state_colors) and not self.limits_items_hash.get(
+            item.name
+        ):
             self.limits_items.append(item)
             self.limits_items_hash[item.name] = True
 
@@ -990,6 +1006,8 @@ class Packet(Structure):
                 # Handle state monitoring and value monitoring differently
                 if item.states is not None:
                     self.handle_limits_states(item, value)
+                elif item.limits.change_type:
+                    self.handle_limits_change(item, value, ignore_persistence)
                 elif item.limits.values is not None:
                     self.handle_limits_values(item, value, limits_set, ignore_persistence)
 
@@ -1272,10 +1290,19 @@ class Packet(Structure):
             green_high = None
         limits_state = None
 
+        # Any of the red and yellow limits can be None. A missing yellow limit
+        # goes straight from green to red like a yellow limit equal to the red
+        # limit. A missing red limit never goes red. With neither, that side
+        # never leaves green.
+        if yellow_low is None:
+            yellow_low = red_low
+        if yellow_high is None:
+            yellow_high = red_high
+
         # Determine the limits_state based on the limits values and the current
         # value of the item
-        if value > yellow_low:
-            if value < yellow_high:
+        if yellow_low is None or value > yellow_low:
+            if yellow_high is None or value < yellow_high:
                 if green_low is not None:
                     if value < green_high:
                         if value > green_low:
@@ -1286,16 +1313,68 @@ class Packet(Structure):
                         limits_state = "GREEN_HIGH"
                 else:
                     limits_state = "GREEN"
-            elif value < red_high:
+            elif red_high is None or value < red_high:
                 limits_state = "YELLOW_HIGH"
             else:
                 limits_state = "RED_HIGH"
         else:  # value <= yellow_low
-            if value > red_low:
+            if red_low is None or value > red_low:
                 limits_state = "YELLOW_LOW"
             else:
                 limits_state = "RED_LOW"
 
+        self.update_limits_state(item, value, limits_state, ignore_persistence)
+
+    # Determine the limits state of an item with change limits (SEQUENCE,
+    # CHANGE, or STATIC) by comparing the value to the previous value.
+    # Stored packets are compared against the previous stored value so a
+    # stored telemetry dump doesn't interleave with realtime values.
+    def handle_limits_change(self, item, value, ignore_persistence):
+        if self.stored:
+            last_value = item.limits.last_stored_value
+            item.limits.last_stored_value = value
+        else:
+            last_value = item.limits.last_value
+            item.limits.last_value = value
+
+        if last_value is None:
+            # The first value has nothing to compare against so it is GREEN
+            ok = True
+        else:
+            match item.limits.change_type:
+                case "SEQUENCE":
+                    # bool is a subclass of int so exclude it like Ruby does
+                    ok = (
+                        isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                        and isinstance(last_value, (int, float))
+                        and not isinstance(last_value, bool)
+                        and value == self.next_sequence_value(item, last_value)
+                    )
+                case "CHANGE":
+                    ok = value != last_value
+                case _:  # STATIC
+                    ok = value == last_value
+        limits_state = "GREEN" if ok else item.limits.change_color
+
+        self.update_limits_state(item, value, limits_state, ignore_persistence)
+
+    # The value expected after last_value in a SEQUENCE.
+    # Raw integer items roll over at the limit of their bit size.
+    def next_sequence_value(self, item, last_value):
+        next_value = last_value + item.limits.sequence_step
+        if not item.read_conversion and item.bit_size > 0:
+            match item.data_type:
+                case "UINT":
+                    return next_value % (2**item.bit_size)
+                case "INT":
+                    half = 2 ** (item.bit_size - 1)
+                    return ((next_value + half) % (2**item.bit_size)) - half
+        return next_value
+
+    # Update the item limits state, applying persistence, and call the
+    # limits_change_callback if the state changes
+    def update_limits_state(self, item, value, limits_state, ignore_persistence):
         if item.limits.state != limits_state:  # limits state has changed
             # Save old limits state for use in the callback
             old_limits_state = item.limits.state

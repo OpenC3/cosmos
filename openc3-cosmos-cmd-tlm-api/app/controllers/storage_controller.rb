@@ -24,6 +24,7 @@ require 'openc3/utilities/process_manager'
 require 'openc3/utilities/questdb_client'
 require 'openc3/logs/packet_log_reader'
 require 'openc3/models/reingest_job_model'
+require 'openc3/models/protected_storage_model'
 require 'openc3/topics/telemetry_topic'
 require 'fileutils'
 require 'securerandom'
@@ -50,6 +51,7 @@ class StorageController < ApplicationController
   # rejected before ENV is read so the parameter can't read back other variables
   # such as passwords (the bucket name is echoed in presigned URLs and errors).
   BUCKET_PARAM_REGEX = /\AOPENC3_.+_BUCKET\z/
+  VOLUME_PARAM_REGEX = /\AOPENC3_.+_VOLUME\z/
 
   # Check if a bucket requires RBAC (config and logs do, tools and user-defined buckets do not)
   def bucket_requires_rbac?(bucket_param)
@@ -185,6 +187,8 @@ class StorageController < ApplicationController
     matches = ENV.map { |key, _value| key.match(/^OPENC3_(.+)_VOLUME$/) }.compact
     # MatchData [0] is the full text, [1] is the captured group
     # downcase to make it look nicer, BucketExplorer.vue calls toUpperCase on the API requests
+    # Protected volumes are only listed for system administrators
+    matches = matches.reject { |match| protected_storage?(root: match[0], key: '') && !protected_storage_admin? }
     volumes = matches.map { |match| match[1].downcase }.sort
     # Add a slash prefix to identify volumes separately from buckets
     volumes.map! {|volume| "/#{volume}" }
@@ -193,12 +197,16 @@ class StorageController < ApplicationController
 
   def files
     return unless authorization('system')
+    unless bucket_param?(params[:root]) || volume_param?(params[:root])
+      raise StorageError, "Unknown bucket / volume #{params[:root]}"
+    end
     root = ENV.fetch(params[:root]) { |name| raise StorageError, "Unknown bucket / volume #{name}" }
     results = []
     if bucket_param?(params[:root])
       bucket = OpenC3::Bucket.getClient()
       path = sanitize_path(params[:path])
       path = '/' if path.empty?
+      return if deny_protected_storage?(root: params[:root], key: path)
 
       # Check scope-based RBAC for config and logs buckets
       if bucket_requires_rbac?(params[:root])
@@ -216,6 +224,7 @@ class StorageController < ApplicationController
       # if user wants metadata returned
       metadata = params[:metadata].present? ? true : false
       results = bucket.list_files(bucket: root, path: path, metadata: metadata)
+      results[0] = hide_protected_dirs(params[:root], path, results[0]) if results[0].is_a?(Array)
 
       # Filter results based on RBAC
       if bucket_requires_rbac?(params[:root])
@@ -245,10 +254,16 @@ class StorageController < ApplicationController
           end
         end
       end
-    elsif params[:root].include?('_VOLUME')
+    else
       dirs = []
       files = []
       path = sanitize_path(params[:path])
+      return if deny_protected_storage?(root: params[:root], key: path)
+      # The path goes into a glob below, so metacharacters could match (and list) protected directories
+      if path.match?(/[*?\[\]{}]/)
+        render json: { status: 'error', message: "Invalid path: #{path}" }, status: :bad_request
+        return
+      end
       list = Dir["/#{root}/#{path}/*"] # Ok for path to be blank
       list.each do |file|
         if File.directory?(file)
@@ -258,10 +273,9 @@ class StorageController < ApplicationController
           files << { name: File.basename(file), size: stat.size, modified: stat.mtime }
         end
       end
+      dirs = hide_protected_dirs(params[:root], path, dirs)
       results << dirs
       results << files
-    else
-      raise StorageError, "Unknown root #{params[:root]}"
     end
     render json: results
   rescue OpenC3::Bucket::NotFound => e
@@ -278,6 +292,7 @@ class StorageController < ApplicationController
     params.require(:bucket)
     bucket_name = resolve_bucket(params[:bucket])
     path = sanitize_path(params[:object_id])
+    return if deny_protected_storage?(root: params[:bucket], key: path)
 
     # Check scope-based RBAC for config and logs buckets
     if bucket_requires_rbac?(params[:bucket])
@@ -323,6 +338,8 @@ class StorageController < ApplicationController
         render json: { status: 'error', message: "Invalid object_id: #{params[:object_id]}" }, status: :not_found
         return
       end
+
+      return if deny_protected_storage?(root: storage_root(storage_type), key: object_id)
 
       # Check scope-based RBAC for bucket downloads
       if storage_type == :bucket && params[:bucket] && bucket_requires_rbac?(params[:bucket])
@@ -378,12 +395,13 @@ class StorageController < ApplicationController
   def get_volume_download_token
     return unless authorization('system')
     params.require(:volume)
-    volume_name = ENV.fetch(params[:volume]) { |name| raise StorageError, "Unknown volume #{name}" }
+    volume_name = resolve_volume(params[:volume])
     object_id = sanitize_path(params[:object_id])
     if object_id.empty? || object_id == 'null'
       render json: { status: 'error', message: "Invalid object_id: #{params[:object_id]}" }, status: :not_found
       return
     end
+    return if deny_protected_storage?(root: params[:volume], key: object_id)
 
     filename = sanitize_path("/#{volume_name}/#{object_id}")
     unless File.file?(filename)
@@ -430,6 +448,7 @@ class StorageController < ApplicationController
 
       path = sanitize_path(params[:path] || '')
       storage_type, storage_name = validate_storage_source
+      return if files.any? { |filename| deny_protected_storage?(root: storage_root(storage_type), key: sanitize_path("#{path}#{filename}")) }
 
       # Check scope-based RBAC for bucket downloads
       if storage_type == :bucket && params[:bucket] && bucket_requires_rbac?(params[:bucket])
@@ -468,6 +487,7 @@ class StorageController < ApplicationController
     params.require(:bucket)
     bucket_name = resolve_bucket(params[:bucket])
     path = sanitize_path(params[:object_id])
+    return if deny_protected_storage?(root: params[:bucket], key: path)
 
     # Check scope-based RBAC for config and logs buckets
     if bucket_requires_rbac?(params[:bucket])
@@ -500,6 +520,7 @@ class StorageController < ApplicationController
     params.require(:bucket)
     bucket_name = resolve_bucket(params[:bucket])
     path = sanitize_path(params[:object_id])
+    return if deny_protected_storage?(root: params[:bucket], key: path)
 
     # Check scope-based RBAC for config and logs buckets
     if bucket_requires_rbac?(params[:bucket])
@@ -545,6 +566,7 @@ class StorageController < ApplicationController
     bucket_name = resolve_bucket(params[:bucket])
     path = sanitize_path(params[:object_id])
     raise StorageError, "Missing contents" unless params.key?(:contents)
+    return if deny_protected_storage?(root: params[:bucket], key: path)
 
     # Check scope-based RBAC for config and logs buckets
     if bucket_requires_rbac?(params[:bucket]) && !authorize_bucket_path(params[:bucket], path, permission: 'system_set')
@@ -738,6 +760,18 @@ class StorageController < ApplicationController
     ENV.fetch(bucket_param) { |name| raise StorageError, "Unknown bucket #{name}" }
   end
 
+  def volume_param?(volume_param)
+    volume_param.is_a?(String) && VOLUME_PARAM_REGEX.match?(volume_param)
+  end
+
+  # Resolve a volume parameter (the name of an OPENC3_*_VOLUME variable) to the volume path.
+  # Without the allow-list any environment variable could be named, disclosing its value
+  # in error messages or exposing files under any directory it points at.
+  def resolve_volume(volume_param)
+    raise StorageError, "Unknown volume #{volume_param}" unless volume_param?(volume_param)
+    ENV.fetch(volume_param) { |name| raise StorageError, "Unknown volume #{name}" }
+  end
+
   # Buckets are classified by the bucket they resolve to rather than the parameter
   # name, so another OPENC3_*_BUCKET variable pointing at a standard bucket gets
   # that bucket's access controls.
@@ -768,18 +802,45 @@ class StorageController < ApplicationController
     non_admin_config_overlay_write?(bucket_param, path)
   end
 
-  # True if the given config-bucket key is an overlay path a non-admin is allowed
-  # to write. Non-admins may write config/SCOPE/targets_modified/... and
-  # config/SCOPE/tmp/..., but NOT the code areas
-  # (config/SCOPE/targets_modified/TARGET/cmd_tlm/... and .../tables/config/...),
-  # whose GENERIC_*_CONVERSION blocks are evaluated as code.
+  # True if the caller holds the permission tier required to write the given
+  # config-bucket key, short of admin (admin is checked by the caller as a
+  # fallback). The tiers are:
+  #   - config/SCOPE/targets_modified/TARGET/cmd_tlm/... and .../tables/config/...
+  #     are evaluated as code by the decom / table microservices -> admin
+  #     (returns false here so the caller's admin fallback applies).
+  #   - config/SCOPE/targets_modified/TARGET/... (procedures, lib, screens,
+  #     __TEMP__, ...) are executed by Script Runner (run directly, required, or
+  #     loaded via Script.body / bucket_load) -> script_edit. system_set alone is
+  #     not enough, otherwise a runner (system_set + script_run, no script_edit)
+  #     could upload code and then run it (GHSA-jjq7-m736-w977 follow-up).
+  #   - config/SCOPE/tmp/... scratch is not a loadable target path -> system_set.
   #
   # The canonical-key and code-area rules live in OpenC3::ConfigOverlay so every
   # writer that can reach the overlay (this presigned upload, tables_controller,
   # scripts_controller) enforces exactly the same thing.
   def non_admin_config_overlay_write?(bucket_param, path)
     return false unless config_bucket?(bucket_param)
-    OpenC3::ConfigOverlay.non_admin_writable_key?(path)
+    return false unless OpenC3::ConfigOverlay.non_admin_writable_key?(path)
+    return true unless OpenC3::ConfigOverlay.script_edit_overlay_key?(path)
+    authorize_for_path_scope('script_edit', path)
+  end
+
+  # Check a permission against the scope in the bucket key rather than
+  # params[:scope], so a caller with the permission in one scope can't write a
+  # key in another scope. Results are cached per request because
+  # delete_bucket_directory checks every listed key.
+  def authorize_for_path_scope(permission, path)
+    path_scope = extract_scope_from_path(path)
+    @path_scope_authorizations ||= {}
+    @path_scope_authorizations.fetch([permission, path_scope]) do |cache_key|
+      @path_scope_authorizations[cache_key] =
+        begin
+          authorize(permission: permission, scope: path_scope, token: request.headers['HTTP_AUTHORIZATION'])
+          true
+        rescue OpenC3::AuthError, OpenC3::ForbiddenError
+          false
+        end
+    end
   end
 
   # True if the config-bucket key belongs to a target in OPENC3_LOCAL_ONLY_TARGETS.
@@ -797,6 +858,38 @@ class StorageController < ApplicationController
 
   def render_local_only_error(path)
     render json: { status: 'error', message: "#{path} belongs to a local only target (OPENC3_LOCAL_ONLY_TARGETS) and is not stored in the bucket" }, status: :bad_request
+  end
+
+  # True for a system administrator, who may see protected storage. Checked once per request.
+  def protected_storage_admin?
+    @protected_storage_admin = !!authorization('superadmin', perform_render: false) if @protected_storage_admin.nil?
+    @protected_storage_admin
+  end
+
+  # root is the OPENC3_*_BUCKET / OPENC3_*_VOLUME parameter. Parameters that aren't a
+  # bucket or volume name can't be protected and are rejected later by resolve_*.
+  def protected_storage?(root:, key:, contains: false)
+    return false unless bucket_param?(root) || volume_param?(root)
+    OpenC3::ProtectedStorageModel.protected?(root: root, key: key, contains: contains)
+  end
+
+  # Renders 403 and returns true if the key is in protected storage and the user
+  # is not a system administrator
+  def deny_protected_storage?(root:, key:, contains: false)
+    return false unless protected_storage?(root: root, key: key, contains: contains)
+    return false if protected_storage_admin?
+    render json: { status: 'error', message: 'This storage location is only accessible to system administrators' }, status: :forbidden
+    true
+  end
+
+  # Removes protected directories from a listing unless the user is a system administrator
+  def hide_protected_dirs(root, path, dirs)
+    return dirs unless bucket_param?(root) || volume_param?(root)
+    return dirs unless OpenC3::ProtectedStorageModel.any?(root: root)
+    return dirs if protected_storage_admin?
+    parent = OpenC3::ProtectedStorageModel.normalize_key(path)
+    parent = "#{parent}/" unless parent.empty?
+    dirs.reject { |dir| OpenC3::ProtectedStorageModel.protected?(root: root, key: "#{parent}#{dir}") }
   end
 
   def sanitize_path(path)
@@ -817,6 +910,7 @@ class StorageController < ApplicationController
     params.require(:bucket)
     bucket_name = resolve_bucket(params[:bucket])
     path = sanitize_path(params[:object_id])
+    return false if deny_protected_storage?(root: params[:bucket], key: path)
 
     # Check scope-based RBAC for config and logs buckets
     if bucket_requires_rbac?(params[:bucket])
@@ -848,9 +942,10 @@ class StorageController < ApplicationController
   end
 
   def delete_volume_item(params)
+    return false if deny_protected_storage?(root: params[:volume], key: sanitize_path(params[:object_id]))
     # Deleting requires admin
     if authorization('admin')
-      volume = ENV.fetch(params[:volume]) { |name| raise StorageError, "Unknown volume #{name}" }
+      volume = resolve_volume(params[:volume])
       filename = "/#{volume}/#{params[:object_id]}"
       filename = sanitize_path(filename)
       FileUtils.rm filename
@@ -869,6 +964,8 @@ class StorageController < ApplicationController
     # the trailing slash, since the overlay helper rejects trailing slashes.
     non_admin_write = non_admin_bucket_write?(params[:bucket], path)
     path = "#{path}/" unless path.end_with?('/')
+    # Deleting a parent of a protected location would delete it too
+    return false if deny_protected_storage?(root: params[:bucket], key: path, contains: true)
 
     # Check scope-based RBAC
     if bucket_requires_rbac?(params[:bucket]) && !authorize_bucket_path(params[:bucket], path, permission: 'system_set')
@@ -878,7 +975,7 @@ class StorageController < ApplicationController
     end
 
     # Non-admins may only touch user-defined buckets and the user-writable config overlay
-    # (targets_modified or tmp), never the cmd_tlm overlay which is evaluated as code.
+    # (targets_modified or tmp), never the code areas (cmd_tlm, tables/config).
     # Everything else is admin.
     return false unless non_admin_write || authorization('admin')
 
@@ -897,6 +994,13 @@ class StorageController < ApplicationController
           keys << key if OpenC3::LocalMode.local_only_key?(key)
         end
       end
+    end
+
+    # The prefix check alone isn't enough for a non-admin: a prefix such as
+    # DEFAULT/targets_modified/INST/tables/ passes, yet contains the admin-only
+    # INST/tables/config/..., so every listed key must pass the same check.
+    if non_admin_write && !keys.all? { |key| non_admin_bucket_write?(params[:bucket], key) }
+      return false unless authorization('admin')
     end
 
     if keys.empty?
@@ -928,9 +1032,10 @@ class StorageController < ApplicationController
   def delete_volume_directory(params)
     return false unless authorization('admin')
 
-    volume = ENV.fetch(params[:volume]) { |name| raise StorageError, "Unknown volume #{name}" }
+    volume = resolve_volume(params[:volume])
 
     path = sanitize_path(params[:object_id])
+    return false if deny_protected_storage?(root: params[:volume], key: path, contains: true)
     full_path = "/#{volume}/#{path}"
 
     unless File.directory?(full_path)
@@ -966,7 +1071,7 @@ class StorageController < ApplicationController
 
   def validate_storage_source
     if params[:volume]
-      volume = ENV.fetch(params[:volume]) { |name| raise StorageError, "Unknown volume #{name}" }
+      volume = resolve_volume(params[:volume])
       [:volume, volume]
     elsif params[:bucket]
       bucket = resolve_bucket(params[:bucket])
@@ -974,6 +1079,12 @@ class StorageController < ApplicationController
     else
       raise StorageError, "No volume or bucket given"
     end
+  end
+
+  # The bucket or volume parameter validate_storage_source read, so a protection check looks at
+  # the same storage that is then accessed (it prefers the volume when both are given)
+  def storage_root(storage_type)
+    storage_type == :volume ? params[:volume] : params[:bucket]
   end
 
   # Adds files from a volume to the zip archive

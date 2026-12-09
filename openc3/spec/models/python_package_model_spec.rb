@@ -39,7 +39,9 @@ module OpenC3
     # @param plugins [Hash{String => Array<String>, nil}, nil] plugin name to the
     #   packages in its venv; a nil value is a plugin directory with no .venv,
     #   and nil in place of the hash is no plugin venvs directory at all
-    def stub_plugin_venvs(plugins)
+    # @param partial [Array<String>] plugins whose .venv has no .uv_managed
+    #   marker, which uvinstall writes only once the install finishes
+    def stub_plugin_venvs(plugins, partial = [])
       if plugins.nil?
         allow(File).to receive(:directory?).with(PythonPackageModel::PLUGIN_VENVS_DIR).and_return(false)
         return
@@ -49,9 +51,11 @@ module OpenC3
       allow(Dir).to receive(:glob).with("#{PythonPackageModel::PLUGIN_VENVS_DIR}/*/").and_return(
         plugins.keys.map { |name| "/gems/plugin_venvs/#{name}/" }
       )
+      allow(File).to receive(:exist?).and_call_original
       plugins.each do |name, packages|
         venv = "/gems/plugin_venvs/#{name}/.venv"
         allow(File).to receive(:directory?).with(venv).and_return(!packages.nil?)
+        allow(File).to receive(:exist?).with("/gems/plugin_venvs/#{name}/.uv_managed").and_return(!partial.include?(name))
         allow(PythonPackageModel).to receive(:packages_in_venv).with(venv).and_return(packages) if packages
       end
     end
@@ -66,7 +70,7 @@ module OpenC3
         allow(ENV).to receive(:[]).and_call_original
         allow(ENV).to receive(:[]).with('PYTHONUSERBASE').and_return(nil)
 
-        result = PythonPackageModel.names
+        result = PythonPackageModel.names(scope: "DEFAULT")
         expect(result).to eq({})
       end
 
@@ -75,7 +79,7 @@ module OpenC3
         stub_plugin_venvs(nil)
         allow(PythonPackageModel).to receive(:shared_venv_packages).and_return([])
 
-        result = PythonPackageModel.names
+        result = PythonPackageModel.names(scope: "DEFAULT")
         expect(result["cached"]).to eq(["numpy-2.4.6", "requests-2.34.2"])
       end
 
@@ -83,34 +87,34 @@ module OpenC3
         stub_plugin_venvs(nil)
         allow(PythonPackageModel).to receive(:shared_venv_packages).and_return([])
 
-        result = PythonPackageModel.names
+        result = PythonPackageModel.names(scope: "DEFAULT")
         expect(result).not_to have_key("cached")
       end
 
       it "places cached key before plugin keys" do
         allow(PythonPackageModel).to receive(:cached_packages).and_return(["numpy-2.0.0"])
-        stub_plugin_venvs("demo" => ["requests-2.31.0"])
+        stub_plugin_venvs("DEFAULT__demo" => ["requests-2.31.0"])
         allow(PythonPackageModel).to receive(:shared_venv_packages).and_return([])
 
-        result = PythonPackageModel.names
+        result = PythonPackageModel.names(scope: "DEFAULT")
         expect(result.keys.first).to eq("cached")
       end
 
       it "collects packages from per-plugin venvs" do
-        stub_plugin_venvs("demo" => ["numpy-2.0.0", "requests-2.31.0"], "other" => ["boto3-1.28.0"])
+        stub_plugin_venvs("DEFAULT__demo" => ["numpy-2.0.0", "requests-2.31.0"], "DEFAULT__other" => ["boto3-1.28.0"])
 
         allow(PythonPackageModel).to receive(:shared_venv_packages).and_return([])
 
-        result = PythonPackageModel.names
-        expect(result["demo"]).to eq(["numpy-2.0.0", "requests-2.31.0"])
-        expect(result["other"]).to eq(["boto3-1.28.0"])
+        result = PythonPackageModel.names(scope: "DEFAULT")
+        expect(result["DEFAULT__demo"]).to eq(["numpy-2.0.0", "requests-2.31.0"])
+        expect(result["DEFAULT__other"]).to eq(["boto3-1.28.0"])
       end
 
       it "includes shared venv packages under 'shared' key when present" do
         stub_plugin_venvs(nil)
         allow(PythonPackageModel).to receive(:shared_venv_packages).and_return(["requests-2.31.0", "flask-3.0.0"])
 
-        result = PythonPackageModel.names
+        result = PythonPackageModel.names(scope: "DEFAULT")
         expect(result["shared"]).to eq(["flask-3.0.0", "requests-2.31.0"])
       end
 
@@ -118,16 +122,46 @@ module OpenC3
         stub_plugin_venvs(nil)
         allow(PythonPackageModel).to receive(:shared_venv_packages).and_return([])
 
-        result = PythonPackageModel.names
+        result = PythonPackageModel.names(scope: "DEFAULT")
         expect(result).not_to have_key("shared")
       end
 
-      it "skips plugin dirs that lack a .venv subdirectory" do
-        stub_plugin_venvs("incomplete" => nil)
+      # Venv directories are named "<scope>__<plugin>". Admin > Packages must
+      # show and target only the venvs in the scope it is looking at.
+      it "lists only the plugin venvs in the requested scope" do
+        stub_plugin_venvs("DEFAULT__demo" => ["numpy-2.0.0"], "OTHER__secret" => ["boto3-1.28.0"])
         allow(PythonPackageModel).to receive(:shared_venv_packages).and_return([])
 
-        result = PythonPackageModel.names
-        expect(result).not_to have_key("incomplete")
+        expect(PythonPackageModel.names(scope: "DEFAULT").keys).to eq(["DEFAULT__demo"])
+        expect(PythonPackageModel.names(scope: "OTHER").keys).to eq(["OTHER__secret"])
+      end
+
+      it "skips plugin dirs that lack a .venv subdirectory" do
+        stub_plugin_venvs("DEFAULT__incomplete" => nil)
+        allow(PythonPackageModel).to receive(:shared_venv_packages).and_return([])
+
+        result = PythonPackageModel.names(scope: "DEFAULT")
+        expect(result).not_to have_key("DEFAULT__incomplete")
+      end
+
+      # Scripts and microservices never use a venv uvinstall didn't finish, so
+      # Admin must not offer it as an upload target
+      it "skips a venv that uvinstall did not finish" do
+        stub_plugin_venvs({ "DEFAULT__demo" => ["numpy-2.0.0"], "DEFAULT__partial" => ["numpy-2.0.0"] },
+                          ["DEFAULT__partial"])
+        allow(PythonPackageModel).to receive(:shared_venv_packages).and_return([])
+
+        expect(PythonPackageModel.names(scope: "DEFAULT").keys).to eq(["DEFAULT__demo"])
+      end
+
+      # Scope "DEFAULT_" is valid, and its venvs ("DEFAULT___demo") also start
+      # with scope "DEFAULT"'s "DEFAULT__" prefix
+      it "keeps a scope ending in '_' and the scope without it apart" do
+        stub_plugin_venvs("DEFAULT__demo" => ["numpy-2.0.0"], "DEFAULT___demo" => ["boto3-1.28.0"])
+        allow(PythonPackageModel).to receive(:shared_venv_packages).and_return([])
+
+        expect(PythonPackageModel.names(scope: "DEFAULT").keys).to eq(["DEFAULT__demo"])
+        expect(PythonPackageModel.names(scope: "DEFAULT_").keys).to eq(["DEFAULT___demo"])
       end
     end
 
@@ -201,6 +235,23 @@ module OpenC3
 
         result = PythonPackageModel.cached_packages
         expect(result).to eq(["boto3-1.43.17"])
+      end
+
+      # Only PyPI gets a named bucket. uv files every other index under a hash
+      # of its URL, one level deeper: wheels-v<N>/index/<digest>/<package>/<entry>.
+      # That covers a PYPI_URL mirror, a private index, and the find-links
+      # install of a plugin's bundled wheels (offline_install).
+      it "includes wheels cached from indexes other than PyPI" do
+        Dir.mktmpdir do |cache|
+          FileUtils.mkdir_p("#{cache}/wheels-v8/pypi/six/1.16.0-py2.py3-none-any")
+          FileUtils.mkdir_p("#{cache}/wheels-v8/index/d14eac693f2c86cb/charset-normalizer/3.5.3-cp313-cp313-manylinux_2_28_x86_64")
+          File.write("#{cache}/wheels-v8/index/d14eac693f2c86cb/charset-normalizer/3.5.3-cp313-cp313-manylinux_2_28_x86_64.http", "")
+          FileUtils.mkdir_p("#{cache}/wheels-v8/index/d14eac693f2c86cb/idna/3.20-py3-none-any")
+          allow(ENV).to receive(:fetch).and_call_original
+          allow(ENV).to receive(:fetch).with('UV_CACHE_DIR', PythonPackageModel::DEFAULT_UV_CACHE_DIR).and_return(cache)
+
+          expect(PythonPackageModel.cached_packages).to contain_exactly("six-1.16.0", "charset-normalizer-3.5.3", "idna-3.20")
+        end
       end
 
       it "includes uploaded wheels from the uploads directory" do
@@ -342,6 +393,9 @@ module OpenC3
 
     describe ".put" do
       before(:each) do
+        # DEFAULT__demo is a venv uvinstall finished
+        allow(PythonVenv).to receive(:complete_venv).and_call_original
+        allow(PythonVenv).to receive(:complete_venv).with("DEFAULT__demo").and_return("/gems/plugin_venvs/DEFAULT__demo/.venv")
         @temp_dir = Dir.mktmpdir
         allow(ENV).to receive(:fetch).and_call_original
         allow(ENV).to receive(:fetch).with('PYTHONUSERBASE').and_return(@temp_dir)
@@ -382,14 +436,32 @@ module OpenC3
       it "forwards plugin parameter to install" do
         whl_file = File.join(@temp_dir, "my_lib-1.0.0-py3-none-any.whl")
         File.write(whl_file, "fake wheel content")
-        expect(PythonPackageModel).to receive(:install).with(anything, scope: "DEFAULT", plugin: "demo").and_return("process_name")
+        expect(PythonPackageModel).to receive(:install).with(anything, scope: "DEFAULT", plugin: "DEFAULT__demo").and_return("process_name")
 
-        PythonPackageModel.put(whl_file, scope: "DEFAULT", plugin: "demo")
+        PythonPackageModel.put(whl_file, scope: "DEFAULT", plugin: "DEFAULT__demo")
+      end
+
+      # Checked before the copy, so a rejected upload isn't left behind in the
+      # shared cache and listed under Cached
+      it "rejects another scope's plugin venv before copying the upload" do
+        upload_dir = Dir.mktmpdir
+        whl_file = File.join(upload_dir, "my_lib-1.0.0-py3-none-any.whl")
+        File.write(whl_file, "fake wheel content")
+        expect(PythonPackageModel).not_to receive(:install)
+
+        expect { PythonPackageModel.put(whl_file, scope: "DEFAULT", plugin: "OTHER__demo") }
+          .to raise_error(/not a python venv in scope DEFAULT/)
+        expect(Dir.children(@temp_dir)).to be_empty
+      ensure
+        FileUtils.remove_entry_secure(upload_dir, true)
       end
     end
 
     describe ".install" do
       before(:each) do
+        # DEFAULT__demo is a venv uvinstall finished
+        allow(PythonVenv).to receive(:complete_venv).and_call_original
+        allow(PythonVenv).to receive(:complete_venv).with("DEFAULT__demo").and_return("/gems/plugin_venvs/DEFAULT__demo/.venv")
         @temp_dir = Dir.mktmpdir
         allow(ENV).to receive(:[]).and_call_original
         allow(ENV).to receive(:[]).with('PYTHONUSERBASE').and_return(@temp_dir)
@@ -412,11 +484,41 @@ module OpenC3
         capture_spawn { PythonPackageModel.install(pkg_file, scope: "DEFAULT", **kwargs) }
       end
 
-      it "sets PIPINSTALL_VENV when plugin is provided" do
+      # A plugin venv goes first on PYTHONPATH, so a package that pulls in
+      # openc3 would shadow the system library. pipinstall purges what it's told.
+      it "targets the plugin venv and has pipinstall purge reserved packages" do
         allow(PythonPackageModel).to receive(:get_setting).and_raise("no redis")
 
-        _cmd, kw = install_spawn(plugin: "demo")
-        expect(kw[:env]).to eq({ 'PIPINSTALL_VENV' => '/gems/plugin_venvs/demo/.venv' })
+        _cmd, kw = install_spawn(plugin: "DEFAULT__demo")
+        expect(kw[:env]).to eq({ 'PIPINSTALL_VENV' => '/gems/plugin_venvs/DEFAULT__demo/.venv',
+                                 'PIPINSTALL_RESERVED_PACKAGES' => 'openc3' })
+      end
+
+      # The plugin name comes from the client, so a user in one scope must not
+      # be able to install into another scope's venv, or outside PLUGIN_VENVS_DIR.
+      ["OTHER__demo", "DEFAULT___demo", "../DEFAULT__demo", "DEFAULT__demo/../../x"].each do |plugin|
+        it "rejects plugin venv #{plugin.inspect} for scope DEFAULT" do
+          allow(PythonPackageModel).to receive(:get_setting).and_raise("no redis")
+          pkg_file = File.join(@temp_dir, "my_lib-1.0.0.tar.gz")
+          File.write(pkg_file, "fake")
+          expect(OpenC3::ProcessManager).not_to receive(:instance)
+
+          expect { PythonPackageModel.install(pkg_file, scope: "DEFAULT", plugin: plugin) }
+            .to raise_error(/not a python venv in scope DEFAULT/)
+        end
+      end
+
+      # A package installed there would have no effect: scripts and
+      # microservices never use a venv uvinstall didn't finish
+      it "rejects a plugin venv that uvinstall did not finish" do
+        allow(PythonPackageModel).to receive(:get_setting).and_raise("no redis")
+        allow(PythonVenv).to receive(:complete_venv).with("DEFAULT__partial").and_return(nil)
+        pkg_file = File.join(@temp_dir, "my_lib-1.0.0.tar.gz")
+        File.write(pkg_file, "fake")
+        expect(OpenC3::ProcessManager).not_to receive(:instance)
+
+        expect { PythonPackageModel.install(pkg_file, scope: "DEFAULT", plugin: "DEFAULT__partial") }
+          .to raise_error(/was not finished by its install/)
       end
 
       it "passes empty env hash when plugin is nil" do
@@ -496,6 +598,9 @@ module OpenC3
 
     describe ".destroy" do
       before(:each) do
+        # DEFAULT__demo is a venv uvinstall finished
+        allow(PythonVenv).to receive(:complete_venv).and_call_original
+        allow(PythonVenv).to receive(:complete_venv).with("DEFAULT__demo").and_return("/gems/plugin_venvs/DEFAULT__demo/.venv")
         allow(OpenC3::Logger).to receive(:info)
       end
 
@@ -504,9 +609,18 @@ module OpenC3
       end
 
       it "sets PIPINSTALL_VENV when plugin is provided" do
-        cmd, kw = destroy_spawn(plugin: "demo")
-        expect(kw[:env]).to eq({ 'PIPINSTALL_VENV' => '/gems/plugin_venvs/demo/.venv' })
+        cmd, kw = destroy_spawn(plugin: "DEFAULT__demo")
+        expect(kw[:env]).to eq({ 'PIPINSTALL_VENV' => '/gems/plugin_venvs/DEFAULT__demo/.venv' })
         expect(cmd).to include("my-package")
+      end
+
+      it "rejects another scope's plugin venv" do
+        expect(OpenC3::ProcessManager).not_to receive(:instance)
+
+        expect { PythonPackageModel.destroy("my-package-1.0.0", scope: "DEFAULT", plugin: "OTHER__demo") }
+          .to raise_error(/not a python venv in scope DEFAULT/)
+        expect { PythonPackageModel.destroy("my-package-1.0.0", scope: "DEFAULT", plugin: "DEFAULT___demo") }
+          .to raise_error(/not a python venv in scope DEFAULT/)
       end
 
       it "passes empty env hash when plugin is nil" do
@@ -517,30 +631,40 @@ module OpenC3
 
     describe ".trees" do
       it "calls uv pip list for each plugin venv and returns output keyed by plugin name" do
-        stub_plugin_venvs("demo" => [])
+        stub_plugin_venvs("DEFAULT__demo" => [])
 
         uv_output = "Package    Version\n---------- -------\nnumpy      2.0.0\nrequests   2.31.0"
         status = double("status", success?: true)
-        allow(Open3).to receive(:capture2).with('uv', 'pip', 'list', '--python', '/gems/plugin_venvs/demo/.venv').and_return([uv_output, status])
+        allow(Open3).to receive(:capture2).with('uv', 'pip', 'list', '--python', '/gems/plugin_venvs/DEFAULT__demo/.venv').and_return([uv_output, status])
 
-        result = PythonPackageModel.trees
-        expect(result["demo"]).to eq(uv_output)
+        result = PythonPackageModel.trees(scope: "DEFAULT")
+        expect(result["DEFAULT__demo"]).to eq(uv_output)
       end
 
       it "skips venvs where uv pip list fails" do
-        stub_plugin_venvs("broken" => [])
+        stub_plugin_venvs("DEFAULT__broken" => [])
 
         status = double("status", success?: false)
-        allow(Open3).to receive(:capture2).with('uv', 'pip', 'list', '--python', '/gems/plugin_venvs/broken/.venv').and_return(["", status])
+        allow(Open3).to receive(:capture2).with('uv', 'pip', 'list', '--python', '/gems/plugin_venvs/DEFAULT__broken/.venv').and_return(["", status])
 
-        result = PythonPackageModel.trees
+        result = PythonPackageModel.trees(scope: "DEFAULT")
         expect(result).to be_empty
+      end
+
+      it "lists only the plugin venvs in the requested scope" do
+        stub_plugin_venvs("DEFAULT__demo" => [], "OTHER__secret" => [])
+        uv_output = "Package    Version\n---------- -------\nnumpy      2.0.0"
+        status = double("status", success?: true)
+        allow(Open3).to receive(:capture2).and_return([uv_output, status])
+
+        expect(PythonPackageModel.trees(scope: "DEFAULT").keys).to eq(["DEFAULT__demo"])
+        expect(PythonPackageModel.trees(scope: "OTHER").keys).to eq(["OTHER__secret"])
       end
 
       it "returns empty hash when plugin venvs directory does not exist" do
         stub_plugin_venvs(nil)
 
-        result = PythonPackageModel.trees
+        result = PythonPackageModel.trees(scope: "DEFAULT")
         expect(result).to eq({})
       end
     end

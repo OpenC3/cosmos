@@ -31,6 +31,8 @@ from openc3.topics.limits_event_topic import LimitsEventTopic
 from openc3.topics.telemetry_topic import TelemetryTopic
 from openc3.topics.topic import Topic
 from openc3.utilities.store import Store
+from openc3.utilities.store_queued import EphemeralStoreQueued, StoreQueued
+from openc3.utilities.time import to_nsec_from_epoch
 from test.test_helper import (
     capture_io,
     mock_redis,
@@ -97,11 +99,9 @@ class TestDecomMicroservice(unittest.TestCase):
         packet.received_time = datetime.now(UTC)
         for stdout in capture_io():
             TelemetryTopic.write_packet(packet, scope="DEFAULT")
-            # Wait for async processing to complete with retries for CI reliability
-            for _ in range(10):
-                time.sleep(0.01)
-                if "GROUND2STATUS" in stdout.getvalue():
-                    break
+            # Limits messages are logged before the CVT is written, so wait for
+            # the CVT (the last step of decom) rather than a log message
+            wait_for(lambda: tlm("INST HEALTH_STATUS TEMP1") is not None)
             self.assertIn(
                 "INST HEALTH_STATUS TEMP1 = -100.0 is RED_LOW (-80.0)",
                 stdout.getvalue(),
@@ -138,7 +138,7 @@ class TestDecomMicroservice(unittest.TestCase):
         self.assertEqual(events[0][1].get("target_name"), "INST")
         self.assertEqual(events[0][1].get("packet_name"), "HEALTH_STATUS")
         self.assertEqual(events[0][1].get("item_name"), "TEMP1")
-        self.assertEqual(events[0][1].get("old_limits_state"), "None")
+        self.assertEqual(events[0][1].get("old_limits_state"), "")
         self.assertEqual(events[0][1].get("new_limits_state"), "RED_LOW")
         self.assertEqual(
             events[0][1].get("message"),
@@ -193,7 +193,7 @@ class TestDecomMicroservice(unittest.TestCase):
         self.assertEqual(events[0][1]["packet_name"], "HEALTH_STATUS")
         self.assertEqual(events[0][1]["item_name"], "TEMP3")
         self.assertEqual(events[0][1]["old_limits_state"], "RED_LOW")
-        self.assertEqual(events[0][1]["new_limits_state"], "None")
+        self.assertEqual(events[0][1]["new_limits_state"], "")
         self.assertEqual(events[0][1]["message"], "INST HEALTH_STATUS TEMP3 is disabled")
         assert re.search(
             r"INST HEALTH_STATUS TEMP1 = .* is BLUE \(-20.0 to 20.0\)",
@@ -219,6 +219,23 @@ class TestDecomMicroservice(unittest.TestCase):
             self.assertNotIn("is disabled", output)
             # Should report the actual value and limits state
             self.assertIn("INST HEALTH_STATUS TEMP1 = 0 is BLUE", output)
+
+    def test_limits_change_includes_the_change_type(self):
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        packet.received_time = datetime.now(timezone.utc)
+        item = packet.get_item("COLLECTS")
+        item.limits.change_type = "SEQUENCE"
+        item.limits.state = "RED"
+        try:
+            for stdout in capture_io():
+                self.dm.limits_change_callback(packet, item, "GREEN", 5, True)
+                self.assertIn("INST HEALTH_STATUS COLLECTS = 5 is RED (SEQUENCE)", stdout.getvalue())
+            for stdout in capture_io():
+                self.dm.limits_change_callback(packet, item, "GREEN", False, True)
+                self.assertIn("INST HEALTH_STATUS COLLECTS = False is RED (SEQUENCE)", stdout.getvalue())
+        finally:
+            item.limits.change_type = None
+            item.limits.state = None
 
     @patch("openc3.microservices.decom_microservice.System.limits_set")
     def test_falls_back_to_default_limits_set_when_selected_set_is_not_defined(self, mock_limits_set):
@@ -251,6 +268,27 @@ class TestDecomMicroservice(unittest.TestCase):
                 "INST HEALTH_STATUS TEMP1 = -100.0 is RED_LOW (-80.0)",
                 stdout.getvalue(),
             )
+
+    def test_shows_the_green_range_of_undefined_none_limits(self):
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        packet.received_time = datetime.now(timezone.utc)
+        temp4 = packet.get_item("TEMP4")
+        original = temp4.limits.values
+        try:
+            for values, limits_range in [
+                ([None, -70.0, 60.0, None], "(-70.0 to 60.0)"),
+                ([-80.0, None, None, 80.0], "(-80.0 to 80.0)"),
+                ([None, None, 60.0, 80.0], "(-Infinity to 60.0)"),
+                ([-80.0, -70.0, None, None], "(-70.0 to Infinity)"),
+            ]:
+                temp4.limits.values = {"DEFAULT": values}
+                temp4.limits.state = "GREEN"
+                for stdout in capture_io():
+                    self.dm.limits_change_callback(packet, temp4, "RED_LOW", 0.0, True)
+                    self.assertIn(f"INST HEALTH_STATUS TEMP4 = 0.0 is GREEN {limits_range}", stdout.getvalue())
+        finally:
+            temp4.limits.values = original
+            temp4.limits.state = None
 
     @patch("openc3.microservices.decom_microservice.System.limits_set")
     def test_falls_back_to_default_limits_set_for_green_and_blue_states(self, mock_limits_set):
@@ -321,6 +359,75 @@ class TestDecomMicroservice(unittest.TestCase):
                 )
         self.assertFalse(System.limits.enabled("INST", "HEALTH_STATUS", "TEMP1"))
 
+    def test_does_not_publish_the_limits_changes_made_while_resyncing(self):
+        Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1", json.dumps({"enabled": False}))
+        Store.hset("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP1", "GREEN")
+        System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits.state = "GREEN"
+        writes = []
+        original_write = LimitsEventTopic.write
+
+        def record_write(event, scope, publish=True):
+            writes.append((event.get("item_name"), publish))
+            return original_write(event, scope, publish=publish)
+
+        with (
+            patch.object(LimitsEventTopic, "events_trimmed", return_value=True),
+            patch.object(LimitsEventTopic, "write", side_effect=record_write),
+        ):
+            for stdout in capture_io():
+                self.dm.resync_if_limits_events_trimmed()
+                self.assertIn("resyncing limits", stdout.getvalue())
+        self.assertIn(("TEMP1", False), writes)
+        # The store is still updated so the overall limits state is correct
+        self.assertEqual(Store.hget("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP1"), b"")
+        item_names = [event.get("item_name") for _, event in LimitsEventTopic.read(0, scope="DEFAULT")]
+        self.assertNotIn("TEMP1", item_names)
+        self.assertFalse(self.dm.resyncing_limits)
+
+    def test_queues_the_decom_writes_every_tenth_of_a_second_by_default(self):
+        self.assertTrue(self.dm.queued)
+        self.assertEqual(EphemeralStoreQueued.all_shards_update_interval, 0.1)
+        self.assertEqual(StoreQueued.all_shards_update_interval, 0.1)
+
+    def test_uses_the_fastest_update_interval_of_the_decoms_in_one_process(self):
+        # Like the decoms of a microservice group, which share the process's queues
+        self.dm.config = {"options": [["UPDATE_INTERVAL", 0.01]]}
+        self.dm.setup_queued_writes()
+        self.dm.config = {"options": [["UPDATE_INTERVAL", 5.0]]}
+        self.dm.setup_queued_writes()
+        self.assertEqual(EphemeralStoreQueued.all_shards_update_interval, 0.01)
+        self.assertEqual(StoreQueued.all_shards_update_interval, 0.01)
+
+    def test_uses_the_update_interval_option_and_disables_queuing_with_zero(self):
+        self.dm.config = {"options": [["UPDATE_INTERVAL", 0.5]]}
+        with (
+            patch.object(EphemeralStoreQueued, "set_update_interval_all_shards") as ephemeral_set,
+            patch.object(StoreQueued, "set_update_interval_all_shards") as store_set,
+        ):
+            self.dm.setup_queued_writes()
+        ephemeral_set.assert_called_once_with(0.5, fastest=True)
+        store_set.assert_called_once_with(0.5, fastest=True)
+        self.assertTrue(self.dm.queued)
+
+        self.dm.config = {"options": [["UPDATE_INTERVAL", "0"]]}
+        self.dm.setup_queued_writes()
+        self.assertFalse(self.dm.queued)
+
+    def test_passes_queued_to_write_packet(self):
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        packet.received_time = datetime.now(timezone.utc)
+        msg_hash = {
+            b"target_name": b"INST",
+            b"packet_name": b"HEALTH_STATUS",
+            b"stored": b"false",
+            b"received_time": str(to_nsec_from_epoch(packet.received_time)).encode(),
+            b"received_count": b"1",
+            b"buffer": bytes(packet.buffer),
+        }
+        with patch("openc3.microservices.decom_microservice.TelemetryDecomTopic.write_packet") as write_packet:
+            self.dm.decom_packet("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", "1-0", msg_hash, None)
+        self.assertTrue(write_packet.call_args.kwargs["queued"])
+
     def test_handles_exceptions_in_the_thread(self):
         with patch.object(self.dm, "microservice_cmd") as mock_microservice_cmd:
             mock_microservice_cmd.side_effect = Exception("Bad command")
@@ -344,11 +451,9 @@ class TestDecomMicroservice(unittest.TestCase):
         packet.received_time = datetime.now(UTC)
         for stdout in capture_io():
             TelemetryTopic.write_packet(packet, scope="DEFAULT")
-            # Wait for async processing to complete with retries for CI reliability
-            for _ in range(10):
-                time.sleep(0.01)
-                if "Bad processor" in stdout.getvalue():
-                    break
+            # The processor error is logged before the CVT is written, so wait
+            # for the CVT (the last step of decom) rather than the log message
+            wait_for(lambda: tlm("INST HEALTH_STATUS TEMP1") is not None)
             self.assertIn("Bad processor", stdout.getvalue())
         # This is an implementation detail but we want to ensure the error was logged
         self.assertEqual(self.dm.metric.data["decom_error_total"]["value"], 1)
@@ -385,7 +490,10 @@ class TestDecomMicroservice(unittest.TestCase):
                 pass
 
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.get_item("TEMP1").limits.response = NoOpLimitsResponse()
+        temp1 = packet.get_item("TEMP1")
+        temp1.limits.response = NoOpLimitsResponse()
+        # Disabling only fires the callback when the item has a limits state to clear
+        temp1.limits.state = "RED_LOW"
 
         Store.hset(
             "DEFAULT__current_limits_settings",
@@ -559,6 +667,58 @@ class TestDecomMicroserviceStoredLimitsMode(unittest.TestCase):
 
 # INST is installed on db_shard 1 and so is its decom microservice. Raw
 # telemetry, decom requests and their results all stay on db_shard 1.
+class TestDecomMicroserviceSharingAProcess(unittest.TestCase):
+    """Decom microservices in one PYMULTIGROUP process share System"""
+
+    def setUp(self):
+        mock_redis(self)
+        setup_system()
+        self.decoms = {}
+        for target_name in ("INST", "SYSTEM"):
+            TargetModel(name=target_name, scope="DEFAULT").create()
+            MicroserviceModel(
+                f"DEFAULT__DECOM__{target_name}",
+                scope="DEFAULT",
+                topics=[f"DEFAULT__TELEMETRY__{{{target_name}}}__HEALTH_STATUS"],
+                target_names=[target_name],
+            ).create()
+
+    def start(self):
+        for target_name in ("INST", "SYSTEM"):
+            with patch("openc3.microservices.microservice.System"):
+                self.decoms[target_name] = DecomMicroservice(f"DEFAULT__DECOM__{target_name}")
+
+    def tearDown(self):
+        for decom in self.decoms.values():
+            decom.shutdown()
+
+    def test_gets_limits_changes_for_its_own_target_only(self):
+        self.start()
+        for target_name, decom in self.decoms.items():
+            for packet in System.telemetry.packets(target_name).values():
+                self.assertIs(packet.limits_change_callback.__self__, decom)
+
+    def test_applies_limits_events_to_its_own_targets_only(self):
+        self.start()
+        self.assertEqual(list(self.decoms["INST"].limits_telemetry.keys()), ["INST"])
+        self.assertEqual(list(self.decoms["SYSTEM"].limits_telemetry.keys()), ["SYSTEM"])
+
+    def test_reports_a_persisted_limits_disable_once_not_once_per_decom(self):
+        # Each decom syncing every target would disable the item, and run its
+        # target's limits change callback, once per decom. Give it a state so
+        # the disable is reported (disabling an item with no state isn't).
+        System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits.state = "GREEN"
+        Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1", json.dumps({"enabled": False}))
+        self.start()
+        disabled = [
+            event
+            for _, event in LimitsEventTopic.read(0, scope="DEFAULT")
+            if event["type"] == "LIMITS_CHANGE" and event["target_name"] == "INST" and event["item_name"] == "TEMP1"
+        ]
+        self.assertEqual(len(disabled), 1)
+        self.assertFalse(System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits.enabled)
+
+
 class TestDecomMicroserviceMultipleDbShards(unittest.TestCase):
     @patch("openc3.system.system.System.limits_set")
     @patch("openc3.microservices.microservice.System")
@@ -618,7 +778,16 @@ class TestDecomMicroserviceMultipleDbShards(unittest.TestCase):
 
         # Handled commands are trimmed from the microservice topic on its db_shard
         msg_id = Topic.write_topic("MICROSERVICE__DEFAULT__DECOM__INST", {"command": "OTHER"}, db_shard=1)
-        self.dm.microservice_cmd("MICROSERVICE__DEFAULT__DECOM__INST", msg_id.decode(), {}, None)
+        original_trim = Topic.trim_topic
+        # Approximate trimming may leave a short stream untouched, so trim exactly
+        with patch.object(
+            Topic,
+            "trim_topic",
+            side_effect=lambda topic, minid, approximate=True, limit=0, db_shard=0: original_trim(
+                topic, minid, False, limit, db_shard=db_shard
+            ),
+        ):
+            self.dm.microservice_cmd("MICROSERVICE__DEFAULT__DECOM__INST", msg_id.decode(), {}, None)
         self.assertEqual(self.shard1.xlen("MICROSERVICE__DEFAULT__DECOM__INST"), 1)
 
     def test_builds_commands_on_the_target_db_shard(self):

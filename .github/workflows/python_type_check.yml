@@ -27,6 +27,7 @@ on:
       - "openc3/python/pyproject.toml"
       - "openc3/python/uv.lock"
       - "openc3/python/tools/**"
+      - ".claude/**/*.py"
       - ".github/workflows/python_type_check.yml"
 
 concurrency:
@@ -49,7 +50,7 @@ jobs:
       security-events: write
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: audit
 
@@ -80,7 +81,7 @@ jobs:
         run: |
           .venv/bin/ty --version | awk '{print $2}' > ty-version.txt
           .venv/bin/ty check --exit-zero --output-format=gitlab \
-            openc3 tools ../../openc3-cosmos-script-runner-api/scripts > ty.json
+            openc3 tools ../../.claude ../../openc3-cosmos-script-runner-api/scripts > ty.json
 
       # ty cannot emit SARIF, so convert its GitLab JSON. This also rewrites
       # paths to be repo-root relative, which is what GitHub matches against.
@@ -97,7 +98,7 @@ jobs:
         # Pull requests from forks get a read-only token, so the upload is
         # expected to fail there; the summary and artifact still work
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           sarif_file: openc3/python/ty.sarif
           category: ty

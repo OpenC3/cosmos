@@ -21,6 +21,76 @@ module OpenC3
       setup_system()
     end
 
+    describe "self.limits_group_items" do
+      it "returns nil for an undefined group" do
+        expect(LimitsEventTopic.limits_group_items("NOPE", scope: "DEFAULT")).to be_nil
+      end
+
+      it "expands nested groups of any target into their items" do
+        Store.hset("DEFAULT__limits_groups", "SYS__SPACECRAFT", JSON.generate([["INST", "LIMITS_GROUP", "THERMAL"], ["INST", "HEALTH_STATUS", "VOLTS"], ["SYS", "LIMITS_GROUP", "UNDEFINED"]]))
+        Store.hset("DEFAULT__limits_groups", "INST__THERMAL", JSON.generate([["INST", "HEALTH_STATUS", "TEMP1"], ["INST2", "HEALTH_STATUS", "TEMP2"], ["INST", "HEALTH_STATUS", "VOLTS"]]))
+        # Same group name in another target isn't the child
+        Store.hset("DEFAULT__limits_groups", "INST2__THERMAL", JSON.generate([["INST2", "HEALTH_STATUS", "TEMP4"]]))
+        expected = { "INST" => { "HEALTH_STATUS" => ["TEMP1", "VOLTS"] }, "INST2" => { "HEALTH_STATUS" => ["TEMP2"] } }
+        expect(LimitsEventTopic.limits_group_items("SYS__SPACECRAFT", scope: "DEFAULT")).to eql expected
+      end
+
+      it "stops at cycles" do
+        Store.hset("DEFAULT__limits_groups", "INST__A", JSON.generate([["INST", "LIMITS_GROUP", "B"], ["INST", "HEALTH_STATUS", "TEMP1"]]))
+        Store.hset("DEFAULT__limits_groups", "INST__B", JSON.generate([["INST", "LIMITS_GROUP", "A"], ["INST", "HEALTH_STATUS", "TEMP2"]]))
+        expect(LimitsEventTopic.limits_group_items("INST__A", scope: "DEFAULT")).to eql({ "INST" => { "HEALTH_STATUS" => ["TEMP2", "TEMP1"] } })
+      end
+
+      it "skips nested groups without cascade" do
+        Store.hset("DEFAULT__limits_groups", "SYS__SPACECRAFT", JSON.generate([["INST", "LIMITS_GROUP", "THERMAL"], ["INST", "HEALTH_STATUS", "VOLTS"]]))
+        Store.hset("DEFAULT__limits_groups", "INST__THERMAL", JSON.generate([["INST", "HEALTH_STATUS", "TEMP1"]]))
+        expect(LimitsEventTopic.limits_group_items("SYS__SPACECRAFT", cascade: false, scope: "DEFAULT")).to eql({ "INST" => { "HEALTH_STATUS" => ["VOLTS"] } })
+        # A group of only nested groups has no items of its own
+        Store.hset("DEFAULT__limits_groups", "SYS__ALL", JSON.generate([["SYS", "LIMITS_GROUP", "SPACECRAFT"]]))
+        expect(LimitsEventTopic.limits_group_items("SYS__ALL", cascade: false, scope: "DEFAULT")).to eql({})
+      end
+    end
+
+    describe "self.limits_group_keys" do
+      it "returns the group and every defined group below it with cascade" do
+        Store.hset("DEFAULT__limits_groups", "SYS__ALL", JSON.generate([["INST", "LIMITS_GROUP", "THERMAL"], ["SYS", "LIMITS_GROUP", "UNDEFINED"], ["INST", "HEALTH_STATUS", "TEMP1"]]))
+        Store.hset("DEFAULT__limits_groups", "INST__THERMAL", JSON.generate([["INST", "LIMITS_GROUP", "INNER"]]))
+        Store.hset("DEFAULT__limits_groups", "INST__INNER", JSON.generate([["INST", "HEALTH_STATUS", "TEMP2"]]))
+        expect(LimitsEventTopic.limits_group_keys("SYS__ALL", scope: "DEFAULT").sort).to eql %w(INST__INNER INST__THERMAL SYS__ALL)
+        expect(LimitsEventTopic.limits_group_keys("SYS__ALL", cascade: false, scope: "DEFAULT")).to eql %w(SYS__ALL)
+        expect(LimitsEventTopic.limits_group_keys("NOPE", scope: "DEFAULT")).to eql []
+        expect(LimitsEventTopic.limits_group_keys(nil, scope: "DEFAULT")).to eql []
+      end
+    end
+
+    describe "self.find_limits_group" do
+      before(:each) do
+        Store.del("DEFAULT__limits_groups")
+        Store.hset("DEFAULT__limits_groups", "INST__TEMPS", "[]")
+        Store.hset("DEFAULT__limits_groups", "INST2__TEMPS", "[]")
+        Store.hset("DEFAULT__limits_groups", "INST__POWER", "[]")
+        Store.hset("DEFAULT__limits_groups", "LEGACY", "[]")
+      end
+
+      it "finds a group by target and name" do
+        expect(LimitsEventTopic.find_limits_group("inst2", "temps", scope: "DEFAULT")).to eql "INST2__TEMPS"
+        expect { LimitsEventTopic.find_limits_group("INST2", "POWER", scope: "DEFAULT") }.to raise_error(/LIMITS_GROUP INST2 POWER undefined/)
+      end
+
+      it "finds a group by a name only one target defines" do
+        expect(LimitsEventTopic.find_limits_group(nil, "power", scope: "DEFAULT")).to eql "INST__POWER"
+        expect(LimitsEventTopic.find_limits_group(nil, "LEGACY", scope: "DEFAULT")).to eql "LEGACY"
+        expect(LimitsEventTopic.find_limits_group(nil, "INST2__TEMPS", scope: "DEFAULT")).to eql "INST2__TEMPS"
+        expect { LimitsEventTopic.find_limits_group(nil, "NOPE", scope: "DEFAULT") }.to raise_error(/LIMITS_GROUP NOPE undefined/)
+        expect { LimitsEventTopic.find_limits_group(nil, "TEMPS", scope: "DEFAULT") }.to raise_error(/LIMITS_GROUP TEMPS is defined by targets INST, INST2/)
+      end
+
+      it "splits keys" do
+        expect(LimitsEventTopic.split_limits_group_key("INST__TEMPS")).to eql %w(INST TEMPS)
+        expect(LimitsEventTopic.split_limits_group_key("LEGACY")).to eql [nil, "LEGACY"]
+      end
+    end
+
     describe "self.write, self.read" do
       it "writes and reads LIMITS_CHANGE events" do
         event = { type: :LIMITS_CHANGE, target_name: "TGT", packet_name: "PKT",
@@ -151,6 +221,37 @@ module OpenC3
         expect(settings).to eql({ "TGT1__PKT1__ITEM1" => { 'persistence_setting' => 3, 'enabled' => false },
                                   "TGT1__PKT1__ITEM2" => { 'enabled' => false },
                                   "TGT2__PKT1__ITEM1" => { 'enabled' => false } })
+      end
+
+      it "clears the current limits state of items a LIMITS_ENABLE_STATE event disables" do
+        # After a decom restart the item has no local state so disabling it can't publish a
+        # LIMITS_CHANGE, while current_limits still holds the state from before the restart
+        Store.hset("DEFAULT__current_limits", "TGT1__PKT1__ITEM1", "RED_LOW")
+        Store.hset("DEFAULT__current_limits", "TGT1__PKT1__ITEM2", "RED_LOW")
+        event = { type: :LIMITS_ENABLE_STATE, target_name: "TGT1", packet_name: "PKT1",
+                  item_name: "ITEM1", enabled: true, time_nsec: 123456789, message: "test" }
+        LimitsEventTopic.write(event, scope: "DEFAULT")
+        expect(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM1")).to eql "RED_LOW"
+        event[:enabled] = false
+        LimitsEventTopic.write(event, scope: "DEFAULT")
+        expect(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM1")).to eql ""
+        expect(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM2")).to eql "RED_LOW"
+      end
+
+      it "clears the current limits state of items a LIMITS_GROUP_ENABLE_STATE event disables" do
+        Store.hset("DEFAULT__limits_groups", "GROUP", JSON.generate([%w(TGT1 PKT1 ITEM1), %w(TGT2 PKT1 ITEM1)]))
+        Store.hset("DEFAULT__current_limits", "TGT1__PKT1__ITEM1", "RED_LOW")
+        Store.hset("DEFAULT__current_limits", "TGT2__PKT1__ITEM1", "YELLOW_HIGH")
+        Store.hset("DEFAULT__current_limits", "TGT1__PKT1__ITEM2", "RED_LOW")
+        event = { type: :LIMITS_GROUP_ENABLE_STATE, group_name: "GROUP", enabled: true,
+                  time_nsec: 123456789, message: "test" }
+        LimitsEventTopic.write(event, scope: "DEFAULT")
+        expect(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM1")).to eql "RED_LOW"
+        event[:enabled] = false
+        LimitsEventTopic.write(event, scope: "DEFAULT")
+        expect(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM1")).to eql ""
+        expect(Store.hget("DEFAULT__current_limits", "TGT2__PKT1__ITEM1")).to eql ""
+        expect(Store.hget("DEFAULT__current_limits", "TGT1__PKT1__ITEM2")).to eql "RED_LOW"
       end
 
       it "writes and reads LIMITS_SET" do
@@ -305,6 +406,144 @@ module OpenC3
         expect(System.limits_set).to eql :DEFAULT
         expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP1")).to be false
       end
+
+      it "ignores saved numeric settings for items with change limits" do
+        limits = nil
+        limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
+        limits.change_type = :SEQUENCE
+        numeric = { 'red_low' => -50.0, 'yellow_low' => -40.0, 'yellow_high' => 40.0, 'red_high' => 50.0 }
+        Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1",
+          JSON.generate({ 'DEFAULT' => numeric, 'persistence_setting' => 1, 'enabled' => false }))
+        Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP3",
+          JSON.generate({ 'DEFAULT' => numeric, 'persistence_setting' => 2, 'enabled' => true }))
+        expect { LimitsEventTopic.resync_system(scope: "DEFAULT") }.to_not raise_error
+        # Enabled state is still applied and other items still sync
+        expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP1")).to be false
+        expect(System.limits.get("INST", "HEALTH_STATUS", "TEMP3")[1..6]).to eql [2, true, -50.0, -40.0, 40.0, 50.0]
+      ensure
+        limits&.change_type = nil
+      end
+
+      it "clears a state color that was cleared with a LIMITS_STATE_COLOR event" do
+        item = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("GROUND1STATUS")
+        expect(item.state_colors['CONNECTED']).to eql :GREEN
+        event = { type: :LIMITS_STATE_COLOR, target_name: "INST", packet_name: "HEALTH_STATUS", item_name: "GROUND1STATUS",
+                  state_name: "CONNECTED", color: nil, time_nsec: Time.now.to_nsec_from_epoch, message: "Clearing color" }
+        LimitsEventTopic.write(event, scope: "DEFAULT")
+        settings = JSON.parse(Store.hget("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__GROUND1STATUS"))
+        expect(settings['state_colors']).to eql({ 'CONNECTED' => nil })
+        LimitsEventTopic.resync_system(scope: "DEFAULT")
+        expect(item.state_colors).to_not have_key('CONNECTED')
+      end
+
+      it "treats a state color saved as an empty string as cleared" do
+        # Earlier versions saved a cleared color as "" which isn't a valid color
+        item = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("GROUND1STATUS")
+        Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__GROUND1STATUS",
+          JSON.generate({ 'state_colors' => { 'CONNECTED' => '' } }))
+        expect { LimitsEventTopic.resync_system(scope: "DEFAULT") }.to_not raise_error
+        expect(item.state_colors).to_not have_key('CONNECTED')
+      end
+    end
+
+    describe "write with publish: false" do
+      it "updates the store without writing to the stream" do
+        event = { type: :LIMITS_CHANGE, target_name: "TGT", packet_name: "PKT", item_name: "ITEM",
+                  old_limits_state: :GREEN, new_limits_state: :RED_HIGH, time_nsec: 123456789, message: "test" }
+        LimitsEventTopic.write(event, scope: "DEFAULT", publish: false)
+        expect(Store.hget("DEFAULT__current_limits", "TGT__PKT__ITEM")).to eql "RED_HIGH"
+        expect(LimitsEventTopic.read(0, scope: "DEFAULT")).to be_empty
+      end
+    end
+
+    describe "_active_db_shards" do
+      it "caches the db_shards until the cache times out or is cleared" do
+        now = 1000.0
+        allow(Process).to receive(:clock_gettime).and_call_original
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC) { now }
+        expect(Store).to receive(:hgetall).with("DEFAULT__openc3_targets").exactly(3).times.and_call_original
+
+        expect(LimitsEventTopic._active_db_shards(scope: "DEFAULT")).to eql Set[0]
+        set_target_db_shard("INST", 1) # Clears the cache
+        expect(LimitsEventTopic._active_db_shards(scope: "DEFAULT")).to eql Set[0, 1]
+        Store.hset("DEFAULT__openc3_targets", "INST2", JSON.generate({ 'name' => 'INST2', 'db_shard' => 2 }))
+        now += LimitsEventTopic::ACTIVE_DB_SHARDS_CACHE_TIMEOUT - 1
+        expect(LimitsEventTopic._active_db_shards(scope: "DEFAULT")).to eql Set[0, 1] # Cached
+        now += 2
+        expect(LimitsEventTopic._active_db_shards(scope: "DEFAULT")).to eql Set[0, 1, 2]
+      end
+
+      it "only uses the cache for LIMITS_CHANGE events" do
+        written_db_shards = []
+        allow(Topic).to receive(:write_topic) { |*_args, db_shard:| written_db_shards << db_shard }
+        expect(LimitsEventTopic._active_db_shards(scope: "DEFAULT")).to eql Set[0] # Fills the cache
+        # Another process installs a target on a new db_shard, which can't clear this process's cache
+        Store.hset("DEFAULT__openc3_targets", "INST2", JSON.generate({ 'name' => 'INST2', 'db_shard' => 2 }))
+
+        change = { type: :LIMITS_CHANGE, target_name: "INST", packet_name: "HEALTH_STATUS", item_name: "TEMP1",
+                   old_limits_state: :GREEN, new_limits_state: :RED_HIGH, time_nsec: 123456789, message: "test" }
+        LimitsEventTopic.write(change, scope: "DEFAULT")
+        expect(written_db_shards).to eql [0] # Cached
+
+        # Events that change decom limits must reach the decom on the new db_shard
+        written_db_shards.clear
+        enable = { type: :LIMITS_ENABLE_STATE, target_name: "INST", packet_name: "HEALTH_STATUS", item_name: "TEMP1",
+                   enabled: false, time_nsec: 123456789, message: "test" }
+        LimitsEventTopic.write(enable, scope: "DEFAULT")
+        expect(written_db_shards).to contain_exactly(0, 2)
+
+        # The lookup refreshed the cache for later LIMITS_CHANGE events
+        written_db_shards.clear
+        LimitsEventTopic.write(change, scope: "DEFAULT")
+        expect(written_db_shards).to contain_exactly(0, 2)
+      end
+    end
+
+    describe "sync_system" do
+      def persist_disabled(*item_names)
+        item_names.each do |item_name|
+          Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__#{item_name}", JSON.generate({ 'enabled' => false }))
+        end
+      end
+
+      after(:each) do
+        System.telemetry.limits_change_callback = nil
+      end
+
+      it "only calls the limits change callback for items with a limits state to clear" do
+        calls = []
+        System.telemetry.limits_change_callback = ->(_packet, item, old_state, _value, _log) { calls << [item.name, old_state] }
+        persist_disabled("TEMP1", "TEMP2")
+        System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits.state = :RED_LOW
+
+        LimitsEventTopic.sync_system(scope: "DEFAULT")
+        expect(calls).to eql [["TEMP1", :RED_LOW]]
+        # Re-syncing items that are already disabled must not fire again
+        LimitsEventTopic.sync_system(scope: "DEFAULT")
+        expect(calls).to eql [["TEMP1", :RED_LOW]]
+      end
+
+      it "clears the current limits state of disabled items" do
+        persist_disabled("TEMP1", "TEMP2")
+        Store.hset("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP1", "RED_LOW")
+        Store.hset("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP3", "RED_HIGH")
+        LimitsEventTopic.sync_system(scope: "DEFAULT")
+        expect(Store.hget("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP1")).to eql ""
+        expect(Store.hexists("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP2")).to be false
+        expect(Store.hget("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP3")).to eql "RED_HIGH" # Not disabled
+        expect(LimitsEventTopic.out_of_limits(scope: "DEFAULT")).to eql [["INST", "HEALTH_STATUS", "TEMP3", "RED_HIGH"]]
+      end
+    end
+
+    describe "process_event" do
+      it "applies the current limits set rather than an older LIMITS_SET event's set" do
+        Store.hset("DEFAULT__limits_sets", "DEFAULT", "true")
+        Store.hset("DEFAULT__limits_sets", "TVAC", "false")
+        System.limits_set = :DEFAULT
+        # A delayed reader processing an old switch to TVAC after the switch back to DEFAULT
+        LimitsEventTopic.process_event({ 'type' => 'LIMITS_SET', 'set' => 'TVAC' }, scope: "DEFAULT")
+        expect(System.limits_set).to eql :DEFAULT
+      end
     end
 
     describe "limits group events" do
@@ -316,6 +555,87 @@ module OpenC3
         LimitsEventTopic.write(event, scope: "DEFAULT")
         LimitsEventTopic.sync_system_thread_body(scope: "DEFAULT")
         expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP1")).to be false
+      end
+
+      it "only disables the group itself without cascade and otherwise clears the flags" do
+        Store.hset("DEFAULT__limits_groups", "INST__THERMAL", JSON.generate([%w(INST HEALTH_STATUS TEMP1)]))
+        Store.hset("DEFAULT__limits_groups", "INST__ALL", JSON.generate([%w(INST LIMITS_GROUP THERMAL)]))
+        event = { type: :LIMITS_GROUP_ENABLE_STATE, target_name: "INST", group_name: "ALL", enabled: false, cascade: false,
+                  time_nsec: Time.now.to_nsec_from_epoch, message: "TEST1" }
+        LimitsEventTopic.write(event, scope: "DEFAULT")
+        expect(LimitsEventTopic.limits_group_settings(scope: "DEFAULT")).to eql({ "INST__ALL" => { 'enabled' => false } })
+        # ALL has no items of its own
+        expect(Store.hgetall("DEFAULT__current_limits_settings")).to be_empty
+        LimitsEventTopic.write(event.merge(enabled: true), scope: "DEFAULT")
+        expect(LimitsEventTopic.limits_group_settings(scope: "DEFAULT")).to eql({})
+
+        # With cascade every item below is disabled so the groups follow their
+        # members, and enabling one of them later shows in the groups
+        LimitsEventTopic.write(event, scope: "DEFAULT")
+        LimitsEventTopic.write(event.merge(group_name: "THERMAL"), scope: "DEFAULT")
+        expect(LimitsEventTopic.limits_group_settings(scope: "DEFAULT").keys.sort).to eql %w(INST__ALL INST__THERMAL)
+        LimitsEventTopic.write(event.merge(cascade: true), scope: "DEFAULT")
+        expect(LimitsEventTopic.limits_group_settings(scope: "DEFAULT")).to eql({})
+        expect(JSON.parse(Store.hget("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1"))['enabled']).to be false
+      end
+
+      it "removes a deleted target's group flags" do
+        Store.hset("DEFAULT__limits_group_settings", "INST__ALL", JSON.generate({ 'enabled' => false }))
+        Store.hset("DEFAULT__limits_group_settings", "INST2__ALL", JSON.generate({ 'enabled' => false }))
+        LimitsEventTopic.delete("INST", "HEALTH_STATUS", scope: "DEFAULT")
+        expect(Store.hkeys("DEFAULT__limits_group_settings").sort).to eql %w(INST2__ALL INST__ALL)
+        LimitsEventTopic.delete("INST", scope: "DEFAULT")
+        expect(Store.hkeys("DEFAULT__limits_group_settings")).to eql %w(INST2__ALL)
+      end
+
+      it "applies a LIMITS_GROUP_ENABLE_STATE event without cascade to the group's own items" do
+        Store.hset("DEFAULT__limits_groups", "INST__THERMAL", JSON.generate([%w(INST HEALTH_STATUS TEMP1)]))
+        Store.hset("DEFAULT__limits_groups", "INST__ALL", JSON.generate([%w(INST LIMITS_GROUP THERMAL), %w(INST HEALTH_STATUS TEMP3)]))
+        event = { type: :LIMITS_GROUP_ENABLE_STATE, target_name: "INST", group_name: "ALL", enabled: false, cascade: false,
+                  time_nsec: Time.now.to_nsec_from_epoch, message: "TEST1" }
+        LimitsEventTopic.write(event, scope: "DEFAULT")
+        settings = Store.hgetall("DEFAULT__current_limits_settings").transform_values { |v| JSON.parse(v) }
+        expect(settings.keys).to eql ["INST__HEALTH_STATUS__TEMP3"]
+        LimitsEventTopic.process_event(JSON.parse(JSON.generate(event)), scope: "DEFAULT")
+        expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP1")).to be true
+        expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP3")).to be false
+      end
+
+      it "sync_system_thread_body applies LIMITS_GROUP_ENABLE_STATE events with and without cascade" do
+        LimitsEventTopic.sync_system_thread_body(scope: "DEFAULT") # Set the stream offset
+        Store.hset("DEFAULT__limits_groups", "INST__THERMAL", JSON.generate([%w(INST HEALTH_STATUS TEMP1)]))
+        Store.hset("DEFAULT__limits_groups", "INST__ALL", JSON.generate([%w(INST LIMITS_GROUP THERMAL), %w(INST HEALTH_STATUS TEMP3)]))
+        event = { type: :LIMITS_GROUP_ENABLE_STATE, target_name: "INST", group_name: "ALL", enabled: false,
+                  time_nsec: Time.now.to_nsec_from_epoch, message: "TEST1" }
+        LimitsEventTopic.write(event, scope: "DEFAULT")
+        LimitsEventTopic.sync_system_thread_body(scope: "DEFAULT")
+        expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP1")).to be false
+        expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP3")).to be false
+
+        LimitsEventTopic.write(event.merge(enabled: true, cascade: false), scope: "DEFAULT")
+        LimitsEventTopic.sync_system_thread_body(scope: "DEFAULT")
+        expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP1")).to be false
+        expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP3")).to be true
+        settings = Store.hgetall("DEFAULT__current_limits_settings").transform_values { |v| JSON.parse(v)['enabled'] }
+        expect(settings).to eql({ "INST__HEALTH_STATUS__TEMP1" => false, "INST__HEALTH_STATUS__TEMP3" => true })
+
+        LimitsEventTopic.write(event.merge(enabled: true, cascade: true), scope: "DEFAULT")
+        LimitsEventTopic.sync_system_thread_body(scope: "DEFAULT")
+        expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP1")).to be true
+      end
+
+      it "process_event applies the group of the event's target" do
+        Store.hset("DEFAULT__limits_groups", "INST__TEMPS", JSON.generate([%w(INST HEALTH_STATUS TEMP1)]))
+        Store.hset("DEFAULT__limits_groups", "INST2__TEMPS", JSON.generate([%w(INST HEALTH_STATUS TEMP3)]))
+        event = { 'type' => 'LIMITS_GROUP_ENABLE_STATE', 'target_name' => 'INST2', 'group_name' => "TEMPS", 'enabled' => false }
+        LimitsEventTopic.process_event(event, scope: "DEFAULT")
+        expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP1")).to be true
+        expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP3")).to be false
+
+        # Without a target the name is ambiguous so nothing changes
+        event = { 'type' => 'LIMITS_GROUP_ENABLE_STATE', 'group_name' => "TEMPS", 'enabled' => false }
+        LimitsEventTopic.process_event(event, scope: "DEFAULT")
+        expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP1")).to be true
       end
 
       it "process_event applies the rest of a group when one item fails" do

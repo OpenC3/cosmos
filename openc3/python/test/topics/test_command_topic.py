@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 from openc3.system.system import System
 from openc3.topics.command_topic import CommandTopic
+from openc3.utilities.json import JsonDecoder
 from test.test_helper import ack_next_message, mock_redis, setup_system, shard_redis
 
 
@@ -25,7 +26,7 @@ class TestCommandTopic(unittest.TestCase):
         mock_redis(self)
         self.captured = {}
 
-        def fake_write_topic(topic, msg_hash, minid=None):
+        def fake_write_topic(topic, msg_hash, *_args, minid=None, **_kwargs):
             self.captured["topic"] = topic
             self.captured["msg_hash"] = msg_hash
             self.captured["minid"] = minid
@@ -34,14 +35,14 @@ class TestCommandTopic(unittest.TestCase):
         self.store_instance.write_topic.side_effect = fake_write_topic
 
         instance_patch = patch(
-            "openc3.topics.command_topic.EphemeralStoreQueued.instance",
+            "openc3.topics.topic.EphemeralStoreQueued.instance",
             return_value=self.store_instance,
         )
         instance_patch.start()
         self.addCleanup(instance_patch.stop)
 
         shard_patch = patch(
-            "openc3.topics.command_topic.Store.db_shard_for_target",
+            "openc3.utilities.db_shard_resolver.DbShardResolver.for_target",
             return_value=0,
         )
         shard_patch.start()
@@ -82,6 +83,11 @@ class TestCommandTopic(unittest.TestCase):
         CommandTopic.write_packet(self._make_packet(extra=extra), scope="DEFAULT")
         self.assertIn("extra", self.captured["msg_hash"])
         self.assertEqual(json.loads(self.captured["msg_hash"]["extra"]), extra)
+
+    def test_encodes_binary_extra(self):
+        extra = {"data": b"\xff"}
+        CommandTopic.write_packet(self._make_packet(extra=extra), scope="DEFAULT")
+        self.assertEqual(json.loads(self.captured["msg_hash"]["extra"], cls=JsonDecoder), extra)
 
     def test_omits_extra_when_none(self):
         CommandTopic.write_packet(self._make_packet(extra=None), scope="DEFAULT")

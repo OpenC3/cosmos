@@ -9,6 +9,7 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import json
 import threading
 import unittest
 from types import SimpleNamespace
@@ -18,6 +19,28 @@ from openc3.packets.packet import Packet
 from openc3.topics.router_topic import RouterTopic
 from openc3.topics.topic import Topic
 from test.test_helper import mock_redis, read_topics_from_start, setup_system, shard_redis
+
+
+class TestRouterTopicConnectRouter(unittest.TestCase):
+    def setUp(self):
+        mock_redis(self)
+        p = patch("openc3.topics.router_topic.Topic.write_topic")
+        self.write_topic = p.start()
+        self.addCleanup(p.stop)
+
+    def test_connect_router_sends_the_router_params(self):
+        # https://github.com/OpenC3/cosmos/issues/4322
+        RouterTopic.connect_router("ROUTE_INT", "otherhost", 7779, scope="DEFAULT")
+        self.write_topic.assert_called_once_with(
+            "{DEFAULT__CMD}ROUTER__ROUTE_INT",
+            {"connect": "true", "params": json.dumps(["otherhost", 7779])},
+            "*",
+            100,
+        )
+
+    def test_connect_router_without_params(self):
+        RouterTopic.connect_router("ROUTE_INT", scope="DEFAULT")
+        self.write_topic.assert_called_once_with("{DEFAULT__CMD}ROUTER__ROUTE_INT", {"connect": "true"}, "*", 100)
 
 
 class TestRouterTopicRouteCommand(unittest.TestCase):
@@ -36,7 +59,6 @@ class TestRouterTopicRouteCommand(unittest.TestCase):
             {"target_name": "INST", "cmd_name": "ABORT", "cmd_buffer": b"\x01\x02"},
             "*",
             100,
-            db_shard=0,
         )
 
     def test_routes_an_unidentified_command_to_the_only_target_naming_that_target(self):
@@ -48,13 +70,18 @@ class TestRouterTopicRouteCommand(unittest.TestCase):
             {"target_name": "INST", "cmd_name": "UNKNOWN", "cmd_buffer": b"\x01\x02"},
             "*",
             100,
-            db_shard=0,
         )
 
     def test_raises_if_an_unidentified_command_has_more_than_one_possible_target(self):
         packet = Packet(None, None)
         packet.buffer = b"\x01\x02"
-        with self.assertRaisesRegex(RuntimeError, "No route for command"):
+        with self.assertRaisesRegex(RuntimeError, "No route for command: UNKNOWN UNKNOWN"):
+            RouterTopic.route_command(packet, ["INST", "INST2"], scope="DEFAULT")
+
+    def test_no_route_error_names_the_known_packet_name(self):
+        packet = Packet(None, "ABORT")
+        packet.buffer = b"\x01\x02"
+        with self.assertRaisesRegex(RuntimeError, "No route for command: UNKNOWN ABORT"):
             RouterTopic.route_command(packet, ["INST", "INST2"], scope="DEFAULT")
 
 

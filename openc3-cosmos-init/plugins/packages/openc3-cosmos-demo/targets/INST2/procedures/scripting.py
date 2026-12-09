@@ -7,7 +7,20 @@ def wait_for_action(id, state):
             check_expression(f"'{script['state']}' == '{state}'")
             break
         wait(0.1)
+        i += 1
     check_expression(f"'{script['state']}' == '{state}'")
+
+
+# Helper method to check for a script to reach a line
+def wait_for_line(id, line_no):
+    i = 0
+    while i < 100:
+        script = running_script_get(id)
+        if script['line_no'] == line_no:
+            break
+        wait(0.1)
+        i += 1
+    check_expression(f"{script['line_no']} == {line_no}")
 
 SCRIPT_NAME = "INST2/procedures/new_script.py"
 
@@ -44,9 +57,9 @@ check_expression(f"'{script['filename']}' == '{SCRIPT_NAME}'")
 
 running_script_pause(id)
 wait_for_action(id, 'paused')
+# Goto on a paused script moves to the line and stays paused
 running_script_execute_while_paused(id, SCRIPT_NAME, 1)
-wait_for_action(id, 'running')
-running_script_pause(id)
+wait_for_line(id, 1)
 wait_for_action(id, 'paused')
 running_script_step(id)
 wait_for_action(id, 'paused')
@@ -62,7 +75,7 @@ script = [script for script in list if script["name"] == str(id)]
 # Script is stopped so it should NOT be in the running list
 check_expression(f"{len(script)} == 0")
 
-list = completed_script_list()
+list = completed_script_list(limit = 100, offset = 0)
 script = [script for script in list if script["name"] == str(id)]
 # Script is completed so it should be in the completed list
 check_expression(f"{len(script)} == 1")

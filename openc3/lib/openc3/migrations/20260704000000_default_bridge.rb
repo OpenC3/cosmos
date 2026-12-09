@@ -16,7 +16,7 @@ require 'openc3/models/bridge_model'
 
 module OpenC3
   # Ensure every existing scope has a DEFAULT bridge_microservice (the Iroh hub
-  # that lets openc3-app run COSMOS interfaces on the host). New scopes get one
+  # that lets openc3-cosmos-app run COSMOS interfaces on the host). New scopes get one
   # via ScopeModel#deploy; this backfills any scope created before that.
   class DefaultBridge < Migration
     def self.run
@@ -26,7 +26,6 @@ module OpenC3
 
         microservice = BridgeModel.build_microservice(bridge_name: "DEFAULT", scope: scope, shard: scope_model.shard)
         microservice.create
-        microservice.deploy
         Logger.info("Added DEFAULT bridge_microservice to scope #{scope}")
       end
     end

@@ -33,7 +33,8 @@
             <v-btn
               color="primary"
               class="mr-2"
-              :disabled="!commandAuthority || !cmdUser"
+              :disabled="!commandAuthority || !cmdUser || !!pendingAction"
+              :loading="pendingAction === 'take-all'"
               data-test="take-all"
             >
               Take All Cmd Authority
@@ -60,7 +61,8 @@
             <v-btn
               color="primary"
               class="mr-2"
-              :disabled="!commandAuthority || !cmdUser"
+              :disabled="!commandAuthority || !cmdUser || !!pendingAction"
+              :loading="pendingAction === 'release-all'"
               data-test="release-all"
             >
               Release All Cmd Authority
@@ -104,7 +106,8 @@
           v-if="item.name != 'UNKNOWN'"
           block
           color="primary"
-          :disabled="!commandAuthority || !cmdUser"
+          :disabled="!commandAuthority || !cmdUser || !!pendingAction"
+          :loading="pendingAction === `take:${item.name}`"
           @click="take(item.name)"
         >
           Take
@@ -117,7 +120,8 @@
           v-if="item.name != 'UNKNOWN'"
           block
           color="primary"
-          :disabled="!commandAuthority || !cmdUser"
+          :disabled="!commandAuthority || !cmdUser || !!pendingAction"
+          :loading="pendingAction === `release:${item.name}`"
           @click="release(item.name)"
         >
           Release
@@ -133,9 +137,15 @@
 </template>
 
 <script>
-import { Api, Cable } from '@openc3/js-common/services'
+import {
+  Api,
+  Cable,
+  OpenC3Api,
+  logUnlessAuthRequired,
+} from '@openc3/js-common/services'
 import { UpgradeToEnterpriseDialog } from '@openc3/vue-common/components'
 import Updater from './Updater'
+import { runCmdAuthRequest } from './cmdAuthority'
 
 export default {
   components: {
@@ -148,6 +158,7 @@ export default {
   },
   data() {
     return {
+      api: new OpenC3Api(),
       search: '',
       data: [],
       cable: new Cable(),
@@ -165,6 +176,8 @@ export default {
       cmdAuth: {},
       commandAuthority: false,
       cmdUser: false,
+      // Name of the command authority request in flight, e.g. 'take-all'
+      pendingAction: null,
       showUpgradeToEnterpriseDialog: false,
     }
   },
@@ -189,24 +202,27 @@ export default {
     if (this.enterprise) {
       // Check user permissions for cmd authority
       let roles = OpenC3Auth.userroles()
-      for (let role of roles) {
-        if (role == 'operator' || role == 'runner') {
+      if (roles.some((role) => role == 'operator' || role == 'runner')) {
+        this.cmdUser = true
+      } else {
+        // Custom roles - check permissions from backend in parallel
+        const customRoles = roles.filter(
+          (role) => role != 'viewer' && role != 'admin' && role != 'approver',
+        )
+        // allSettled so one failed lookup doesn't discard a cmd grant from another role
+        const results = await Promise.allSettled(
+          customRoles.map((role) => Api.get(`/openc3-api/roles/${role}`)),
+        )
+        if (
+          results.some(
+            (result) =>
+              result.status === 'fulfilled' &&
+              result.value.data?.permissions?.some(
+                (i) => i.permission == 'cmd',
+              ),
+          )
+        ) {
           this.cmdUser = true
-          break
-        } else if (role != 'viewer' && role != 'admin' && role != 'approver') {
-          // Custom role - check permissions from backend
-          await Api.get(`/openc3-api/roles/${role}`).then((response) => {
-            if (
-              response.data !== null &&
-              response.data.permissions !== undefined
-            ) {
-              if (
-                response.data.permissions.some((i) => i.permission == 'cmd')
-              ) {
-                this.cmdUser = true
-              }
-            }
-          })
         }
       }
       // Get the initial scope setting
@@ -290,25 +306,29 @@ export default {
         })
       }
     },
+    cmdAuthRequest(action, path, options) {
+      return runCmdAuthRequest(
+        this,
+        action,
+        () => Api.post(`/openc3-api/cmdauth/${path}`, options),
+        logUnlessAuthRequired,
+      )
+    },
     take(target_name) {
-      Api.post('/openc3-api/cmdauth/take', {
-        data: {
-          target_name: target_name,
-        },
+      return this.cmdAuthRequest(`take:${target_name}`, 'take', {
+        data: { target_name },
       })
     },
     release(target_name) {
-      Api.post('/openc3-api/cmdauth/release', {
-        data: {
-          target_name: target_name,
-        },
+      return this.cmdAuthRequest(`release:${target_name}`, 'release', {
+        data: { target_name },
       })
     },
     takeAll() {
-      Api.post('/openc3-api/cmdauth/take-all')
+      return this.cmdAuthRequest('take-all', 'take-all')
     },
     releaseAll() {
-      Api.post('/openc3-api/cmdauth/release-all')
+      return this.cmdAuthRequest('release-all', 'release-all')
     },
   },
 }

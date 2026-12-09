@@ -12,16 +12,17 @@
 # if purchased from OpenC3, Inc.
 
 require 'open3'
+require 'json'
 
 module OpenC3
   class CliGenerator
-    GENERATORS = %w(plugin target microservice widget conversion processor limits_response tool tool_vue tool_angular tool_react tool_svelte command_validator)
+    GENERATORS = %w(plugin target microservice widget panel conversion processor limits_response tool tool_vue command_validator)
     TEMPLATES_DIR = "#{File.dirname(__FILE__)}/../../../templates"
 
     # Generators that derive language from the target's target.txt
     TARGET_DERIVED_GENERATORS = %w(conversion processor limits_response command_validator).freeze
     # Generators that are JavaScript-only and ignore language flags
-    JS_ONLY_GENERATORS = %w(widget tool tool_vue tool_angular tool_react tool_svelte).freeze
+    JS_ONLY_GENERATORS = %w(widget panel tool tool_vue).freeze
     # Generators that require an explicit language (or env/plugin default)
     LANGUAGE_REQUIRED_GENERATORS = %w(target microservice).freeze
 
@@ -37,15 +38,13 @@ module OpenC3
         puts "  target                Create a new target within a plugin (--ruby/--python required or inherited)"
         puts "  microservice          Create a new microservice within a plugin (--ruby/--python required or inherited)"
         puts "  widget                Create a new custom widget (JavaScript only)"
+        puts "  panel                 Create a new custom Dashboards panel (JavaScript only)"
         puts "  conversion            Create a new conversion class for a target (language inherited from target)"
         puts "  processor             Create a new processor for a target (language inherited from target)"
         puts "  limits_response       Create a new limits response for a target (language inherited from target)"
         puts "  command_validator     Create a new command validator for a target (language inherited from target)"
         puts "  tool                  Create a new tool, Vue.js by default (JavaScript only)"
         puts "  tool_vue              Create a new Vue.js tool (JavaScript only)"
-        puts "  tool_angular          Create a new Angular tool (JavaScript only)"
-        puts "  tool_react            Create a new React tool (JavaScript only)"
-        puts "  tool_svelte           Create a new Svelte tool (JavaScript only)"
         puts ""
         puts "Run 'cli generate GENERATOR --help' for detailed help on each generator."
         puts ""
@@ -63,6 +62,7 @@ module OpenC3
         puts "  cli generate plugin MyPlugin --ruby     # Plugin defaults future generators to Ruby"
         puts "  cli generate target EXAMPLE --python    # Or inherit from plugin's stored default"
         puts "  cli generate widget SuperdataWidget     # No language flag needed"
+        puts "  cli generate panel BatteryPanel         # Dashboards panel type BATTERY"
         puts "  cli generate conversion EXAMPLE STATUS  # Language read from targets/EXAMPLE/target.txt"
         puts ""
         puts "Documentation:"
@@ -401,6 +401,9 @@ module OpenC3
 
       process_template("#{TEMPLATES_DIR}/plugin", binding) do |filename|
         filename.sub!("plugin.gemspec", "#{plugin_name}.gemspec")
+        # The template is ERB, not valid just syntax, so it can't be named
+        # justfile: just would load it from anywhere under templates/plugin
+        filename.sub!(/\Ajustfile\.erb\z/, "justfile")
         filename.sub!("lib/PACKAGE", "lib/#{package_name}")
         # Only python plugins get a pyproject.toml. Shipping one in every plugin
         # would make install_phase2 take the python dependency path (and build a
@@ -450,6 +453,35 @@ module OpenC3
       nil
     end
 
+    # Give a plugin gaining its first python target a pyproject.toml, the same
+    # one `generate plugin --python` writes, plus the lib/ package that its ty
+    # extra-paths points at. requirements.txt is deprecated, so it is never
+    # created; a legacy one is left in place with a warning rather than
+    # converted, because its pins may not survive an automatic move.
+    def self.add_python_dependency_file
+      return if File.exist?('pyproject.toml')
+
+      if File.exist?('requirements.txt')
+        puts "Warning: requirements.txt is deprecated for plugin python dependencies. " \
+             "Move them into pyproject.toml: https://docs.openc3.com/docs/configuration/plugins#phase-2-deploy"
+        return
+      end
+      gemspec_filename = Dir['*.gemspec'][0]
+      return unless gemspec_filename
+
+      plugin_name = File.basename(gemspec_filename, '.gemspec')
+      package_name = plugin_name.gsub(/[^a-z0-9]+/, '_')
+      pyproject = ERB.new(File.read("#{TEMPLATES_DIR}/plugin/pyproject.toml"), trim_mode: "-").result(binding)
+      File.write('pyproject.toml', pyproject)
+      init_path = "lib/#{package_name}/__init__.py"
+      unless File.exist?(init_path)
+        FileUtils.mkdir_p(File.dirname(init_path))
+        FileUtils.cp("#{TEMPLATES_DIR}/plugin/lib/PACKAGE/__init__.py", init_path)
+      end
+      write_python_version
+      puts "Created pyproject.toml. Add the plugin's python dependencies to it, then run `uv lock`."
+    end
+
     def self.generate_target(args)
       validate_language_inheriting_args!('target', args,
         example: ['cli generate target EXAMPLE --ruby', 'Creates: targets/EXAMPLE/'],
@@ -475,13 +507,7 @@ module OpenC3
       end
 
       if @@language == 'py'
-        # If we're using Python create a requirements.txt and list it in the gemspec
-        # However, don't write over an existing file they may have already created
-        unless File.exist?("requirements.txt")
-          File.open("requirements.txt", 'w') do |file|
-            file.puts "# Python dependencies"
-          end
-        end
+        add_python_dependency_file
         gemspec_filename = Dir['*.gemspec'][0]
         gemspec = File.read(gemspec_filename)
         # Older COSMOS versions wrote a singular python_dep_file block that never
@@ -500,9 +526,10 @@ module OpenC3
         unless gemspec.include?('python_dep_file') || gemspec.include?('pyproject.toml')
           gemspec.gsub!(/^ *s\.files = Dir\.glob.*\n/) do
             <<~RUBY.gsub(/^/, '  ')
-              # Prefer pyproject.toml (plus uv.lock if committed) over requirements.txt
+              # Prefer pyproject.toml (plus uv.lock if committed, and any wheels
+              # bundled for [tool.openc3] offline_install) over requirements.txt
               python_dep_files = if File.exist?('pyproject.toml')
-                ['pyproject.toml'] + Dir.glob('uv.lock')
+                ['pyproject.toml'] + Dir.glob('uv.lock') + Dir.glob('python_wheels/*')
               else
                 ['requirements.txt']
               end
@@ -654,6 +681,87 @@ module OpenC3
       return widget_name
     end
 
+    def self.generate_panel(args)
+      if args[1].nil? || args[1] == '--help' || args[1] == '-h'
+        print_help(
+          usage: 'cli generate panel NAME',
+          description: 'Generate a new custom Dashboards panel type within an existing plugin',
+          arguments: [
+            'NAME              Name of the panel (required)',
+            "                  Must be CapitalCase ending with 'Panel'",
+            '                  The panel type is NAME without Panel, uppercased',
+            '                  Example: BatteryPanel (panel type BATTERY)',
+          ],
+          notes: 'Note: Panels are JavaScript only. --ruby/--python flags are ignored.',
+          example: [
+            'cli generate panel BatteryPanel',
+            'Creates: src/BatteryPanel.js, src/BatteryPanel.vue, vite-BatteryPanel.config.js',
+          ],
+          docs: 'https://docs.openc3.com/docs/guides/custom-panels',
+          exit_code: (args[1].nil? ? 1 : 0),
+        )
+      end
+      if args.length != 2
+        abort("Usage: cli generate #{args[0]} <BatteryPanel>")
+      end
+      if !args[1].end_with?('Panel') or args[1].length <= 5 or args[1][0...-5] != args[1][0...-5].capitalize
+        abort("Panel name should be Uppercase followed by Panel, e.g. BatteryPanel. Found '#{args[1]}'.")
+      end
+
+      # Create the local variables, used in binding for the templates
+      panel_name = args[1]
+      panel_type = panel_name[0...-5].upcase
+      panel_label = panel_name[0...-5]
+      panel_label.inspect # Remove unused variable warning
+      vite_config = "vite-#{panel_name}.config.js"
+      ["src/#{panel_name}.js", "src/#{panel_name}.vue", vite_config].each do |path|
+        abort("Panel #{path} already exists!") if File.exist?(path)
+      end
+      if File.exist?('plugin.txt') && File.read('plugin.txt') =~ /^PANEL\s+#{Regexp.escape(panel_type)}\b/
+        abort("plugin.txt already declares PANEL #{panel_type}. Remove that entry before regenerating.")
+      end
+      # A plugin with JavaScript already has its package.json and Rakefile, so
+      # only the build step is added
+      existing_package = File.exist?('package.json')
+
+      process_template("#{TEMPLATES_DIR}/panel", binding) do |filename|
+        if existing_package && ['package.json', 'Rakefile', 'pnpm-workspace.yaml', '.prettierrc.cjs', 'LICENSE.md'].include?(filename)
+          true # causes the block to skip processing this file
+        elsif filename == 'src/panelSdk.js' && File.exist?(filename)
+          true # shared by every panel in the plugin
+        else
+          filename.sub!("src/Panel.", "src/#{panel_name}.")
+          filename.sub!("vite-Panel.config.js", vite_config)
+          false
+        end
+      end
+
+      if existing_package
+        package = JSON.parse(File.read('package.json'))
+        package['scripts'] ||= {}
+        build = "vite build -c #{vite_config}"
+        package['scripts']['build'] = [package['scripts']['build'], build].compact.reject(&:empty?).join(' && ')
+        package['devDependencies'] ||= {}
+        { '@vitejs/plugin-vue' => '^6.0.1', 'vite' => '^7.2.1', 'vite-plugin-style-inject' => '^0.0.1', 'vue' => '^3.5.13' }.each do |name, version|
+          package['devDependencies'][name] ||= version unless package.dig('dependencies', name)
+        end
+        File.write('package.json', JSON.pretty_generate(package) + "\n")
+        puts "Added '#{build}' to the build script in package.json."
+      end
+
+      # Add this panel to plugin.txt
+      File.open("plugin.txt", 'a') do |file|
+        file.puts <<~DOC
+
+          PANEL #{panel_type}
+        DOC
+      end
+
+      puts "Panel #{panel_name} successfully generated!"
+      puts "Use it in a dashboard as PANEL #{panel_type}. Be sure #{panel_type} does not overlap a built-in panel type: https://docs.openc3.com/docs/guides/custom-panels"
+      return panel_name
+    end
+
     def self.generate_tool(args)
       if args[1].nil? || args[1] == '--help' || args[1] == '-h'
         tool_type = args[0].to_s.downcase.gsub('-', '_')
@@ -665,13 +773,7 @@ module OpenC3
         docs_url = 'https://docs.openc3.com/docs/guides/custom-tools'
 
         if tool_type != 'tool'
-          framework = case tool_type
-                      when 'tool_vue' then 'Vue.js'
-                      when 'tool_react' then 'React'
-                      when 'tool_angular' then 'Angular'
-                      when 'tool_svelte' then 'Svelte'
-                      else 'Custom'
-                      end
+          framework = 'Vue.js'
           print_help(
             usage: "cli generate #{args[0]} 'TOOL NAME'",
             description: "Generate a new #{framework} tool within an existing plugin",
@@ -696,9 +798,6 @@ module OpenC3
               lines: [
                 'tool              Generate Vue.js tool (default)',
                 'tool_vue          Generate Vue.js tool',
-                'tool_angular      Generate Angular tool',
-                'tool_react        Generate React tool',
-                'tool_svelte       Generate Svelte tool',
               ],
             },
             example: [
@@ -756,9 +855,6 @@ module OpenC3
       return tool_name
     end
     self.singleton_class.send(:alias_method, :generate_tool_vue, :generate_tool)
-    self.singleton_class.send(:alias_method, :generate_tool_react, :generate_tool)
-    self.singleton_class.send(:alias_method, :generate_tool_angular, :generate_tool)
-    self.singleton_class.send(:alias_method, :generate_tool_svelte, :generate_tool)
 
     def self.generate_conversion(args)
       generate_target_artifact(args, {

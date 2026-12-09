@@ -23,6 +23,7 @@ on:
       - ".github/workflows/python_lint.yml"
       - "openc3/python/**/*.py"
       - ".github/scripts/check_tool_versions.py"
+      - ".claude/**/*.py"
       - "openc3-cosmos-script-runner-api/scripts/**/*.py"
       - "openc3-cosmos-script-runner-api/test/**/*.py"
       - "openc3/python/pyproject.toml"
@@ -45,7 +46,7 @@ jobs:
       security-events: write
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: audit
 
@@ -90,7 +91,7 @@ jobs:
         # security-events, so tolerate the upload failing there rather than
         # failing the job for every outside contributor
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           sarif_file: openc3/python/uv-audit.sarif
           category: uv-audit
@@ -103,10 +104,10 @@ jobs:
           retention-days: 14
 
       - name: Run ruff check on openc3/python
-        run: uv run --no-sync --no-build ruff check --output-format=github openc3 tools ../../.github/scripts/check_tool_versions.py
+        run: uv run --no-sync --no-build ruff check --output-format=github openc3 tools ../../.github/scripts/check_tool_versions.py ../../.claude
         working-directory: openc3/python
       - name: Run ruff format check on openc3/python
-        run: uv run --no-sync --no-build ruff format --check openc3 tools ../../.github/scripts/check_tool_versions.py
+        run: uv run --no-sync --no-build ruff format --check openc3 tools ../../.github/scripts/check_tool_versions.py ../../.claude
         working-directory: openc3/python
       - name: Run ruff check on script-runner-api scripts
         run: uv run --no-sync --no-build ruff check --output-format=github ../../openc3-cosmos-script-runner-api/scripts

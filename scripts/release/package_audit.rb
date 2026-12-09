@@ -29,11 +29,12 @@ versitygw_version = get_docker_version("openc3-buckets/Dockerfile", arg: 'OPENC3
 tsdb_version = get_docker_version("openc3-tsdb/Dockerfile", arg: 'OPENC3_TSDB_VERSION')
 debian_release = ENV.fetch('DEBIAN_RELEASE', 'trixie')
 ruby_version = ENV.fetch('RUBY_VERSION', '3.4')
+ruby_patch_version = ENV.fetch('RUBY_PATCH_VERSION', ruby_version)
 
 # Manual list - MAKE SURE UP TO DATE especially base images
 containers = [
   # This should match the values in the .env file
-  { name: "openc3inc/openc3-ruby:#{version_tag}", base_image: "ruby:#{ruby_version}-slim-#{debian_release}", apt: true, gems: true, python: true },
+  { name: "openc3inc/openc3-ruby:#{version_tag}", base_image: "ruby:#{ruby_patch_version}-slim-#{debian_release}", apt: true, gems: true, python: true },
   { name: "openc3inc/openc3-node:#{version_tag}", base_image: "openc3inc/openc3-ruby:#{version_tag}", apt: true },
   { name: "openc3inc/openc3-base:#{version_tag}", base_image: "openc3inc/openc3-ruby:#{version_tag}", apt: true, gems: true, python: true },
   { name: "openc3inc/openc3-cosmos-cmd-tlm-api:#{version_tag}", base_image: "openc3inc/openc3-base:#{version_tag}", apt: true, gems: true, python: true },
@@ -62,6 +63,7 @@ check_debian(client)
 check_node(client)
 check_container_version(client, containers, 'traefik')
 check_container_version(client, containers, 'redis') # valkey base image
+check_ubi_valkey(client) # after the base image so a bump just accepted carries over
 new_versitygw = check_versitygw(client, versitygw_version)
 check_tsdb(client, tsdb_version)
 check_cacert(client)
@@ -70,6 +72,12 @@ check_cacert(client)
 # writes the new value back into ENV. Using the stale local would audit
 # Dockerfile-ubi against the old minor line and leave it behind the Debian image.
 check_ubi_ruby(client, ENV.fetch('RUBY_VERSION', ruby_version))
+# Runs after check_ubi_ruby so the Debian image follows any UBI Ruby bump
+check_ruby_patch(client)
+check_rubygems(client, ruby_version: ENV.fetch('RUBY_VERSION', ruby_version))
+# The rest of the third-party sources committed to openc3-ruby/ for offline builds
+check_rbspy(client)
+check_vendored_sources(client)
 anycable_containers = containers.select { |c| c[:name].include?('openc3-cosmos-cmd-tlm-api') || c[:name].include?('openc3-cosmos-script-runner-api') }
 check_anycable(client, anycable_containers.map { |c| c[:name] }) unless anycable_containers.empty?
 
@@ -106,9 +114,11 @@ puts "\n*** If you update a container version re-run to ensure there aren't addi
 
 # Per-language outdated dependency prompts. Each helper enumerates outdated
 # packages and asks the user yes/no before updating that single package.
-# Gems approved in one directory are auto-approved in the following ones.
+# Gems approved or declined in one directory get the same answer in the
+# following ones. The enterprise audit reads the resulting Gemfile.locks
+# (core_gem_versions) to reuse these answers, so run this one first.
 approved_gems = {}
-%w(openc3 openc3-cosmos-cmd-tlm-api openc3-cosmos-script-runner-api).each do |dir|
+CORE_GEM_DIRS.each do |dir|
   update_outdated_gems(File.join(__dir__, '..', '..', dir), approved: approved_gems)
 end
 
@@ -132,15 +142,11 @@ base_pkgs = %w(@astrouxds/astro-web-components import-map-overrides pinia single
 # package.json (and downloads fresh when the existing file was deleted).
 check_tool_base('openc3-cosmos-init/plugins/packages/openc3-tool-base', base_pkgs, force: ENV['FORCE'] == '1')
 
+# The generator templates follow core's versions rather than being audited on
+# their own, so this has to run after update_outdated_pnpm / check_tool_base.
+sync_template_pnpm_versions
+
 File.open("openc3_package_report.txt", "w") do |file|
   file.write(summary_report)
   file.write(report)
 end
-
-# Commenting this out since the templates don't really need to be updated, and updates broke them over time
-# puts "\n\nYou can run the following, but check that the templates still work if you do:"
-# puts "cd openc3/templates/widget; pnpm install; pnpm update --interactive --latest; cd ../../.."
-# puts "cd openc3/templates/tool_vue; pnpm install; pnpm update --interactive --latest; cd ../../.."
-# puts "cd openc3/templates/tool_react; pnpm install; pnpm update --interactive --latest; cd ../../.."
-# puts "cd openc3/templates/tool_angular; pnpm install; pnpm update --interactive --latest; cd ../../.."
-# puts "cd openc3/templates/tool_svelte; pnpm install; pnpm update --interactive --latest; cd ../../.."

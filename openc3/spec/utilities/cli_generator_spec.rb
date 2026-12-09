@@ -194,6 +194,17 @@ module OpenC3
         expect(gemspec).to include('Dir.glob("{pyproject.toml,uv.lock}")')
       end
 
+      # [tool.openc3] offline_install bundles wheels into python_wheels/ at
+      # build time, and they only reach an air-gapped COSMOS inside the gem.
+      it "ships bundled wheels in a python plugin's gem" do
+        run_gen(['plugin', 'test-plugin', '--python'])
+        FileUtils.mkdir_p('python_wheels')
+        FileUtils.touch('python_wheels/six-1.16.0-py2.py3-none-any.whl')
+        FileUtils.touch('python_wheels/SHA256SUMS')
+        spec = Gem::Specification.load(File.expand_path('openc3-cosmos-test-plugin.gemspec'))
+        expect(spec.files).to include('python_wheels/six-1.16.0-py2.py3-none-any.whl', 'python_wheels/SHA256SUMS')
+      end
+
       it "keeps python bytecode out of a python plugin's gem" do
         run_gen(['plugin', 'test-plugin', '--python'])
         FileUtils.mkdir_p('lib/openc3_cosmos_test_plugin/__pycache__')
@@ -268,6 +279,28 @@ module OpenC3
         expect(File.read('.gitignore')).to_not include('.venv/')
       end
 
+      it "generates a justfile with uv and wheel recipes for a python plugin" do
+        run_gen(['plugin', 'test-plugin', '--python'])
+        expect(File.exist?('justfile.erb')).to be false
+        justfile = File.read('justfile')
+        expect(justfile).to include("build VERSION:\n    {{ openc3_sh }} cli rake build VERSION={{ VERSION }}")
+        expect(justfile).to include("lock *ARGS:\n    {{ openc3_sh }} cli lock {{ ARGS }}")
+        expect(justfile).to include("verify GEM:\n    {{ openc3_sh }} cli verifywheels {{ GEM }}")
+        expect(justfile).to include('just verify openc3-cosmos-test-plugin-1.0.0.gem')
+        expect(justfile).to include('uv run --group dev pytest')
+        expect(justfile).to include('rm -rf python_wheels')
+        expect(justfile).to_not include('<%')
+      end
+
+      it "generates a justfile without uv recipes for a ruby plugin" do
+        run_gen(['plugin', 'test-plugin', '--ruby'])
+        justfile = File.read('justfile')
+        expect(justfile).to include('{{ openc3_sh }} cli rake build VERSION={{ VERSION }}')
+        expect(justfile).to_not include('uv')
+        expect(justfile).to_not include('python_wheels')
+        expect(justfile).to_not include('<%')
+      end
+
       it "does NOT generate lib/ for a ruby plugin" do
         run_gen(['plugin', 'test-plugin', '--ruby'])
         expect(Dir.exist?('lib')).to be false
@@ -281,7 +314,9 @@ module OpenC3
         run_gen(['plugin', 'test-plugin', '--python'])
         pyproject = File.read('pyproject.toml')
         expect(pyproject).to include('unresolved-reference = "ignore"')
-        expect(pyproject).to include('unresolved-import = "ignore"')
+        expect(pyproject).to include('missing-module-member = "ignore"')
+        # ty renamed unresolved-import and warns on the old name, which fails the check
+        expect(pyproject).to_not include('unresolved-import')
         expect(pyproject).to include('unknown-argument = "ignore"')
         expect(pyproject).to_not match(/^unresolved-reference = "warn"/)
       end
@@ -355,8 +390,10 @@ module OpenC3
         gemspec_file = File.expand_path('openc3-cosmos-test-plugin.gemspec')
         File.write('pyproject.toml', '')
         File.write('uv.lock', '')
+        FileUtils.mkdir_p('python_wheels')
+        FileUtils.touch('python_wheels/SHA256SUMS')
         spec = Gem::Specification.load(gemspec_file)
-        expect(spec.files).to include('pyproject.toml', 'uv.lock')
+        expect(spec.files).to include('pyproject.toml', 'uv.lock', 'python_wheels/SHA256SUMS')
         expect(spec.files).to_not include('requirements.txt')
         # The rewritten block keeps the 2-space indent of the gemspec body
         lines = File.read(gemspec_file).lines
@@ -365,10 +402,45 @@ module OpenC3
         expect(lines[start + 1]).to start_with("    ['pyproject.toml']")
       end
 
-      it "falls back to requirements.txt in the gemspec of a python target without pyproject.toml" do
+      it "falls back to requirements.txt in the gemspec of a legacy plugin without pyproject.toml" do
+        File.write('requirements.txt', "numpy\n")
         run_gen(['target', 'EXAMPLE', '--python'])
         spec = Gem::Specification.load(File.expand_path('openc3-cosmos-test-plugin.gemspec'))
         expect(spec.files).to include('requirements.txt')
+      end
+
+      # requirements.txt is deprecated, so a python target added to a plugin
+      # with no python dependency file gets the same pyproject.toml (and the
+      # lib/ package its ty extra-paths needs) as `generate plugin --python`
+      it "creates pyproject.toml, not requirements.txt, for a python target in a ruby plugin" do
+        run_gen(['target', 'EXAMPLE', '--python'])
+        expect(File.exist?('requirements.txt')).to be false
+        pyproject = File.read('pyproject.toml')
+        expect(pyproject).to include('name = "openc3-cosmos-test-plugin"')
+        expect(pyproject).to include('package = false')
+        expect(pyproject).to_not include('<%')
+        expect(File.exist?('lib/openc3_cosmos_test_plugin/__init__.py')).to be true
+        spec = Gem::Specification.load(File.expand_path('openc3-cosmos-test-plugin.gemspec'))
+        expect(spec.files).to include('pyproject.toml')
+        expect(spec.files).to_not include('requirements.txt')
+      end
+
+      it "leaves the pyproject.toml of a python plugin alone" do
+        Dir.chdir(@temp_dir)
+        FileUtils.rm_rf('openc3-cosmos-test-plugin')
+        run_gen(['plugin', 'test-plugin', '--python'])
+        File.write('pyproject.toml', "[project]\nname = \"mine\"\n")
+        run_gen(['target', 'EXAMPLE'])
+        expect(File.read('pyproject.toml')).to eql("[project]\nname = \"mine\"\n")
+        expect(File.exist?('requirements.txt')).to be false
+      end
+
+      it "keeps an existing requirements.txt and warns that it is deprecated" do
+        File.write('requirements.txt', "numpy\n")
+        expect { run_gen(['target', 'EXAMPLE', '--python']) }
+          .to output(/requirements\.txt is deprecated/).to_stdout
+        expect(File.read('requirements.txt')).to eql("numpy\n")
+        expect(File.exist?('pyproject.toml')).to be false
       end
 
       it "rewrites the gemspec only once for several python targets" do
@@ -379,7 +451,7 @@ module OpenC3
         expect(gemspec.scan('python_dep_files = if').length).to eql(1)
         expect(gemspec.scan(/^ *s\.files = Dir\.glob/).length).to eql(1)
         spec = Gem::Specification.load(gemspec_file)
-        expect(spec.files).to include('requirements.txt')
+        expect(spec.files).to include('pyproject.toml')
       end
 
       it "upgrades a legacy python_dep_file gemspec to ship uv.lock" do
@@ -561,6 +633,71 @@ module OpenC3
       include_examples 'standard help/arg behavior', 'widget'
     end
 
+    describe "generate panel" do
+      before(:each) do
+        run_gen(['plugin', 'panel-test', '--ruby'])
+      end
+
+      it "generates a panel without a language flag" do
+        result = run_gen(['panel', 'BatteryPanel'])
+        expect(result).to eql('BatteryPanel')
+        expect(File.exist?('src/BatteryPanel.js')).to be true
+        expect(File.exist?('src/BatteryPanel.vue')).to be true
+        expect(File.exist?('src/panelSdk.js')).to be true
+        expect(File.exist?('vite-BatteryPanel.config.js')).to be true
+        expect(File.read('vite-BatteryPanel.config.js')).to include("outDir: 'tools/panels/BATTERY'")
+        package = JSON.parse(File.read('package.json'))
+        expect(package['scripts']['build']).to eql('vite build -c vite-BatteryPanel.config.js')
+
+        plugin_txt = File.read('plugin.txt')
+        expect(plugin_txt).to include('PANEL BATTERY')
+      end
+
+      it "adds a second panel to the existing build" do
+        run_gen(['panel', 'BatteryPanel'])
+        sdk = File.read('src/panelSdk.js')
+        run_gen(['panel', 'SolarPanel'])
+        expect(File.read('src/panelSdk.js')).to eql(sdk)
+        package = JSON.parse(File.read('package.json'))
+        expect(package['scripts']['build']).to eql('vite build -c vite-BatteryPanel.config.js && vite build -c vite-SolarPanel.config.js')
+        expect(package['devDependencies']).to include('vite', 'vue', '@vitejs/plugin-vue')
+
+        plugin_txt = File.read('plugin.txt')
+        expect(plugin_txt).to include('PANEL BATTERY')
+        expect(plugin_txt).to include('PANEL SOLAR')
+      end
+
+      include_examples 'ignores language flag with warning',
+                       ['panel', 'BatteryPanel', '--python'],
+                       %r{--ruby/--python is ignored for the panel generator}
+
+      it "rejects panel names without Panel suffix" do
+        expect { run_gen(['panel', 'Battery']) }
+          .to raise_error(SystemExit)
+      end
+
+      it "rejects panel names that don't start with uppercase" do
+        expect { run_gen(['panel', 'batteryPanel']) }
+          .to raise_error(SystemExit)
+      end
+
+      it "prevents duplicate panel generation" do
+        run_gen(['panel', 'BatteryPanel'])
+        expect { run_gen(['panel', 'BatteryPanel']) }
+          .to raise_error(SystemExit)
+      end
+
+      it "rejects regeneration when plugin.txt already lists the panel" do
+        run_gen(['panel', 'BatteryPanel'])
+        FileUtils.rm_f(['src/BatteryPanel.js', 'src/BatteryPanel.vue', 'vite-BatteryPanel.config.js'])
+        expect { run_gen(['panel', 'BatteryPanel']) }
+          .to raise_error(SystemExit)
+        expect(File.read('plugin.txt').scan(/^PANEL\s+BATTERY\b/).size).to eq(1)
+      end
+
+      include_examples 'standard help/arg behavior', 'panel'
+    end
+
     describe "generate tool" do
       before(:each) do
         run_gen(['plugin', 'tool-test', '--ruby'])
@@ -596,25 +733,11 @@ module OpenC3
         expect(File.exist?('src/App.vue')).to be true
       end
 
-      it "generates an Angular tool" do
-        result = run_gen(['tool_angular', 'Test Tool'])
-        expect(result).to eql('testtool')
-        expect(File.exist?('angular.json')).to be true
-        expect(File.exist?('src/main.single-spa.ts')).to be true
-      end
-
-      it "generates a React tool" do
-        result = run_gen(['tool_react', 'Test Tool'])
-        expect(result).to eql('testtool')
-        expect(File.exist?('webpack.config.js')).to be true
-        expect(File.exist?('src/root.component.js')).to be true
-      end
-
-      it "generates a Svelte tool" do
-        result = run_gen(['tool_svelte', 'Test Tool'])
-        expect(result).to eql('testtool')
-        expect(File.exist?('rollup.config.js')).to be true
-        expect(File.exist?('src/App.svelte')).to be true
+      %w(tool_angular tool_react tool_svelte).each do |removed|
+        it "rejects the removed #{removed} generator" do
+          expect { run_gen([removed, 'Test Tool']) }
+            .to raise_error(SystemExit).and output(/Unknown generator '#{removed}'/).to_stderr
+        end
       end
 
       include_examples 'standard help/arg behavior', 'tool_vue'

@@ -12,6 +12,7 @@
 # All Rights Reserved
 */
 
+import type { Page } from '@playwright/test'
 import { test, expect } from './../fixture'
 
 test.use({
@@ -32,8 +33,7 @@ puts "two"`)
       timeout: 20000,
     },
   )
-  await page.locator('[data-test=script-runner-script]').click()
-  await page.locator('text=Toggle Debug').click()
+  await page.locator('[data-test=debug-button]').click()
   await expect(page.locator('[data-test=debug-text]')).toBeVisible()
   await page.locator('[data-test=debug-text]').locator('input').fill('x')
   await page.keyboard.press('Enter')
@@ -100,9 +100,178 @@ puts "two"`)
     'x:67890',
   )
 
-  await page.locator('[data-test=script-runner-script]').click()
-  await page.locator('text=Toggle Debug').click()
+  await page.locator('[data-test=debug-button]').click()
   await expect(page.locator('[data-test=debug-text]')).not.toBeVisible()
+})
+
+// Starts the goto script and steps once so it is paused on line 2
+async function pauseOnSecondLine(page: Page) {
+  await page.locator('textarea').fill(`wait
+puts "line two"
+puts "line three"
+puts "line four"`)
+  await page.locator('[data-test=start-button]').click()
+  await expect(page.locator('[data-test=state] input')).toHaveValue(
+    /waiting \d+s/,
+    {
+      timeout: 20000,
+    },
+  )
+  await page.locator('[data-test=debug-button]').click()
+  await page.locator('[data-test=step-button]').click()
+  await expect(page.locator('[data-test=state] input')).toHaveValue(
+    /paused \d+s/,
+  )
+}
+
+test('goto button moves execution without running the line', async ({
+  page,
+  utils,
+}) => {
+  await pauseOnSecondLine(page)
+  await page.locator('[data-test=goto-line] input').fill('3')
+  await page.locator('[data-test=goto-button]').click()
+  // Lands paused on line 3 without running it
+  await expect(page.locator('[data-test=state] input')).toHaveValue(
+    /paused \d+s/,
+  )
+  await expect(page.locator('.ace_gutter-active-line')).toHaveText('3')
+  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
+    'line three',
+  )
+  // Step runs the line we jumped to
+  await page.locator('[data-test=step-button]').click()
+  await expect(page.locator('[data-test=output-messages]')).toContainText(
+    'line three',
+  )
+  await page.locator('[data-test=go-button]').click()
+  await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
+  await expect(page.locator('[data-test=output-messages]')).toContainText(
+    'line four',
+  )
+  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
+    'line two',
+  )
+})
+
+test('GOTO at the debug prompt moves execution', async ({ page, utils }) => {
+  await pauseOnSecondLine(page)
+  await page.locator('[data-test=debug-text] input').fill('GOTO 4')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.ace_gutter-active-line')).toHaveText('4')
+  await expect(page.locator('[data-test=state] input')).toHaveValue(
+    /paused \d+s/,
+  )
+  await page.locator('[data-test=go-button]').click()
+  await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
+  await expect(page.locator('[data-test=output-messages]')).toContainText(
+    'line four',
+  )
+  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
+    'line two',
+  )
+  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
+    'line three',
+  )
+})
+
+test('goto before start runs the script from that line', async ({
+  page,
+  utils,
+}) => {
+  await page.locator('textarea').fill(`puts "line one"
+puts "line two"
+puts "line three"`)
+  await page.locator('[data-test=debug-button]').click()
+  await page.locator('[data-test=goto-line] input').fill('2')
+  await page.locator('[data-test=goto-button]').click()
+  await expect(page.locator('.ace_gutter-active-line')).toHaveText('2')
+  await expect(page.locator('.startLineMarker')).toHaveCount(1)
+  await page.locator('[data-test=start-button]').click()
+  await expect(page.locator('[data-test=state] input')).toHaveValue(
+    'completed',
+    { timeout: 20000 },
+  )
+  await expect(page.locator('[data-test=output-messages]')).toContainText(
+    'line three',
+  )
+  await expect(page.locator('[data-test=output-messages]')).toContainText(
+    'line two',
+  )
+  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
+    'line one',
+  )
+})
+
+test('GOTO at the debug prompt before start sets the start line', async ({
+  page,
+  utils,
+}) => {
+  await page.locator('textarea').fill(`puts "line one"
+puts "line two"
+puts "line three"`)
+  await page.locator('[data-test=debug-button]').click()
+  await page.locator('[data-test=debug-text] input').fill('GOTO 3')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.ace_gutter-active-line')).toHaveText('3')
+  await page.locator('[data-test=start-button]').click()
+  await expect(page.locator('[data-test=state] input')).toHaveValue(
+    'completed',
+    { timeout: 20000 },
+  )
+  await expect(page.locator('[data-test=output-messages]')).toContainText(
+    'line three',
+  )
+  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
+    'line two',
+  )
+})
+
+test('editing the script clears a goto start line', async ({ page, utils }) => {
+  await page.locator('textarea').fill(`puts "line one"
+puts "line two"`)
+  await page.locator('[data-test=debug-button]').click()
+  await page.locator('[data-test=goto-line] input').fill('2')
+  await page.locator('[data-test=goto-button]').click()
+  await expect(page.locator('.startLineMarker')).toHaveCount(1)
+  await page.locator('textarea').press('End')
+  await page.locator('textarea').type(' # edited')
+  await expect(page.locator('.startLineMarker')).toHaveCount(0)
+})
+
+test('Clear Goto Line makes Start run from the top', async ({
+  page,
+  utils,
+}) => {
+  await page.locator('textarea').fill(`puts "line one"
+puts "line two"`)
+  await page.locator('[data-test=debug-button]').click()
+  await page.locator('[data-test=goto-line] input').fill('2')
+  await page.locator('[data-test=goto-button]').click()
+  await expect(page.locator('.startLineMarker')).toHaveCount(1)
+  await page.locator('.ace_content').click({ button: 'right' })
+  await page.locator('[data-test=clear-goto-line]').click()
+  await expect(page.locator('.startLineMarker')).toHaveCount(0)
+  // Only offered while a Goto start line is set
+  await page.locator('.ace_content').click({ button: 'right' })
+  await expect(page.getByText('Execute Selection')).toBeVisible()
+  await expect(page.locator('[data-test=clear-goto-line]')).toHaveCount(0)
+  // Vuetify can drop an Escape sent right after the menu opens, so retry
+  await expect(async () => {
+    await page.keyboard.press('Escape')
+    await expect(page.getByText('Execute Selection')).toBeHidden({
+      timeout: 500,
+    })
+  }).toPass()
+
+  await page.locator('[data-test=start-button]').click()
+  await expect(page.locator('[data-test=state] input')).toHaveValue(
+    'completed',
+    { timeout: 20000 },
+  )
+  await expect(page.locator('[data-test=output-messages]')).toContainText(
+    'line one',
+  )
 })
 
 test('retries failed checks', async ({ page, utils }) => {
@@ -169,6 +338,112 @@ one()`)
   await expect(
     page.locator('[data-test=script-runner-script-call-stack]'),
   ).toHaveClass(/v-list-item--disabled/)
+})
+
+// Create (or overwrite) a script through the Script Runner API
+async function saveScript(page: Page, name: string, text: string) {
+  const status = await page.evaluate(
+    async ({ name, text }) => {
+      const response = await fetch(
+        `/script-api/scripts/${name}?scope=DEFAULT`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: localStorage.openc3Token,
+          },
+          body: JSON.stringify({ text }),
+        },
+      )
+      return response.status
+    },
+    { name, text },
+  )
+  expect(status, `failed to create ${name}`).toBe(200)
+}
+
+async function deleteScript(page: Page, name: string) {
+  await page.evaluate(async (name) => {
+    await fetch(`/script-api/scripts/${name}/delete?scope=DEFAULT`, {
+      method: 'POST',
+      headers: { Authorization: localStorage.openc3Token },
+    })
+  }, name)
+}
+
+// While paused, the Filename dropdown holds every file on the call stack.
+// Picking a calling file must mark the line that called into the next file,
+// not the line number the script is paused on in the innermost file.
+test('shows the calling line when changing the stack file', async ({
+  page,
+  utils,
+}) => {
+  const id = `${Date.now()}_${Math.floor(Math.random() * 10000)}`
+  const caller = `INST/procedures/stack_caller_${id}.rb`
+  const utility = `INST/procedures/stack_utility_${id}.rb`
+  // Paused on line 3 of the utility, called from line 6 of the caller
+  await saveScript(
+    page,
+    utility,
+    `def stack_utility
+  puts "in utility"
+  prompt("Paused in utility")
+end
+`,
+  )
+  await saveScript(
+    page,
+    caller,
+    `load_utility '${utility}'
+puts "caller line 2"
+puts "caller line 3"
+puts "caller line 4"
+puts "caller line 5"
+stack_utility()
+puts "caller done"
+`,
+  )
+
+  try {
+    await page.goto(`/tools/scriptrunner?file=${caller}`, {
+      waitUntil: 'domcontentloaded',
+    })
+    await expect(page.locator('#sr-controls')).toContainText(caller)
+    await page.locator('[data-test=start-button]').click()
+    await expect(page.locator('.v-dialog')).toContainText('Paused in utility', {
+      timeout: 20000,
+    })
+    await page.locator('.v-dialog >> button:has-text("Cancel")').click()
+    await expect(page.locator('[data-test=state] input')).toHaveValue(
+      /paused \d+s/,
+    )
+    await expect(page.locator('[data-test=filename] input')).toHaveValue(
+      utility,
+    )
+    await expect(page.locator('.ace_gutter-active-line')).toHaveText('3')
+
+    await page.locator('[data-test=filename]').click()
+    await page.getByRole('option', { name: caller, exact: true }).click()
+    await expect(page.locator('.ace_content')).toContainText('caller done')
+    await expect(page.locator('.ace_gutter-active-line')).toHaveText('6')
+    // A paused script republishes its line about once a second. That must
+    // not move the marker in the calling file to the utility's line number.
+    await utils.sleep(2500)
+    await expect(page.locator('[data-test=filename] input')).toHaveValue(caller)
+    await expect(page.locator('.ace_gutter-active-line')).toHaveText('6')
+
+    // Going back to the utility shows where the script is paused
+    await page.locator('[data-test=filename]').click()
+    await page.getByRole('option', { name: utility, exact: true }).click()
+    await expect(page.locator('.ace_content')).toContainText('in utility')
+    await expect(page.locator('.ace_gutter-active-line')).toHaveText('3')
+
+    await page.locator('[data-test=stop-button]').click()
+    await expect(page.locator('[data-test=state] input')).toHaveValue('stopped')
+  } finally {
+    await deleteScript(page, caller)
+    await deleteScript(page, utility)
+  }
 })
 
 test('displays disconnect icon', async ({ page, utils }) => {

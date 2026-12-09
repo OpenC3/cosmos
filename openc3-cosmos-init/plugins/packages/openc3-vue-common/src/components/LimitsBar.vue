@@ -46,23 +46,30 @@
 </template>
 
 <script>
+import {
+  fillLimitsForBar,
+  LIMITS_COLORS,
+  limitsDescription,
+} from '../util/limitsDisplay'
+
 export default {
   props: {
+    // Any of the red and yellow limits can be null if it isn't defined
     redLow: {
       type: Number,
-      required: true,
+      default: null,
     },
     yellowLow: {
       type: Number,
-      required: true,
+      default: null,
     },
     yellowHigh: {
       type: Number,
-      required: true,
+      default: null,
     },
     redHigh: {
       type: Number,
-      required: true,
+      default: null,
     },
     greenLow: {
       type: Number,
@@ -100,11 +107,27 @@ export default {
       return this.greenLow !== null && this.greenHigh !== null
     },
     limitsTooltip() {
+      return limitsDescription([
+        this.redLow,
+        this.yellowLow,
+        this.yellowHigh,
+        this.redHigh,
+        this.greenLow,
+        this.greenHigh,
+      ])
+    },
+    // Undefined limits filled in so the bar can be drawn
+    barLimits() {
+      const limits = [
+        this.redLow,
+        this.yellowLow,
+        this.yellowHigh,
+        this.redHigh,
+      ]
       if (this.hasGreenLimits) {
-        return `RL/${this.redLow} YL/${this.yellowLow} YH/${this.yellowHigh} RH/${this.redHigh} GL/${this.greenLow} GH/${this.greenHigh}`
-      } else {
-        return `RL/${this.redLow} YL/${this.yellowLow} YH/${this.yellowHigh} RH/${this.redHigh}`
+        limits.push(this.greenLow, this.greenHigh)
       }
+      return fillLimitsForBar(limits)
     },
     barStyle() {
       // If pre-computed style is provided, use it (for BarColumn MIN_VALUE/MAX_VALUE support)
@@ -112,21 +135,23 @@ export default {
         return this.computedStyle
       }
 
-      // Red zones take 10% each by default
+      const [redLow, yellowLow, yellowHigh, redHigh, greenLow, greenHigh] =
+        this.barLimits.limits
+
+      // Red zones take 10% each by default. They are drawn yellow or green
+      // if the red or yellow limits aren't defined.
       const redLowWidth = 10
       const redHighWidth = 10
       const divisor = 80 // 100 - 10 - 10
-      const scale = (this.redHigh - this.redLow) / divisor
+      const scale = (redHigh - redLow) / divisor
 
-      const yellowLowWidth = Math.round((this.yellowLow - this.redLow) / scale)
-      const yellowHighWidth = Math.round(
-        (this.redHigh - this.yellowHigh) / scale,
-      )
+      const yellowLowWidth = Math.round((yellowLow - redLow) / scale)
+      const yellowHighWidth = Math.round((redHigh - yellowHigh) / scale)
 
       let greenLowWidth, greenHighWidth, blueWidth
       if (this.hasGreenLimits) {
-        greenLowWidth = Math.round((this.greenLow - this.yellowLow) / scale)
-        greenHighWidth = Math.round((this.yellowHigh - this.greenHigh) / scale)
+        greenLowWidth = Math.round((greenLow - yellowLow) / scale)
+        greenHighWidth = Math.round((yellowHigh - greenHigh) / scale)
         blueWidth = Math.round(
           100 -
             redLowWidth -
@@ -147,7 +172,7 @@ export default {
       // Calculate position for current value
       let position = 50 // default to middle
       if (this.value !== null && Number.isFinite(this.value)) {
-        const lowValue = this.redLow - 10 * scale
+        const lowValue = redLow - 10 * scale
         position = Math.round((this.value - lowValue) / scale)
         if (position > 100) position = 100
         if (position < 0) position = 0
@@ -165,6 +190,8 @@ export default {
         '--greenhigh-width': greenHighWidth + '%',
         '--blue-width': blueWidth + '%',
         '--position': position + '%',
+        '--redlow-color': LIMITS_COLORS[this.barLimits.lowEdge],
+        '--redhigh-color': LIMITS_COLORS[this.barLimits.highEdge],
       }
     },
   },
@@ -195,7 +222,7 @@ export default {
   left: 0px;
   width: var(--redlow-width);
   height: var(--container-height);
-  background-color: rgb(255, 45, 45);
+  background-color: var(--redlow-color, rgb(255, 45, 45));
 }
 .limitsbar__redhigh {
   position: absolute;
@@ -203,7 +230,7 @@ export default {
   right: 0px;
   width: var(--redhigh-width);
   height: var(--container-height);
-  background-color: rgb(255, 45, 45);
+  background-color: var(--redhigh-color, rgb(255, 45, 45));
 }
 .limitsbar__yellowlow {
   position: absolute;

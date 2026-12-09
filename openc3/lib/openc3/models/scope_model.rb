@@ -44,6 +44,7 @@ end
 module OpenC3
   class ScopeModel < Model
     PRIMARY_KEY = "openc3_scopes"
+    MAX_CRITICAL_CMD_APPROVERS = 10
 
     # Default thresholds used by the System Health tool and the metrics
     # microservices. Stored in the 'system_health' setting as a JSON string.
@@ -85,7 +86,11 @@ module OpenC3
     attr_accessor :cleanup_poll_time
     attr_accessor :command_authority
     attr_accessor :critical_commanding
+    attr_accessor :critical_cmd_approvers
     attr_accessor :shard
+    # Whether the microservices in this scope run. A disabled scope keeps its
+    # configuration and data but the operators stop all of its microservices.
+    attr_accessor :enabled
 
     # NOTE: The following three class methods are used by the ModelController
     # and are reimplemented to enable various Model class methods to work
@@ -119,6 +124,19 @@ module OpenC3
       end
     end
 
+    # @return [Array<String>] Names of the scopes which have been disabled
+    def self.disabled_scopes
+      all().select { |_name, json| json['enabled'] == false }.keys
+    end
+
+    # @return [Boolean] Whether the named scope's microservices should run.
+    #   Unknown scopes are reported as enabled.
+    def self.enabled?(name)
+      json = get(name: name)
+      return true unless json
+      json['enabled'] != false
+    end
+
     def initialize(name:,
       text_log_cycle_time: 600,
       text_log_cycle_size: 50_000_000,
@@ -127,7 +145,9 @@ module OpenC3
       cleanup_poll_time: 3600,
       command_authority: false,
       critical_commanding: "OFF",
+      critical_cmd_approvers: 1,
       shard: 0,
+      enabled: true,
       updated_at: nil)
       super(
         PRIMARY_KEY,
@@ -148,17 +168,33 @@ module OpenC3
       unless ["OFF", "NORMAL", "ALL"].include?(@critical_commanding)
         raise "Invalid value for critical_commanding: #{@critical_commanding}"
       end
+      # Number of distinct users (other than the sender) who must approve each critical command
+      # Only accept whole numbers so values like 1.9 or "2oops" aren't silently truncated
+      approvers = critical_cmd_approvers.nil? ? 1 : critical_cmd_approvers
+      approvers = approvers.strip if approvers.is_a?(String)
+      @critical_cmd_approvers = approvers.to_i if approvers.is_a?(Integer) or (approvers.is_a?(String) and /\A[0-9]+\z/.match?(approvers))
+      if @critical_cmd_approvers.nil? or @critical_cmd_approvers < 1 or @critical_cmd_approvers > MAX_CRITICAL_CMD_APPROVERS
+        raise "Invalid value for critical_cmd_approvers: #{critical_cmd_approvers} (must be 1 to #{MAX_CRITICAL_CMD_APPROVERS})"
+      end
       @shard = shard.to_i # to_i to handle nil
+      # Scopes created before this setting existed are enabled
+      @enabled = !(enabled == false or enabled.to_s.downcase == 'false')
       @children = []
     end
 
     def create(update: false, force: false, queued: false)
       # Ensure there are no "." in the scope name - prevents gems accidentally becoming scope names
-      raise "Invalid scope name: #{@name}" if !/^[a-zA-Z0-9_-]+$/.match?(@name)
+      raise "Invalid scope name: #{@name}" if !/\A[a-zA-Z0-9_-]+\z/.match?(@name)
       # Double underscore is the COSMOS separator used to build microservice and topic names
       raise "Invalid scope name: #{@name} (double underscore not allowed)" if @name.include?("__")
+      # Microservice names start with the scope and Kubernetes names must start
+      # with a letter. Scopes created before this was required can still be updated.
+      raise "Invalid scope name: #{@name} (must start with a letter)" if !update and !/\A[a-zA-Z]/.match?(@name)
+
       @name = @name.upcase
       @scope = @name # Ensure @scope matches @name
+      # DEFAULT runs the cluster wide microservices (NOSCOPE logging, periodic, etc)
+      raise "DEFAULT scope cannot be disabled" if @name == "DEFAULT" and !@enabled
       # Ensure the various cycle and retain times are integers
       @text_log_cycle_time = @text_log_cycle_time.to_i
       @text_log_cycle_size = @text_log_cycle_size.to_i
@@ -213,12 +249,14 @@ module OpenC3
        "cleanup_poll_time" => @cleanup_poll_time,
        "command_authority" => @command_authority,
        "critical_commanding" => @critical_commanding,
-       "shard" => @shard}
+       "critical_cmd_approvers" => @critical_cmd_approvers,
+       "shard" => @shard,
+       "enabled" => @enabled}
     end
 
     # Every scope gets a DEFAULT bridge_microservice: the Iroh hub that lets
-    # openc3-app run COSMOS interfaces on the host. It idles (no data streams,
-    # no enrolled app) until an interface is bridged / openc3-app enrolls.
+    # openc3-cosmos-app run COSMOS interfaces on the host. It idles (no data streams,
+    # no enrolled app) until an interface is bridged / openc3-cosmos-app enrolls.
     #
     # It is a top-level microservice (spawned directly by the operator), NOT a
     # child of SCOPEMULTI: that runs its Ruby children in-process, and the bridge
@@ -338,6 +376,27 @@ module OpenC3
       Logger.info "Configured microservice #{microservice_name}"
     end
 
+    def deploy_limits_group_microservice(gem_path, variables, parent)
+      microservice_name = "#{@scope}__LIMITSGROUP__#{@scope}"
+      microservice = MicroserviceModel.new(**self.class.limits_group_microservice_options(@scope, @shard, parent))
+      microservice.create
+      microservice.deploy(gem_path, variables)
+      @children << microservice_name if parent
+      Logger.info "Configured microservice #{microservice_name}"
+    end
+
+    # Shared with the migration which adds the limits group microservice to existing scopes
+    def self.limits_group_microservice_options(scope, shard, parent)
+      {
+        name: "#{scope}__LIMITSGROUP__#{scope}",
+        cmd: ["ruby", "limits_group_microservice.rb", "#{scope}__LIMITSGROUP__#{scope}"],
+        work_dir: "/openc3/lib/openc3/microservices",
+        parent: parent,
+        shard: shard,
+        scope: scope
+      }
+    end
+
     def deploy_critical_cmd_microservice(gem_path, variables, parent)
       microservice_name = "#{@scope}__CRITICALCMD__#{@scope}"
       microservice = MicroserviceModel.new(
@@ -351,6 +410,22 @@ module OpenC3
       microservice.create
       microservice.deploy(gem_path, variables)
       @children << microservice_name if parent
+      Logger.info "Configured microservice #{microservice_name}"
+    end
+
+    # Runs the TSDB partition archive, restore and release jobs. Its own process (not a SCOPEMULTI child), since
+    # the jobs are long and on Kubernetes it gets the archive volume.
+    def deploy_tsdb_partitions_microservice(gem_path, variables)
+      microservice_name = "#{@scope}__TSDBPARTITIONS__#{@scope}"
+      microservice = MicroserviceModel.new(
+        name: microservice_name,
+        cmd: ["ruby", "tsdb_partitions_microservice.rb", microservice_name],
+        work_dir: "/openc3-enterprise/lib/openc3-enterprise/microservices",
+        shard: @shard,
+        scope: @scope
+      )
+      microservice.create
+      microservice.deploy(gem_path, variables)
       Logger.info "Configured microservice #{microservice_name}"
     end
 
@@ -401,10 +476,16 @@ module OpenC3
       if @scope == "DEFAULT"
         # Periodic Microservice
         deploy_periodic_microservice(gem_path, variables, @parent)
+
+        # TSDB data is cluster wide, so one TSDB Partitions Microservice serves every scope
+        deploy_tsdb_partitions_microservice(gem_path, variables) if ENTERPRISE
       end
 
       # Scope Cleanup Microservice
       deploy_scopecleanup_microservice(gem_path, variables, @parent)
+
+      # Limits Group Microservice publishes each target's LIMITS_GROUP packet
+      deploy_limits_group_microservice(gem_path, variables, @parent)
 
       if ENTERPRISE
         # Critical Cmd Microservice

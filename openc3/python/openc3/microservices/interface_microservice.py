@@ -22,6 +22,7 @@ import time
 import traceback
 import uuid
 from datetime import UTC, datetime
+from typing import Any
 
 from openc3.config.config_parser import ConfigParser
 from openc3.environment import OPENC3_SCOPE
@@ -119,7 +120,23 @@ class InterfaceCmdHandlerThread:
         # receive_commands does a while True and does not return
         InterfaceTopic.receive_commands(self.process_cmd, self.interface, self.scope, db_shard=self.db_shard)
 
-    def process_cmd(self, topic, msg_id, msg_hash, _redis):
+    def process_cmd(self, topic: str, msg_id: str, msg_hash: Any, _redis: Any) -> str | None:
+        """Handle a message from one of the interface's command topics.
+
+        Handles system events, directives to the interface itself (connect,
+        shutdown, raw writes, etc.) and commands to its targets. A shutdown
+        clears the interface's topics, each on its own db_shard.
+
+        Args:
+            topic: Topic the message was read from.
+            msg_id: Id of the message.
+            msg_hash: The message fields (bytes keys and values).
+            _redis: Redis connection the message was read with (unused).
+
+        Returns:
+            The ack result (SUCCESS, SHUTDOWN, details JSON or an error message),
+            or None to not ack.
+        """
         # OpenC3.with_context(msg_hash) do
         release_critical = False
         critical_model = None
@@ -149,7 +166,7 @@ class InterfaceCmdHandlerThread:
             if msg_hash.get(b"shutdown"):
                 self.logger.info(f"{self.interface.name}: Shutdown requested")
                 InterfaceTopic.clear_topics(
-                    InterfaceTopic.topics(self.interface, scope=self.scope), db_shard=self.db_shard
+                    InterfaceTopic.topics(self.interface, scope=self.scope), non_target_db_shard=self.db_shard
                 )
                 return "SHUTDOWN"
             if msg_hash.get(b"connect"):
@@ -249,14 +266,32 @@ class InterfaceCmdHandlerThread:
                 return "SUCCESS"
             if msg_hash.get(b"release_critical"):
                 # Note: intentional fall through below this point
-                critical_model = CriticalCmdModel.get_model(
-                    name=msg_hash[b"release_critical"].decode(), scope=self.scope
-                )
+                name = msg_hash[b"release_critical"].decode()
+                critical_model = CriticalCmdModel.get_model(name=name, scope=self.scope)
                 if critical_model is not None:
+                    # Claim the release so the command is sent at most once. Refuses a
+                    # duplicate release message and one whose approval was undone.
+                    # Nothing reads the ack for a release so log why it was refused.
+                    try:
+                        claimed = critical_model.claim_release()
+                    except Exception as e:
+                        message = f"Critical command '{name}' not released: {e}"
+                        self.logger.error(f"{self.interface.name}: {message}", scope=self.scope)
+                        return message
+                    if not claimed:
+                        if critical_model.released:
+                            # A duplicate release message, the command was already sent
+                            message = f"Critical command '{name}' not released: already released"
+                            self.logger.warn(f"{self.interface.name}: {message}", scope=self.scope)
+                        else:
+                            # An approved command that won't be sent, e.g. its approval was undone
+                            message = f"Critical command '{name}' not released: {critical_model.status}"
+                            self.logger.error(f"{self.interface.name}: {message}", scope=self.scope)
+                        return message
                     msg_hash = critical_model.cmd_hash
                     release_critical = True
                 else:
-                    return f"Critical command {msg_hash[b'release_critical'].decode()} not found"
+                    return f"Critical command {name} not found"
             if msg_hash.get(b"target_control"):
                 try:
                     params = json.loads(msg_hash[b"target_control"])
@@ -345,15 +380,9 @@ class InterfaceCmdHandlerThread:
                     if release_critical:
                         return f"Target {command.target_name} is disabled"
                     return None  # Don't ack disabled targets
-
-                orig_command = System.commands.packet(command.target_name, command.packet_name)
-                orig_command.received_count = TargetModel.increment_command_count(
-                    command.target_name, command.packet_name, 1, scope=self.scope
-                )
-                command.received_count = orig_command.received_count
-                command.received_time = datetime.now(UTC)
             except ValueError as e:
-                # Command parameter out of range is a user error, not a bug,
+                # A command parameter that is out of range, can't be written, or
+                # is required but not given is a user error, not a bug,
                 # so only log the message and not the full stack trace
                 self.logger.error(f"{self.interface.name}: {str(e)}")
                 return str(e)
@@ -365,6 +394,13 @@ class InterfaceCmdHandlerThread:
                 return str(e)
 
             command.extra = command.extra or {}
+            if msg_hash.get(b"extra"):
+                # Caller metadata lives under its own key so it can't collide with keys
+                # COSMOS sets (cmd_string, username, approver, ...) or that the packet's
+                # accessor sets during build_cmd (e.g. HttpAccessor's HTTP_PATH,
+                # HTTP_METHOD, HTTP_HEADERS, HTTP_QUERIES which HttpClientInterface
+                # uses to build the outgoing request)
+                command.extra["metadata"] = json.loads(msg_hash[b"extra"], cls=JsonDecoder)
             command.extra["cmd_string"] = msg_hash.get(b"cmd_string", b"").decode()
             command.extra["username"] = msg_hash.get(b"username", b"").decode()
             command.extra["interface_name"] = self.interface.name
@@ -383,9 +419,13 @@ class InterfaceCmdHandlerThread:
 
             if self.critical_commanding is not None and self.critical_commanding != "OFF" and not release_critical:
                 restricted = command.restricted
-                if hazardous or restricted or (self.critical_commanding == "ALL" and manual):
+                # Command Sender treats any command as hazardous when range checks are
+                # ignored or parameter conversions are disabled, so require approval
+                # for those manual commands too. Scripts that send this way aren't held.
+                mode_hazardous = manual and (not range_check or raw)
+                if hazardous or mode_hazardous or restricted or (self.critical_commanding == "ALL" and manual):
                     cmd_type = "NORMAL"
-                    if hazardous:
+                    if hazardous or mode_hazardous:
                         cmd_type = "HAZARDOUS"
                     elif restricted:
                         cmd_type = "RESTRICTED"
@@ -404,6 +444,16 @@ class InterfaceCmdHandlerThread:
                         scope=self.scope,
                     )
                     return f"CriticalCmdError\n{model.name}"
+
+            # Count the command only once it's going to the interface. A command
+            # returned for hazardous confirmation or held for critical approval
+            # isn't counted until it's resent or released.
+            orig_command = System.commands.packet(command.target_name, command.packet_name)
+            orig_command.received_count = TargetModel.increment_command_count(
+                command.target_name, command.packet_name, 1, scope=self.scope
+            )
+            command.received_count = orig_command.received_count
+            command.received_time = datetime.now(UTC)
 
             validate = ConfigParser.handle_true_false(msg_hash.get(b"validate", b"TRUE").decode())
             try:
@@ -523,7 +573,12 @@ class RouterTlmHandlerThread:
             self.logger.error(f"{self.router.name}: Telemetry handler thread died: {traceback.format_exc()}")
             raise
 
-    def run(self):
+    def run(self) -> None:
+        """Handle the router's directives and route its targets' telemetry until shutdown.
+
+        A shutdown clears only the router's own command topic. Its targets'
+        TELEMETRY topics are still being read by the log and decom microservices.
+        """
         generator = RouterTopic.receive_telemetry(self.router, scope=self.scope, db_shard=self.db_shard)
         topic, msg_id, msg_hash, _redis = next(generator)
         result = None
@@ -550,7 +605,9 @@ class RouterTlmHandlerThread:
 
                 if msg_hash.get(b"shutdown"):
                     self.logger.info(f"{self.router.name}: Shutdown requested")
-                    RouterTopic.clear_topics(RouterTopic.topics(self.router, scope=self.scope), db_shard=self.db_shard)
+                    # Only clear the router's own command topic. Its targets' TELEMETRY
+                    # topics are still being read by the log and decom microservices.
+                    RouterTopic.clear_topics([topic], db_shard=self.db_shard)
                     result = "SHUTDOWN"
                 elif msg_hash.get(b"connect"):
                     self.logger.info(f"{self.router.name}: Connect requested")

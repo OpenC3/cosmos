@@ -13,6 +13,7 @@
 
 require 'openc3/io/json_api_object'
 require 'openc3/utilities/authentication'
+require 'openc3/utilities/kubernetes_name'
 
 module OpenC3
   class JsonApi
@@ -41,9 +42,10 @@ module OpenC3
         return "#{schema}://#{hostname}:#{port.to_i}#{prefix}"
       else
         if ENV['KUBERNETES_SERVICE_HOST']
-          hostname = "#{scope}__USER__#{microservice_name}" unless hostname
-          hostname = hostname.downcase.gsub("__", "-").gsub("_", "-")
-          return "#{schema}://#{hostname}-service:#{port.to_i}#{prefix}"
+          # Uppercase like the name MicroserviceModel.handle_config stores, since
+          # the hash in a hashed Kubernetes name depends on case
+          hostname = "#{scope}__USER__#{microservice_name}".upcase unless hostname
+          return "#{schema}://#{KubernetesName.service_name(hostname)}:#{port.to_i}#{prefix}"
         else
           hostname = 'openc3-operator' unless hostname
           return "#{schema}://#{hostname}:#{port.to_i}#{prefix}"
@@ -51,17 +53,9 @@ module OpenC3
       end
     end
 
-    # generate the auth object
+    # Generate the authentication object from the standard environment variables.
     def _generate_auth
-      if ENV['OPENC3_API_TOKEN'].nil? and ENV['OPENC3_API_USER'].nil?
-        if ENV['OPENC3_API_PASSWORD']
-          return OpenC3Authentication.new()
-        else
-          return nil
-        end
-      else
-        return OpenC3KeycloakAuthentication.new(ENV['OPENC3_KEYCLOAK_URL'])
-      end
+      OpenC3.authentication_from_environment
     end
 
     def _request(*method_params, **kw_params)

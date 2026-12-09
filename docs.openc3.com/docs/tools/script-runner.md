@@ -97,6 +97,8 @@ Right clicking a script brings up several options:
 
 'Run from here' causes everything from the current location of the cursor to be copied to a fresh Script Runner tab and executed independently of the current script. This is useful to avoid executing earlier pieces of code but be careful of references to other variables that are not selected. COSMOS will not be able to reference undefined variables!
 
+'Goto Line' replaces 'Run from here' once a script has started. Execution moves to the line under the cursor without running it, and the script stays paused there. Click Step to run that line or Go to continue from it. The Goto button in the Debug bar does the same thing. While a script is running or waiting on a prompt, the right-click menu is unavailable. Pause the script first.
+
 'Clear all breakpoints' allows you to quickly clear breakpoints set by clicking on the editor line number.
 
 ## Script Lifecycle
@@ -147,7 +149,7 @@ When the dialog opens, it diffs the latest version against the previous one. If 
 
 - **Click a version** to view it read-only. Click it again to close the view.
 - **Click the diff icon** to compare a version with the version before it. In diff mode, use the **Left** and **Right** dropdowns to compare any two versions side by side.
-- **Click Restore** on an older version to make it the current script contents. Restore saves the older contents as a new version, so no history is lost. Restoring requires the script_edit permission.
+- **Click Restore** on an older version to make it the current script contents. Restore saves the older contents as a new version, so no history is lost. Restoring requires the script_edit permission. With [Script Lifecycle](#script-lifecycle) enabled, a restore moves the script to In Review, so it must be approved again; restoring an approved script requires the script_approver permission.
 
 The latest version always shows the current editor contents, including unsaved edits. This makes it easy to review your changes against the last saved version before saving.
 
@@ -166,6 +168,8 @@ Environment variables are used for storing information about the runtime environ
 ![environment-variables](/img/script_runner/environment_variables.png)
 
 Click the "+" icon to add a new environment variable, and set its name and value in the text fields. These can then be read in your scripts.
+
+Names must contain only letters, digits and underscores, and can't start with a digit. Names that COSMOS configures for the script process are reserved and rejected. These include anything starting with `OPENC3_`, `LD_`, `RUBY`, `GEM_`, `BUNDLE`, `PYTHON`, `AWS_` or `SSL_`, plus `PATH`, `HOME` and the proxy variables (`HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`). The one exception is `OPENC3_FULL_BACKTRACE`, which Script Runner sets when you check "Enable Stack Traces". Global environment variables that were saved with a reserved name before this check existed are skipped when scripts start, and a warning is logged.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python">
@@ -191,13 +195,17 @@ When plugins are installed with Python dependencies, COSMOS creates an isolated 
 
 ### Automatic Venv Resolution
 
-Scripts saved under a target folder (e.g. `INST2/procedures/my_script.py`) automatically use that target's plugin venv. No manual activation is needed — COSMOS sets `VIRTUAL_ENV`, `PATH`, and `PYTHONUSERBASE` on the spawned process so that `import` statements resolve against the plugin's installed packages.
+Scripts saved under a target folder (e.g. `INST2/procedures/my_script.py`) automatically use that target's plugin venv. No manual activation is needed. Every Python script runs with the COSMOS Python, `/openc3/python/.venv/bin/python`. COSMOS puts the plugin venv's `site-packages` at the front of `PYTHONPATH` on the spawned process, so that `import` statements resolve against the plugin's installed packages first. It also points `VIRTUAL_ENV`, `PATH`, and `PYTHONUSERBASE` at the venv.
 
-### Temp Scripts and the Target Selector
+A saved script whose target's plugin has no venv runs against the system environment. `VIRTUAL_ENV` is the system venv, `PYTHONUSERBASE` is the shared `/gems/python_packages` folder, and `PYTHONPATH` is the value set in the COSMOS image, which lists the system venv and the shared folder.
 
-Temporary (unsaved) scripts are not associated with any target, so they cannot automatically resolve a plugin venv. By default they run under the system Python environment, which has access to the core `openc3` library but not plugin-specific packages. To run a temp script with a specific plugin's Python dependencies, use the **Target** dropdown in the Script Runner toolbar. This dropdown appears next to the Start button when working with Python scripts and only lists targets whose plugins have a Python virtual environment installed. Select the target whose plugin dependencies you want to use, and the script will run inside that plugin's venv.
+### Temp Scripts and the Python Venv Selector
 
-When you open a saved script, the target selector resets automatically because the venv is determined from the file path.
+Temporary (unsaved) scripts are not associated with any target, so they cannot automatically resolve a plugin venv. By default they run under the system Python environment, which has access to the core `openc3` library but not plugin-specific packages. To run a temp script with a specific plugin's Python dependencies, use the **Python Venv** dropdown in the Script Runner toolbar.
+
+The dropdown appears next to the Start button for a new script or a Python script in the `__TEMP__` folder, and only while the script is not running. It lists `system` plus the plugin venvs in the current scope that installed successfully. Each entry is a venv, not a target, and is named after its venv folder, `<SCOPE>__<plugin name>`. Select the plugin venv whose dependencies you want, and the script runs with that venv's packages.
+
+When you open a saved script, the selection is cleared because the venv is determined from the file path.
 
 For information on managing per-plugin Python packages, see the [Admin Packages documentation](/docs/tools/admin#packages).
 
@@ -341,8 +349,14 @@ Break the loop if an Error occurs. Only available if the Loop option is set.
 
 ## Debugging Scripts
 
-When you enable the Debug prompt an additional line appears between the script and the Log Messages. You can type local variables to cause them to be output in the Log Messages. You can also set local variables by typing `var = 10`.
+Click the bug icon in the toolbar to show the Debug bar between the script and the Log Messages. The Debug bar also opens automatically when you click Step.
 
 ![Debug](/img/script_runner/debug.png)
 
 The Step button allows you to step line by line through the script. Clicking Go continues regular execution.
+
+The Goto button moves execution to the line number next to it without running that line. Click a line in the editor to fill in its number, or type one. Goto is available while the script is paused, stopped at a breakpoint, or in error. The script stays paused on the new line so you can inspect it before clicking Step or Go. You can also right-click a line and choose Goto Line. A Goto to a line inside a method or block (def, if, while...) that starts above it is rejected when the rest of the script can't run on its own, for example when it would leave a `return` or `end` without its method. Script Runner prints an error and the script stays where it was.
+
+Before a script starts, Goto marks the line with a dashed outline and moves the cursor there. Clicking Start then runs the script from that line instead of the top. Typing `GOTO 12` in the debug prompt does the same thing. Editing the script clears the mark so Start never runs from a line that has moved. If the rest of the script can't run on its own from that line, Start reports the same error instead of running.
+
+In the debug prompt you can type local variables to cause them to be output in the Log Messages. You can also set local variables by typing `var = 10`. Type `GOTO 32` (parentheses and capitalization are optional) to move execution to line 32, or `GOTO "INST/procedures/other.rb", 12` to move to a line in another file. If the script is paused, it stays paused on the new line. If the script is running, it jumps to the new line and keeps running. A goto is rejected while Execute Selection is running, and a goto still waiting when the script stops on a prompt is canceled. Before Start, `GOTO` only takes a line number in the current file.

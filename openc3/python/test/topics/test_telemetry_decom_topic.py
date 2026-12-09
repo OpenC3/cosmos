@@ -24,11 +24,12 @@ class TestTelemetryDecomTopic(unittest.TestCase):
         mock_redis(self)
         self.captured = {}
 
-        def fake_write_topic(topic, msg_hash, id, db_shard=None, minid=None):
+        def fake_write_topic(topic, msg_hash, id, db_shard=None, minid=None, queued=False):
             self.captured["topic"] = topic
             self.captured["msg_hash"] = msg_hash
             self.captured["id"] = id
             self.captured["minid"] = minid
+            self.captured["queued"] = queued
 
         write_patch = patch(
             "openc3.topics.telemetry_decom_topic.Topic.write_topic",
@@ -53,7 +54,7 @@ class TestTelemetryDecomTopic(unittest.TestCase):
         self.addCleanup(set_patch.stop)
 
         shard_patch = patch(
-            "openc3.topics.telemetry_decom_topic.Store.db_shard_for_target",
+            "openc3.utilities.db_shard_resolver.DbShardResolver.for_target",
             return_value=0,
         )
         shard_patch.start()
@@ -99,6 +100,20 @@ class TestTelemetryDecomTopic(unittest.TestCase):
         TelemetryDecomTopic.write_packet(self._make_packet(stored=False), scope="DEFAULT")
         self.set_json_mock.assert_called_once()
 
+    def test_queues_the_stream_and_cvt_writes_when_queued(self):
+        TelemetryDecomTopic.write_packet(self._make_packet(), scope="DEFAULT", queued=True)
+        self.assertTrue(self.captured["queued"])
+        self.assertEqual(self.captured["topic"], "DEFAULT__DECOM__{TARGET}__PKT")
+        self.assertEqual(self.captured["msg_hash"]["target_name"], "TARGET")
+        self.assertIsNone(self.captured["id"])
+        self.assertIsNotNone(self.captured["minid"])
+        self.assertTrue(self.set_json_mock.call_args.kwargs["queued"])
+
+    def test_writes_directly_by_default(self):
+        TelemetryDecomTopic.write_packet(self._make_packet(), scope="DEFAULT")
+        self.assertEqual(self.captured["topic"], "DEFAULT__DECOM__{TARGET}__PKT")
+        self.assertFalse(self.set_json_mock.call_args.kwargs["queued"])
+
     def test_skips_cvt_when_stored(self):
         TelemetryDecomTopic.write_packet(self._make_packet(stored=True), scope="DEFAULT")
         self.set_json_mock.assert_not_called()
@@ -138,4 +153,16 @@ class TestTelemetryDecomTopicMultipleDbShards(unittest.TestCase):
         self.assertFalse(shard0.exists("DEFAULT__DECOM__{INST}__HEALTH_STATUS"))
         cvt = json.loads(shard1.hget("DEFAULT__tlm__INST", "HEALTH_STATUS"))
         self.assertEqual(cvt["TEMP1__C"], packet.read("TEMP1"))
+        self.assertFalse(shard0.exists("DEFAULT__tlm__INST"))
+
+    def test_queues_the_topic_and_current_values_on_the_target_db_shard(self):
+        # test_helper makes StoreQueued write through, so this checks the shard routing
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        packet.received_time = datetime.datetime.now(datetime.timezone.utc)
+        TelemetryDecomTopic.write_packet(packet, scope="DEFAULT", queued=True)
+        shard0 = shard_redis(0)
+        shard1 = shard_redis(1)
+        self.assertEqual(shard1.xlen("DEFAULT__DECOM__{INST}__HEALTH_STATUS"), 1)
+        self.assertFalse(shard0.exists("DEFAULT__DECOM__{INST}__HEALTH_STATUS"))
+        self.assertIsNotNone(shard1.hget("DEFAULT__tlm__INST", "HEALTH_STATUS"))
         self.assertFalse(shard0.exists("DEFAULT__tlm__INST"))

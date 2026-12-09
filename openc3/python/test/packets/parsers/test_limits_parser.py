@@ -330,3 +330,256 @@ class TestLimitsParser(unittest.TestCase):
         self.assertIsNotNone(item.limits.values.get("DEFAULT"))
         self.assertIsNotNone(item.limits.values.get("TVAC"))
         tf.close()
+
+    def process_lines(self, *lines):
+        with tempfile.NamedTemporaryFile(mode="w") as tf:
+            for line in lines:
+                tf.write(f"{line}\n")
+            tf.seek(0)
+            self.pc.process_file(tf.name, "TGT1")
+
+    def test_creates_limits_sets_defined_before_default(self):
+        self.process_lines(
+            'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"',
+            '  APPEND_ITEM item1 16 UINT "Item"',
+            "    LIMITS TVAC 1 ENABLED 1 2 6 7",
+            "    LIMITS DEFAULT 1 ENABLED 0 3 5 8",
+            '  APPEND_ITEM item2 16 UINT "Item"',
+            "    LIMITS DEFAULT 1 ENABLED 1 2 6 7",
+        )
+        item = self.pc.telemetry["TGT1"]["PKT1"].items["ITEM1"]
+        self.assertEqual(item.limits.values, {"TVAC": [1.0, 2.0, 6.0, 7.0], "DEFAULT": [0.0, 3.0, 5.0, 8.0]})
+        self.assertEqual([warning for warning in self.pc.warnings if "limits" in warning], [])
+
+    def test_complains_if_a_default_limits_set_isnt_defined_after_other_limits_sets(self):
+        with self.assertRaisesRegex(
+            ConfigParser.Error,
+            "DEFAULT limits set must be defined for TGT1 PKT1 ITEM1 when defining limits set TVAC, SAFE",
+        ):
+            self.process_lines(
+                'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"',
+                '  APPEND_ITEM item1 16 UINT "Item"',
+                "    LIMITS TVAC 1 ENABLED 1 2 6 7",
+                "    LIMITS SAFE 1 ENABLED 1 2 6 7",
+                '  APPEND_ITEM item2 16 UINT "Item"',
+            )
+
+    def test_sets_a_warning_if_default_defined_after_another_limits_set_isnt_consistent(self):
+        self.process_lines(
+            'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"',
+            '  APPEND_ITEM item1 16 UINT "Item"',
+            "    LIMITS TVAC 3 ENABLED 1 2 6 7",
+            "    LIMITS DEFAULT 1 ENABLED 1 2 6 7",
+        )
+        self.assertEqual(
+            [warning for warning in self.pc.warnings if "limits" in warning],
+            ["TELEMETRY Item TGT1 PKT1 ITEM1 TVAC limits persistence setting conflict with DEFAULT"],
+        )
+        self.assertEqual(self.pc.telemetry["TGT1"]["PKT1"].items["ITEM1"].limits.persistence_setting, 1)
+
+
+class TestLimitsParserUndefinedLimits(unittest.TestCase):
+    def setUp(self):
+        self.pc = PacketConfig()
+
+    def parse_limits(self, *limits_lines):
+        self.pc = PacketConfig()
+        with tempfile.NamedTemporaryFile(mode="w") as tf:
+            tf.write('TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"\n')
+            tf.write('  APPEND_ITEM item1 16 INT "Item"\n')
+            for line in limits_lines:
+                tf.write(f"    LIMITS {line}\n")
+            tf.seek(0)
+            self.pc.process_file(tf.name, "TGT1")
+        return self.pc.telemetry["TGT1"]["PKT1"].items["ITEM1"]
+
+    def test_accepts_nil_null_and_none_in_any_case_for_the_red_and_yellow_limits(self):
+        for word in ["nil", "NIL", "null", "Null", "none", "NONE", "None"]:
+            item = self.parse_limits(f"DEFAULT 1 ENABLED {word} 10 90 {word}")
+            self.assertEqual(item.limits.values["DEFAULT"], [None, 10.0, 90.0, None])
+
+    def test_allows_only_high_or_only_low_limits(self):
+        item = self.parse_limits("DEFAULT 1 ENABLED NONE NONE 90 100", "LOW 1 ENABLED 0 10 NONE NONE")
+        self.assertEqual(item.limits.values["DEFAULT"], [None, None, 90.0, 100.0])
+        self.assertEqual(item.limits.values["LOW"], [0.0, 10.0, None, None])
+
+    def test_allows_green_limits_with_undefined_red_limits(self):
+        item = self.parse_limits("DEFAULT 1 ENABLED NONE 10 90 NONE 40 60")
+        self.assertEqual(item.limits.values["DEFAULT"], [None, 10.0, 90.0, None, 40.0, 60.0])
+        item = self.parse_limits("DEFAULT 1 ENABLED NONE NONE 90 NONE 40 60")
+        self.assertEqual(item.limits.values["DEFAULT"], [None, None, 90.0, None, 40.0, 60.0])
+
+    def test_checks_the_limits_state(self):
+        item = self.parse_limits("DEFAULT 1 ENABLED NONE 10 90 NONE")
+        packet = self.pc.telemetry["TGT1"]["PKT1"]
+        packet.enable_limits("ITEM1")
+        for value, state in {-1000: "YELLOW_LOW", 50: "GREEN", 1000: "YELLOW_HIGH"}.items():
+            packet.write("ITEM1", value)
+            packet.check_limits(ignore_persistence=True)
+            self.assertEqual(item.limits.state, state)
+
+    def test_complains_if_all_the_red_and_yellow_limits_are_undefined(self):
+        for values in ["NONE NONE NONE NONE", "NONE NONE NONE NONE 1 2"]:
+            with self.assertRaisesRegex(ConfigParser.Error, "At least one red or yellow limit must be defined"):
+                self.parse_limits(f"DEFAULT 1 ENABLED {values}")
+
+    def test_complains_if_the_defined_limits_are_out_of_order(self):
+        for values in [
+            "NONE 5 3 NONE",
+            "5 NONE NONE 3",
+            "5 NONE NONE 5",
+            "NONE NONE 5 4",
+            "2 1 NONE NONE",
+            "NONE 5 NONE 3",
+            "5 NONE 3 NONE",
+        ]:
+            with self.assertRaisesRegex(ConfigParser.Error, "Ensure yellow limits are within red limits", msg=values):
+                self.parse_limits(f"DEFAULT 1 ENABLED {values}")
+
+    def test_complains_if_the_green_limits_are_outside_the_defined_limits(self):
+        for values in [
+            "NONE 10 90 NONE 5 60",
+            "NONE 10 90 NONE 40 95",
+            "0 NONE NONE 100 -1 50",
+            "NONE NONE 90 NONE 40 95",
+        ]:
+            with self.assertRaisesRegex(ConfigParser.Error, "Ensure green limits are within yellow limits", msg=values):
+                self.parse_limits(f"DEFAULT 1 ENABLED {values}")
+
+    def test_round_trips_undefined_limits_through_to_config(self):
+        item = self.parse_limits("DEFAULT 1 ENABLED NONE 10 90 NONE", "HIGH 1 ENABLED NONE NONE 90 100 40 60")
+        config = item.to_config("TELEMETRY", "BIG_ENDIAN")
+        self.assertIn("LIMITS DEFAULT 1 ENABLED NONE 10.0 90.0 NONE\n", config)
+        self.assertIn("LIMITS HIGH 1 ENABLED NONE NONE 90.0 100.0 40.0 60.0\n", config)
+        self.assertEqual(
+            item.as_json()["limits"]["DEFAULT"],
+            {"red_low": None, "yellow_low": 10.0, "yellow_high": 90.0, "red_high": None},
+        )
+        lines = [line.strip().removeprefix("LIMITS ") for line in config.splitlines() if "LIMITS" in line]
+        reparsed = self.parse_limits(*lines)
+        self.assertEqual(reparsed.limits.values, item.limits.values)
+
+
+class TestLimitsParserChangeLimits(unittest.TestCase):
+    def setUp(self):
+        self.pc = PacketConfig()
+
+    def parse_limits(self, item_def, *limits_lines):
+        with tempfile.NamedTemporaryFile(mode="w") as tf:
+            tf.write('TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"\n')
+            tf.write(f"  {item_def}\n")
+            for line in limits_lines:
+                tf.write(f"    {line}\n")
+            tf.seek(0)
+            self.pc.process_file(tf.name, "TGT1")
+        return self.pc.telemetry["TGT1"]["PKT1"].items["ITEM1"]
+
+    def test_creates_sequence_change_and_static_limits(self):
+        for change_type in ["SEQUENCE", "CHANGE", "STATIC"]:
+            self.pc = PacketConfig()
+            item = self.parse_limits(
+                'APPEND_ITEM item1 16 UINT "Item"', f"LIMITS DEFAULT 2 DISABLED {change_type.lower()} yellow"
+            )
+            self.assertEqual(item.limits.change_type, change_type)
+            self.assertEqual(item.limits.change_color, "YELLOW")
+            self.assertIsNone(item.limits.values)
+            self.assertFalse(item.limits.enabled)
+            self.assertEqual(item.limits.persistence_setting, 2)
+            self.assertIn(item, self.pc.telemetry["TGT1"]["PKT1"].limits_items)
+
+    def test_keeps_persistence_above_1_without_warning(self):
+        for change_type in ["SEQUENCE", "CHANGE", "STATIC"]:
+            self.pc = PacketConfig()
+            item = self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', f"LIMITS DEFAULT 3 ENABLED {change_type} RED")
+            self.assertEqual(item.limits.persistence_setting, 3)
+            self.assertFalse(any("persistence" in warning for warning in self.pc.warnings))
+
+    def test_allows_change_and_static_on_string_items(self):
+        item = self.parse_limits('APPEND_ITEM item1 64 STRING "Item"', "LIMITS DEFAULT 1 ENABLED STATIC RED")
+        self.assertEqual(item.limits.change_type, "STATIC")
+
+    def test_complains_about_sequence_on_non_numeric_or_array_items(self):
+        with self.assertRaisesRegex(
+            ConfigParser.Error, "SEQUENCE limits can only be applied to INT, UINT, FLOAT, or DERIVED items"
+        ):
+            self.parse_limits('APPEND_ITEM item1 64 STRING "Item"', "LIMITS DEFAULT 1 ENABLED SEQUENCE RED")
+        with self.assertRaisesRegex(ConfigParser.Error, "SEQUENCE limits can't be applied to array items"):
+            self.parse_limits('APPEND_ARRAY_ITEM item1 8 UINT 64 "Item"', "LIMITS DEFAULT 1 ENABLED SEQUENCE RED")
+
+    def test_complains_about_invalid_colors(self):
+        with self.assertRaisesRegex(ConfigParser.Error, "SEQUENCE limits color must be RED or YELLOW"):
+            self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', "LIMITS DEFAULT 1 ENABLED SEQUENCE GREEN")
+
+    def test_complains_about_the_wrong_number_of_parameters(self):
+        with self.assertRaisesRegex(ConfigParser.Error, "Not enough parameters for LIMITS"):
+            self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', "LIMITS DEFAULT 1 ENABLED SEQUENCE")
+        with self.assertRaisesRegex(ConfigParser.Error, "Too many parameters for LIMITS"):
+            self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', "LIMITS DEFAULT 1 ENABLED SEQUENCE RED 5 6")
+
+    def test_defaults_the_sequence_step_to_1(self):
+        item = self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', "LIMITS DEFAULT 1 ENABLED SEQUENCE RED")
+        self.assertEqual(item.limits.sequence_step, 1)
+        self.assertIn("LIMITS DEFAULT 1 ENABLED SEQUENCE RED\n", item.to_config("TELEMETRY", "BIG_ENDIAN"))
+        self.assertEqual(
+            item.as_json()["limits"]["DEFAULT"],
+            {"change_type": "SEQUENCE", "change_color": "RED", "sequence_step": 1},
+        )
+
+    def test_creates_sequence_limits_with_a_step(self):
+        item = self.parse_limits('APPEND_ITEM item1 16 INT "Item"', "LIMITS DEFAULT 1 ENABLED SEQUENCE RED -2")
+        self.assertEqual(item.limits.sequence_step, -2)
+        self.assertIn("LIMITS DEFAULT 1 ENABLED SEQUENCE RED -2\n", item.to_config("TELEMETRY", "BIG_ENDIAN"))
+        self.assertEqual(item.as_json()["limits"]["DEFAULT"]["sequence_step"], -2)
+        self.assertEqual(item.limits.as_json()["sequence_step"], -2)
+
+    def test_complains_about_invalid_sequence_steps(self):
+        with self.assertRaisesRegex(ConfigParser.Error, "SEQUENCE step must be an integer"):
+            self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', "LIMITS DEFAULT 1 ENABLED SEQUENCE RED 1.5")
+        with self.assertRaisesRegex(ConfigParser.Error, "SEQUENCE step can't be zero"):
+            self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', "LIMITS DEFAULT 1 ENABLED SEQUENCE RED 0")
+        with self.assertRaisesRegex(ConfigParser.Error, "SEQUENCE step must be an integer"):
+            self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', "LIMITS DEFAULT 1 ENABLED SEQUENCE RED 0x10")
+
+    def test_parses_a_zero_prefixed_sequence_step_as_decimal(self):
+        item = self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', "LIMITS DEFAULT 1 ENABLED SEQUENCE RED 010")
+        self.assertEqual(item.limits.sequence_step, 10)
+
+    def test_complains_about_a_step_on_change_and_static(self):
+        for change_type in ["CHANGE", "STATIC"]:
+            with self.assertRaisesRegex(ConfigParser.Error, "Only SEQUENCE limits take a step parameter"):
+                self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', f"LIMITS DEFAULT 1 ENABLED {change_type} RED 2")
+
+    def test_complains_if_not_in_the_default_limits_set(self):
+        with self.assertRaisesRegex(
+            ConfigParser.Error, "SEQUENCE limits can only be defined in the DEFAULT limits set"
+        ):
+            self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', "LIMITS TVAC 1 ENABLED SEQUENCE RED")
+
+    def test_complains_if_combined_with_numeric_limits(self):
+        with self.assertRaisesRegex(ConfigParser.Error, "already has LIMITS defined"):
+            self.parse_limits(
+                'APPEND_ITEM item1 16 UINT "Item"',
+                "LIMITS DEFAULT 1 ENABLED 1 2 6 7",
+                "LIMITS DEFAULT 1 ENABLED CHANGE RED",
+            )
+        self.pc = PacketConfig()
+        with self.assertRaisesRegex(
+            ConfigParser.Error, "already has CHANGE limits and can't also define numeric LIMITS"
+        ):
+            self.parse_limits(
+                'APPEND_ITEM item1 16 UINT "Item"',
+                "LIMITS DEFAULT 1 ENABLED CHANGE RED",
+                "LIMITS TVAC 1 ENABLED 1 2 6 7",
+            )
+
+    def test_complains_if_combined_with_state(self):
+        with self.assertRaisesRegex(ConfigParser.Error, "Items with LIMITS can't define STATE"):
+            self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', "LIMITS DEFAULT 1 ENABLED CHANGE RED", "STATE ON 1")
+
+    def test_round_trips_through_to_config_and_as_json(self):
+        item = self.parse_limits('APPEND_ITEM item1 16 UINT "Item"', "LIMITS DEFAULT 3 ENABLED CHANGE RED")
+        self.assertIn("LIMITS DEFAULT 3 ENABLED CHANGE RED\n", item.to_config("TELEMETRY", "BIG_ENDIAN"))
+        json = item.as_json()
+        self.assertTrue(json["limits"]["enabled"])
+        self.assertEqual(json["limits"]["persistence_setting"], 3)
+        self.assertEqual(json["limits"]["DEFAULT"], {"change_type": "CHANGE", "change_color": "RED"})

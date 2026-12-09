@@ -195,6 +195,25 @@ class TestRouterMicroservice(unittest.TestCase):
         self.assertEqual(results[3], "SUCCESS")
         self.assertEqual(tlm.attempting.call_args_list, [call("host", 1), call()])
 
+    def test_shutdown_clears_only_its_own_command_topic_on_its_db_shard(self):
+        im = RouterMicroservice("DEFAULT__ROUTER__TEST_INT")
+        self.addCleanup(im.shutdown)
+        handler = RouterTlmHandlerThread(im.interface, Mock(), db_shard=2, scope="DEFAULT")
+        topic = "{DEFAULT__CMD}ROUTER__TEST_INT"
+
+        def receive_telemetry(*args, **kwargs):
+            yield (topic, f"{int(time.time() * 1000)}-0", {b"shutdown": b"true"}, None)
+
+        with (
+            patch.object(RouterTopic, "receive_telemetry", side_effect=receive_telemetry),
+            patch.object(RouterTopic, "clear_topics") as clear_topics,
+        ):
+            handler.run()
+        # Its targets' TELEMETRY topics, which RouterTopic.topics also returns, are
+        # still being read by other microservices so they must not be trimmed.
+        # (im's own handler thread could also call the patched methods.)
+        clear_topics.assert_any_call([topic], db_shard=2)
+
     def test_attempt_connection_updates_the_router_model(self):
         im = RouterMicroservice("DEFAULT__ROUTER__TEST_INT")
         self.addCleanup(im.shutdown)

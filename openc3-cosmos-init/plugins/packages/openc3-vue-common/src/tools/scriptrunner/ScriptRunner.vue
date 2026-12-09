@@ -101,312 +101,440 @@
         </div>
       </div>
     </div>
-    <v-card class="flex-shrink-0">
-      <v-card-text>
-        <suite-runner
-          v-if="suiteRunner"
-          class="suite-runner"
-          :suite-map="suiteMap"
-          :disable-buttons="disableSuiteButtons"
-          :filename="fullFilename"
-          @button="suiteRunnerButton"
-          @loaded="doResize"
+    <splitpanes
+      ref="explorerSplit"
+      class="explorer-split flex-grow-1 overflow-hidden"
+      @resize="explorerResize"
+      @resized="persistExplorer"
+    >
+      <pane
+        v-if="showExplorer"
+        :size="explorerSize"
+        :min-size="explorerMinSize"
+        max-size="50"
+      >
+        <script-file-explorer
+          ref="explorer"
+          :active-file="explorerActiveFile"
+          :executing-file="scriptActive ? currentFilename : null"
+          :running-files="runningFiles"
+          :loading-file="explorerLoadingFile"
+          :script-active="scriptActive"
+          :read-only="readOnlyUser"
+          @select="navigatorSelect"
+          @save-as="explorerSaveAs"
+          @hide="setShowExplorer(false)"
+          @error="setError"
         />
-        <div id="sr-controls">
-          <v-row no-gutters justify="space-between">
-            <v-icon v-if="showDisconnect" class="mt-2" color="red">
-              mdi-connection
-            </v-icon>
-            <div class="d-flex align-center mr-1">
-              <v-tooltip :open-delay="600" location="top">
-                <template #activator="{ props }">
-                  <v-btn
-                    v-if="!scriptActive"
-                    v-bind="props"
-                    icon="mdi-cached"
-                    variant="text"
-                    density="compact"
-                    :disabled="filename === NEW_FILENAME"
-                    aria-label="Reload File"
-                    @click="reloadFile"
-                  />
-                  <v-btn
-                    v-else
-                    v-bind="props"
-                    icon="mdi-arrow-left"
-                    variant="text"
-                    density="compact"
-                    @click="backToNewScript"
-                  />
-                </template>
-                <span v-if="!scriptActive"> Reload File </span>
-                <span v-else> Back to New Script </span>
-              </v-tooltip>
-            </div>
-            <v-tooltip
-              location="bottom"
-              :text="filenameSelect"
-              :disabled="!filenameSelect || filenameSelect.length <= 45"
-            >
-              <template #activator="{ props }">
-                <div v-bind="props" style="width: 32rem">
-                  <v-select
-                    id="filename"
-                    v-model="filenameSelect"
-                    :items="fileList"
-                    :disabled="fileList.length <= 1"
-                    label="Filename"
-                    data-test="filename"
-                    density="compact"
-                    variant="outlined"
-                    hide-details
-                    @update:model-value="fileNameChanged"
-                  />
-                </div>
-              </template>
-            </v-tooltip>
-            <v-text-field
-              v-model="scriptId"
-              label="Script ID"
-              data-test="id"
-              class="shrink ml-2 script-state"
-              style="max-width: 100px"
-              density="compact"
-              variant="outlined"
-              readonly
-              hide-details
+      </pane>
+      <pane
+        :size="showExplorer ? 100 - explorerSize : 100"
+        class="d-flex flex-column overflow-hidden"
+      >
+        <v-card class="flex-shrink-0">
+          <v-card-text>
+            <suite-runner
+              v-if="suiteRunner"
+              class="suite-runner"
+              :suite-map="suiteMap"
+              :disable-buttons="disableSuiteButtons"
+              :filename="fullFilename"
+              @button="suiteRunnerButton"
+              @loaded="doResize"
             />
-            <v-text-field
-              v-model="stateTimer"
-              label="Script State"
-              data-test="state"
-              :class="['shrink', 'ml-2', 'script-state', stateColorClass]"
-              style="max-width: 120px"
-              density="compact"
-              variant="outlined"
-              readonly
-              hide-details
-            />
-            <v-chip
-              v-if="lifecycleVisible"
-              class="ml-4 align-self-center"
-              :color="lifecycleColor"
-              variant="flat"
-              data-test="lifecycle-chip"
-              @click="showLifecycle = true"
-            >
-              {{ lifecycleLabel }}
-            </v-chip>
-            <v-progress-circular
-              v-if="state === 'Connecting...'"
-              :size="40"
-              class="mx-2"
-              indeterminate
-              color="primary"
-            />
-            <div v-else style="width: 40px; height: 40px" class="mx-2"></div>
-
-            <v-spacer />
-            <v-tooltip
-              v-if="showPythonVenv && startOrGoButton === 'Start'"
-              :open-delay="600"
-              location="top"
-            >
-              <template #activator="{ props: tooltipProps }">
-                <div v-bind="tooltipProps">
-                  <v-select
-                    v-model="pythonVenv"
-                    :items="pythonVenvs"
-                    item-title="name"
-                    item-value="name"
-                    label="Python Venv"
-                    density="compact"
-                    variant="outlined"
-                    hide-details
-                    style="max-width: 200px; min-width: 160px"
-                    class="mr-2"
-                    data-test="python-venv-select"
+            <div id="sr-controls">
+              <v-row no-gutters justify="space-between">
+                <v-icon v-if="showDisconnect" class="mt-2" color="red">
+                  mdi-connection
+                </v-icon>
+                <div class="d-flex align-center mr-1">
+                  <v-tooltip
+                    v-if="!showExplorer"
+                    :open-delay="600"
+                    location="top"
+                    text="Show File Explorer"
                   >
-                    <template #item="{ item, props: itemProps }">
-                      <v-list-item
-                        v-bind="itemProps"
-                        :subtitle="item.raw.venv"
+                    <template #activator="{ props }">
+                      <v-btn
+                        v-bind="props"
+                        icon="mdi-file-tree"
+                        variant="text"
+                        density="compact"
+                        class="mr-1"
+                        aria-label="Show File Explorer"
+                        data-test="explorer-show"
+                        @click="setShowExplorer(true)"
                       />
                     </template>
-                  </v-select>
+                  </v-tooltip>
+                  <v-tooltip
+                    :open-delay="600"
+                    location="top"
+                    text="Reload File"
+                  >
+                    <template #activator="{ props }">
+                      <v-btn
+                        v-bind="props"
+                        icon="mdi-cached"
+                        variant="text"
+                        density="compact"
+                        :disabled="scriptActive || filename === NEW_FILENAME"
+                        aria-label="Reload File"
+                        @click="reloadFile"
+                      />
+                    </template>
+                  </v-tooltip>
                 </div>
-              </template>
-              <span>{{ selectedVenvPath }}</span>
-            </v-tooltip>
-            <div v-if="startOrGoButton === 'Start'" class="d-flex align-center">
-              <v-tooltip
-                v-if="overridesCount > 0"
-                :open-delay="600"
-                location="top"
-              >
-                <template #activator="{ props }">
-                  <v-btn
-                    v-bind="props"
-                    class="mr-4"
-                    icon
-                    variant="text"
-                    density="compact"
-                    data-test="tlm-override-button"
-                    aria-label="TLM Overrides"
-                    @click="showOverrides = !showOverrides"
-                  >
-                    <v-badge
-                      :content="overridesCount > 99 ? '99+' : overridesCount"
-                      floating
-                      color="primary"
+                <v-tooltip
+                  location="bottom"
+                  :text="filenameSelect"
+                  :disabled="!filenameSelect || filenameSelect.length <= 45"
+                >
+                  <template #activator="{ props }">
+                    <div v-bind="props" style="width: 32rem">
+                      <v-select
+                        id="filename"
+                        v-model="filenameSelect"
+                        :items="fileList"
+                        :disabled="fileList.length <= 1"
+                        label="Filename"
+                        data-test="filename"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                        @update:model-value="fileNameChanged"
+                      />
+                    </div>
+                  </template>
+                </v-tooltip>
+                <v-text-field
+                  v-model="scriptId"
+                  label="Script ID"
+                  data-test="id"
+                  class="shrink ml-2 script-state"
+                  style="max-width: 100px"
+                  density="compact"
+                  variant="outlined"
+                  readonly
+                  hide-details
+                />
+                <v-text-field
+                  v-model="stateTimer"
+                  label="Script State"
+                  data-test="state"
+                  :class="['shrink', 'ml-2', 'script-state', stateColorClass]"
+                  style="max-width: 120px"
+                  density="compact"
+                  variant="outlined"
+                  readonly
+                  hide-details
+                />
+                <v-chip
+                  v-if="lifecycleVisible"
+                  class="ml-4 align-self-center"
+                  :color="lifecycleColor"
+                  variant="flat"
+                  data-test="lifecycle-chip"
+                  @click="showLifecycle = true"
+                >
+                  {{ lifecycleLabel }}
+                </v-chip>
+                <v-progress-circular
+                  v-if="state === 'Connecting...'"
+                  :size="40"
+                  class="mx-2"
+                  indeterminate
+                  color="primary"
+                />
+                <div
+                  v-else
+                  style="width: 40px; height: 40px"
+                  class="mx-2"
+                ></div>
+
+                <v-spacer />
+                <v-tooltip
+                  v-if="showPythonVenv && startOrGoButton === 'Start'"
+                  :open-delay="600"
+                  location="top"
+                >
+                  <template #activator="{ props: tooltipProps }">
+                    <div v-bind="tooltipProps">
+                      <v-select
+                        v-model="pythonVenv"
+                        :items="pythonVenvs"
+                        item-title="name"
+                        item-value="name"
+                        label="Python Venv"
+                        density="compact"
+                        variant="outlined"
+                        hide-details
+                        style="max-width: 200px; min-width: 160px"
+                        class="mr-2"
+                        data-test="python-venv-select"
+                      >
+                        <template #item="{ item, props: itemProps }">
+                          <v-list-item
+                            v-bind="itemProps"
+                            :subtitle="item.raw.venv"
+                          />
+                        </template>
+                      </v-select>
+                    </div>
+                  </template>
+                  <span>{{ selectedVenvPath }}</span>
+                </v-tooltip>
+                <v-tooltip :open-delay="600" location="top">
+                  <template #activator="{ props }">
+                    <v-btn
+                      v-bind="props"
+                      class="mr-2 align-self-center"
+                      icon
+                      :variant="showDebug ? 'tonal' : 'text'"
+                      :color="showDebug ? 'primary' : undefined"
+                      density="compact"
+                      data-test="debug-button"
+                      aria-label="Debug"
+                      :aria-pressed="showDebug"
+                      @click="toggleDebug"
                     >
-                      <v-icon icon="mdi-application-cog-outline" />
-                    </v-badge>
-                  </v-btn>
-                </template>
-                <span> TLM Overrides ({{ overridesCount }}) </span>
-              </v-tooltip>
-              <v-tooltip :open-delay="600" location="top">
-                <template #activator="{ props }">
-                  <v-btn
-                    v-bind="props"
-                    class="mr-2"
-                    icon
-                    variant="text"
-                    density="compact"
-                    :disabled="envDisabled"
-                    data-test="env-button"
-                    aria-label="Script Environment"
-                    @click="scriptEnvironment.show = !scriptEnvironment.show"
+                      <v-icon icon="mdi-bug" />
+                    </v-btn>
+                  </template>
+                  <span>
+                    {{ showDebug ? 'Hide' : 'Show' }} Debug (Step, Goto, and
+                    debug prompt)
+                  </span>
+                </v-tooltip>
+                <div
+                  v-if="startOrGoButton === 'Start'"
+                  class="d-flex align-center"
+                >
+                  <v-tooltip
+                    v-if="overridesCount > 0"
+                    :open-delay="600"
+                    location="top"
                   >
-                    <v-badge v-model="environmentModified" floating dot>
-                      <v-icon icon="mdi-application-variable" />
-                    </v-badge>
-                  </v-btn>
-                </template>
-                <span>
-                  Script Environment
-                  <template v-if="environmentModified"> (modified) </template>
-                </span>
-              </v-tooltip>
-              <v-btn
-                class="mx-1"
-                color="primary"
-                text="Start"
-                data-test="start-button"
-                :disabled="startOrGoDisabled || !executeUser || runBlocked"
-                :hidden="suiteRunner"
-                @click="startHandler"
-              />
+                    <template #activator="{ props }">
+                      <v-btn
+                        v-bind="props"
+                        class="mr-4"
+                        icon
+                        variant="text"
+                        density="compact"
+                        data-test="tlm-override-button"
+                        aria-label="TLM Overrides"
+                        @click="showOverrides = !showOverrides"
+                      >
+                        <v-badge
+                          :content="
+                            overridesCount > 99 ? '99+' : overridesCount
+                          "
+                          floating
+                          color="primary"
+                        >
+                          <v-icon icon="mdi-application-cog-outline" />
+                        </v-badge>
+                      </v-btn>
+                    </template>
+                    <span> TLM Overrides ({{ overridesCount }}) </span>
+                  </v-tooltip>
+                  <v-tooltip :open-delay="600" location="top">
+                    <template #activator="{ props }">
+                      <v-btn
+                        v-bind="props"
+                        class="mr-2"
+                        icon
+                        variant="text"
+                        density="compact"
+                        :disabled="envDisabled"
+                        data-test="env-button"
+                        aria-label="Script Environment"
+                        @click="
+                          scriptEnvironment.show = !scriptEnvironment.show
+                        "
+                      >
+                        <v-badge v-model="environmentModified" floating dot>
+                          <v-icon icon="mdi-application-variable" />
+                        </v-badge>
+                      </v-btn>
+                    </template>
+                    <span>
+                      Script Environment
+                      <template v-if="environmentModified">
+                        (modified)
+                      </template>
+                    </span>
+                  </v-tooltip>
+                  <v-btn
+                    class="mx-1"
+                    color="primary"
+                    text="Start"
+                    data-test="start-button"
+                    :disabled="startOrGoDisabled || !executeUser || runBlocked"
+                    :hidden="suiteRunner"
+                    @click="startHandler"
+                  />
+                </div>
+                <div v-else>
+                  <v-btn
+                    color="primary"
+                    class="mr-2"
+                    text="Go"
+                    :disabled="startOrGoDisabled"
+                    data-test="go-button"
+                    @click="go"
+                  />
+                  <v-btn
+                    color="primary"
+                    class="mr-2"
+                    :text="pauseOrRetryButton"
+                    :disabled="pauseOrRetryDisabled"
+                    data-test="pause-retry-button"
+                    @click="pauseOrRetry"
+                  />
+                  <v-btn
+                    color="primary"
+                    text="Stop"
+                    data-test="stop-button"
+                    :disabled="stopDisabled"
+                    @click="stop"
+                  />
+                </div>
+              </v-row>
             </div>
-            <div v-else>
-              <v-btn
-                color="primary"
-                class="mr-2"
-                text="Go"
-                :disabled="startOrGoDisabled"
-                data-test="go-button"
-                @click="go"
-              />
-              <v-btn
-                color="primary"
-                class="mr-2"
-                :text="pauseOrRetryButton"
-                :disabled="pauseOrRetryDisabled"
-                data-test="pause-retry-button"
-                @click="pauseOrRetry"
-              />
-              <v-btn
-                color="primary"
-                text="Stop"
-                data-test="stop-button"
-                :disabled="stopDisabled"
-                @click="stop"
-              />
-            </div>
-          </v-row>
-        </div>
-      </v-card-text>
-    </v-card>
-    <splitpanes
-      horizontal
-      class="flex-grow-1 overflow-hidden"
-      @resize="({ prevPane }) => (editorBoxSize = prevPane.size)"
-    >
-      <pane class="editorbox" :size="editorBoxSize">
-        <v-snackbar
-          v-model="showSave"
-          absolute
-          location="right"
-          :timeout="-1"
-          class="saving apply-top"
-          :style="classificationStyles"
+          </v-card-text>
+        </v-card>
+        <splitpanes
+          horizontal
+          class="flex-grow-1 overflow-hidden"
+          @resize="({ prevPane }) => (editorBoxSize = prevPane.size)"
         >
-          Saving...
-        </v-snackbar>
-        <pre
-          ref="editor"
-          class="editor"
-          @contextmenu.prevent="showExecuteSelectionMenu"
-        ></pre>
-        <v-menu v-model="executeSelectionMenu" :target="[menuX, menuY]">
-          <v-list>
-            <v-list-item
-              :title="currentLineHasCommand ? 'Edit Command' : 'Insert Command'"
-              @click="openCommandEditor"
+          <pane class="editorbox position-relative" :size="editorBoxSize">
+            <v-snackbar
+              v-model="showSave"
+              absolute
+              location="right"
+              :timeout="-1"
+              class="saving apply-top"
+              :style="classificationStyles"
+            >
+              Saving...
+            </v-snackbar>
+            <pre
+              ref="editor"
+              class="editor"
+              @contextmenu.prevent="showExecuteSelectionMenu"
+            ></pre>
+            <v-menu v-model="executeSelectionMenu" :target="[menuX, menuY]">
+              <v-list>
+                <v-list-item
+                  :title="
+                    currentLineHasCommand ? 'Edit Command' : 'Insert Command'
+                  "
+                  @click="openCommandEditor"
+                />
+                <v-divider />
+                <v-list-item
+                  title="Execute Selection"
+                  @click="executeSelection"
+                />
+                <v-list-item
+                  v-if="executionPhase !== 'finishing'"
+                  :title="scriptActive ? 'Goto Line' : 'Run From Line'"
+                  @click="runFromCursor"
+                />
+                <v-list-item
+                  v-if="!scriptActive && pendingStartLine !== null"
+                  title="Clear Goto Line"
+                  data-test="clear-goto-line"
+                  @click="clearPendingStartLine"
+                />
+                <v-list-item
+                  v-if="!scriptActive"
+                  title="Clear Local Breakpoints"
+                  @click="clearBreakpoints"
+                />
+                <v-divider />
+                <v-list-item
+                  title="Toggle Vim mode"
+                  prepend-icon="extras:vim"
+                  @click="toggleVimMode"
+                />
+              </v-list>
+            </v-menu>
+          </pane>
+          <pane id="messages" class="mt-2" :size="100 - editorBoxSize">
+            <div v-if="showDebug" id="debug" class="pa-0">
+              <v-row no-gutters class="flex-nowrap align-center pt-3 pb-2">
+                <v-tooltip :open-delay="600" location="top">
+                  <template #activator="{ props }">
+                    <div v-bind="props" class="mr-2">
+                      <v-btn
+                        color="primary"
+                        style="width: 100px"
+                        text="Step"
+                        append-icon="mdi-step-forward"
+                        :disabled="!liveScriptId"
+                        data-test="step-button"
+                        @click="step"
+                      />
+                    </div>
+                  </template>
+                  <span
+                    >Execute the current line and pause on the next line</span
+                  >
+                </v-tooltip>
+                <v-tooltip :open-delay="600" location="top">
+                  <template #activator="{ props }">
+                    <div v-bind="props" class="d-flex align-center mr-4">
+                      <v-btn
+                        color="primary"
+                        style="width: 100px"
+                        text="Goto"
+                        append-icon="mdi-debug-step-over"
+                        :disabled="gotoDisabled"
+                        data-test="goto-button"
+                        @click="gotoExecutionLine"
+                      />
+                      <v-text-field
+                        v-model="gotoLineNumber"
+                        class="ml-1"
+                        style="width: 80px"
+                        type="number"
+                        min="1"
+                        variant="outlined"
+                        density="compact"
+                        hide-details
+                        label="Line"
+                        data-test="goto-line"
+                        @keydown.enter="gotoExecutionLine"
+                      />
+                    </div>
+                  </template>
+                  <span>{{ gotoTooltip }}</span>
+                </v-tooltip>
+                <v-text-field
+                  ref="debug"
+                  v-model="debug"
+                  variant="outlined"
+                  density="compact"
+                  hide-details
+                  label="Debug"
+                  placeholder="GOTO 32, puts x / print(x), or any script code"
+                  persistent-placeholder
+                  data-test="debug-text"
+                  @keydown="debugKeydown"
+                />
+              </v-row>
+            </div>
+            <script-log-messages
+              id="log-messages"
+              v-model="messages"
+              @sort="messageSortOrder"
             />
-            <v-divider />
-            <v-list-item title="Execute Selection" @click="executeSelection" />
-            <v-list-item
-              v-if="executionPhase !== 'finishing'"
-              :title="scriptActive ? 'Goto Line' : 'Run From Line'"
-              @click="runFromCursor"
-            />
-            <v-list-item
-              v-if="!scriptActive"
-              title="Clear Local Breakpoints"
-              @click="clearBreakpoints"
-            />
-            <v-divider />
-            <v-list-item
-              title="Toggle Vim mode"
-              prepend-icon="extras:vim"
-              @click="toggleVimMode"
-            />
-          </v-list>
-        </v-menu>
-      </pane>
-      <pane id="messages" class="mt-2" :size="100 - editorBoxSize">
-        <div v-if="showDebug" id="debug" class="pa-0">
-          <v-row no-gutters>
-            <v-btn
-              color="primary"
-              style="width: 100px"
-              class="mr-4"
-              text="Step"
-              append-icon="mdi-step-forward"
-              :disabled="!liveScriptId"
-              data-test="step-button"
-              @click="step"
-            />
-            <v-text-field
-              ref="debug"
-              v-model="debug"
-              class="mb-2"
-              variant="outlined"
-              density="compact"
-              hide-details
-              label="Debug"
-              data-test="debug-text"
-              @keydown="debugKeydown"
-            />
-          </v-row>
-        </div>
-        <script-log-messages
-          id="log-messages"
-          v-model="messages"
-          @sort="messageSortOrder"
-        />
+          </pane>
+        </splitpanes>
       </pane>
     </splitpanes>
   </div>
@@ -568,12 +696,19 @@
     type="save"
     api-url="/script-api/scripts"
     require-target-parent-dir
-    :input-filename="filenameOrBlank"
+    :input-filename="saveAsSource || filenameOrBlank"
     @filename="saveAsFilename($event)"
     @error="setError($event)"
     @clear-temp="clearTemp($event)"
   />
   <environment-dialog v-if="showEnvironment" v-model="showEnvironment" />
+  <script-runner-help-dialog
+    v-if="showHelp"
+    v-model="showHelp"
+    :topic="helpTopic"
+    :lifecycle-enabled="lifecycleEnabled"
+    :versions-enabled="scriptVersionsEnabled"
+  />
   <ask-dialog
     v-if="ask.show"
     v-model="ask.show"
@@ -626,6 +761,7 @@
     :details="prompt.details"
     :description="prompt.description"
     :hazardous="prompt.hazardous"
+    :bucket-file="prompt.bucketFile"
     :buttons="prompt.buttons"
     :layout="prompt.layout"
     :multiple="prompt.multiple"
@@ -767,9 +903,11 @@ import PromptDialog from '@/tools/scriptrunner/Dialogs/PromptDialog.vue'
 import ResultsDialog from '@/tools/scriptrunner/Dialogs/ResultsDialog.vue'
 import ScriptEnvironmentDialog from '@/tools/scriptrunner/Dialogs/ScriptEnvironmentDialog.vue'
 import ScriptLifecycleDialog from '@/tools/scriptrunner/Dialogs/ScriptLifecycleDialog.vue'
+import ScriptRunnerHelpDialog from '@/tools/scriptrunner/Dialogs/ScriptRunnerHelpDialog.vue'
 import CommandEditor from '@/components/CommandEditor.vue'
 import SuiteRunner from '@/tools/scriptrunner/SuiteRunner.vue'
 import ScriptLogMessages from '@/tools/scriptrunner/ScriptLogMessages.vue'
+import ScriptFileExplorer from '@/tools/scriptrunner/ScriptFileExplorer.vue'
 import {
   CmdCompleter,
   TlmCompleter,
@@ -798,6 +936,8 @@ const RETRY = 'Retry'
 // rebuilding a 200-row Vuetify table that often adds no visible value at that
 // rate is expensive during output-heavy scripts.
 const OUTPUT_FLUSH_INTERVAL_MS = 500
+// Narrowest the explorer can get (px) and still fit its header buttons
+const EXPLORER_MIN_WIDTH = 220
 // Matches is_complete in script_status_model
 const TERMINAL_STATES = new Set([
   'completed',
@@ -822,6 +962,29 @@ const NAMED_PARAM_REGEX = /\w:\s/
 const PYTHON_IMPORT_REGEX = /^\s*(import|from) /
 const PYTHON_BLOCK_REGEX = /^\s*(if|def|while|else|elif|class).*:\s*$/
 const PYTHON_FSTRING_REGEX = /\(f"/ // f strings
+
+// Lines that never execute so a breakpoint on them would never be hit: blank,
+// comment only, or a line that only closes or continues a block, optionally
+// with a trailing comment. Ruby: end, else, ensure, rescue (with or without an
+// exception list). Python: else:, try:, finally:, except ...:. Either: a line
+// of only closing brackets. These match the line with its comment and
+// surrounding whitespace already removed (see isNonExecutableLine).
+const BLOCK_ONLY_LINE_REGEX =
+  /^(?:end|else|ensure|else:|try:|finally:|[)\]}]*)$/
+const RESCUE_LINE_REGEX = /^rescue\b/
+const EXCEPT_LINE_REGEX = /^except\b/
+
+function isNonExecutableLine(line) {
+  // Cutting at the first # can also cut a string, but what's left then isn't
+  // one of the lines above, so the line still counts as executable
+  const hashIndex = line.indexOf('#')
+  const code = (hashIndex === -1 ? line : line.slice(0, hashIndex)).trim()
+  return (
+    BLOCK_ONLY_LINE_REGEX.test(code) ||
+    RESCUE_LINE_REGEX.test(code) ||
+    (EXCEPT_LINE_REGEX.test(code) && code.endsWith(':'))
+  )
+}
 
 const RUBY_SUITE_TEMPLATE = `require 'openc3/script/suite.rb'
 
@@ -927,6 +1090,8 @@ export default {
     SuiteRunner,
     RunningScripts,
     ScriptLogMessages,
+    ScriptFileExplorer,
+    ScriptRunnerHelpDialog,
     CriticalCmdDialog,
     CommandEditor,
     VersionHistoryDialog,
@@ -1015,6 +1180,9 @@ export default {
       pauseOrRetryButton: PAUSE,
       showEnvironment: false,
       showDebug: false,
+      gotoLineNumber: null,
+      // Line Start runs from, set by Goto before a script starts
+      pendingStartLine: null,
       debug: '',
       debugHistory: [],
       debugHistoryIndex: 0,
@@ -1035,6 +1203,9 @@ export default {
       lockedBy: null,
       showEditingToast: false,
       showSaveAs: false,
+      showHelp: false,
+      helpTopic: 'shortcuts',
+      saveAsSource: null, // File picked in the explorer to Save As, null for the editor
       areYouSure: false,
       subscription: null,
       cable: null,
@@ -1076,6 +1247,7 @@ export default {
         details: '',
         description: '',
         hazardous: '',
+        bucketFile: '',
         buttons: null,
         layout: 'horizontal',
         callback: () => {},
@@ -1134,6 +1306,10 @@ export default {
       criticalCmdUser: null,
       displayCriticalCmd: false,
       editorBoxSize: 50,
+      showExplorer: false,
+      explorerSize: 20,
+      explorerMinSize: 10, // Percent, recalculated from EXPLORER_MIN_WIDTH
+      explorerLoadingFile: null, // File being opened from the explorer
       lockingEnabled: true,
       canApprove: false,
       // Enterprise-only Version History; enabled when the backend has
@@ -1168,6 +1344,45 @@ export default {
     stopDisabled: function () {
       return !this.liveScriptId
     },
+    gotoDisabled: function () {
+      return this.gotoDisabledReason !== null
+    },
+    // Why Goto can't run right now, or null if it can
+    gotoDisabledReason: function () {
+      const line = Number.parseInt(this.gotoLineNumber, 10)
+      if (Number.isNaN(line) || line < 1) {
+        return 'Enter a line number of 1 or more'
+      }
+      if (!this.scriptActive) {
+        // Before start Goto sets the line Start runs from. Suites have no Start.
+        if (this.suiteRunner) {
+          return 'Suites run from the suite buttons, so Goto cannot set a start line'
+        }
+        if (this.startOrGoDisabled) {
+          return 'Start is not available right now'
+        }
+        return null
+      }
+      // Goto repositions execution without running, so only while stopped on a line
+      if (!this.stoppedOnLine) {
+        return 'Pause the script before using Goto'
+      }
+      return null
+    },
+    // A live script stopped on a line, the only time the backend accepts
+    // goto and execute selection
+    stoppedOnLine: function () {
+      return (
+        !!this.liveScriptId &&
+        ['paused', 'breakpoint', 'error'].includes(this.state)
+      )
+    },
+    gotoTooltip: function () {
+      if (!this.scriptActive) {
+        return 'Set the line Start runs from. Click a line in the editor to fill in its number.'
+      }
+      return 'Move execution to this line without running it. Click a line in the editor to fill in its number. Also available by right-clicking a line and choosing Goto Line.'
+    },
     stateTimer: function () {
       if (this.state === 'waiting' || this.state === 'paused') {
         return `${this.state} ${this.waitingTime}s`
@@ -1181,11 +1396,13 @@ export default {
     },
     stateColorClass: function () {
       // All possible states: spawning, init, running, paused, waiting, breakpoint,
-      // error, crashed, stopped, completed, completed_errors, killed
+      // error, crashed, stopped, completed, completed_errors, killed, plus
+      // 'start failed' set by start() when the run request is rejected
       if (
         this.state === 'error' ||
         this.state === 'crashed' ||
-        this.state === 'killed'
+        this.state === 'killed' ||
+        this.state === 'start failed'
       ) {
         return 'script-state-red'
       } else if (this.state === 'completed_errors') {
@@ -1202,6 +1419,21 @@ export default {
       const filenames = Object.keys(this.files)
       filenames.push(this.fullFilename) // Make sure the currently shown filename is last
       return [...new Set(filenames)] // ensure unique
+    },
+    // Filename shown in the editor without the ' *' modified marker,
+    // highlighted in the explorer
+    explorerActiveFile: function () {
+      if (!this.filenameSelect || this.filenameSelect === NEW_FILENAME) {
+        return null
+      }
+      const name = this.filenameSelect
+      return name.endsWith('*') ? name.slice(0, -1).trimEnd() : name
+    },
+    // Files seen by the running script whose contents are loaded
+    runningFiles: function () {
+      return Object.keys(this.files).filter(
+        (name) => this.files[name] && !this.files[name].pending,
+      )
     },
     environmentModified: function () {
       return this.scriptEnvironment.env.length > 0
@@ -1301,6 +1533,7 @@ export default {
             {
               label: 'Open File',
               icon: 'mdi-folder-open',
+              shortcut: 'Mod+O',
               disabled: this.scriptActive,
               command: () => {
                 this.openFileWithConfirm()
@@ -1318,6 +1551,7 @@ export default {
             {
               label: 'Save File',
               icon: 'mdi-content-save',
+              shortcut: 'Mod+S',
               disabled:
                 this.scriptActive || this.readOnlyUser || this.scriptApproved,
               tooltip: this.scriptApproved
@@ -1330,6 +1564,7 @@ export default {
             {
               label: 'Save As...',
               icon: 'mdi-content-save',
+              shortcut: 'Mod+Shift+S',
               disabled: this.scriptActive || this.readOnlyUser,
               command: () => {
                 this.saveAs()
@@ -1491,13 +1726,6 @@ export default {
               divider: true,
             },
             {
-              label: 'Toggle Debug',
-              icon: 'mdi-bug',
-              command: () => {
-                this.toggleDebug()
-              },
-            },
-            {
               label: 'Toggle Disconnect',
               icon: 'mdi-connection',
               disabled: this.scriptActive,
@@ -1546,6 +1774,32 @@ export default {
                   },
                 ]
               : []),
+          ],
+        },
+        {
+          label: 'Help',
+          items: [
+            {
+              label: 'Shortcuts',
+              icon: 'mdi-keyboard',
+              command: () => this.openHelp('shortcuts'),
+            },
+            {
+              label: 'Goto / Execute Selection',
+              icon: 'mdi-cursor-text',
+              command: () => this.openHelp('selection'),
+            },
+            { divider: true },
+            {
+              label: 'Script Lifecycle',
+              icon: 'mdi-list-status',
+              command: () => this.openHelp('lifecycle'),
+            },
+            {
+              label: 'Script Versioning',
+              icon: 'mdi-history',
+              command: () => this.openHelp('versioning'),
+            },
           ],
         },
       ]
@@ -1778,6 +2032,12 @@ export default {
     this.editor.focus()
 
     this.editor.on('guttermousedown', this.toggleBreakpoint)
+    // Clicking a line fills in the Goto line number. Only user clicks count:
+    // markLine moves the cursor on every line event, which would overwrite a
+    // number the user typed.
+    this.editor.on('click', () => {
+      this.gotoLineNumber = this.editor.getCursorPosition().row + 1
+    })
     // We listen to tokenizerUpdate rather than change because this
     // is the background process that updates as changes are processed
     // while change fires immediately before the UndoManager is updated.
@@ -1791,9 +2051,27 @@ export default {
     this.editor.session.on('change', ($event, session) => {
       sleepAnnotator.annotate($event, session)
       this.updateBreakpoints($event, session)
+      // Line numbers may have shifted, so a Goto start line could now point at
+      // the wrong line
+      if (!this.scriptActive) {
+        this.clearPendingStartLine()
+      }
     })
 
-    this.editor.container.addEventListener('resize', this.doResize)
+    // Ace doesn't track its container size so resize whenever the layout
+    // changes it (explorer toggle/drag animate the pane width)
+    this.editorResizeObserver = new ResizeObserver(this.doResize)
+    this.editorResizeObserver.observe(this.editor.container)
+    // Pane sizes are percentages, so the explorer's minimum has to be
+    // recalculated whenever the window (and so the split) changes width.
+    // The inline layout (Notebooks script steps) has no explorer split, and
+    // throwing here would skip the rest of mounted (cable, inline body).
+    if (!this.inline) {
+      this.explorerSplitObserver = new ResizeObserver(([entry]) => {
+        this.updateExplorerMinSize(entry.contentRect.width)
+      })
+      this.explorerSplitObserver.observe(this.$refs.explorerSplit.$el)
+    }
     // Listen on window (not editor.container) so Ctrl-S saves regardless of
     // where focus is — attaching to the editor only caught the key while the
     // cursor was in the editor, which made saving feel inconsistent after
@@ -1802,6 +2080,15 @@ export default {
 
     this.cable = new Cable('/script-api/cable')
 
+    if (!this.inline && localStorage['script_runner__explorer']) {
+      try {
+        const explorer = JSON.parse(localStorage['script_runner__explorer'])
+        this.showExplorer = explorer.show === true
+        if (explorer.size) this.explorerSize = explorer.size
+      } catch {
+        // Keep the defaults
+      }
+    }
     if (!this.inline && localStorage['script_runner__recent']) {
       // Rebuild the command since that doesn't get stringified
       this.recent = JSON.parse(localStorage['script_runner__recent']).map(
@@ -1823,14 +2110,12 @@ export default {
           await this.reloadFile(false)
         }
       }
-    } else {
-      if (this.body) {
-        this.editor.setValue(this.body)
-        this.editor.clearSelection()
-        // If initialFilename is provided, use it for path resolution
-        if (this.initialFilename) {
-          this.filename = this.initialFilename
-        }
+    } else if (this.body) {
+      this.editor.setValue(this.body)
+      this.editor.clearSelection()
+      // If initialFilename is provided, use it for path resolution
+      if (this.initialFilename) {
+        this.filename = this.initialFilename
       }
     }
     this.updateInterval = setInterval(() => {
@@ -1842,6 +2127,8 @@ export default {
       sessionStorage.setItem('script_runner__script_id', this.scriptId)
     }
     window.removeEventListener('keydown', this.keydown)
+    this.editorResizeObserver.disconnect()
+    this.explorerSplitObserver?.disconnect()
     this.editor.destroy()
     this.editor.container.remove()
   },
@@ -1935,6 +2222,78 @@ export default {
     },
     doResize() {
       this.editor.resize()
+    },
+    persistExplorer() {
+      localStorage['script_runner__explorer'] = JSON.stringify({
+        show: this.showExplorer,
+        size: this.explorerSize,
+      })
+    },
+    setShowExplorer(show) {
+      this.showExplorer = show
+      this.persistExplorer()
+    },
+    updateExplorerMinSize(width) {
+      if (!width) return // Not laid out (e.g. hidden tab)
+      this.explorerMinSize = Math.min(
+        50, // The explorer's max-size
+        Math.max(10, (EXPLORER_MIN_WIDTH / width) * 100),
+      )
+      if (this.explorerSize < this.explorerMinSize) {
+        this.explorerSize = this.explorerMinSize
+      }
+    },
+    explorerResize({ panes }) {
+      if (this.showExplorer && panes.length > 1) {
+        this.explorerSize = panes[0].size
+      }
+    },
+    // Called when a file is picked in the explorer
+    async navigatorSelect(filename) {
+      if (this.scriptActive) {
+        // While running, the explorer works like the filename dropdown
+        // and only shows files the script has already loaded
+        if (this.files[filename] && !this.files[filename].pending) {
+          this.filenameSelect = filename
+          this.fileNameChanged(filename)
+        }
+        return
+      }
+      if (filename === this.filename) return
+      const confirmed = await this.confirmUnsavedChanges()
+      if (confirmed) {
+        await this.openScript(filename)
+      }
+    },
+    async openScript(filename) {
+      const epoch = ++this.sessionEpoch
+      // Suites can take a moment since the server parses them on open
+      this.explorerLoadingFile = filename
+      try {
+        const response = await Api.get(`/script-api/scripts/${filename}`)
+        if (epoch !== this.sessionEpoch) return
+        const file = { name: filename, contents: response.data.contents }
+        if (response.data.suites) {
+          file['suites'] = JSON.parse(response.data.suites)
+        }
+        if (response.data.error) {
+          file['error'] = response.data.error
+        }
+        if (response.data.success) {
+          file['success'] = response.data.success
+        }
+        const locked = response.data.locked
+        const breakpoints = response.data.breakpoints
+        this.setFile({ file, locked, breakpoints })
+      } catch (error) {
+        if (epoch !== this.sessionEpoch) return
+        this.setError(`Failed to open ${filename}. ${error}`)
+      } finally {
+        // A newer open owns the indicator if it started while we waited
+        if (this.explorerLoadingFile === filename) {
+          this.explorerLoadingFile = null
+        }
+      }
     },
     scriptDisconnect() {
       if (this.subscription) {
@@ -2073,6 +2432,11 @@ export default {
       this.doResize()
     },
     showExecuteSelectionMenu: function ($event) {
+      // While a script runs (or waits on a prompt) none of the menu actions
+      // apply, so the menu only opens when idle or stopped on a line
+      if (this.scriptActive && !this.stoppedOnLine) {
+        return
+      }
       this.menuX = $event.pageX
       this.menuY = $event.pageY
       // Check if the current line contains a command
@@ -2138,11 +2502,16 @@ export default {
         return
       }
       const row = $event.getDocumentPosition().row
-      if ($event.editor.session.getBreakpoints(row, 0)[row]) {
-        $event.editor.session.clearBreakpoint(row)
-      } else {
-        $event.editor.session.setBreakpoint(row)
+      const session = $event.editor.session
+      if (session.getBreakpoints(row, 0)[row]) {
+        // Always allow clearing, even if the line has since become blank
+        session.clearBreakpoint(row)
+      } else if (this.canBreakOnRow(row, session)) {
+        session.setBreakpoint(row)
       }
+    },
+    canBreakOnRow: function (row, session = this.editor.session) {
+      return !isNonExecutableLine(session.getLine(row))
     },
     updateBreakpoints: function ($event, session) {
       if ($event.lines.length <= 1) {
@@ -2182,9 +2551,13 @@ export default {
     },
     restoreBreakpoints: function (filename) {
       this.clearBreakpoints()
-      this.breakpoints[filename]?.forEach((breakpoint) => {
-        this.editor.session.setBreakpoint(breakpoint)
-      })
+      // Skip saved breakpoints on lines that can no longer be hit, for
+      // example after the file was edited elsewhere
+      this.breakpoints[filename]
+        ?.filter((breakpoint) => this.canBreakOnRow(breakpoint))
+        .forEach((breakpoint) => {
+          this.editor.session.setBreakpoint(breakpoint)
+        })
     },
     deleteAllBreakpoints: function () {
       this.$dialog
@@ -2207,6 +2580,15 @@ export default {
       }
     },
     async keydown(event) {
+      if (
+        !this.inline &&
+        (event.metaKey || event.ctrlKey) &&
+        event.key?.toLowerCase() === 'o'
+      ) {
+        event.preventDefault() // Don't open the browser's file picker
+        if (!this.scriptActive) this.openFileWithConfirm()
+        return
+      }
       // Don't ever save if running or readonly
       if (this.scriptActive || this.editor.getReadOnly() === true) {
         return
@@ -2445,8 +2827,10 @@ export default {
     environmentHandler: function (event) {
       this.scriptEnvironment.env = event
     },
-    startHandler: function () {
-      this.start()
+    startHandler: async function () {
+      const startLine = this.pendingStartLine
+      this.pendingStartLine = null
+      await this.start(null, null, startLine)
     },
     async start(
       event = null,
@@ -2497,6 +2881,10 @@ export default {
           this.scriptStart(response.data)
         })
         .catch((error) => {
+          // The script never started, so no event will replace the
+          // 'Connecting...' set by initScriptStart(). The axios interceptor
+          // shows the reason in the error banner.
+          this.state = 'start failed'
           this.scriptComplete()
         })
     },
@@ -2514,7 +2902,25 @@ export default {
         console.error,
       )
     },
+    // False when the user picked a different file in the Filename dropdown
+    // while running, e.g. to look at a file further up the call stack
+    viewingRunningFile() {
+      if (!this.currentFilename || !this.filenameSelect) return true
+      return (
+        this.filenameSelect.replace(/\*$/, '').trimEnd() ===
+        this.currentFilename
+      )
+    },
+    // Switch the editor back to the running file so the user sees where
+    // execution is after they step, pause or retry
+    showRunningFile() {
+      if (!this.viewingRunningFile()) {
+        this.filenameSelect = this.currentFilename
+        this.fileNameChanged(this.currentFilename)
+      }
+    },
     pauseOrRetry() {
+      this.showRunningFile()
       if (this.pauseOrRetryButton === PAUSE) {
         Api.post(`/script-api/running-script/${this.scriptId}/pause`).catch(
           console.error,
@@ -2530,8 +2936,43 @@ export default {
       await Api.post(`/script-api/running-script/${this.scriptId}/stop`)
     },
     async step() {
+      this.showRunningFile()
       if (this.liveScriptId) {
         await Api.post(`/script-api/running-script/${this.liveScriptId}/step`)
+      }
+    },
+    gotoExecutionLine() {
+      if (this.gotoDisabled) {
+        return
+      }
+      const line = Number.parseInt(this.gotoLineNumber, 10)
+      if (this.scriptActive) {
+        // The backend errors on a line past the end of the file, so check here
+        const lastLine = this.editor.session.getLength()
+        if (line > lastLine) {
+          this.$notify.caution({
+            title: `Cannot goto line ${line}`,
+            body: `${this.currentFilename || 'The script'} has ${lastLine} lines`,
+          })
+          return
+        }
+        this.executeRange(line)
+      } else {
+        this.setPendingStartLine(line)
+      }
+    },
+    setPendingStartLine(line) {
+      const lastLine = this.editor.session.getLength()
+      const startLine = Math.min(line, lastLine)
+      this.pendingStartLine = startLine
+      this.gotoLineNumber = startLine
+      // markLine also moves the cursor to the line
+      this.markLine(startLine, 'startLine')
+    },
+    clearPendingStartLine() {
+      if (this.pendingStartLine !== null) {
+        this.pendingStartLine = null
+        this.removeAllMarkers()
       }
     },
     // This is called by processLine no matter the current state
@@ -2567,6 +3008,9 @@ export default {
         const cached = this.files[data.filename]
         if (cached && !cached.pending) {
           this.currentFilename = data.filename
+          // The fullFilename watcher does this too, but only after this
+          // returns, and viewingRunningFile() below needs it now
+          this.filenameSelect = data.filename
           this.setEditorContent(cached.content)
           this.restoreBreakpoints(data.filename)
         } else if (!cached) {
@@ -2627,7 +3071,7 @@ export default {
           this.startOrGoDisabled = false
           this.pauseOrRetryButton = PAUSE
 
-          if (display) {
+          if (display && this.viewingRunningFile()) {
             this.markLine(data.line_no, 'running')
           }
           this.files[data.filename].lineNo = data.line_no
@@ -2642,20 +3086,33 @@ export default {
         case 'breakpoint':
           this.handleWaiting()
           this.startOrGoDisabled = false
-          if (display) {
+          // Fatal errors don't always have a filename set
+          if (data.filename && this.files[data.filename]) {
+            this.files[data.filename].lineNo =
+              data.line_no > 0 ? data.line_no : 1
+          }
+          // Don't mark the running file's line in a file further up the call
+          // stack that the user picked from the Filename dropdown. The paused
+          // line is republished about once a second.
+          if (display && this.viewingRunningFile()) {
             // Only fetch markers here: this is the sole case that reads
             // them, and it's off the per-line hot path
             const markers = this.editor.session.getMarkers()
             const existing = Object.keys(markers).filter(
               (key) => markers[key].clazz === `${this.state}Marker`,
             )
-            if (existing.length === 0) {
-              let line = data.line_no > 0 ? data.line_no : 1
+            const line = data.line_no > 0 ? data.line_no : 1
+            // Re-mark when the line or file changed while staying in the same
+            // state. Goto while paused goes straight from paused on one line to
+            // paused on another, so an existing marker isn't enough. The
+            // once-a-second republish of the same line still skips, so it
+            // doesn't scroll the editor back while the user looks around.
+            if (
+              existing.length === 0 ||
+              this.highlightedLine !== line ||
+              this.highlightedFilename !== this.currentFilename
+            ) {
               this.markLine(line, this.state)
-              // Fatal errors don't always have a filename set
-              if (data.filename) {
-                this.files[data.filename].lineNo = line
-              }
             }
           }
           break
@@ -2808,13 +3265,14 @@ export default {
             case 'clearallscreens':
               this.screens = []
               break
-            case 'downloadfile':
+            case 'downloadfile': {
               // Make a link and then 'click' on it to start the download
               const link = document.createElement('a')
               link.href = window.location.origin + data.url
               link.setAttribute('download', data.filename)
               link.click()
               break
+            }
             case 'opentab':
               window.open(data.url, '_blank')
               break
@@ -3005,6 +3463,7 @@ export default {
       this.prompt.details = ''
       this.prompt.description = ''
       this.prompt.hazardous = ''
+      this.prompt.bucketFile = ''
       this.prompt.buttons = []
       this.prompt.multiple = null
       // Shared optional kwargs (only the prompt-family dialogs read these;
@@ -3066,6 +3525,7 @@ export default {
           break
         case 'prompt':
           this.prompt.message = data.args[0]
+          this.prompt.bucketFile = data.kwargs?.bucket_file || ''
           this.prompt.buttons = [{ text: 'Ok', value: 'Ok' }]
           this.prompt.callback = this.promptDialogCallback
           this.prompt.show = true
@@ -3073,10 +3533,7 @@ export default {
         case 'combo_box':
         case 'check_box':
           // check_box is always multiple choice, combo_box is single choice unless kwargs.multiple is set to true
-          if (
-            data.method === 'check_box' ||
-            (data.kwargs && data.kwargs.multiple)
-          ) {
+          if (data.method === 'check_box' || data.kwargs?.multiple) {
             this.prompt.multiple = true
           }
           this.prompt.message = data.args[0]
@@ -3115,9 +3572,8 @@ export default {
         case 'open_bucket_dialog':
           this.bucket.title = data.args[0]
           this.bucket.message = data.args[1]
-          this.bucket.defaultPath =
-            (data.kwargs && data.kwargs.default_path) || null
-          this.bucket.filter = (data.kwargs && data.kwargs.filter) || null
+          this.bucket.defaultPath = data.kwargs?.default_path || null
+          this.bucket.filter = data.kwargs?.filter || null
           this.bucket.show = true
           break
         // This is called continuously by the backend
@@ -3125,7 +3581,7 @@ export default {
         case 'open_files_dialog':
           this.file.title = data.args[0]
           this.file.message = data.args[1]
-          if (data.kwargs && data.kwargs.filter) {
+          if (data.kwargs?.filter) {
             this.file.filter = data.kwargs.filter
           }
           if (data.method == 'open_files_dialog') {
@@ -3485,24 +3941,22 @@ export default {
             // Menu driven saves on a new file should prompt SaveAs
             this.saveAs()
             return
-          } else {
+          } else if (this.tempFilename === null) {
             // start or auto with NEW_FILENAME
-            if (this.tempFilename === null) {
-              let language = this.detectLanguage()
-              if (language === 'unknown') {
-                language = AceEditorUtils.getDefaultScriptingLanguage()
-              }
-              const ext = { ruby: 'rb', python: 'py' }[language]
-              if (!ext) {
-                // No autosave for unknown language
-                return
-              }
-              const uuid = crypto.randomUUID().split('-')[0]
-              const timestamp = format(Date.now(), 'yyyy_MM_dd_HH_mm_ss_SSS')
-              this.tempFilename = `${TEMP_FOLDER}/${timestamp}_${uuid}_temp.${ext}`
-              this.filename = this.tempFilename
-              this.addToRecent(this.filename)
+            let language = this.detectLanguage()
+            if (language === 'unknown') {
+              language = AceEditorUtils.getDefaultScriptingLanguage()
             }
+            const ext = { ruby: 'rb', python: 'py' }[language]
+            if (!ext) {
+              // No autosave for unknown language
+              return
+            }
+            const uuid = crypto.randomUUID().split('-')[0]
+            const timestamp = format(Date.now(), 'yyyy_MM_dd_HH_mm_ss_SSS')
+            this.tempFilename = `${TEMP_FOLDER}/${timestamp}_${uuid}_temp.${ext}`
+            this.filename = this.tempFilename
+            this.addToRecent(this.filename)
           }
         }
         this.showSave = true
@@ -3539,6 +3993,7 @@ export default {
                 this.showSuiteError = true
               }
               this.fileModified = ''
+              this.$refs.explorer?.refreshFile(this.filename)
               setTimeout(() => {
                 this.showSave = false
               }, 2000)
@@ -3572,11 +4027,60 @@ export default {
         this.setError('Attempt to save file when not allowed')
       }
     },
+    openHelp(topic) {
+      this.helpTopic = topic
+      this.showHelp = true
+    },
     saveAs() {
+      this.saveAsSource = null
       this.showSaveAs = true
     },
+    // Save As from the explorer context menu. The open file goes through
+    // the normal Save As so unsaved edits are kept, any other file is copied.
+    explorerSaveAs(filename) {
+      if (filename === this.filename) {
+        this.saveAs()
+        return
+      }
+      this.saveAsSource = filename
+      this.showSaveAs = true
+    },
+    async copyScript(source, filename) {
+      try {
+        const response = await Api.get(`/script-api/scripts/${source}`)
+        // Reading a script locks it for us. We only wanted the contents so
+        // release the lock unless someone else already held it.
+        if (!response.data.locked) {
+          Api.post(`/script-api/scripts/${source}/unlock`).catch(console.error)
+        }
+        await Api.post(`/script-api/scripts/${filename}`, {
+          data: { text: response.data.contents, breakpoints: [] },
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'Ignore-Errors': '403',
+          },
+        })
+        this.$refs.explorer?.refreshFile(filename)
+        this.alertType = 'info'
+        this.alertText = `Saved ${source} as ${filename}`
+        this.showAlert = true
+      } catch (error) {
+        const message = error.response?.data?.message || error
+        this.setError(`Failed to save ${source} as ${filename}. ${message}`)
+      }
+    },
     async saveAsFilename(filename) {
-      this.filename = filename.replace(/\*$/, '')
+      filename = filename.replace(/\*$/, '')
+      if (this.saveAsSource) {
+        const source = this.saveAsSource
+        this.saveAsSource = null
+        await this.copyScript(source, filename)
+        return
+      }
+      // We're done editing the old file so release its lock
+      if (filename !== this.filename) this.unlockFile()
+      this.filename = filename
       this.currentFilename = null
       // The lifecycle state belongs to the file, not the editor contents,
       // so clear it before saving under the new name. The server still
@@ -3610,6 +4114,7 @@ export default {
         .then((response) => {
           this.removeFromRecent(filename)
           this.newFile()
+          this.$refs.explorer?.refresh(filename.split('/')[0])
         })
         .catch((error) => {
           if (error !== true) {
@@ -3682,6 +4187,40 @@ export default {
     toggleDisconnect() {
       this.showDisconnect = !this.showDisconnect
     },
+    // Parses a debug prompt goto. Returns null if the text is not a goto,
+    // otherwise { line } where line is null unless the goto is a bare line
+    // number such as GOTO 32 or goto(32)
+    parseDebugGoto(text) {
+      let args = text.trim()
+      if (!/^goto(?=[\s(]|$)/i.test(args)) {
+        return null
+      }
+      args = args.slice(4).trim()
+      if (args.startsWith('(') && args.endsWith(')')) {
+        args = args.slice(1, -1).trim()
+      }
+      return { line: /^\d+$/.test(args) ? Number.parseInt(args, 10) : null }
+    },
+    // Before start, GOTO <line> sets the line Start runs from. Anything else
+    // can't run yet, so say why rather than silently ignoring it.
+    setStartLineFromDebugGoto(gotoTarget) {
+      if (gotoTarget.line === null) {
+        this.$notify.caution({
+          title: 'Goto not set',
+          body: 'Before Start, GOTO only takes a line number in this file, for example GOTO 12',
+        })
+        return
+      }
+      this.gotoLineNumber = gotoTarget.line
+      if (this.gotoDisabled) {
+        this.$notify.caution({
+          title: 'Goto not set',
+          body: this.gotoDisabledReason,
+        })
+        return
+      }
+      this.setPendingStartLine(this.gotoLineNumber)
+    },
     debugKeydown(event) {
       if (event.key === 'Escape') {
         this.debug = ''
@@ -3689,6 +4228,10 @@ export default {
       } else if (event.key === 'Enter') {
         this.debugHistory.push(this.debug)
         this.debugHistoryIndex = this.debugHistory.length
+        const gotoTarget = this.parseDebugGoto(this.debug)
+        if (!this.scriptActive && gotoTarget !== null) {
+          this.setStartLineFromDebugGoto(gotoTarget)
+        }
         // Post the code to /debug, output is processed by receive()
         if (this.liveScriptId) {
           Api.post(`/script-api/running-script/${this.liveScriptId}/debug`, {
@@ -3756,15 +4299,6 @@ export default {
     onVersionRestored: function () {
       this.reloadFile()
     },
-    backToNewScript: async function () {
-      // Disconnect from the current script
-      this.scriptDisconnect()
-      // Clear script-related state
-      this.removeAllMarkers()
-      await this.scriptComplete()
-      // Create a new blank script
-      this.newFile()
-    },
     screenId(id) {
       return 'scriptRunnerScreen' + id
     },
@@ -3800,6 +4334,12 @@ hr {
 
 #sr-controls {
   padding: 0px;
+}
+
+/* Splitpanes animates pane widths, which makes Ace stretch while the
+   explorer is shown or hidden, so snap instantly like VS Code */
+.explorer-split > .splitpanes__pane {
+  transition: none;
 }
 
 .editor {
@@ -3859,6 +4399,14 @@ hr {
   border-style: solid;
   border-color: red;
   background: rgba(0, 255, 0, 0.5);
+  z-index: 20;
+}
+
+.startLineMarker {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px dashed rgba(0, 140, 255, 1);
+  background: rgba(0, 140, 255, 0.15);
   z-index: 20;
 }
 

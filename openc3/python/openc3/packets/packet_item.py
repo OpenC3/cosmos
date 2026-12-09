@@ -24,6 +24,9 @@ class PacketItem(StructureItem):
     # The allowable state colors
     VALID_STATE_COLORS = ["GREEN", "YELLOW", "RED"]
 
+    # Default values (case insensitive) meaning a REQUIRED parameter has no default
+    NIL_DEFAULTS = ("NIL", "NONE", "NULL")
+
     # See StructureItem for why slots are used
     __slots__ = (
         "__format_string",
@@ -321,6 +324,11 @@ class PacketItem(StructureItem):
     def limits_values(self):
         return self.__limits.values if self.__limits is not None else None
 
+    # The change limits type without creating PacketItemLimits
+    @property
+    def limits_change_type(self):
+        return self.__limits.change_type if self.__limits is not None else None
+
     @limits.setter
     def limits(self, limits):
         if limits is not None:
@@ -437,11 +445,18 @@ class PacketItem(StructureItem):
         if limits:
             if limits.values:
                 for limits_set, limits_values in limits.values.items():
-                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} {limits_values[0]} {limits_values[1]} {limits_values[2]} {limits_values[3]}"
-                    if len(limits_values) > 4:
+                    # Undefined red and yellow limits are written as NONE
+                    red_yellow = " ".join("NONE" if value is None else str(value) for value in limits_values[0:4])
+                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} {red_yellow}"
+                    if len(limits_values) > 4 and limits_values[4] is not None and limits_values[5] is not None:
                         config += f" {limits_values[4]} {limits_values[5]}\n"
                     else:
                         config += "\n"
+            elif limits.change_type:
+                config += f"    LIMITS DEFAULT {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} {limits.change_type} {limits.change_color}"
+                if limits.change_type == "SEQUENCE" and limits.sequence_step != 1:
+                    config += f" {limits.sequence_step}"
+                config += "\n"
             if limits.response:
                 config += limits.response.to_config()
 
@@ -494,10 +509,11 @@ class PacketItem(StructureItem):
         else:
             config["limits"]["enabled"] = False
         if item_limits:
-            if item_limits.values:
+            if item_limits.values or item_limits.change_type:
                 config["limits"]["persistence_setting"] = item_limits.persistence_setting
                 if item_limits.response:
-                    config["limits"]["response"] = item_limits.response
+                    config["limits"]["response"] = str(item_limits.response)
+            if item_limits.values:
                 for limits_set, limits_values in item_limits.values.items():
                     limits = {}
                     limits["red_low"] = limits_values[0]
@@ -508,6 +524,13 @@ class PacketItem(StructureItem):
                         limits["green_low"] = limits_values[4]
                         limits["green_high"] = limits_values[5]
                     config["limits"][limits_set] = limits
+            elif item_limits.change_type:
+                config["limits"]["DEFAULT"] = {
+                    "change_type": item_limits.change_type,
+                    "change_color": item_limits.change_color,
+                }
+                if item_limits.change_type == "SEQUENCE":
+                    config["limits"]["DEFAULT"]["sequence_step"] = item_limits.sequence_step
             if item_limits.response:
                 config["limits_response"] = item_limits.response.as_json()
 
@@ -527,7 +550,12 @@ class PacketItem(StructureItem):
             config = "  PARAMETER "
         config += f"{quote_if_necessary(self.name)} {self.bit_offset} {self.bit_size} {self.data_type} "
 
-        if self.data_type == "BLOCK" or self.data_type == "STRING":
+        if value is None:
+            # Only REQUIRED parameters have no default. Only numeric types have a range.
+            if self.data_type in ("INT", "UINT", "FLOAT"):
+                config += f"{self.minimum} {self.maximum} "
+            val_string = "nil"
+        elif self.data_type == "BLOCK" or self.data_type == "STRING":
             if not value.isascii():
                 val_string = "0x" + simple_formatted(value)
             else:

@@ -42,7 +42,7 @@ jobs:
     environment: Release # See https://github.com/OpenC3/cosmos/settings/environments
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@dc2769abcc0fcfbadfc1df54081c1608579ef6b2 # v2.22.2
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: audit
 
@@ -50,7 +50,7 @@ jobs:
         with:
           token: ${{ secrets.QA_PAT }}
       - name: Set up Ruby 3.4
-        uses: ruby/setup-ruby@7f797815d8adceb1c412e7abefdd1ab4abc47a5f # v1.335.0
+        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
         with:
           ruby-version: 3.4
           bundler-cache: false # runs 'bundle install' and caches installed gems automatically
@@ -58,15 +58,12 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      # uv builds the openc3 Python package itself (uv_build backend), so the
+      # release needs no dependency sync and no separate build tooling
+      - name: Set up uv and Python
+        uses: ./.github/actions/setup-uv-python
         with:
-          python-version: "3.12"
-      - name: Install dependencies
-        working-directory: openc3/python
-        run: |
-          python -m pip install --upgrade pip
-          pip install build
+          sync: "false"
       - name: login to ironbank
         # This `shell` line is required to get around a known issue: https://github.com/actions/runner/issues/241#issuecomment-745902718
         shell: 'script -q -e -c "bash {0}"'
@@ -77,12 +74,12 @@ jobs:
           IRONBANK_REGISTRY_CLI: ${{ secrets.IRONBANK_REGISTRY_CLI }}
         run: echo "$IRONBANK_REGISTRY_CLI" | docker login registry1.dso.mil -u jmthomas --password-stdin
       - name: Login to DockerHub
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Login to the GitHub Container registry
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -103,8 +100,8 @@ jobs:
           tagging_message: "v${{ github.event.inputs.version }}"
       - name: Build Python Package
         working-directory: openc3/python
-        run: python -m build
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        run: uv build
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11
       - name: Build pnpm Packages
@@ -154,17 +151,36 @@ jobs:
         working-directory: scripts/release
         env:
           GEM_HOST_API_KEY: ${{ secrets.GEM_HOST_API_KEY }}
+      # Submit the demo plugin gem from extract_gems.sh to the OpenC3 Store
+      # (https://store.openc3.com/plugins/openc3-cosmos-demo). A store admin must
+      # approve the new version before it shows. The script skips pre-releases.
+      # The OPENC3_API_TOKEN secret is the API key of the shared store account
+      # that manages the demo plugin. Keep it a shared account, not a
+      # person's: the store won't let anyone approve a
+      # version they submitted, or even show it to them on the review page. The
+      # script reads it as OPENC3_STORE_API_TOKEN because COSMOS's own API token
+      # is also called OPENC3_API_TOKEN. We continue on
+      # error so a store outage doesn't block the version update. To submit by
+      # hand, or to submit older releases, run from scripts/release:
+      #   OPENC3_STORE_API_TOKEN=... ./publish_store_plugin.sh <version>...
+      - name: publish demo plugin to the OpenC3 Store
+        continue-on-error: true
+        run: ./publish_store_plugin.sh "$OPENC3_RELEASE_VERSION"
+        working-directory: scripts/release
+        env:
+          OPENC3_STORE_API_TOKEN: ${{ secrets.OPENC3_API_TOKEN }}
+          OPENC3_RELEASE_VERSION: ${{ github.event.inputs.version }}
       # Publish python package. We continue on error here because we don't want a failure to block the version update.
       # We're using trusted publishing for the python package which is defined at
       #   https://pypi.org/manage/project/openc3/settings/publishing/
       # This references our Release environment: https://github.com/OpenC3/cosmos/settings/environments
       # If the publish fails for some reason you can manually build and publish by running
-      #   cd openc3/python
-      #   python3 -m venv venv
-      #   source venv/bin/activate
-      #   python3 -m pip install build twine
-      #   python3 -m build
-      #   python3 -m twine upload dist/*
+      # the commands below. Build from a fresh clone, not a working tree: uv build
+      # ships every file under openc3/, including untracked and gitignored ones.
+      #   git clone --depth 1 --branch v<version> https://github.com/OpenC3/cosmos.git
+      #   cd cosmos/openc3/python
+      #   uv build
+      #   uv publish
       - name: Publish python package
         continue-on-error: true
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
@@ -209,3 +225,28 @@ jobs:
       - uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c # v7.2.1
         with:
           commit_message: "[Github Action] Update version to ${{ github.event.inputs.next_version }}"
+      # Releases run from a release/* branch because main is protected and
+      # rejects the version commits. Open a PR to bring those commits back to
+      # main, or the _Coming Soon_ replacements and the next version never
+      # land there.
+      - name: Open a PR to merge the release branch back
+        if: ${{ github.ref_name != github.event.repository.default_branch }}
+        env:
+          GH_TOKEN: ${{ secrets.QA_PAT }}
+          RELEASE_BRANCH: ${{ github.ref_name }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          VERSION: ${{ github.event.inputs.version }}
+          NEXT_VERSION: ${{ github.event.inputs.next_version }}
+        run: |
+          existing=$(gh pr list --head "$RELEASE_BRANCH" --base "$BASE_BRANCH" --state open --json url --jq '.[0].url')
+          if [ -n "$existing" ]; then
+            echo "Merge-back PR already open: $existing"
+            exit 0
+          fi
+          gh pr create \
+            --head "$RELEASE_BRANCH" \
+            --base "$BASE_BRANCH" \
+            --title "chore(release): merge $RELEASE_BRANCH back to $BASE_BRANCH" \
+            --body "Brings the v$VERSION release commits back to \`$BASE_BRANCH\`: \`_Coming Soon_\` markers become $VERSION and the version moves to $NEXT_VERSION. Merge with a merge commit (not squash) so the \`v$VERSION\` tag stays reachable from \`$BASE_BRANCH\`.
+
+          Release notes: None"

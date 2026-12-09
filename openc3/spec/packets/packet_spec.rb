@@ -1193,7 +1193,7 @@ module OpenC3
         expect(p.get_item("TEST2").limits.enabled).to be false
       end
 
-      it "calls the limits_change_callback for all non STALE items" do
+      it "calls the limits_change_callback for items with a limits state" do
         p = Packet.new("tgt", "pkt")
         p.append_item("test1", 8, :UINT)
         i = p.get_item("TEST1")
@@ -1219,6 +1219,19 @@ module OpenC3
         p.disable_limits("TEST2")
         expect(p.get_item("TEST1").limits.enabled).to be false
         expect(p.get_item("TEST2").limits.enabled).to be false
+      end
+
+      it "does not call the limits_change_callback for items without a limits state" do
+        p = Packet.new("tgt", "pkt")
+        p.append_item("test1", 8, :UINT)
+        i = p.get_item("TEST1")
+        i.limits.values = { :DEFAULT => [1, 2, 4, 5] }
+        p.update_limits_items_cache(i)
+        callback = double("callback", :call => true)
+        p.limits_change_callback = callback
+        expect(callback).not_to receive(:call)
+        p.disable_limits("TEST1") # Never checked so no state
+        expect(i.limits.enabled).to be false
       end
     end
 
@@ -1285,6 +1298,37 @@ module OpenC3
         @p.limits_change_callback = callback
         @p.check_limits
         expect(callback).to_not receive(:call)
+      end
+
+      context "with undefined (nil) limits" do
+        # A value equal to a limit is in the outer (more severe) state
+        {
+          "yellow only" => [[nil, -2, 4, nil],
+                            { -100 => :YELLOW_LOW, -2 => :YELLOW_LOW, -1 => :GREEN, 3 => :GREEN, 4 => :YELLOW_HIGH, 100 => :YELLOW_HIGH }],
+          "high only" => [[nil, nil, 4, 6],
+                          { -100 => :GREEN, 3 => :GREEN, 4 => :YELLOW_HIGH, 5 => :YELLOW_HIGH, 6 => :RED_HIGH, 100 => :RED_HIGH }],
+          "low only" => [[-4, -2, nil, nil],
+                         { -100 => :RED_LOW, -4 => :RED_LOW, -3 => :YELLOW_LOW, -2 => :YELLOW_LOW, -1 => :GREEN, 100 => :GREEN }],
+          "red only" => [[-4, nil, nil, 6],
+                         { -5 => :RED_LOW, -4 => :RED_LOW, -3 => :GREEN, 5 => :GREEN, 6 => :RED_HIGH, 7 => :RED_HIGH }],
+          "red high only" => [[nil, nil, nil, 6],
+                              { -100 => :GREEN, 5 => :GREEN, 6 => :RED_HIGH }],
+          "yellow only with green" => [[nil, -2, 4, nil, 0, 2],
+                                       { -3 => :YELLOW_LOW, -1 => :GREEN_LOW, 0 => :GREEN_LOW, 1 => :BLUE, 2 => :GREEN_HIGH, 3 => :GREEN_HIGH, 4 => :YELLOW_HIGH }],
+        }.each do |description, (values, expected)|
+          it "checks #{description} limits" do
+            @p.append_item("test4", 16, :INT)
+            test4 = @p.get_item("TEST4")
+            test4.limits.values = { DEFAULT: values }
+            @p.update_limits_items_cache(test4)
+            @p.enable_limits("TEST4")
+            expected.each do |value, state|
+              @p.write("TEST4", value)
+              @p.check_limits(:DEFAULT, true)
+              expect(test4.limits.state).to eql(state), "value #{value} was #{test4.limits.state}"
+            end
+          end
+        end
       end
 
       context "with states" do
@@ -1597,6 +1641,151 @@ module OpenC3
             expect(@test2.limits.state).to eql :BLUE
             expect(@test3.limits.state).to eql :GREEN
           end
+        end
+      end
+
+      context "with change limits" do
+        before(:each) do
+          @states = []
+          @p.limits_change_callback = ->(_packet, item, _old_state, _value, _log_change) { @states << item.limits.state }
+        end
+
+        def check_values(name, values)
+          values.each do |value|
+            @p.write(name, value)
+            @p.check_limits
+          end
+          @p.get_item(name).limits.state
+        end
+
+        def set_change_limits(name, type, color = :RED, persistence = 1, step = 1)
+          item = @p.get_item(name)
+          item.limits.change_type = type
+          item.limits.change_color = color
+          item.limits.sequence_step = step
+          item.limits.persistence_setting = persistence
+          item.limits.enabled = true
+          @p.update_limits_items_cache(item)
+          item
+        end
+
+        it "detects SEQUENCE violations and recovers on the next increment" do
+          set_change_limits("TEST2", :SEQUENCE)
+          expect(check_values("TEST2", [0, 1, 2])).to eql :GREEN
+          expect(check_values("TEST2", [4])).to eql :RED
+          expect(check_values("TEST2", [5])).to eql :GREEN
+          expect(check_values("TEST2", [5])).to eql :RED
+          expect(@states).to eql [:GREEN, :RED, :GREEN, :RED]
+        end
+
+        it "rolls over raw UINT and INT SEQUENCE values" do
+          set_change_limits("TEST1", :SEQUENCE)
+          expect(check_values("TEST1", [254, 255, 0])).to eql :GREEN
+          expect(check_values("TEST1", [1])).to eql :GREEN
+          @p.append_item("test4", 8, :INT)
+          set_change_limits("TEST4", :SEQUENCE)
+          expect(check_values("TEST4", [126, 127, -128])).to eql :GREEN
+          expect(check_values("TEST4", [-127])).to eql :GREEN
+        end
+
+        it "detects SEQUENCE violations with a step" do
+          set_change_limits("TEST2", :SEQUENCE, :RED, 1, 2)
+          expect(check_values("TEST2", [2, 4, 6, 8])).to eql :GREEN
+          expect(check_values("TEST2", [9])).to eql :RED
+          expect(check_values("TEST2", [11])).to eql :GREEN
+        end
+
+        it "detects SEQUENCE violations with a negative step" do
+          set_change_limits("TEST2", :SEQUENCE, :RED, 1, -1)
+          expect(check_values("TEST2", [3, 2, 1])).to eql :GREEN
+          expect(check_values("TEST2", [2])).to eql :RED
+        end
+
+        it "rolls over raw UINT and INT SEQUENCE values with a step" do
+          set_change_limits("TEST1", :SEQUENCE, :RED, 1, 3)
+          expect(check_values("TEST1", [252, 255, 2])).to eql :GREEN
+          @p.append_item("test4", 8, :INT)
+          set_change_limits("TEST4", :SEQUENCE, :RED, 1, 3)
+          expect(check_values("TEST4", [125, -128])).to eql :GREEN
+          expect(check_values("TEST4", [-125])).to eql :GREEN
+          set_change_limits("TEST4", :SEQUENCE, :RED, 1, -2)
+          expect(check_values("TEST4", [-127, 127])).to eql :GREEN
+          set_change_limits("TEST1", :SEQUENCE, :RED, 1, -1)
+          expect(check_values("TEST1", [0, 255])).to eql :GREEN
+        end
+
+        it "detects SEQUENCE violations on raw FLOAT values" do
+          set_change_limits("TEST3", :SEQUENCE)
+          expect(check_values("TEST3", [1.5, 2.5])).to eql :GREEN
+          expect(check_values("TEST3", [4.5])).to eql :RED
+        end
+
+        it "detects SEQUENCE violations on boolean values" do
+          item = set_change_limits("TEST1", :SEQUENCE)
+          item.read_conversion = GenericConversion.new("value == 1")
+          expect(check_values("TEST1", [0])).to eql :GREEN
+          expect(check_values("TEST1", [1])).to eql :RED
+        end
+
+        it "does not roll over items with a read conversion" do
+          item = set_change_limits("TEST1", :SEQUENCE)
+          item.read_conversion = GenericConversion.new("value")
+          expect(check_values("TEST1", [255, 0])).to eql :RED
+        end
+
+        it "detects CHANGE violations with a YELLOW color" do
+          set_change_limits("TEST3", :CHANGE, :YELLOW)
+          expect(check_values("TEST3", [1.5, 2.5])).to eql :GREEN
+          expect(check_values("TEST3", [2.5])).to eql :YELLOW
+          expect(check_values("TEST3", [1.5])).to eql :GREEN
+        end
+
+        it "detects STATIC violations" do
+          set_change_limits("TEST2", :STATIC)
+          expect(check_values("TEST2", [10, 10])).to eql :GREEN
+          expect(check_values("TEST2", [11])).to eql :RED
+          expect(check_values("TEST2", [11])).to eql :GREEN
+        end
+
+        it "applies persistence" do
+          set_change_limits("TEST2", :CHANGE, :RED, 2)
+          expect(check_values("TEST2", [10, 11])).to eql :GREEN
+          expect(check_values("TEST2", [11])).to eql :GREEN
+          expect(check_values("TEST2", [11])).to eql :RED
+        end
+
+        it "compares stored and realtime values separately" do
+          set_change_limits("TEST2", :SEQUENCE)
+          expect(check_values("TEST2", [0, 1])).to eql :GREEN
+          @p.stored = true
+          expect(check_values("TEST2", [100, 101])).to eql :GREEN
+          @p.stored = false
+          expect(check_values("TEST2", [2])).to eql :GREEN
+          @p.stored = true
+          expect(check_values("TEST2", [102])).to eql :GREEN
+          expect(check_values("TEST2", [104])).to eql :RED
+          @p.stored = false
+          expect(check_values("TEST2", [3])).to eql :GREEN
+        end
+
+        it "forgets the previous value when limits are disabled" do
+          set_change_limits("TEST2", :SEQUENCE)
+          expect(check_values("TEST2", [0, 1])).to eql :GREEN
+          @p.stored = true
+          expect(check_values("TEST2", [50])).to eql :GREEN
+          @p.stored = false
+          @p.disable_limits("TEST2")
+          @p.enable_limits("TEST2")
+          expect(check_values("TEST2", [10])).to eql :GREEN
+          expect(check_values("TEST2", [11])).to eql :GREEN
+          @p.stored = true
+          expect(check_values("TEST2", [70])).to eql :GREEN
+        end
+
+        it "reports out of limits items" do
+          set_change_limits("TEST2", :STATIC)
+          check_values("TEST2", [1, 2])
+          expect(@p.out_of_limits).to eql [["TGT", "PKT", "TEST2", :RED]]
         end
       end
     end

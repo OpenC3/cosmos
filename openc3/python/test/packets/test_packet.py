@@ -710,6 +710,15 @@ class PacketWrite(unittest.TestCase):
         self.p.write_item(i, "FALSE", "CONVERTED", self.buffer)
         self.assertEqual(self.buffer, b"\x01\x00\x00\x00")
 
+    def test_does_not_write_a_none_value_as_a_state_named_none(self):
+        # Ruby's nil.to_s.upcase is "" which never matches a state, but str(None).upper() is "NONE"
+        self.p.append_item("item", 8, "UINT")
+        i = self.p.get_item("ITEM")
+        i.states = {"NONE": 1, "TRUE": 2}
+        with self.assertRaises(TypeError):
+            self.p.write_item(i, None, "CONVERTED", self.buffer)
+        self.assertEqual(self.buffer, b"\x00\x00\x00\x00")
+
     def test_writes_the_converted_value_with_states_no_buffer(self):
         self.p.append_item("item", 8, "UINT")
         i = self.p.get_item("ITEM")
@@ -1261,7 +1270,7 @@ class PacketLimits(unittest.TestCase):
         self.assertFalse(p.get_item("TEST1").limits.enabled)
         self.assertFalse(p.get_item("TEST2").limits.enabled)
 
-    def test_calls_the_limits_change_callback_for_all_non_stale_items(self):
+    def test_calls_the_limits_change_callback_for_items_with_a_limits_state(self):
         p = Packet("tgt", "pkt")
         p.append_item("test1", 8, "UINT")
         i = p.get_item("TEST1")
@@ -1293,6 +1302,18 @@ class PacketLimits(unittest.TestCase):
         mock.assert_has_calls(calls)
         self.assertFalse(p.get_item("TEST1").limits.enabled)
         self.assertFalse(p.get_item("TEST2").limits.enabled)
+
+    def test_does_not_call_the_limits_change_callback_for_items_without_a_limits_state(self):
+        p = Packet("tgt", "pkt")
+        p.append_item("test1", 8, "UINT")
+        i = p.get_item("TEST1")
+        i.limits.values = {"DEFAULT": [1, 2, 4, 5]}
+        p.update_limits_items_cache(i)
+        mock = Mock()
+        p.limits_change_callback = mock
+        p.disable_limits("TEST1")  # Never checked so no state
+        self.assertFalse(i.limits.enabled)
+        self.assertEqual(mock.mock_calls, [])
 
     def test_returns_all_items_with_limits(self):
         p = Packet("tgt", "pkt")
@@ -1411,6 +1432,139 @@ class PacketCheckLimits(unittest.TestCase):
         mock.assert_called_with(self.p, test2, "RED", 2, False)
 
 
+class PacketCheckChangeLimits(unittest.TestCase):
+    def setUp(self):
+        self.p = Packet("tgt", "pkt")
+        self.p.append_item("test1", 8, "UINT")
+        self.p.append_item("test2", 16, "UINT")
+        self.p.append_item("test3", 32, "FLOAT")
+        self.states = []
+        self.p.limits_change_callback = lambda _packet, item, _old_state, _value, _log_change: self.states.append(
+            item.limits.state
+        )
+
+    def check_values(self, name, values):
+        for value in values:
+            self.p.write(name, value)
+            self.p.check_limits()
+        return self.p.get_item(name).limits.state
+
+    def set_change_limits(self, name, change_type, color="RED", persistence=1, step=1):
+        item = self.p.get_item(name)
+        item.limits.change_type = change_type
+        item.limits.change_color = color
+        item.limits.sequence_step = step
+        item.limits.persistence_setting = persistence
+        item.limits.enabled = True
+        self.p.update_limits_items_cache(item)
+        return item
+
+    def test_detects_sequence_violations_and_recovers_on_the_next_increment(self):
+        self.set_change_limits("TEST2", "SEQUENCE")
+        self.assertEqual(self.check_values("TEST2", [0, 1, 2]), "GREEN")
+        self.assertEqual(self.check_values("TEST2", [4]), "RED")
+        self.assertEqual(self.check_values("TEST2", [5]), "GREEN")
+        self.assertEqual(self.check_values("TEST2", [5]), "RED")
+        self.assertEqual(self.states, ["GREEN", "RED", "GREEN", "RED"])
+
+    def test_rolls_over_raw_uint_and_int_sequence_values(self):
+        self.set_change_limits("TEST1", "SEQUENCE")
+        self.assertEqual(self.check_values("TEST1", [254, 255, 0]), "GREEN")
+        self.assertEqual(self.check_values("TEST1", [1]), "GREEN")
+        self.p.append_item("test4", 8, "INT")
+        self.set_change_limits("TEST4", "SEQUENCE")
+        self.assertEqual(self.check_values("TEST4", [126, 127, -128]), "GREEN")
+        self.assertEqual(self.check_values("TEST4", [-127]), "GREEN")
+
+    def test_detects_sequence_violations_with_a_step(self):
+        self.set_change_limits("TEST2", "SEQUENCE", "RED", 1, 2)
+        self.assertEqual(self.check_values("TEST2", [2, 4, 6, 8]), "GREEN")
+        self.assertEqual(self.check_values("TEST2", [9]), "RED")
+        self.assertEqual(self.check_values("TEST2", [11]), "GREEN")
+
+    def test_detects_sequence_violations_with_a_negative_step(self):
+        self.set_change_limits("TEST2", "SEQUENCE", "RED", 1, -1)
+        self.assertEqual(self.check_values("TEST2", [3, 2, 1]), "GREEN")
+        self.assertEqual(self.check_values("TEST2", [2]), "RED")
+
+    def test_rolls_over_raw_uint_and_int_sequence_values_with_a_step(self):
+        self.set_change_limits("TEST1", "SEQUENCE", "RED", 1, 3)
+        self.assertEqual(self.check_values("TEST1", [252, 255, 2]), "GREEN")
+        self.p.append_item("test4", 8, "INT")
+        self.set_change_limits("TEST4", "SEQUENCE", "RED", 1, 3)
+        self.assertEqual(self.check_values("TEST4", [125, -128]), "GREEN")
+        self.assertEqual(self.check_values("TEST4", [-125]), "GREEN")
+        self.set_change_limits("TEST4", "SEQUENCE", "RED", 1, -2)
+        self.assertEqual(self.check_values("TEST4", [-127, 127]), "GREEN")
+        self.set_change_limits("TEST1", "SEQUENCE", "RED", 1, -1)
+        self.assertEqual(self.check_values("TEST1", [0, 255]), "GREEN")
+
+    def test_detects_sequence_violations_on_raw_float_values(self):
+        self.set_change_limits("TEST3", "SEQUENCE")
+        self.assertEqual(self.check_values("TEST3", [1.5, 2.5]), "GREEN")
+        self.assertEqual(self.check_values("TEST3", [4.5]), "RED")
+
+    def test_detects_sequence_violations_on_boolean_values(self):
+        item = self.set_change_limits("TEST1", "SEQUENCE")
+        item.read_conversion = GenericConversion("value == 1")
+        self.assertEqual(self.check_values("TEST1", [0]), "GREEN")
+        self.assertEqual(self.check_values("TEST1", [1]), "RED")
+
+    def test_does_not_roll_over_items_with_a_read_conversion(self):
+        item = self.set_change_limits("TEST1", "SEQUENCE")
+        item.read_conversion = GenericConversion("value")
+        self.assertEqual(self.check_values("TEST1", [255, 0]), "RED")
+
+    def test_detects_change_violations_with_a_yellow_color(self):
+        self.set_change_limits("TEST3", "CHANGE", "YELLOW")
+        self.assertEqual(self.check_values("TEST3", [1.5, 2.5]), "GREEN")
+        self.assertEqual(self.check_values("TEST3", [2.5]), "YELLOW")
+        self.assertEqual(self.check_values("TEST3", [1.5]), "GREEN")
+
+    def test_detects_static_violations(self):
+        self.set_change_limits("TEST2", "STATIC")
+        self.assertEqual(self.check_values("TEST2", [10, 10]), "GREEN")
+        self.assertEqual(self.check_values("TEST2", [11]), "RED")
+        self.assertEqual(self.check_values("TEST2", [11]), "GREEN")
+
+    def test_applies_persistence(self):
+        self.set_change_limits("TEST2", "CHANGE", "RED", 2)
+        self.assertEqual(self.check_values("TEST2", [10, 11]), "GREEN")
+        self.assertEqual(self.check_values("TEST2", [11]), "GREEN")
+        self.assertEqual(self.check_values("TEST2", [11]), "RED")
+
+    def test_compares_stored_and_realtime_values_separately(self):
+        self.set_change_limits("TEST2", "SEQUENCE")
+        self.assertEqual(self.check_values("TEST2", [0, 1]), "GREEN")
+        self.p.stored = True
+        self.assertEqual(self.check_values("TEST2", [100, 101]), "GREEN")
+        self.p.stored = False
+        self.assertEqual(self.check_values("TEST2", [2]), "GREEN")
+        self.p.stored = True
+        self.assertEqual(self.check_values("TEST2", [102]), "GREEN")
+        self.assertEqual(self.check_values("TEST2", [104]), "RED")
+        self.p.stored = False
+        self.assertEqual(self.check_values("TEST2", [3]), "GREEN")
+
+    def test_forgets_the_previous_value_when_limits_are_disabled(self):
+        self.set_change_limits("TEST2", "SEQUENCE")
+        self.assertEqual(self.check_values("TEST2", [0, 1]), "GREEN")
+        self.p.stored = True
+        self.assertEqual(self.check_values("TEST2", [50]), "GREEN")
+        self.p.stored = False
+        self.p.disable_limits("TEST2")
+        self.p.enable_limits("TEST2")
+        self.assertEqual(self.check_values("TEST2", [10]), "GREEN")
+        self.assertEqual(self.check_values("TEST2", [11]), "GREEN")
+        self.p.stored = True
+        self.assertEqual(self.check_values("TEST2", [70]), "GREEN")
+
+    def test_reports_out_of_limits_items(self):
+        self.set_change_limits("TEST2", "STATIC")
+        self.check_values("TEST2", [1, 2])
+        self.assertEqual(self.p.out_of_limits(), [["TGT", "PKT", "TEST2", "RED"]])
+
+
 class PacketCheckLimitsValues(unittest.TestCase):
     def setUp(self):
         self.p = Packet("tgt", "pkt")
@@ -1492,6 +1646,50 @@ class PacketCheckLimitsValues(unittest.TestCase):
             self.p.write("TEST4", value)
             self.p.check_limits(ignore_persistence=True)
             self.assertEqual(test4.limits.state, state, f"value {value}")
+
+    def test_undefined_none_limits(self):
+        # A value equal to a limit is in the outer (more severe) state
+        cases = {
+            "yellow only": (
+                [None, -2, 4, None],
+                {-100: "YELLOW_LOW", -2: "YELLOW_LOW", -1: "GREEN", 3: "GREEN", 4: "YELLOW_HIGH", 100: "YELLOW_HIGH"},
+            ),
+            "high only": (
+                [None, None, 4, 6],
+                {-100: "GREEN", 3: "GREEN", 4: "YELLOW_HIGH", 5: "YELLOW_HIGH", 6: "RED_HIGH", 100: "RED_HIGH"},
+            ),
+            "low only": (
+                [-4, -2, None, None],
+                {-100: "RED_LOW", -4: "RED_LOW", -3: "YELLOW_LOW", -2: "YELLOW_LOW", -1: "GREEN", 100: "GREEN"},
+            ),
+            "red only": (
+                [-4, None, None, 6],
+                {-5: "RED_LOW", -4: "RED_LOW", -3: "GREEN", 5: "GREEN", 6: "RED_HIGH", 7: "RED_HIGH"},
+            ),
+            "red high only": ([None, None, None, 6], {-100: "GREEN", 5: "GREEN", 6: "RED_HIGH"}),
+            "yellow only with green": (
+                [None, -2, 4, None, 0, 2],
+                {
+                    -3: "YELLOW_LOW",
+                    -1: "GREEN_LOW",
+                    0: "GREEN_LOW",
+                    1: "BLUE",
+                    2: "GREEN_HIGH",
+                    3: "GREEN_HIGH",
+                    4: "YELLOW_HIGH",
+                },
+            ),
+        }
+        self.p.append_item("test4", 16, "INT")
+        test4 = self.p.get_item("TEST4")
+        self.p.enable_limits("TEST4")
+        for description, (values, expected) in cases.items():
+            test4.limits.values = {"DEFAULT": values}
+            self.p.update_limits_items_cache(test4)
+            for value, state in expected.items():
+                self.p.write("TEST4", value)
+                self.p.check_limits(ignore_persistence=True)
+                self.assertEqual(test4.limits.state, state, f"{description} value {value}")
 
     def test_clears_persistence_case_initial_state_is_None(self):
         self.p.get_item("TEST1").limits.persistence_count = 2

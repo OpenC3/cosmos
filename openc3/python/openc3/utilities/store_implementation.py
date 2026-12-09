@@ -69,9 +69,7 @@ class StoreMeta(type):
             "all_shards_update_interval",
             "DEFAULT_UPDATE_INTERVAL",
             "db_shard_for_target",
-            "_db_shard_cache",
-            "_db_shard_cache_lock",
-            "DB_SHARD_CACHE_TIMEOUT",
+            "clear_db_shard_for_target",
             "READ_TOPICS_DEFAULT_COUNT",
         }
     )
@@ -97,11 +95,6 @@ class Store(metaclass=StoreMeta):
     # Mutex used to ensure that only one instance is created
     instance_mutex = threading.Lock()
 
-    # DB_Shard cache
-    _db_shard_cache = {}
-    _db_shard_cache_lock = threading.Lock()
-    DB_SHARD_CACHE_TIMEOUT = 60  # seconds
-
     # Maximum number of entries read_topics returns PER STREAM when the caller
     # does not pass a count. XREAD without COUNT returns everything from the
     # offset to the tail of the stream, which for a consumer that has fallen
@@ -123,40 +116,46 @@ class Store(metaclass=StoreMeta):
             return cls.my_instances[db_shard]
 
     @classmethod
-    def db_shard_for_target(cls, target_name, scope="DEFAULT"):
-        """Look up the db_shard number for a target with a 1-minute cache."""
-        import json
-        import time as _time
+    def db_shard_for_target(cls, target_name: str | None, scope: str = "DEFAULT") -> int:
+        """Look up the db_shard number for a target with a 1-minute cache.
 
-        if not target_name:
-            return 0
+        Args:
+            target_name: Target name. Non-target-specific data (None) is db_shard 0.
+            scope: Scope name.
 
-        cache_key = f"{scope}__{target_name}"
-        now = _time.time()
+        Returns:
+            The target's db_shard, see DbShardResolver.for_target.
+        """
+        from openc3.utilities.db_shard_resolver import DbShardResolver
 
-        with cls._db_shard_cache_lock:
-            cached = cls._db_shard_cache.get(cache_key)
-            if cached:
-                db_shard_val, cached_at = cached
-                if (now - cached_at) < cls.DB_SHARD_CACHE_TIMEOUT:
-                    return db_shard_val
+        return DbShardResolver.for_target(target_name, scope=scope)
 
-        try:
-            result = Store.instance(db_shard=0).hget(f"{scope}__openc3_targets", target_name)
-            if result:
-                if isinstance(result, bytes):
-                    result = result.decode()
-                db_shard_val = json.loads(result).get("db_shard", 0)
-                db_shard_val = int(db_shard_val) if db_shard_val else 0
-            else:
-                db_shard_val = 0
-        except Exception:
-            db_shard_val = 0
+    @classmethod
+    def clear_db_shard_for_target(cls, target_name: str, scope: str = "DEFAULT") -> None:
+        """Drop a target's cached db_shard so the next db_shard_for_target reads it
+        from the store, e.g. after the target is reinstalled on another db_shard.
 
-        with cls._db_shard_cache_lock:
-            cls._db_shard_cache[cache_key] = (db_shard_val, now)
+        Args:
+            target_name: Target name.
+            scope: Scope name.
+        """
+        from openc3.utilities.db_shard_resolver import DbShardResolver
 
-        return db_shard_val
+        DbShardResolver.clear_target(target_name, scope=scope)
+
+    def ensure_pool_size(self, pool_size: int) -> None:
+        """Grow the connection pool to at least pool_size connections.
+
+        A MULTI microservice calls this before starting its children because each
+        child holds a connection while it reads its topics, and a thread waits for
+        one when they are all in use. Connections are still only opened as needed.
+
+        Args:
+            pool_size: Minimum number of connections the pool allows.
+        """
+        with self.redis_pool.lock:
+            if self.redis_pool.pool_size < pool_size:
+                self.redis_pool.pool_size = pool_size
 
     # Delegate all unknown methods to redis through the @redis_pool
     def __getattr__(self, func):
@@ -324,7 +323,8 @@ class Store(metaclass=StoreMeta):
     # @return [Integer] the number of entries actually deleted
     def trim_topic(self, topic, minid, approximate=True, limit=0):
         with self.redis_pool.get() as redis:
-            return redis.xtrim(name=topic, minid=minid, approximate=approximate, limit=limit)
+            # XTRIM only accepts LIMIT together with the ~ modifier
+            return redis.xtrim(name=topic, minid=minid, approximate=approximate, limit=limit if approximate else None)
 
 
 class EphemeralStore(Store):

@@ -59,6 +59,13 @@ module OpenC3
       end
     end
 
+    # Pretend PARAMS also has the given TEMP1 item
+    def stub_params_temp1(item)
+      params = TargetModel.packet('INST', 'PARAMS', scope: 'DEFAULT')
+      allow(TargetModel).to receive(:packet).and_call_original
+      allow(TargetModel).to receive(:packet).with('INST', 'PARAMS', scope: 'DEFAULT').and_return(params.merge('items' => params['items'] + [item]))
+    end
+
     def test_tlm_unknown(method)
       expect { @api.send(method, "BLAH HEALTH_STATUS COLLECTS") }.to raise_error(/does not exist/)
       expect { @api.send(method, "INST UNKNOWN COLLECTS") }.to raise_error(/does not exist/)
@@ -573,6 +580,47 @@ module OpenC3
       end
     end
 
+    describe "LIMITS_GROUP" do
+      it "can't be written for a target which defines limits groups" do
+        TargetModel.new(name: "GRP", scope: "DEFAULT", limits_groups: ["TEMPS"]).create
+        expect { @api.inject_tlm("grp", "limits_group", { TEMPS: 0 }) }.to raise_error(RuntimeError, "ERROR: GRP LIMITS_GROUP is read-only and is not supported by inject_tlm()")
+        expect { @api.set_tlm("GRP LIMITS_GROUP TEMPS = 0") }.to raise_error(RuntimeError, "ERROR: GRP LIMITS_GROUP is read-only and is not supported by set_tlm()")
+        expect { @api.override_tlm("GRP LIMITS_GROUP TEMPS = 0") }.to raise_error(RuntimeError, "ERROR: GRP LIMITS_GROUP is read-only and is not supported by override_tlm()")
+      end
+
+      it "is never chosen by LATEST" do
+        TargetModel.new(name: "GRP", scope: "DEFAULT", limits_groups: ["TEMPS", "TEMP1"]).create
+        # The TEMP1 group shares its name with the TEMP1 item in STATUS
+        { "STATUS" => ["TEMP1"], "LIMITS_GROUP" => ["TEMPS", "TEMP1"] }.each do |packet_name, items|
+          packet = { "target_name" => "GRP", "packet_name" => packet_name, "items" => items.map { |name| { "name" => name } } }
+          Store.hset("DEFAULT__openc3tlm__GRP", packet_name, JSON.generate(packet))
+        end
+        TargetModel.class_variable_get(:@@item_map_cache)["DEFAULT__GRP__item_to_packet_map"] = nil
+        # LIMITS_GROUP was received most recently
+        CvtModel.set({ "TEMP1" => 1, "PACKET_TIMESECONDS" => 1.0 }, target_name: "GRP", packet_name: "STATUS", scope: "DEFAULT")
+        CvtModel.set({ "TEMPS" => 0, "TEMP1" => 0, "PACKET_TIMESECONDS" => 2.0 }, target_name: "GRP", packet_name: "LIMITS_GROUP", scope: "DEFAULT")
+
+        expect { @api.set_tlm("GRP LATEST TEMPS = 2") }.to raise_error(RuntimeError, "Item 'GRP LATEST TEMPS' does not exist for scope: DEFAULT")
+        expect { @api.override_tlm("GRP LATEST TEMPS = 2") }.to raise_error(RuntimeError, "Item 'GRP LATEST TEMPS' does not exist for scope: DEFAULT")
+        expect(@api.tlm("GRP LATEST TEMP1")).to eql 1
+        @api.set_tlm("GRP LATEST TEMP1 = 5")
+        @api.override_tlm("GRP LATEST TEMP1 = 6")
+        expect(CvtModel.get(target_name: "GRP", packet_name: "STATUS", scope: "DEFAULT")["TEMP1__C"]).to eql 5
+        expect(CvtModel.overrides(scope: "DEFAULT").map { |override| override["packet_name"] }.uniq).to eql ["STATUS"]
+        expect(CvtModel.get(target_name: "GRP", packet_name: "LIMITS_GROUP", scope: "DEFAULT")).to eql({ "TEMPS" => 0, "TEMP1" => 0, "PACKET_TIMESECONDS" => 2.0 })
+      end
+
+      it "is never found by LATEST" do
+        # LIMITS_GROUP is a reserved telemetry packet name so any such packet is the generated one
+        TargetModel.new(name: "NOGRP", scope: "DEFAULT").create
+        packet = { "target_name" => "NOGRP", "packet_name" => "LIMITS_GROUP", "items" => [{ "name" => "VALUE" }] }
+        Store.hset("DEFAULT__openc3tlm__NOGRP", "LIMITS_GROUP", JSON.generate(packet))
+        TargetModel.class_variable_get(:@@item_map_cache)["DEFAULT__NOGRP__item_to_packet_map"] = nil
+        expect { @api.tlm("NOGRP LATEST VALUE") }.to raise_error(RuntimeError, /does not exist/)
+        expect { @api.inject_tlm("NOGRP", "LIMITS_GROUP", { VALUE: 0 }) }.to raise_error(RuntimeError, /read-only/)
+      end
+    end
+
     describe "get_tlm_packet" do
       it "complains about non-existent targets" do
         expect { @api.get_tlm_packet("BLAH", "HEALTH_STATUS") }.to raise_error(RuntimeError, "Packet definition 'BLAH HEALTH_STATUS' does not exist")
@@ -715,21 +763,31 @@ module OpenC3
     describe "get_tlm_available" do
       it "returns the best value type and limits of any LATEST packet" do
         allow(TargetModel).to receive(:get_item_to_packet_map).and_return({ 'TEMP1' => ['PARAMS', 'HEALTH_STATUS'] })
-        allow(CvtModel).to receive(:determine_latest_packet_for_item).and_return('PARAMS')
-        allow(TargetModel).to receive(:packet_item).and_call_original
-        plain = { 'name' => 'TEMP1', 'data_type' => 'UINT', 'limits' => {} }
-        allow(TargetModel).to receive(:packet_item).with('INST', 'PARAMS', 'TEMP1', scope: 'DEFAULT').and_return(plain)
+        allow(CvtModel).to receive(:determine_latest_packets_for_items).and_return({ 'TEMP1' => 'PARAMS' })
+        stub_params_temp1({ 'name' => 'TEMP1', 'data_type' => 'UINT', 'limits' => {} })
         expect(@api.get_tlm_available(['INST__LATEST__TEMP1__FORMATTED'])).to eql(['INST__LATEST__TEMP1__FORMATTED__LIMITS'])
       end
 
       it "authorizes every LATEST packet before reading its definition" do
         allow(TargetModel).to receive(:get_item_to_packet_map).and_return({ 'TEMP1' => ['PARAMS', 'HEALTH_STATUS'] })
-        allow(CvtModel).to receive(:determine_latest_packet_for_item).and_return('PARAMS')
+        allow(CvtModel).to receive(:determine_latest_packets_for_items).and_return({ 'TEMP1' => 'PARAMS' })
         allow(@api).to receive(:authorize) do |packet_name:, **|
           raise ForbiddenError, 'forbidden' if packet_name == 'HEALTH_STATUS'
         end
+        expect(TargetModel).not_to receive(:packet)
         expect(TargetModel).not_to receive(:packet_item)
         expect { @api.get_tlm_available(['INST__LATEST__TEMP1__FORMATTED']) }.to raise_error(ForbiddenError)
+      end
+
+      it "authorizes and reads each LATEST candidate packet once however many items share it" do
+        authorized = []
+        allow(@api).to receive(:authorize) { |target_name:, packet_name:, **| authorized << [target_name, packet_name] }
+        expect(TargetModel).not_to receive(:packet_item)
+        available = @api.get_tlm_available(['INST__LATEST__CCSDSVER__CONVERTED', 'INST__LATEST__CCSDSTYPE__CONVERTED', 'INST__LATEST__CCSDSSHF__CONVERTED'])
+        expect(available).to eql(['INST__LATEST__CCSDSVER__RAW', 'INST__LATEST__CCSDSTYPE__CONVERTED', 'INST__LATEST__CCSDSSHF__CONVERTED'])
+        # CCSDSVER is in every INST packet
+        expect(authorized.length).to be > 1
+        expect(authorized).to eql(authorized.uniq)
       end
 
       it "returns RAW for DERIVED items with a read conversion" do
@@ -840,9 +898,7 @@ module OpenC3
         before(:each) do
           allow(TargetModel).to receive(:get_item_to_packet_map).and_return({ 'TEMP1' => ['HEALTH_STATUS', 'PARAMS'] })
           # Pretend PARAMS has the same TEMP1 as HEALTH_STATUS
-          temp1 = TargetModel.packet_item('INST', 'HEALTH_STATUS', 'TEMP1', scope: 'DEFAULT')
-          allow(TargetModel).to receive(:packet_item).and_call_original
-          allow(TargetModel).to receive(:packet_item).with('INST', 'PARAMS', 'TEMP1', scope: 'DEFAULT').and_return(temp1)
+          stub_params_temp1(TargetModel.packet_item('INST', 'HEALTH_STATUS', 'TEMP1', scope: 'DEFAULT'))
           allow(CvtModel).to receive(:tsdb_packets_with_tables) { |packets, **| packets.to_set }
         end
 
@@ -898,7 +954,7 @@ module OpenC3
         end
 
         it "uses the packet received most recently now for a range of only LATEST items" do
-          allow(CvtModel).to receive(:determine_latest_packet_for_item).and_return("PARAMS")
+          allow(CvtModel).to receive(:determine_latest_packets_for_items).and_return({ "TEMP1" => "PARAMS" })
           expect(CvtModel).to receive(:tsdb_lookup).with(
             [item("PARAMS", "TEMP1")], start_time: "2026-09-13T00:00:00Z", end_time: "2026-09-13T01:00:00Z", scope: "DEFAULT"
           ).and_return([[[[20.0, nil]]], [[[21.0, nil]]]])
@@ -906,8 +962,7 @@ module OpenC3
         end
 
         it "queries each candidate for the value type and limits it has" do
-          plain = { 'name' => 'TEMP1', 'data_type' => 'UINT', 'limits' => {} }
-          allow(TargetModel).to receive(:packet_item).with('INST', 'PARAMS', 'TEMP1', scope: 'DEFAULT').and_return(plain)
+          stub_params_temp1({ 'name' => 'TEMP1', 'data_type' => 'UINT', 'limits' => {} })
           queries = []
           allow(CvtModel).to receive(:tsdb_lookup) { |query, **| queries << query; {} }
           @api.get_tlm_values(["INST__LATEST__TEMP1__FORMATTED__LIMITS"], start_time: "2026-09-13T00:00:00Z")
@@ -918,9 +973,8 @@ module OpenC3
         end
 
         it "queries the current packet for the value type and limits it has in a range of only LATEST items" do
-          plain = { 'name' => 'TEMP1', 'data_type' => 'UINT', 'limits' => {} }
-          allow(TargetModel).to receive(:packet_item).with('INST', 'PARAMS', 'TEMP1', scope: 'DEFAULT').and_return(plain)
-          allow(CvtModel).to receive(:determine_latest_packet_for_item).and_return("PARAMS")
+          stub_params_temp1({ 'name' => 'TEMP1', 'data_type' => 'UINT', 'limits' => {} })
+          allow(CvtModel).to receive(:determine_latest_packets_for_items).and_return({ "TEMP1" => "PARAMS" })
           expect(CvtModel).to receive(:tsdb_lookup).with(
             [["INST", "PARAMS", "TEMP1", "RAW", nil]], start_time: "2026-09-13T00:00:00Z", end_time: "2026-09-13T01:00:00Z", scope: "DEFAULT"
           ).and_return([])
@@ -957,6 +1011,17 @@ module OpenC3
           expect(@api).to receive(:authorize).with(hash_including(packet_name: "PARAMS"))
           @api.get_tlm_values(["INST__LATEST__TEMP1__CONVERTED"], start_time: "2026-09-13T00:00:00Z")
         end
+      end
+
+      it "reads each LATEST candidate packet once however many items share it" do
+        expected = [@api.tlm("INST LATEST CCSDSVER", type: :RAW), @api.tlm("INST LATEST CCSDSTYPE", type: :RAW)]
+        packet_names = TargetModel.get_item_to_packet_map("INST", scope: "DEFAULT")["CCSDSVER"]
+        expect(packet_names.length).to be > 1
+        expect(CvtModel).not_to receive(:get)
+        expect(Store.instance).not_to receive(:hget).with("DEFAULT__tlm__INST", anything)
+        expect(Store.instance).to receive(:hmget).once.with("DEFAULT__tlm__INST", *packet_names).and_call_original
+        vals = @api.get_tlm_values(["INST__LATEST__CCSDSVER__RAW", "INST__LATEST__CCSDSTYPE__RAW"])
+        expect(vals.map(&:first)).to eql(expected)
       end
 
       it "accepts the limits suffix from get_tlm_available" do

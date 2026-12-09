@@ -65,15 +65,29 @@ module OpenC3
 
       it "caches the db_shard for 60 seconds" do
         set_target_db_shard('INST', 1)
-        now = Time.now
-        allow(Time).to receive(:now).and_return(now)
+        # The cache uses the monotonic clock so wall clock changes don't affect it
+        allow(Process).to receive(:clock_gettime).and_call_original
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(1000.0)
         expect(Store.db_shard_for_target('INST', scope: 'DEFAULT')).to eql 1
 
         Store.hset('DEFAULT__openc3_targets', 'INST', JSON.generate({ 'db_shard' => 2 }))
-        allow(Time).to receive(:now).and_return(now + 59)
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(1059.0)
         expect(Store.db_shard_for_target('INST', scope: 'DEFAULT')).to eql 1
-        allow(Time).to receive(:now).and_return(now + 61)
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(1061.0)
         expect(Store.db_shard_for_target('INST', scope: 'DEFAULT')).to eql 2
+      end
+
+      it "rereads a target whose cached db_shard was cleared" do
+        set_target_db_shard('INST', 1)
+        set_target_db_shard('INST2', 1)
+        expect(Store.db_shard_for_target('INST', scope: 'DEFAULT')).to eql 1
+        expect(Store.db_shard_for_target('INST2', scope: 'DEFAULT')).to eql 1
+        Store.hset('DEFAULT__openc3_targets', 'INST', JSON.generate({ 'db_shard' => 2 }))
+        Store.hset('DEFAULT__openc3_targets', 'INST2', JSON.generate({ 'db_shard' => 2 }))
+        Store.clear_db_shard_for_target('INST', scope: 'DEFAULT')
+        expect(Store.db_shard_for_target('INST', scope: 'DEFAULT')).to eql 2
+        # Other targets stay cached
+        expect(Store.db_shard_for_target('INST2', scope: 'DEFAULT')).to eql 1
       end
     end
 

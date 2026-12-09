@@ -404,7 +404,39 @@ test('autocompletes screen keywords and their parameters', async ({
 })
 
 test('displays INST TABS', async ({ page, utils }) => {
-  await showScreen(page, utils, 'INST', 'TABS')
+  await showScreen(page, utils, 'INST', 'TABS', true, async function () {
+    // INST TABS sets LIMITS_STATE so every tab is outlined in the worst
+    // limits color of its items. HS (the second tab) has TEMP1-4 which have
+    // limits, and it is outlined even though it has never been shown.
+    await expect(page.locator('[data-test="tab-limits-1"]')).toHaveAttribute(
+      'data-limits-color',
+      /^(green|yellow|red)$/,
+    )
+    // The tab also shows the matching Astro status icon
+    await expect(page.locator('[data-test="tab-status-1"]')).toHaveAttribute(
+      'status',
+      /^(normal|caution|critical)$/,
+    )
+    // ADCS has no items with limits so it has no outline or icon
+    await expect(page.locator('[data-test="tab-limits-0"]')).toHaveCount(0)
+    await expect(page.locator('[data-test="tab-status-0"]')).toHaveCount(0)
+    // NESTED holds a TABBOOK without LIMITS_STATE. Its INNER B tab has
+    // never been shown but its TEMP1 still counts toward the NESTED outline.
+    await expect(page.locator('[data-test="tab-limits-2"]')).toHaveAttribute(
+      'data-limits-color',
+      /^(green|yellow|red)$/,
+    )
+  })
+})
+
+test('INST2 TABS without LIMITS_STATE has no tab outlines', async ({
+  page,
+  utils,
+}) => {
+  await showScreen(page, utils, 'INST2', 'TABS', true, async function () {
+    await expect(page.getByRole('tab', { name: 'HS' })).toBeVisible()
+    await expect(page.locator('[data-test^="tab-limits-"]')).toHaveCount(0)
+  })
 })
 
 test('displays INST WEB', async ({ page, utils }) => {
@@ -662,5 +694,52 @@ test('links array item to TlmGrapher', async ({ page, utils }) => {
       ),
     )
     await graphPage.close()
+  })
+})
+
+test('shows packet and received time in details', async ({ page, utils }) => {
+  const timeRegex = /\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}/
+  const detailsDialog = page.locator('.v-overlay--active.v-dialog')
+  await showScreen(page, utils, 'INST', 'HS', true, async function () {
+    await page
+      .locator('[data-test="label"]:has-text("TEMP1:")')
+      .locator('..')
+      .locator('[data-test="value"]')
+      .click({ button: 'right' })
+    await page.getByText('Details', { exact: true }).click()
+    await expect(detailsDialog).toContainText('INST HEALTH_STATUS TEMP1')
+    await expect(
+      detailsDialog.locator('[data-test="details-packet-time"]'),
+    ).toHaveText(timeRegex)
+    await expect(
+      detailsDialog.locator('[data-test="details-received-time"]'),
+    ).toHaveText(timeRegex)
+    // Only shown for LATEST items
+    await expect(
+      detailsDialog.locator('[data-test="details-latest-packet"]'),
+    ).not.toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(detailsDialog).not.toBeVisible()
+  })
+  await showScreen(page, utils, 'INST', 'LATEST', true, async function () {
+    await page
+      .locator('[data-test="label"]:has-text("CCSDSVER:")')
+      .locator('..')
+      .locator('[data-test="value"]')
+      .click({ button: 'right' })
+    await page.getByText('Details', { exact: true }).click()
+    await expect(detailsDialog).toContainText('INST LATEST CCSDSVER')
+    await expect(
+      detailsDialog.locator('[data-test="details-packet-time"]'),
+    ).toHaveText(timeRegex)
+    await expect(
+      detailsDialog.locator('[data-test="details-received-time"]'),
+    ).toHaveText(timeRegex)
+    // The packet the LATEST value came from, e.g. HEALTH_STATUS or ADCS
+    await expect(
+      detailsDialog.locator('[data-test="details-latest-packet"]'),
+    ).toHaveText(/^[A-Z_]+$/)
+    await page.keyboard.press('Escape')
+    await expect(detailsDialog).not.toBeVisible()
   })
 })

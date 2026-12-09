@@ -16,6 +16,10 @@ COSMOS is released as Docker containers. Since we're using Docker containers and
 Always check the release notes associated with the release on the [releases](https://github.com/OpenC3/cosmos/releases) page. Sometimes there are migration notes. When upgrading older versions, be sure to upgrade first to 5.13.0, then to 6.0.0, and then to the latest 7.x release. See [Upgrade Migration Process](/docs/getting-started/upgrading#upgrade-migration-process) for more information.
 :::
 
+:::warning[Script control messages are now signed]
+Script Runner control messages (stop, pause, debug, etc.) are now signed with a per-script key, and the wire format changed with no backward-compatibility shim. COSMOS Core users who stop and start COSMOS (`./openc3.sh stop` then `run`, or `docker compose down` then `up`) are unaffected. Helm users do a rolling upgrade, so make sure **no scripts are running during `helm upgrade`**. A script that is still running across the upgrade will not respond to stop, pause, or other control commands from the new version.
+:::
+
 This example assumes an existing COSMOS project at `cosmos-project`. This should first be performed on a non-production machine that has the same set of plugins as your production system.
 
 1. Stop the current COSMOS application
@@ -70,6 +74,20 @@ For step by step instructions see our [COSMOS Upgrade](https://youtu.be/Z3o1RACK
   ```
 </TabItem>
 </Tabs>
+
+The upgrade runs the upgrade script from the version you're installing, then makes every COSMOS file in your project match that release. It leaves your own files alone: `plugins/`, `custom/`, `compose.override.yaml` and `.env.local`. Any edits you made to COSMOS files such as `compose.yaml`, `.env` or `compose.override.example.yaml` are replaced, which is why customizations belong in [`compose.override.yaml`](/docs/configuration/compose) and [`.env.local`](/docs/configuration/environment#envlocal). Add `--preview` to see the changes without applying them.
+
+:::warning[Upgrading from 7.3.0 through 7.5.1 deletes compose.override.yaml]
+Releases 7.3.0 through 7.5.1 shipped the example override as `compose.override.yaml` itself. Later releases ship it as `compose.override.example.yaml` so that `compose.override.yaml` is only ever yours. The upgrade script in those older releases doesn't skip `compose.override.yaml`, so the first upgrade past 7.5.1 deletes it. If you edited and committed it, restore it before committing the upgrade:
+
+```sh
+git checkout HEAD -- compose.override.yaml
+```
+
+If you never edited it, there's nothing to restore. Later upgrades leave the file alone.
+:::
+
+When a release moves a setting out of a file the upgrade replaces, the upgrade carries your value forward before replacing the file and prints anything you still need to do, marked `ACTION NEEDED`. With `--preview` it only reports. For example, COSMOS Enterprise 7.6.0 builds Grafana's `grafana.ini` and data source into its image: the upgrade moves a changed Grafana client secret into `.env.local` and prints other changed Grafana settings as lines for `compose.override.yaml`. Upgrade scripts from 7.5.1 and earlier don't run this step, so the first `openc3.sh run` after the upgrade runs it instead.
 
 3. Run the new COSMOS version
 
@@ -382,6 +400,12 @@ COSMOS 7.0 renamed the Python `Secrets.getClient()` class method to `Secrets.get
 Update Python code to call `Secrets.get_client()`. Ruby code is unaffected: `Secrets.getClient` and `Bucket.getClient` still work, and starting with 7.5 Ruby also accepts `Secrets.get_client` and `Bucket.get_client` so the same names work in both languages.
 
 If you've updated your plugin but still see errors about `getClient`, an older copy of your plugin code is probably still being loaded. Check the Admin Console Plugins tab for a previous version of the plugin that is still installed, and check the `shared` Python packages in the Admin Console Packages tab for an old copy of your plugin's Python package that COSMOS 6 installed.
+
+#### WebSocket token in the URL is deprecated
+
+Clients older than COSMOS 7.2.0 authenticate their WebSocket connection (`/openc3-api/cable` and `/script-api/cable`) with an `authorization` query parameter. Since 7.2.0 the token is sent in each channel subscription instead, so it doesn't end up in proxy logs. The query parameter still works, but the API logs a deprecation warning each time a client uses it, and COSMOS 8 will remove it. Until those clients are upgraded, their token appears in the URL that the Traefik access log records.
+
+If you see this warning, upgrade the `openc3` Ruby gem or Python package your scripts use to 7.2.0 or later, and rebuild any custom tool plugin against `@openc3/js-common` 7.2.0 or later.
 
 ### Troubleshooting
 
@@ -701,6 +725,6 @@ COSMOS 5 (but not COSMOS 6) includes a migration tool for converting an existing
 
 ### Upgrading Custom Tools
 
-COSMOS 4 was a Qt Desktop based application. COSMOS 5 is a completely new architecture which runs natively in the browser using [Vue.js](https://vuejs.org/) as the Javascript framework and [Vuetify](https://vuetifyjs.com/en/) as the GUI library. We utilize [single-spa](https://single-spa.js.org/) to allow you to write COSMOS tool plugins in any language and provide [templates](https://github.com/OpenC3/cosmos/tree/main/openc3/templates) for Vue.js (recommended), Angular, React and Svelte. Any COSMOS 4 custom tools will have to be completely re-written to run in COSMOS 5. We recommend using the native COSMOS [tools](https://github.com/OpenC3/cosmos/tree/main/openc3-cosmos-init/plugins/packages) and finding GUI concepts and functionality that best match the tool you're trying to re-create.
+COSMOS 4 was a Qt Desktop based application. COSMOS 5 is a completely new architecture which runs natively in the browser using [Vue.js](https://vuejs.org/) as the Javascript framework and [Vuetify](https://vuetifyjs.com/en/) as the GUI library. We utilize [single-spa](https://single-spa.js.org/) to allow you to write COSMOS tool plugins in any language and provide a [template](https://github.com/OpenC3/cosmos/tree/main/openc3/templates/tool_vue) for Vue.js (older Angular, React and Svelte templates are archived in [tool_templates](https://github.com/OpenC3/tool_templates)). Any COSMOS 4 custom tools will have to be completely re-written to run in COSMOS 5. We recommend using the native COSMOS [tools](https://github.com/OpenC3/cosmos/tree/main/openc3-cosmos-init/plugins/packages) and finding GUI concepts and functionality that best match the tool you're trying to re-create.
 
 If you need custom development get in touch at [sales@openc3.com](mailto:sales@openc3.com).

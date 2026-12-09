@@ -11,18 +11,10 @@
 
 import os
 
-from openc3.environment import (
-    OPENC3_API_PASSWORD,
-    OPENC3_API_TOKEN,
-    OPENC3_API_USER,
-    OPENC3_KEYCLOAK_URL,
-    OPENC3_SCOPE,
-)
+from openc3.environment import OPENC3_SCOPE
 from openc3.io.json_api_object import JsonApiObject
-from openc3.utilities.authentication import (
-    OpenC3Authentication,
-    OpenC3KeycloakAuthentication,
-)
+from openc3.utilities.authentication import authentication_from_environment
+from openc3.utilities.kubernetes_name import service_name
 
 
 class JsonApi:
@@ -91,24 +83,19 @@ class JsonApi:
         else:
             if os.environ.get("KUBERNETES_SERVICE_HOST"):
                 if not hostname:
-                    hostname = f"{scope}__USER__{microservice_name}"
-                hostname = hostname.lower().replace("__", "-").replace("_", "-")
-                return f"{schema}://{hostname}-service:{int(port)}{prefix}"
+                    # Uppercase like the name MicroserviceModel.handle_config stores, since
+                    # the hash in a hashed Kubernetes name depends on case
+                    hostname = f"{scope}__USER__{microservice_name}".upper()
+                return f"{schema}://{service_name(hostname)}:{int(port)}{prefix}"
             else:
                 if not hostname:
                     hostname = "openc3-operator"
                 return f"{schema}://{hostname}:{int(port)}{prefix}"
 
-    # generate the auth object
     @staticmethod
     def _generate_auth():
-        if OPENC3_API_TOKEN is None and OPENC3_API_USER is None:
-            if OPENC3_API_PASSWORD:
-                return OpenC3Authentication()
-            else:
-                return None
-        else:
-            return OpenC3KeycloakAuthentication(OPENC3_KEYCLOAK_URL)
+        """Build the standard OpenC3 authentication object from environment configuration."""
+        return authentication_from_environment()
 
     def _request(self, *method_params, **kw_params):
         if not kw_params.get("scope"):

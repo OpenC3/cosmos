@@ -81,6 +81,7 @@ module OpenC3
                        cleanup_poll_time: 5,
                        command_authority: true,
                        critical_commanding: "NORMAL",
+                       critical_cmd_approvers: 2,
                        updated_at: 6,
                       ).create()
         model = ScopeModel.get_model(name: "DEFAULT")
@@ -91,7 +92,42 @@ module OpenC3
         expect(model.cleanup_poll_time).to eql 5
         expect(model.command_authority).to eql true
         expect(model.critical_commanding).to eql "NORMAL"
+        expect(model.critical_cmd_approvers).to eql 2
         # model.updated_at is going to be time now
+      end
+    end
+
+    describe "initialize" do
+      it "defaults critical_cmd_approvers to 1" do
+        expect(ScopeModel.new(name: "DEFAULT").critical_cmd_approvers).to eql 1
+        expect(ScopeModel.new(name: "DEFAULT", critical_cmd_approvers: nil).critical_cmd_approvers).to eql 1
+      end
+
+      it "converts critical_cmd_approvers to an integer" do
+        expect(ScopeModel.new(name: "DEFAULT", critical_cmd_approvers: "3").critical_cmd_approvers).to eql 3
+      end
+
+      it "raises on non-integer critical_cmd_approvers" do
+        [1.9, 2.0, "2oops", "1.9", "", " ", "-1", true].each do |value|
+          expect { ScopeModel.new(name: "DEFAULT", critical_cmd_approvers: value) }.to raise_error(/Invalid value for critical_cmd_approvers/)
+        end
+      end
+
+      it "raises on critical_cmd_approvers less than 1" do
+        expect { ScopeModel.new(name: "DEFAULT", critical_cmd_approvers: 0) }.to raise_error(/Invalid value for critical_cmd_approvers: 0 \(must be 1 to 10\)/)
+      end
+
+      it "raises on non-integer critical_cmd_approvers" do
+        ['', 'abc', '2.5'].each do |value|
+          expect { ScopeModel.new(name: "DEFAULT", critical_cmd_approvers: value) }.to raise_error(RuntimeError, /Invalid value for critical_cmd_approvers: #{Regexp.escape(value)} \(must be 1 to 10\)/)
+        end
+        # Base 10, not octal
+        expect(ScopeModel.new(name: "DEFAULT", critical_cmd_approvers: "010").critical_cmd_approvers).to eql 10
+      end
+
+      it "allows up to 10 critical_cmd_approvers" do
+        expect(ScopeModel.new(name: "DEFAULT", critical_cmd_approvers: 10).critical_cmd_approvers).to eql 10
+        expect { ScopeModel.new(name: "DEFAULT", critical_cmd_approvers: 11) }.to raise_error(/Invalid value for critical_cmd_approvers: 11 \(must be 1 to 10\)/)
       end
     end
 
@@ -115,6 +151,58 @@ module OpenC3
         model = ScopeModel.new(name: "GOOD_SCOPE")
         expect { model.create() }.to_not raise_error
         expect(ScopeModel.names()).to include("GOOD_SCOPE")
+      end
+
+      it "raises unless the scope name starts with a letter" do
+        %w(1SAT _SAT -SAT).each do |name|
+          expect { ScopeModel.new(name: name).create() }.to raise_error(/Invalid scope name: #{name} \(must start with a letter\)/)
+        end
+        expect(ScopeModel.names()).to_not include("1SAT")
+      end
+
+      it "raises on a newline in the scope name" do
+        expect { ScopeModel.new(name: "GOOD\nBAD").create() }.to raise_error(/Invalid scope name/)
+      end
+
+      it "still updates a scope created before scope names had to start with a letter" do
+        Store.hset('openc3_scopes', '1SAT', JSON.generate({ 'name' => '1SAT' }))
+        model = ScopeModel.get_model(name: "1SAT")
+        model.text_log_cycle_time = 100
+        expect { model.update() }.to_not raise_error
+        expect(ScopeModel.get_model(name: "1SAT").text_log_cycle_time).to eql 100
+      end
+    end
+
+    describe "enabled" do
+      it "defaults to enabled, including scopes stored before the setting existed" do
+        expect(ScopeModel.new(name: "OTHER").enabled).to be true
+        Store.hset('openc3_scopes', 'OLD', JSON.generate({ 'name' => 'OLD' }))
+        expect(ScopeModel.get_model(name: "OLD").enabled).to be true
+        expect(ScopeModel.enabled?("OLD")).to be true
+      end
+
+      it "accepts string values" do
+        expect(ScopeModel.new(name: "OTHER", enabled: "false").enabled).to be false
+        expect(ScopeModel.new(name: "OTHER", enabled: "true").enabled).to be true
+      end
+
+      it "lists the disabled scopes" do
+        ScopeModel.new(name: "DEFAULT").create
+        ScopeModel.new(name: "ON").create
+        ScopeModel.new(name: "OFF", enabled: false).create
+        expect(ScopeModel.disabled_scopes).to eql ["OFF"]
+        expect(ScopeModel.enabled?("ON")).to be true
+        expect(ScopeModel.enabled?("OFF")).to be false
+        expect(ScopeModel.enabled?("MISSING")).to be true
+        expect(ScopeModel.get_model(name: "OFF").as_json['enabled']).to be false
+      end
+
+      it "doesn't allow the DEFAULT scope to be disabled" do
+        model = ScopeModel.new(name: "DEFAULT")
+        model.create
+        model.enabled = false
+        expect { model.update }.to raise_error("DEFAULT scope cannot be disabled")
+        expect(ScopeModel.enabled?("DEFAULT")).to be true
       end
     end
 
@@ -140,6 +228,8 @@ module OpenC3
         json = model.as_json()
         expect(json['name']).to eql "DEFAULT"
         expect(json['updated_at']).to eql 12345
+        expect(json['critical_cmd_approvers']).to eql 1
+        expect(json['enabled']).to be true
       end
     end
 
@@ -152,11 +242,34 @@ module OpenC3
         # Ensure scope_model creates the UNKNOWN target and streams
         target = TargetModel.get(name: "UNKNOWN", scope: "DEFAULT")
         expect(target["name"]).to eql "UNKNOWN"
+        # and the limits group microservice which publishes each target's LIMITS_GROUP under SCOPEMULTI
+        limits_group = MicroserviceModel.get_model(name: "DEFAULT__LIMITSGROUP__DEFAULT", scope: "DEFAULT")
+        expect(limits_group.cmd).to eql ["ruby", "limits_group_microservice.rb", "DEFAULT__LIMITSGROUP__DEFAULT"]
+        expect(limits_group.parent).to eql "DEFAULT__SCOPEMULTI__DEFAULT"
+        multi = MicroserviceModel.get_model(name: "DEFAULT__SCOPEMULTI__DEFAULT", scope: "DEFAULT")
+        expect(multi.cmd).to include("DEFAULT__LIMITSGROUP__DEFAULT")
         # Every scope gets a DEFAULT bridge_microservice (the Iroh hub)
         bridge = MicroserviceModel.get_model(name: "DEFAULT__BRIDGE__DEFAULT", scope: "DEFAULT")
         expect(bridge).to_not be_nil
         expect(bridge.cmd[1]).to eql "bridge_microservice.py"
         expect(bridge.options).to include(["BRIDGE_NAME", "DEFAULT"])
+        # Core has no TSDB Partitions Microservice
+        expect(MicroserviceModel.get_model(name: "DEFAULT__TSDBPARTITIONS__DEFAULT", scope: "DEFAULT")).to be_nil
+      end
+
+      it "deploys the TSDB Partitions Microservice for the DEFAULT scope of Enterprise only" do
+        stub_const("OpenC3::ScopeModel::ENTERPRISE", true)
+        dir = File.join(SPEC_DIR, "install")
+        %w(DEFAULT OTHER).each do |name|
+          model = ScopeModel.new(name: name, updated_at: 12345)
+          model.create
+          model.deploy(dir, {})
+        end
+        microservice = MicroserviceModel.get_model(name: "DEFAULT__TSDBPARTITIONS__DEFAULT", scope: "DEFAULT")
+        expect(microservice.cmd).to eql ["ruby", "tsdb_partitions_microservice.rb", "DEFAULT__TSDBPARTITIONS__DEFAULT"]
+        expect(microservice.work_dir).to eql "/openc3-enterprise/lib/openc3-enterprise/microservices"
+        expect(microservice.parent).to be_nil
+        expect(MicroserviceModel.get_model(name: "OTHER__TSDBPARTITIONS__OTHER", scope: "OTHER")).to be_nil
       end
     end
 

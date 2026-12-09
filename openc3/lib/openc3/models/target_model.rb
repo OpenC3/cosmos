@@ -25,6 +25,8 @@ require 'openc3/top_level'
 require 'openc3/models/model'
 require 'openc3/models/cvt_model'
 require 'openc3/models/microservice_model'
+require 'openc3/models/microservice_group'
+require 'openc3/models/shared_resource_model'
 require 'openc3/topics/limits_event_topic'
 require 'openc3/topics/config_topic'
 require 'openc3/system'
@@ -32,6 +34,8 @@ require 'openc3/utilities/local_mode'
 require 'openc3/utilities/bucket'
 require 'openc3/utilities/target_file'
 require 'openc3/utilities/zip'
+require 'openc3/conversions'
+require 'openc3/packets/packet_config'
 require 'fileutils'
 require 'ostruct'
 require 'set'
@@ -43,7 +47,7 @@ module OpenC3
   # in the target are stored under the <SCOPE>__openc3cmd__<TARGET NAME> key and the
   # telemetry under the <SCOPE>__openc3tlm__<TARGET NAME> key. Any new limits sets
   # are merged into the <SCOPE>__limits_sets key as fields. Any new limits groups are
-  # created under <SCOPE>__limits_groups with field name. These Redis key/fields are
+  # created under <SCOPE>__limits_groups with field <TARGET NAME>__<GROUP NAME>. These Redis key/fields are
   # all removed when the undeploy method is called.
   class TargetModel < Model
     PRIMARY_KEY = 'openc3_targets'
@@ -51,13 +55,25 @@ module OpenC3
     ERB_EXTENSIONS = %w(.txt .rb .py .json .yaml .yml)
     ITEM_MAP_CACHE_TIMEOUT = 10.0
     PACKET_CACHE_TIMEOUT = 10.0
-    MAX_COLUMN_HEADER_LENGTH = 127 # QuestDB column header limit for item/param names
+    # QuestDB limits column names to 127 bytes of UTF-8 (cairo.max.file.name.length). Items get
+    # __C (converted) and __F (formatted) columns when they have states, conversions, formats or
+    # units. All names leave room for the 3 byte suffix so adding one never breaks an item.
+    MAX_COLUMN_HEADER_LENGTH = 127
+    COLUMN_SUFFIX_LENGTH = 3
+    MAX_ITEM_NAME_BYTES = MAX_COLUMN_HEADER_LENGTH - COLUMN_SUFFIX_LENGTH
     @@item_map_cache = {}
     @@packet_cache = {}
     @@packet_cache_mutex = Mutex.new
+    @@packet_cache_pruned_at = Time.at(0)
     @@sync_packet_count_data = {}
     @@sync_packet_count_time = nil
     @@sync_packet_count_delay_seconds = 1.0 # Sync packet counts every second
+    # Decom microservices sharing a process (a MULTI or MULTIGROUP) share these counts
+    @@sync_packet_count_mutex = Mutex.new
+    # Targets decom'd in this process, whose counts each sync reads back
+    @@sync_packet_count_target_names = Set.new
+    # Only one sync at a time so an older read back can't overwrite a newer one
+    @@sync_packet_count_in_progress = false
     @@stale_packet_keys_warned = Set.new # Track stale keys already warned about
 
     attr_accessor :folder_name
@@ -79,6 +95,7 @@ module OpenC3
     attr_accessor :cmd_decom_retain_time
     attr_accessor :tlm_decom_retain_time
     attr_accessor :decom_flush_period
+    attr_accessor :decom_update_interval
     attr_accessor :cleanup_poll_time
     attr_accessor :needs_dependencies
     attr_accessor :target_microservices
@@ -86,6 +103,9 @@ module OpenC3
     attr_accessor :disable_erb
     attr_accessor :shard
     attr_accessor :db_shard
+    attr_accessor :microservice_group
+    attr_accessor :language
+    attr_accessor :shared_resource
 
     # NOTE: The following three class methods are used by the ModelController
     # and are reimplemented to enable various Model class methods to work
@@ -325,7 +345,14 @@ module OpenC3
 
       # Store in cache
       @@packet_cache_mutex.synchronize do
-        @@packet_cache[cache_key] = { packet: packet, time: Time.now }
+        now = Time.now
+        # A lookup only replaces its own entry, so without this every packet ever
+        # requested stays in memory (hundreds of MB per process on a large target)
+        if (now - @@packet_cache_pruned_at) >= PACKET_CACHE_TIMEOUT
+          @@packet_cache.delete_if { |_key, cached| (now - cached[:time]) >= PACKET_CACHE_TIMEOUT }
+          @@packet_cache_pruned_at = now
+        end
+        @@packet_cache[cache_key] = { packet: packet, time: now }
       end
 
       packet
@@ -358,6 +385,22 @@ module OpenC3
       raise "Target '#{target_name}' does not exist for scope: #{scope} (TargetModel)" unless get(name: target_name, scope: scope)
 
       store_for_target(target_name, scope: scope).hkeys("#{scope}__openc3#{type.to_s.downcase}__#{target_name}").sort
+    end
+
+    # Yields each packet hash under the target_name in name order. Unlike packets,
+    # only one parsed packet is held at a time: parsing a large target's whole
+    # definition at once takes hundreds of MB, which Ruby doesn't return to the OS.
+    # @yieldparam packet [Hash] Packet hash
+    def self.each_packet(target_name, type: :TLM, scope:, batch_size: 100)
+      names = packet_names(target_name, type: type, scope: scope)
+      store = store_for_target(target_name, scope: scope)
+      key = "#{scope}__openc3#{type.to_s.downcase}__#{target_name}"
+      names.each_slice(batch_size) do |batch|
+        store.hmget(key, *batch).each do |packet_json|
+          # Skip a packet removed since packet_names
+          yield JSON.parse(packet_json, allow_nan: true, create_additions: true) if packet_json
+        end
+      end
     end
 
     # Returns the names of the hidden packets without parsing every packet definition.
@@ -425,7 +468,9 @@ module OpenC3
       found
     end
 
-    # @return [Array<String>] All the item names for every packet in a target
+    # @return [Array<String>] All the item names for every packet in a target which
+    #   LATEST can resolve. The generated LIMITS_GROUP packet is left out like in
+    #   build_item_to_packet_map.
     def self.all_item_names(target_name, type: :TLM, scope:)
       items = store_for_target(target_name, scope: scope).zrange("#{scope}__openc3tlm__#{target_name}__allitems", 0, -1)
       items = rebuild_target_allitems_list(target_name, type: type, scope: scope) if items.empty?
@@ -435,6 +480,8 @@ module OpenC3
     def self.rebuild_target_allitems_list(target_name, type: :TLM, scope:)
       packets = packets(target_name, type: type, scope: scope)
       packets.each do |packet|
+        next if type.to_s.upcase == 'TLM' and packet['packet_name'] == PacketConfig::LIMITS_GROUP_PACKET
+
         packet['items'].each do |item|
           TargetModel.add_to_target_allitems_list(target_name, item['name'], scope: scope)
         end
@@ -447,7 +494,8 @@ module OpenC3
       store_for_target(target_name, scope: scope).zadd("#{scope}__openc3tlm__#{target_name}__allitems", score, item_name)
     end
 
-    # @return [Hash{String => Array<Array<String, String, String>>}]
+    # @return [Hash{String => Array<Array<String, String, String>>}] Limits groups keyed
+    #   by TARGET__GROUP (see LimitsEventTopic.limits_group_key)
     def self.limits_groups(scope:)
       groups = Store.hgetall("#{scope}__limits_groups")
       if groups
@@ -480,7 +528,11 @@ module OpenC3
     def self.build_item_to_packet_map(target_name, scope:)
       item_map = {}
       packets = packets(target_name, scope: scope)
+      # LATEST never resolves to the generated LIMITS_GROUP packet. Its items are
+      # limits groups which can share a name with an item in another packet.
       packets.each do |packet|
+        next if packet['packet_name'] == PacketConfig::LIMITS_GROUP_PACKET
+
         items = packet['items']
         items.each do |item|
           item_name = item['name']
@@ -498,6 +550,7 @@ module OpenC3
         usage = "#{keyword} <TARGET FOLDER NAME> <TARGET NAME>"
         parser.verify_num_parameters(2, 2, usage)
         parser.verify_parameter_naming(2) # Target name is the 2nd parameter
+
         return self.new(name: parameters[1].to_s.upcase, folder_name: parameters[0].to_s.upcase, plugin: plugin,  needs_dependencies: needs_dependencies, scope: scope)
       else
         raise ConfigParser::Error.new(parser, "Unknown keyword and parameters for Target: #{keyword} #{parameters.join(" ")}")
@@ -528,12 +581,16 @@ module OpenC3
       cmd_decom_retain_time: nil,
       tlm_decom_retain_time: nil,
       decom_flush_period: 5.0,
+      decom_update_interval: nil,
       cleanup_poll_time: 3600,
       needs_dependencies: false,
       target_microservices: {},
       disable_erb: nil,
       shard: 0,
       db_shard: 0,
+      microservice_group: nil,
+      language: nil,
+      shared_resource: nil,
       scope:
     )
       super("#{scope}__#{PRIMARY_KEY}", name: name, plugin: plugin, updated_at: updated_at, scope: scope)
@@ -557,12 +614,16 @@ module OpenC3
       @cmd_decom_retain_time = cmd_decom_retain_time
       @tlm_decom_retain_time = tlm_decom_retain_time
       @decom_flush_period = decom_flush_period
+      @decom_update_interval = decom_update_interval
       @cleanup_poll_time = cleanup_poll_time
       @needs_dependencies = needs_dependencies
       @target_microservices = target_microservices
       @disable_erb = disable_erb
       @shard = shard.to_i # to_i to handle nil
       @db_shard = db_shard.to_i # to_i to handle nil
+      @microservice_group = microservice_group
+      @language = language
+      @shared_resource = shared_resource
       @bucket = Bucket.getClient()
       @children = []
     end
@@ -591,13 +652,34 @@ module OpenC3
         'cmd_decom_retain_time' => @cmd_decom_retain_time,
         'tlm_decom_retain_time' => @tlm_decom_retain_time,
         'decom_flush_period' => @decom_flush_period,
+        'decom_update_interval' => @decom_update_interval,
         'cleanup_poll_time' => @cleanup_poll_time,
         'needs_dependencies' => @needs_dependencies,
         'target_microservices' => @target_microservices.as_json(),
         'disable_erb' => @disable_erb,
         'shard' => @shard,
         'db_shard' => @db_shard,
+        'microservice_group' => @microservice_group,
+        'language' => @language,
+        'shared_resource' => @shared_resource,
       }
+    end
+
+    # Join the shared resource (if any) when first created. Targets are members
+    # without a process: their microservices keep running in every scope but
+    # commands are only accepted in the scope where the resource is active.
+    def create(update: false, force: false, queued: false)
+      added = false
+      if @shared_resource and not update
+        existed = SharedResourceModel.member?(@shared_resource, scope: @scope, type: 'TARGET', member_name: @name)
+        SharedResourceModel.add_member(@shared_resource, scope: @scope, type: 'TARGET', member_name: @name)
+        added = !existed
+      end
+      super(update: update, force: force, queued: queued)
+    rescue
+      # Don't leave a member behind for a target that wasn't created
+      SharedResourceModel.remove_member(@shared_resource, scope: @scope, type: 'TARGET', member_name: @name) if added
+      raise
     end
 
     # Handles Target specific configuration keywords
@@ -648,6 +730,14 @@ module OpenC3
       when 'DECOM_FLUSH_PERIOD'
         parser.verify_num_parameters(1, 1, "#{keyword} <Flush period in seconds>")
         @decom_flush_period = Float(parameters[0])
+      when 'DECOM_UPDATE_INTERVAL'
+        parser.verify_num_parameters(1, 1, "#{keyword} <Update interval in seconds - 0 = No queuing>")
+        begin
+          @decom_update_interval = Float(parameters[0])
+        rescue ArgumentError, TypeError
+          raise ConfigParser::Error.new(parser, "#{keyword} must be a number of seconds")
+        end
+        raise ConfigParser::Error.new(parser, "#{keyword} must be a finite number of seconds") unless @decom_update_interval.finite?
       when 'REDUCED_MINUTE_LOG_RETAIN_TIME', 'REDUCED_HOUR_LOG_RETAIN_TIME', 'REDUCED_DAY_LOG_RETAIN_TIME', 'REDUCED_LOG_RETAIN_TIME'
         # DEPRECATED
       when 'REDUCER_DISABLE', 'REDUCER_DISABLED', 'REDUCER_MAX_CPU_UTILIZATION', 'REDUCED_MAX_CPU_UTILIZATION'
@@ -695,6 +785,12 @@ module OpenC3
         parser.verify_num_parameters(1, 1, "#{keyword} <Shard Number Starting from 0>")
         @db_shard = Integer(parameters[0])
 
+      when 'MICROSERVICE_GROUP'
+        usage = "#{keyword} <Group Name>"
+        parser.verify_num_parameters(1, 1, usage)
+        parser.verify_parameter_naming(1, usage)
+        @microservice_group = parameters[0].to_s.upcase
+
       when 'STORED_LIMITS_MODE'
         parser.verify_num_parameters(1, 1, "#{keyword} <PROCESS, LOG, or DISABLE>")
         mode = parameters[0].to_s.upcase
@@ -702,6 +798,14 @@ module OpenC3
           raise ConfigParser::Error.new(parser, "STORED_LIMITS_MODE must be one of PROCESS, LOG, or DISABLE")
         end
         @stored_limits_mode = mode
+
+      when 'SHARED_RESOURCE'
+        parser.verify_num_parameters(1, 1, "#{keyword} <Shared Resource Name>")
+        begin
+          @shared_resource = SharedResourceModel.validate_name(parameters[0])
+        rescue => e
+          raise parser.error(e.message)
+        end
 
       else
         raise ConfigParser::Error.new(parser, "Unknown keyword and parameters for Target: #{keyword} #{parameters.join(" ")}")
@@ -748,9 +852,9 @@ module OpenC3
               end
             end
           rescue => e
-            # ERB error parsing a screen is just a logger error because life can go on
+            # ERB error parsing a screen or dashboard is just a logger error because life can go on
             # With cmd/tlm or scripts this is a serious error and we raise
-            if (filename.include?('/screens/'))
+            if (filename.include?('/screens/') or filename.include?('/dashboards/'))
               Logger.error("ERB error parsing #{key} due to #{e.message}")
             else
               raise "ERB error parsing #{key} due to #{e.message}"
@@ -778,6 +882,10 @@ module OpenC3
         # Build a System for just this target
         system = System.new([@name], temp_dir)
         check_column_header_lengths(system)
+        check_limits_groups(system)
+        @language = system.targets[@name].language
+        MicroserviceGroup.validate_member(self) if @microservice_group
+        check_command_default_sizes(system)
         if variables["xtce_output"]
           puts "Converting target #{@name} to .xtce files in #{variables["xtce_output"]}/#{@name}"
           if variables['time_association_name'].to_s.empty?
@@ -790,7 +898,17 @@ module OpenC3
         unless validate_only
           build_target_archive(temp_dir, target_folder)
           system = update_store(system)
+          if @microservice_group
+            # Check again and save (with language) under the group lock so a
+            # target of another plugin installed at the same time is checked
+            # against this one, or this one against it
+            MicroserviceGroup.with_lock(@microservice_group, scope: @scope) do
+              MicroserviceGroup.validate_member(self)
+              update(force: true)
+            end
+          end
           deploy_microservices(gem_path, variables, system)
+          MicroserviceGroup.update(@microservice_group, scope: @scope) if @microservice_group
           ConfigTopic.write({ kind: 'created', type: 'target', name: @name, plugin: @plugin }, scope: @scope)
         end
       ensure
@@ -858,19 +976,102 @@ module OpenC3
         packets_by_target.each do |target_name, packets|
           packets.each do |packet_name, packet|
             packet.sorted_items.each do |item|
-              if item.name.length > MAX_COLUMN_HEADER_LENGTH
-                too_long << "#{target_name} #{packet_name} #{item.name} (#{item.name.length})"
+              if item.name.bytesize > MAX_ITEM_NAME_BYTES
+                too_long << "#{target_name} #{packet_name} #{item.name} (#{item.name.bytesize})"
               end
             end
           end
         end
       end
       unless too_long.empty?
-        raise "Item / parameter names must be #{MAX_COLUMN_HEADER_LENGTH} characters or less (QuestDB column header limit). The following are too long:\n  #{too_long.join("\n  ")}"
+        raise "Item / parameter names must be #{MAX_ITEM_NAME_BYTES} bytes (UTF-8) or less (QuestDB column name limit of #{MAX_COLUMN_HEADER_LENGTH} bytes minus the #{COLUMN_SUFFIX_LENGTH} byte __C or __F value type suffix). The following are too long:\n  #{too_long.join("\n  ")}"
+      end
+    end
+
+    # Nested limits groups can't form a loop. Since a loop is likely a typo the
+    # member which closes it is skipped with a warning, like a member whose name
+    # PacketConfig rejects. Group names are already checked by the parser
+    # (PacketConfig.limits_group_name_error) which also keeps each group in its own column.
+    def check_limits_groups(system)
+      new_groups = system.limits.groups[@name] || {}
+      return if new_groups.empty?
+
+      # The groups of other targets plus this target's new groups which replace its old ones
+      groups = {}
+      Store.hgetall("#{@scope}__limits_groups").each do |key, json|
+        next if LimitsEventTopic.split_limits_group_key(key)[0] == @name
+
+        groups[key] = JSON.parse(json, allow_nan: true, create_additions: true)
+      end
+      new_groups.each { |group, items| groups[LimitsEventTopic.limits_group_key(@name, group)] = items }
+      children = {}
+      groups.each do |key, items|
+        children[key] = items.select { |_target_name, packet_name, _item| packet_name == PacketConfig::LIMITS_GROUP_PACKET }
+                             .map { |target_name, _packet_name, item_name| LimitsEventTopic.limits_group_key(target_name, item_name) }
+      end
+
+      # Each pass removes one member so this ends
+      while (loop = find_limits_group_loop(children, new_groups.keys))
+        names = loop.map { |key| key.sub('__', ' ') }.join(' -> ')
+        # Skip the last member in the loop which belongs to this target. Install never
+        # stores a loop between other targets' groups but ignore one if it's found.
+        from, to = loop.each_cons(2).to_a.reverse.find { |key, _child| LimitsEventTopic.split_limits_group_key(key)[0] == @name }
+        unless from
+          from, to = loop.last(2)
+          children[from].delete(to)
+          Logger.warn("LIMITS_GROUP #{from.sub('__', ' ')} contains itself: #{names}. Nested limits groups can't form a loop.")
+          next
+        end
+        children[from].delete(to)
+        to_target, to_group = LimitsEventTopic.split_limits_group_key(to)
+        new_groups[LimitsEventTopic.split_limits_group_key(from)[1]].delete([to_target, PacketConfig::LIMITS_GROUP_PACKET, to_group])
+        Logger.warn("LIMITS_GROUP #{from.sub('__', ' ')} contains itself: #{names}. Skipping its member #{to_target} #{PacketConfig::LIMITS_GROUP_PACKET} #{to_group} since nested limits groups can't form a loop.")
+      end
+    end
+
+    # Depth first search keeping the current path so a loop can be reported
+    #
+    # @return [Array<String>, nil] The group keys of a loop with the first repeated
+    #   at the end, or nil if the groups don't loop
+    def find_limits_group_loop(children, group_names)
+      done = Set.new
+      visit = lambda do |key, path|
+        index = path.index(key)
+        return path[index..] + [key] if index
+        return nil if done.include?(key)
+
+        (children[key] || []).each do |child|
+          loop = visit.call(child, path + [key])
+          return loop if loop
+        end
+        done << key
+        nil
+      end
+      group_names.each do |group|
+        loop = visit.call(LimitsEventTopic.limits_group_key(@name, group), [])
+        return loop if loop
+      end
+      nil
+    end
+
+    # Check that command STRING and BLOCK defaults fit. This is only done at
+    # install so targets installed before the check was added still load.
+    def check_command_default_sizes(system)
+      system.packet_config.commands.each do |_target_name, packets|
+        packets.each do |_packet_name, packet|
+          PacketParser.check_item_default_sizes(packet)
+        end
       end
     end
 
     def undeploy
+      if @shared_resource
+        begin
+          SharedResourceModel.remove_member(@shared_resource, scope: @scope, type: 'TARGET', member_name: @name)
+        rescue => error
+          Logger.error("Error removing target #{@name} from shared resource #{@shared_resource} in scope #{@scope} due to #{error}")
+        end
+      end
       prefix = "#{@scope}/targets/#{@name}/"
       objects = @bucket.list_objects(bucket: ENV['OPENC3_CONFIG_BUCKET'], prefix: prefix)
       keys = objects.map(&:key)
@@ -882,7 +1083,7 @@ module OpenC3
       end
 
       self.class.get_model(name: @name, scope: @scope).limits_groups.each do |group|
-        Store.hdel("#{@scope}__limits_groups", group)
+        Store.hdel("#{@scope}__limits_groups", LimitsEventTopic.limits_group_key(@name, group))
       end
       self.class.packets(@name, type: :CMD, scope: @scope).each do |packet|
         Topic.del("#{@scope}__COMMAND__{#{@name}}__#{packet['packet_name']}", db_shard: @db_shard)
@@ -903,7 +1104,7 @@ module OpenC3
       db_shard_store.del("#{@scope}__COMMANDCNTS__{#{@name}}")
 
       # Note: these match the names of the services in deploy_microservices
-      %w(MULTI DECOM COMMANDLOG PACKETLOG CLEANUP).each do |type|
+      %w(MULTI DECOM COMMANDLOG PACKETLOG CLEANUP TSDB).each do |type|
         target_microservices = @target_microservices[type]
         if target_microservices
           max_instances = target_microservices.length + 1
@@ -917,6 +1118,8 @@ module OpenC3
           model.destroy if model
         end
       end
+      # Remove the group's parent microservices if this was their last child
+      MicroserviceGroup.update(@microservice_group, scope: @scope) if @microservice_group
       # Delete item_map
       item_map_key = "#{@scope}__#{@name}__item_to_packet_map"
       db_shard_store.del(item_map_key)
@@ -1009,7 +1212,7 @@ module OpenC3
       @ignored_parameters = target.ignored_parameters
       @ignored_items = target.ignored_items
       @cmd_tlm_files = target.cmd_tlm_files
-      @limits_groups = system.limits.groups.keys
+      @limits_groups = (system.limits.groups[@name] || {}).keys
       update()
     end
 
@@ -1030,9 +1233,12 @@ module OpenC3
             raise e
           end
           json_hash = {}
+          # LATEST never resolves to the generated LIMITS_GROUP packet so its items
+          # (the limits group names) don't belong in the LATEST item list
+          add_to_allitems = (packet_name != PacketConfig::LIMITS_GROUP_PACKET)
           packet.sorted_items.each do |item|
             json_hash[item.name] = nil
-            TargetModel.add_to_target_allitems_list(target_name, item.name, scope: @scope)
+            TargetModel.add_to_target_allitems_list(target_name, item.name, scope: @scope) if add_to_allitems
           end
           CvtModel.set(json_hash, target_name: packet.target_name, packet_name: packet.packet_name, scope: @scope)
         end
@@ -1080,9 +1286,9 @@ module OpenC3
     end
 
     def update_store_limits_groups(system)
-      system.limits.groups.each do |group, items|
+      (system.limits.groups[@name] || {}).each do |group, items|
         begin
-          Store.hset("#{@scope}__limits_groups", group, JSON.generate(items, allow_nan: true))
+          Store.hset("#{@scope}__limits_groups", LimitsEventTopic.limits_group_key(@name, group), JSON.generate(items, allow_nan: true))
         rescue JSON::GeneratorError => e
           Logger.error("Invalid text present in #{group} limits group")
           raise e
@@ -1255,22 +1461,27 @@ module OpenC3
       filename = 'decom_microservice.rb'
       work_dir = '/openc3/lib/openc3/microservices'
       language_cmd = target.language
+      microservice_parent = parent
       if target.language == 'python'
         filename = 'decom_microservice.py'
         work_dir.sub!('openc3/lib', 'openc3/python')
-        parent = nil
+        # Python can't run in a Ruby MULTI so runs standalone or in the group's Python MULTI
+        microservice_parent = @python_parent
         # Use venv Python to ensure editable packages are found
         language_cmd = ENV['OPENC3_PYTHON_BIN'] || '/openc3/python/.venv/bin/python'
       end
+      options = []
+      options << ["UPDATE_INTERVAL", @decom_update_interval] if @decom_update_interval
       microservice = MicroserviceModel.new(
         name: microservice_name,
         folder_name: @folder_name,
         cmd: [language_cmd, filename, microservice_name],
         work_dir: work_dir,
+        options: options,
         topics: topics,
         target_names: [@name],
         plugin: @plugin,
-        parent: parent,
+        parent: microservice_parent,
         needs_dependencies: @needs_dependencies,
         shard: @shard,
         db_shard: @db_shard,
@@ -1278,7 +1489,7 @@ module OpenC3
       )
       microservice.create
       microservice.deploy(gem_path, variables)
-      @children << microservice_name if parent
+      @children << microservice_name if microservice_parent
       Logger.info "Configured microservice #{microservice_name}"
     end
 
@@ -1296,7 +1507,7 @@ module OpenC3
         options: options,
         topics: topics,
         plugin: @plugin,
-        parent: nil,
+        parent: @python_parent, # Standalone unless in a microservice group
         needs_dependencies: @needs_dependencies,
         shard: @shard,
         db_shard: @db_shard,
@@ -1412,10 +1623,18 @@ module OpenC3
       end
 
       @parent = nil
-      %w(DECOM COMMANDLOG PACKETLOG CLEANUP).each do |type|
-        unless @target_microservices[type]
-          @parent = "#{@scope}__MULTI__#{@name}"
-          break
+      @python_parent = nil
+      if @microservice_group
+        # Run in the group's shared MULTI microservices instead of this target's own
+        # (TARGET_MICROSERVICE isn't allowed in a group, see MicroserviceGroup.validate_member)
+        @parent = MicroserviceGroup.microservice_name(MicroserviceGroup::RUBY_TYPE, @microservice_group, scope: @scope)
+        @python_parent = MicroserviceGroup.microservice_name(MicroserviceGroup::PYTHON_TYPE, @microservice_group, scope: @scope)
+      else
+        %w(DECOM COMMANDLOG PACKETLOG CLEANUP).each do |type|
+          unless @target_microservices[type]
+            @parent = "#{@scope}__MULTI__#{@name}"
+            break
+          end
         end
       end
 
@@ -1461,8 +1680,9 @@ module OpenC3
         end
       end
 
-      if @parent
+      if @parent and !@microservice_group
         # Multi Microservice to parent other target microservices
+        # (a microservice group's are created by MicroserviceGroup.update)
         deploy_multi_microservice(gem_path, variables)
       end
     end
@@ -1535,18 +1755,16 @@ module OpenC3
 
       # Get all the packet counts with the global counters
       tlm_target_names.each do |target_name|
+        unknown_packet_names = []
         get_all_telemetry_counts(target_name, scope: scope).each do |packet_name, count|
           begin
             update_packet = System.telemetry.packet(target_name, packet_name)
             update_packet.received_count = count.to_i
           rescue RuntimeError
-            key = "#{target_name} #{packet_name}"
-            unless @@stale_packet_keys_warned.include?(key)
-              @@stale_packet_keys_warned.add(key)
-              Logger.warn("Stale tlmcnt Redis key detected for unknown packet #{key} - ignoring")
-            end
+            unknown_packet_names << packet_name
           end
         end
+        prune_stale_telemetry_counts(target_name, unknown_packet_names, scope: scope) unless unknown_packet_names.empty?
       end
       get_all_telemetry_counts('UNKNOWN', scope: scope).each do |packet_name, count|
         begin
@@ -1562,6 +1780,32 @@ module OpenC3
       end
     end
 
+    # A microservice still running the old packet definitions during a plugin
+    # upgrade can write counts for removed packets after the upgrade cleared
+    # the counts. Delete the counts for packets the target no longer defines.
+    # Keep the count of a packet that is still defined but this System didn't
+    # load (e.g. a dynamic packet) and warn about it instead.
+    def self.prune_stale_telemetry_counts(target_name, unknown_packet_names, scope:)
+      begin
+        defined_packet_names = packet_names(target_name, type: :TLM, scope: scope)
+      rescue RuntimeError
+        # The target isn't installed so there's nothing to compare against
+        defined_packet_names = unknown_packet_names
+      end
+      stale_packet_names = unknown_packet_names - defined_packet_names
+      unless stale_packet_names.empty?
+        store_for_target(target_name, scope: scope).hdel("#{scope}__TELEMETRYCNTS__{#{target_name}}", *stale_packet_names)
+        Logger.info("Removed stale tlmcnt Redis keys for #{target_name} packets that are no longer defined: #{stale_packet_names.join(', ')}")
+      end
+      (unknown_packet_names & defined_packet_names).each do |packet_name|
+        key = "#{target_name} #{packet_name}"
+        unless @@stale_packet_keys_warned.include?(key)
+          @@stale_packet_keys_warned.add(key)
+          Logger.warn("Stale tlmcnt Redis key detected for unknown packet #{key} - ignoring")
+        end
+      end
+    end
+
     def self.sync_tlm_packet_counts(packet, tlm_target_names, scope:)
       if @@sync_packet_count_delay_seconds <= 0
         # Perfect but slow method
@@ -1571,48 +1815,57 @@ module OpenC3
         # Only sync every period (default 1 second) to avoid hammering Redis
         # This is a trade off between speed and accuracy
         # The packet count is eventually consistent
-        @@sync_packet_count_data[packet.target_name] ||= {}
-        @@sync_packet_count_data[packet.target_name][packet.packet_name] ||= 0
-        @@sync_packet_count_data[packet.target_name][packet.packet_name] += 1
+        sync_data = nil
+        sync_target_names = nil
+        @@sync_packet_count_mutex.synchronize do
+          @@sync_packet_count_target_names.merge(tlm_target_names)
+          @@sync_packet_count_data[packet.target_name] ||= {}
+          @@sync_packet_count_data[packet.target_name][packet.packet_name] ||= 0
+          @@sync_packet_count_data[packet.target_name][packet.packet_name] += 1
 
-        # Ensures counters change between syncs
-        update_packet = System.telemetry.packet(packet.target_name, packet.packet_name)
-        update_packet.received_count += 1
-        packet.received_count = update_packet.received_count
+          # Ensures counters change between syncs
+          update_packet = System.telemetry.packet(packet.target_name, packet.packet_name)
+          update_packet.received_count += 1
+          packet.received_count = update_packet.received_count
 
-        # Check if we need to sync the packet counts
-        if @@sync_packet_count_time.nil? or (Time.now - @@sync_packet_count_time) > @@sync_packet_count_delay_seconds
-          @@sync_packet_count_time = Time.now
-
-          # Increment global counters for packets received
-          @@sync_packet_count_data.each do |target_name, packet_data|
-            packet_data.each do |packet_name, count|
-              increment_telemetry_count(target_name, packet_name, count, scope: scope)
-            end
+          # Check if we need to sync the packet counts
+          if !@@sync_packet_count_in_progress and (@@sync_packet_count_time.nil? or (Time.now - @@sync_packet_count_time) > @@sync_packet_count_delay_seconds)
+            @@sync_packet_count_in_progress = true
+            @@sync_packet_count_time = Time.now
+            sync_data = @@sync_packet_count_data
+            @@sync_packet_count_data = {}
+            # Every target in the process, since the other decoms skip the sync
+            # while this one runs it (and the timer it reset)
+            sync_target_names = @@sync_packet_count_target_names.to_a + ['UNKNOWN']
           end
-          @@sync_packet_count_data = {}
+        end
 
-          # Get all the packet counts with the global counters
-          tlm_target_names.each do |target_name|
-            get_all_telemetry_counts(target_name, scope: scope).each do |packet_name, count|
-              begin
-                update_packet = System.telemetry.packet(target_name, packet_name)
-                update_packet.received_count = count.to_i
-              rescue RuntimeError
-                key = "#{target_name} #{packet_name}"
-                unless @@stale_packet_keys_warned.include?(key)
-                  @@stale_packet_keys_warned.add(key)
-                  Logger.warn("Stale tlmcnt Redis key detected for unknown packet #{key} - ignoring")
-                end
-              end
-            end
-          end
-          get_all_telemetry_counts('UNKNOWN', scope: scope).each do |packet_name, count|
+        sync_and_read_back_packet_counts(sync_data, sync_target_names.uniq, scope: scope) if sync_data
+      end
+    end
+
+    # Write a batch to Redis and set every packet's received_count from the
+    # global counters. Only one thread runs this at a time (see
+    # @@sync_packet_count_in_progress).
+    def self.sync_and_read_back_packet_counts(sync_data, target_names, scope:)
+      write_packet_counts(sync_data, scope: scope)
+
+      # Get all the packet counts with the global counters
+      counts = {}
+      target_names.each do |target_name|
+        counts[target_name] = get_all_telemetry_counts(target_name, scope: scope)
+      end
+      @@sync_packet_count_mutex.synchronize do
+        counts.each do |target_name, packet_counts|
+          packet_counts.each do |packet_name, count|
             begin
-              update_packet = System.telemetry.packet('UNKNOWN', packet_name)
-              update_packet.received_count = count.to_i
+              update_packet = System.telemetry.packet(target_name, packet_name)
+              # Add the increments threads in this process queued since the flush
+              # (e.g. UNKNOWN is shared) so the count doesn't go backwards
+              pending = @@sync_packet_count_data.dig(target_name, packet_name) || 0
+              update_packet.received_count = count.to_i + pending
             rescue RuntimeError
-              key = "UNKNOWN #{packet_name}"
+              key = "#{target_name} #{packet_name}"
               unless @@stale_packet_keys_warned.include?(key)
                 @@stale_packet_keys_warned.add(key)
                 Logger.warn("Stale tlmcnt Redis key detected for unknown packet #{key} - ignoring")
@@ -1621,7 +1874,34 @@ module OpenC3
           end
         end
       end
+    ensure
+      @@sync_packet_count_mutex.synchronize { @@sync_packet_count_in_progress = false }
     end
+    private_class_method :sync_and_read_back_packet_counts
+
+    # Write a batch detached from @@sync_packet_count_data to Redis. Entries are
+    # removed as they're written so if a write fails only the unwritten counts
+    # are put back for the next sync.
+    def self.write_packet_counts(sync_data, scope:)
+      sync_data.each do |target_name, packet_data|
+        packet_data.keys.each do |packet_name|
+          increment_telemetry_count(target_name, packet_name, packet_data[packet_name], scope: scope)
+          packet_data.delete(packet_name)
+        end
+      end
+    rescue StandardError
+      @@sync_packet_count_mutex.synchronize do
+        sync_data.each do |target_name, packet_data|
+          packet_data.each do |packet_name, count|
+            @@sync_packet_count_data[target_name] ||= {}
+            @@sync_packet_count_data[target_name][packet_name] ||= 0
+            @@sync_packet_count_data[target_name][packet_name] += count
+          end
+        end
+      end
+      raise
+    end
+    private_class_method :write_packet_counts
 
     def self.increment_command_count(target_name, packet_name, count, scope:)
       result = store_for_target(target_name, scope: scope).hincrby("#{scope}__COMMANDCNTS__{#{target_name}}", packet_name, count)
