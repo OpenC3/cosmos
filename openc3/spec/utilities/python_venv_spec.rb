@@ -30,6 +30,8 @@ module OpenC3
         target_info = {"plugin" => "demo-plugin"}
         allow(TargetModel).to receive(:get).with(name: "INST", scope: "DEFAULT").and_return(target_info)
         allow(File).to receive(:directory?).with("/gems/plugin_venvs/DEFAULT__demo-plugin/.venv").and_return(true)
+        allow(File).to receive(:exist?).and_call_original
+        allow(File).to receive(:exist?).with("/gems/plugin_venvs/DEFAULT__demo-plugin/.uv_managed").and_return(true)
         expect(PythonVenv).to receive(:configure_environment).with(
           environment,
           "/gems/plugin_venvs/DEFAULT__demo-plugin/.venv"
@@ -52,6 +54,8 @@ module OpenC3
         environment = {}
         expect(TargetModel).not_to receive(:get)
         allow(File).to receive(:directory?).with("/gems/plugin_venvs/DEFAULT__demo/.venv").and_return(true)
+        allow(File).to receive(:exist?).and_call_original
+        allow(File).to receive(:exist?).with("/gems/plugin_venvs/DEFAULT__demo/.uv_managed").and_return(true)
         allow(PythonVenv).to receive(:configure_environment).and_return(environment)
 
         result = PythonVenv.configure_for_script(
@@ -67,6 +71,8 @@ module OpenC3
       it "strips directory components from a temporary script venv" do
         environment = {}
         allow(File).to receive(:directory?).with("/gems/plugin_venvs/DEFAULT__demo/.venv").and_return(true)
+        allow(File).to receive(:exist?).and_call_original
+        allow(File).to receive(:exist?).with("/gems/plugin_venvs/DEFAULT__demo/.uv_managed").and_return(true)
         allow(PythonVenv).to receive(:configure_environment).and_return(environment)
 
         result = PythonVenv.configure_for_script(
@@ -90,6 +96,22 @@ module OpenC3
         )
 
         expect(result).to be_nil
+      end
+
+      it "ignores a temporary script venv that has no .uv_managed marker" do
+        Dir.mktmpdir do |venvs_dir|
+          stub_const("OpenC3::PythonVenv::PLUGIN_VENVS_DIR", venvs_dir)
+          FileUtils.mkdir_p(File.join(venvs_dir, "DEFAULT__partial", ".venv"))
+
+          result = PythonVenv.configure_for_script(
+            {},
+            name: "__TEMP__/test.py",
+            scope: "DEFAULT",
+            python_venv: "DEFAULT__partial"
+          )
+
+          expect(result).to be_nil
+        end
       end
 
       it "strips glob metacharacters from a temporary script venv" do
@@ -126,6 +148,20 @@ module OpenC3
           name: "__TEMP__/test.py",
           scope: "DEFAULT",
           python_venv: "DEFAULTISH__demo"
+        )
+
+        expect(result).to be_nil
+      end
+
+      # Scope "DEFAULT_" is valid, and its venvs start with "DEFAULT__" too
+      it "rejects a temporary script venv belonging to a scope that ends in '_'" do
+        expect(File).not_to receive(:directory?)
+
+        result = PythonVenv.configure_for_script(
+          {},
+          name: "__TEMP__/test.py",
+          scope: "DEFAULT",
+          python_venv: "DEFAULT___demo"
         )
 
         expect(result).to be_nil
@@ -242,7 +278,7 @@ module OpenC3
           .and_return(["", ok])
         expect(Logger).to receive(:warn).with(/would shadow the system library/)
 
-        expect(PythonVenv.purge_reserved_packages(venv)).to eq(['openc3'])
+        expect(PythonVenv.purge_reserved_packages(venv)).to be true
       end
 
       it "does nothing when the plugin venv has no reserved package" do
@@ -250,10 +286,10 @@ module OpenC3
           .and_return(["", fail_status])
         expect(Open3).not_to receive(:capture2e).with('uv', 'pip', 'uninstall', any_args)
 
-        expect(PythonVenv.purge_reserved_packages(venv)).to eq([])
+        expect(PythonVenv.purge_reserved_packages(venv)).to be true
       end
 
-      it "reports the package as not purged when the uninstall fails" do
+      it "reports the venv as not clean when the uninstall fails" do
         allow(Open3).to receive(:capture2e).with('uv', 'pip', 'show', '--python', venv, 'openc3')
           .and_return(["openc3 9.9.9", ok])
         allow(Open3).to receive(:capture2e).with('uv', 'pip', 'uninstall', '--python', venv, 'openc3')
@@ -261,21 +297,89 @@ module OpenC3
         allow(Logger).to receive(:warn)
         expect(Logger).to receive(:error).with(/Failed to remove 'openc3'/)
 
-        expect(PythonVenv.purge_reserved_packages(venv)).to eq([])
+        expect(PythonVenv.purge_reserved_packages(venv)).to be false
       end
 
-      it "returns an empty list for a nil or blank venv" do
+      it "has nothing to purge for a nil or blank venv" do
         expect(Open3).not_to receive(:capture2e)
 
-        expect(PythonVenv.purge_reserved_packages(nil)).to eq([])
-        expect(PythonVenv.purge_reserved_packages("")).to eq([])
+        expect(PythonVenv.purge_reserved_packages(nil)).to be true
+        expect(PythonVenv.purge_reserved_packages("")).to be true
       end
 
-      it "logs and returns empty when uv is unavailable" do
+      it "logs and reports the venv as not clean when uv is unavailable" do
         allow(Open3).to receive(:capture2e).and_raise(Errno::ENOENT.new('uv'))
         expect(Logger).to receive(:error).with(/Could not purge reserved packages/)
 
-        expect(PythonVenv.purge_reserved_packages(venv)).to eq([])
+        expect(PythonVenv.purge_reserved_packages(venv)).to be false
+      end
+    end
+
+    describe ".purge_plugin_venv" do
+      around(:each) do |example|
+        Dir.mktmpdir do |venvs_dir|
+          @venvs_dir = venvs_dir
+          example.run
+        end
+      end
+
+      before(:each) do
+        stub_const("OpenC3::PythonVenv::PLUGIN_VENVS_DIR", @venvs_dir)
+        FileUtils.mkdir_p(File.join(@venvs_dir, "DEFAULT__demo", ".venv"))
+        FileUtils.touch(File.join(@venvs_dir, "DEFAULT__demo", ".uv_managed"))
+      end
+
+      it "keeps a clean venv in use" do
+        expect(PythonVenv).to receive(:purge_reserved_packages).with(File.join(@venvs_dir, "DEFAULT__demo", ".venv")).and_return(true)
+
+        expect(PythonVenv.purge_plugin_venv("DEFAULT__demo")).to eq(File.join(@venvs_dir, "DEFAULT__demo", ".venv"))
+        expect(PythonVenv.plugin_venv_path(scope: "DEFAULT", plugin_name: "demo")).to eq(File.join(@venvs_dir, "DEFAULT__demo", ".venv"))
+      end
+
+      # A plugin-supplied openc3 that stays would shadow the system library, so
+      # the venv must stop being used
+      it "takes the venv out of use when a reserved package stays" do
+        allow(PythonVenv).to receive(:purge_reserved_packages).and_return(false)
+        expect(Logger).to receive(:error).with(/still has a reserved package/)
+
+        expect(PythonVenv.purge_plugin_venv("DEFAULT__demo")).to be_nil
+        expect(PythonVenv.plugin_venv_path(scope: "DEFAULT", plugin_name: "demo")).to be_nil
+      end
+    end
+
+    describe ".venv_name" do
+      it "joins scope and plugin and sanitizes the result" do
+        expect(PythonVenv.venv_name(scope: "DEFAULT", plugin_name: "my-plugin-1.0.gem__0")).to eq("DEFAULT__my-plugin-1_0_gem__0")
+        expect(PythonVenv.venv_name(scope: "DEFAULT", plugin_name: "../x/*")).to eq("DEFAULT_____x__")
+      end
+    end
+
+    describe ".scope_venv_name?" do
+      it "accepts a name venv_name could build for the scope" do
+        expect(PythonVenv.scope_venv_name?("DEFAULT__demo", "DEFAULT")).to be true
+      end
+
+      it "rejects another scope's venv, the bare prefix, and unsanitized names" do
+        expect(PythonVenv.scope_venv_name?("OTHER__demo", "DEFAULT")).to be false
+        expect(PythonVenv.scope_venv_name?("DEFAULT__", "DEFAULT")).to be false
+        expect(PythonVenv.scope_venv_name?("DEFAULT__../OTHER__demo", "DEFAULT")).to be false
+        expect(PythonVenv.scope_venv_name?("DEFAULT__*", "DEFAULT")).to be false
+      end
+
+      # ScopeModel allows one trailing '_', so scope "DEFAULT_" names its venvs
+      # "DEFAULT___<plugin>", which also starts with "DEFAULT__"
+      it "keeps a scope ending in '_' and the scope without it apart" do
+        expect(PythonVenv.scope_venv_name?("DEFAULT___demo", "DEFAULT")).to be false
+        expect(PythonVenv.scope_venv_name?("DEFAULT___demo", "DEFAULT_")).to be true
+        expect(PythonVenv.scope_venv_name?("DEFAULT__demo", "DEFAULT_")).to be false
+      end
+    end
+
+    describe "venv paths" do
+      it "puts .venv and the marker under the venv root" do
+        expect(PythonVenv.venv_root("DEFAULT__demo")).to eq("/gems/plugin_venvs/DEFAULT__demo")
+        expect(PythonVenv.venv_dir("DEFAULT__demo")).to eq("/gems/plugin_venvs/DEFAULT__demo/.venv")
+        expect(PythonVenv.marker_path("DEFAULT__demo")).to eq("/gems/plugin_venvs/DEFAULT__demo/.uv_managed")
       end
     end
 
@@ -283,6 +387,8 @@ module OpenC3
       it "sanitizes the scope and plugin name" do
         expected_path = "/gems/plugin_venvs/MY_SCOPE__demo_plugin_1_0/.venv"
         allow(File).to receive(:directory?).with(expected_path).and_return(true)
+        allow(File).to receive(:exist?).and_call_original
+        allow(File).to receive(:exist?).with(File.join(File.dirname(expected_path), ".uv_managed")).and_return(true)
 
         result = PythonVenv.plugin_venv_path(scope: "MY SCOPE", plugin_name: "demo/plugin@1.0")
 
@@ -295,6 +401,22 @@ module OpenC3
         result = PythonVenv.plugin_venv_path(scope: "DEFAULT", plugin_name: "missing")
 
         expect(result).to be_nil
+      end
+
+      # uvinstall creates .venv before it installs anything and writes
+      # .uv_managed only when the install succeeds. A failed install's partial
+      # venv must not go first on PYTHONPATH and shadow the shared packages.
+      it "returns nil for a venv that a failed install left without its .uv_managed marker" do
+        Dir.mktmpdir do |venvs_dir|
+          stub_const("OpenC3::PythonVenv::PLUGIN_VENVS_DIR", venvs_dir)
+          FileUtils.mkdir_p(File.join(venvs_dir, "DEFAULT__partial", ".venv"))
+
+          expect(PythonVenv.plugin_venv_path(scope: "DEFAULT", plugin_name: "partial")).to be_nil
+
+          FileUtils.touch(File.join(venvs_dir, "DEFAULT__partial", ".uv_managed"))
+          expect(PythonVenv.plugin_venv_path(scope: "DEFAULT", plugin_name: "partial"))
+            .to eq(File.join(venvs_dir, "DEFAULT__partial", ".venv"))
+        end
       end
     end
   end

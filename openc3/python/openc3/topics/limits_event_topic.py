@@ -15,6 +15,7 @@ import time
 
 from openc3.system.system import System
 from openc3.topics.topic import Topic
+from openc3.utilities.db_shard_resolver import DbShardResolver
 from openc3.utilities.json import JsonDecoder, JsonEncoder
 from openc3.utilities.logger import Logger
 from openc3.utilities.store import Store
@@ -178,21 +179,23 @@ class LimitsEventTopic(Topic):
     _active_db_shards_cache = {}
 
     @classmethod
-    def _active_db_shards(cls, scope, use_cache=True):
-        """Collect all unique target db_shards from TargetModel
+    def _active_db_shards(cls, scope: str, use_cache: bool = True) -> frozenset[int]:
+        """Collect all unique target db_shards from TargetModel.
 
-        use_cache: Whether to return the cached db_shards if they haven't timed out.
-        The db_shards are cached either way."""
+        Args:
+            scope: Scope name.
+            use_cache: Whether to return the cached db_shards if they haven't timed out.
+                The db_shards are cached either way.
+
+        Returns:
+            The db_shards, always including 0.
+        """
         now = time.monotonic()
         cached = cls._active_db_shards_cache.get(scope)
         if use_cache and cached and now < cached[0]:
             return cached[1]
 
-        db_shards = {0}
-        for _name, json_data in Store.hgetall(f"{scope}__openc3_targets").items():
-            parsed = json.loads(json_data)
-            db_shards.add(int(parsed.get("db_shard", 0) or 0))
-        db_shards = frozenset(db_shards)
+        db_shards = frozenset(DbShardResolver.active_db_shards([f"{scope}__openc3_targets"]))
         cls._active_db_shards_cache[scope] = (now + cls.ACTIVE_DB_SHARDS_CACHE_TIMEOUT, db_shards)
         return db_shards
 

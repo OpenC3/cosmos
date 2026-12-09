@@ -687,7 +687,7 @@ class TestLimitsEventTopic(unittest.TestCase):
 
         with (
             patch("openc3.topics.limits_event_topic.time.monotonic", side_effect=lambda: now[0]),
-            patch("openc3.topics.limits_event_topic.Store", CountingStore),
+            patch("openc3.utilities.db_shard_resolver.Store", CountingStore),
         ):
             self.assertEqual(LimitsEventTopic._active_db_shards("DEFAULT"), {0})
             set_target_db_shard("INST", 1)  # Clears the cache

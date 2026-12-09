@@ -11,15 +11,14 @@
 
 import contextlib
 import importlib
-import json
 import os
 import threading
 import time
 
 from openc3.models.metric_model import MetricModel
 from openc3.top_level import kill_thread
+from openc3.utilities.db_shard_resolver import DbShardResolver
 from openc3.utilities.sleeper import Sleeper
-from openc3.utilities.store import Store
 
 
 class Metric:
@@ -47,13 +46,11 @@ class Metric:
         self.data = {}
         self.mutex = threading.Lock()
 
-        # Look up db_shard from MicroserviceModel
         if db_shard is not None:
             self.db_shard = db_shard
         else:
             try:
-                json_data = Store.hget("openc3_microservices", microservice)
-                self.db_shard = int(json.loads(json_data).get("db_shard", 0) or 0) if json_data else 0
+                self.db_shard = DbShardResolver.for_microservice(microservice)
             except Exception:
                 self.db_shard = 0
 

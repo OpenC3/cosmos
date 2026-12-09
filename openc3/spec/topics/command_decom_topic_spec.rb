@@ -56,8 +56,7 @@ module OpenC3
       end
 
       it "writes packet to correct topic format" do
-        store_instance = EphemeralStoreQueued.instance(db_shard: 0)
-        expect(store_instance).to receive(:write_topic).with(
+        expect(Topic).to receive(:write_topic).with(
           "DEFAULT__DECOMCMD__{TARGET}__CMD",
           hash_including(
             target_name: 'TARGET',
@@ -65,7 +64,8 @@ module OpenC3
             received_count: 1,
             stored: 'false'
           ),
-          minid: kind_of(String)
+          minid: kind_of(String),
+          queued: true
         )
         CommandDecomTopic.write_packet(packet, scope: 'DEFAULT')
       end

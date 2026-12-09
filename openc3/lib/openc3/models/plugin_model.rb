@@ -679,27 +679,31 @@ module OpenC3
           unless dry_run
             pypi_args = build_pypi_args(pypi_url)
 
-            # Install Python dependencies into an isolated per-plugin venv when UV
-            # is available. Each plugin gets its own venv at /gems/plugin_venvs/<name>/.venv
-            # so that plugins with conflicting Python dependency versions don't interfere.
-            # If UV is unavailable or the install fails, fall back to the shared pipinstall
-            # which installs into PYTHONUSERBASE (the legacy shared environment).
-            uv_installed = ENV['OPENC3_USE_UV'] != 'false' && system('which uv > /dev/null 2>&1')
-            if offline_wheels && !uv_installed
+            # Install Python dependencies into an isolated per-plugin venv. Each
+            # plugin gets its own venv at /gems/plugin_venvs/<name>/.venv so that
+            # plugins with conflicting Python dependency versions don't interfere.
+            # If OPENC3_USE_UV is 'false' or the install fails, fall back to the
+            # shared pipinstall, which installs into PYTHONUSERBASE (the legacy
+            # shared environment). There is no check for uv on PATH: every image
+            # ships it, and pipinstall runs uv as well.
+            uv_enabled = ENV['OPENC3_USE_UV'] != 'false'
+            if offline_wheels && !uv_enabled
               # Bundled wheels are only installed by uvinstall. pipinstall would
               # ignore them and resolve against an index the deployment lacks.
-              Logger.error "Plugin #{plugin_model.name} sets [tool.openc3] offline_install, which needs uv to install its bundled wheels. Plugin Python microservices may not function correctly."
-            elsif uv_installed
-              plugin_venv_name = plugin_venv_name(scope: scope, plugin_name: plugin_model.name)
+              Logger.error "Plugin #{plugin_model.name} sets [tool.openc3] offline_install, which needs uv to install its bundled wheels, but OPENC3_USE_UV is 'false'. Plugin Python microservices may not function correctly."
+            elsif uv_enabled
+              plugin_venv_name = PythonVenv.venv_name(scope: scope, plugin_name: plugin_model.name)
               Logger.info "Installing python packages into per-plugin venv '#{plugin_venv_name}' with pypi_url=#{pypi_url}"
               uv_args = [plugin_venv_name, gem_path] + pypi_args
               output, status = Open3.capture2e(*uvinstall_command(offline_wheels), *uv_args)
               puts output
-              if status.success?
-                # A plugin that declares openc3 itself would shadow the system
-                # library once its site-packages goes on PYTHONPATH, so drop it
-                # here rather than let the wrong client reach a running script.
-                PythonVenv.purge_reserved_packages(File.join('/gems', 'plugin_venvs', plugin_venv_name, '.venv'))
+              # A plugin that declares openc3 itself would shadow the system
+              # library once its site-packages goes on PYTHONPATH, so drop it
+              # here rather than let the wrong client reach a running script.
+              # If it can't be dropped, the venv is not used and the install
+              # falls back like a failed uvinstall.
+              if status.success? && PythonVenv.purge_plugin_venv(plugin_venv_name)
+                Logger.info "Installed python packages into per-plugin venv '#{plugin_venv_name}'"
               elsif offline_wheels
                 # The shared pipinstall resolves against an index, which an
                 # offline_install deployment does not have, so it would only
@@ -708,11 +712,11 @@ module OpenC3
                 Logger.error "Plugin #{plugin_model.name} could not install its Python dependencies from its bundled wheels. Plugin Python microservices may not function correctly."
               else
                 Logger.warn "UV per-plugin install failed, falling back to shared pipinstall"
-                uv_installed = false
+                uv_enabled = false
               end
             end
 
-            unless uv_installed || offline_wheels
+            unless uv_enabled || offline_wheels
               pip_args = pypi_args.dup
               if File.exist?(pyproject_path)
                 Logger.info "Installing python packages from pyproject.toml with pypi_url=#{pypi_url}"
@@ -745,6 +749,11 @@ module OpenC3
         if needs_dependencies
           plugin_model.needs_dependencies = true
           plugin_model.update unless dry_run
+          # needs_dependencies also covers lib/ and gem dependencies, which
+          # need no venv. Mark those plugins so Admin doesn't offer Migrate to UV.
+          unless dry_run || File.exist?(pyproject_path) || File.exist?(requirements_path)
+            write_uv_marker(scope: scope, plugin_name: plugin_model.name)
+          end
         end
 
         # Run the PRE_INSTALL_SCRIPTs now that the plugin's files and Python
@@ -1308,8 +1317,7 @@ module OpenC3
       # during install_phase2. This cleans up the .venv, pyproject.toml, uv.lock,
       # and .uv_managed marker so disk space is reclaimed on plugin uninstall.
       begin
-        plugin_venv_name = self.class.plugin_venv_name(scope: @scope, plugin_name: @name)
-        plugin_venv_path = File.join('/gems', 'plugin_venvs', plugin_venv_name)
+        plugin_venv_path = PythonVenv.venv_root(PythonVenv.venv_name(scope: @scope, plugin_name: @name))
         if File.directory?(plugin_venv_path)
           Logger.info("Removing per-plugin Python venv: #{plugin_venv_path}")
           FileUtils.rm_rf(plugin_venv_path)
@@ -1396,29 +1404,36 @@ module OpenC3
       [{ 'UVINSTALL_OFFLINE_WHEELS' => offline_wheels }, "/openc3/bin/uvinstall"]
     end
 
-    # Build a sanitized venv directory name from scope and plugin name.
-    # Replaces characters that are not alphanumeric, underscore, or hyphen with underscores.
-    def self.plugin_venv_name(scope:, plugin_name:)
-      "#{scope}__#{plugin_name}".tr('^a-zA-Z0-9_-', '_')
-    end
-
     # Check if this plugin needs migration to a per-plugin UV virtual environment.
     # Returns true if the plugin has Python dependencies but no .uv_managed marker exists.
     def needs_uv_migration?
       return false unless @needs_dependencies
 
-      plugin_venv_name = self.class.plugin_venv_name(scope: @scope, plugin_name: @name)
-      marker_path = File.join('/gems', 'plugin_venvs', plugin_venv_name, '.uv_managed')
-      !File.exist?(marker_path)
+      !File.exist?(self.class.uv_marker_path(scope: @scope, plugin_name: @name))
+    end
+
+    # Path of the marker uvinstall writes once a plugin venv is complete.
+    # PythonVenv.plugin_venv_path only uses a venv that has it.
+    def self.uv_marker_path(scope:, plugin_name:)
+      PythonVenv.marker_path(PythonVenv.venv_name(scope: scope, plugin_name: plugin_name))
+    end
+
+    # Mark a plugin with no Python dependency files as migrated. It has no venv
+    # to build, so without the marker needs_uv_migration? would stay true and
+    # Admin would offer Migrate to UV forever. No .venv is created, so
+    # PythonVenv.plugin_venv_path still returns nil and the plugin keeps the
+    # shared fallback.
+    def self.write_uv_marker(scope:, plugin_name:)
+      marker_path = uv_marker_path(scope: scope, plugin_name: plugin_name)
+      FileUtils.mkdir_p(File.dirname(marker_path))
+      FileUtils.touch(marker_path)
     end
 
     # Migrate this plugin from the shared Python venv to a per-plugin UV virtual environment.
     # Non-fatal: logs a warning on failure, plugin continues using the shared venv.
     # Returns true on success, false on failure.
     def migrate_to_uv!(scope:)
-      plugin_venv_name = self.class.plugin_venv_name(scope: scope, plugin_name: @name)
-      marker_path = File.join('/gems', 'plugin_venvs', plugin_venv_name, '.uv_managed')
-      if File.exist?(marker_path)
+      if File.exist?(self.class.uv_marker_path(scope: scope, plugin_name: @name))
         Logger.info("Plugin '#{@name}' is already migrated to a per-plugin UV venv")
         return true
       end
@@ -1440,6 +1455,7 @@ module OpenC3
 
         unless File.exist?(pyproject_path) || File.exist?(requirements_path)
           Logger.info("Plugin #{@name} has no Python dependencies to migrate")
+          self.class.write_uv_marker(scope: scope, plugin_name: @name)
           return true
         end
 
@@ -1453,12 +1469,15 @@ module OpenC3
         pypi_args = self.class.build_pypi_args(pypi_url)
 
         # Run uvinstall for this plugin
-        plugin_venv_name = self.class.plugin_venv_name(scope: @scope, plugin_name: @name)
+        plugin_venv_name = PythonVenv.venv_name(scope: scope, plugin_name: @name)
         Logger.info("Migrating plugin '#{@name}' to per-plugin UV venv '#{plugin_venv_name}'")
         uv_args = [plugin_venv_name, gem_path] + pypi_args
         output, status = Open3.capture2e(*self.class.uvinstall_command(offline_wheels), *uv_args)
         puts output
-        if status.success?
+        # Same reason as install_phase2: a plugin-supplied openc3 would shadow
+        # the system library once this venv goes on PYTHONPATH. If it can't be
+        # removed, the venv is not used, so the migration did not succeed.
+        if status.success? && PythonVenv.purge_plugin_venv(plugin_venv_name)
           Logger.info("Successfully migrated plugin '#{@name}' to per-plugin UV venv")
           return true
         else

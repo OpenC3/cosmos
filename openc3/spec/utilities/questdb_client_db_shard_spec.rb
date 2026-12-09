@@ -20,11 +20,11 @@ module OpenC3
     before(:each) do
       allow(ENV).to receive(:[]).and_call_original
       allow(ENV).to receive(:[]).with('OPENC3_TSDB_HOSTNAME').and_return('tsdb-SHARDNUM')
-      QuestDBClient.instance_variable_set(:@db_shard_cache, {})
+      DbShardResolver.clear_cache
     end
 
     after(:each) do
-      QuestDBClient.instance_variable_set(:@db_shard_cache, {})
+      DbShardResolver.clear_cache
     end
 
     describe "hostname_for_db_shard" do
@@ -42,36 +42,37 @@ module OpenC3
 
     describe "db_shard_for_target" do
       it "returns 0 for no target without a lookup" do
-        expect(TargetModel).not_to receive(:get)
+        expect(Store).not_to receive(:hget)
         expect(QuestDBClient.db_shard_for_target(nil)).to eql 0
       end
 
       it "returns the db_shard of the target in the given scope" do
-        allow(TargetModel).to receive(:get) do |name:, scope:|
-          { 'name' => name, 'db_shard' => scope == 'OTHER' ? '3' : 1 }
+        allow(Store).to receive(:hget) do |key, name|
+          JSON.generate({ 'name' => name, 'db_shard' => key == 'OTHER__openc3_targets' ? '3' : 1 })
         end
         expect(QuestDBClient.db_shard_for_target('INST')).to eql 1
         expect(QuestDBClient.db_shard_for_target('INST', scope: 'OTHER')).to eql 3
       end
 
       it "returns 0 for a target which doesn't exist or can't be looked up" do
-        allow(TargetModel).to receive(:get).with(name: 'MISSING', scope: 'DEFAULT').and_return(nil)
-        allow(TargetModel).to receive(:get).with(name: 'BROKEN', scope: 'DEFAULT').and_raise("down")
+        allow(Store).to receive(:hget).with('DEFAULT__openc3_targets', 'MISSING').and_return(nil)
+        allow(Store).to receive(:hget).with('DEFAULT__openc3_targets', 'BROKEN').and_raise("down")
         expect(QuestDBClient.db_shard_for_target('MISSING')).to eql 0
         expect(QuestDBClient.db_shard_for_target('BROKEN')).to eql 0
       end
 
-      it "caches the db_shard for a minute" do
-        allow(TargetModel).to receive(:get).and_return({ 'db_shard' => 1 }, { 'db_shard' => 2 })
-        now = Time.now
-        allow(Time).to receive(:now).and_return(now)
+      it "shares the Store cache which keeps the db_shard for a minute" do
+        allow(Store).to receive(:hget).and_return(JSON.generate({ 'db_shard' => 1 }), JSON.generate({ 'db_shard' => 2 }))
+        allow(Process).to receive(:clock_gettime).and_call_original
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(1000.0)
         expect(QuestDBClient.db_shard_for_target('INST')).to eql 1
-        allow(Time).to receive(:now).and_return(now + 59)
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(1059.0)
         expect(QuestDBClient.db_shard_for_target('INST')).to eql 1
-        expect(TargetModel).to have_received(:get).once
-        allow(Time).to receive(:now).and_return(now + 61)
+        expect(Store.db_shard_for_target('INST')).to eql 1
+        expect(Store).to have_received(:hget).once
+        allow(Process).to receive(:clock_gettime).with(Process::CLOCK_MONOTONIC).and_return(1061.0)
         expect(QuestDBClient.db_shard_for_target('INST')).to eql 2
-        expect(TargetModel).to have_received(:get).twice
+        expect(Store).to have_received(:hget).twice
       end
     end
   end

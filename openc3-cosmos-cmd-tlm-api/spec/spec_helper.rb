@@ -113,9 +113,7 @@ def mock_redis
   allow_any_instance_of(OpenC3::Store).to receive(:build_redis) { |store| redis_shards[store.db_shard] }
   OpenC3::Store.instance_variable_set(:@instances, [])
   OpenC3::EphemeralStore.instance_variable_set(:@instances, [])
-  OpenC3::Store.class_variable_set(:@@db_shard_cache, {})
-  # QuestDBClient keeps its own db_shard cache
-  OpenC3::QuestDBClient.instance_variable_set(:@db_shard_cache, {}) if defined?(OpenC3::QuestDBClient)
+  OpenC3::DbShardResolver.clear_cache
   redis
 end
 

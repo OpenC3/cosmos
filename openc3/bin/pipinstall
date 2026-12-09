@@ -1,4 +1,9 @@
 #!/bin/sh
+# uv writes its progress ("Resolved", "Installed", "+ pkg==1.0") to stderr.
+# ProcessManager shows stderr in its own section, so a clean run looked like
+# it had errors. Send it all to stdout, in order. Failures still show as a
+# non-zero exit code, which ProcessManager reports as Crashed.
+exec 2>&1
 VENV="${PIPINSTALL_VENV:-$PYTHONUSERBASE}"
 
 # --no-sources finishes what --no-config starts. PypiUrl.build_args adds
@@ -13,15 +18,8 @@ case " $* " in
     *) NO_SOURCES="" ;;
 esac
 
-uv venv "$VENV" --allow-existing
-echo "uv pip install $*"
-uv pip install --python "$VENV" ${NO_SOURCES} "$@"
-if [ $? -eq 0 ]; then
-    echo "Command succeeded"
-    exit 0
-fi
-
-# Collect the last arg and all preceding args
+# Every arg but the last is an option (index, --no-config, ...); the last is
+# what to install. The fallbacks below reuse the options.
 LAST_ARG=""
 OPTS=""
 PREV=""
@@ -33,6 +31,69 @@ for ARG in "$@"; do
 done
 LAST_ARG="$PREV"
 
+# PythonPackageModel sets PIPINSTALL_RESERVED_PACKAGES (from
+# PythonVenv::RESERVED_PACKAGES) when it installs into a plugin venv. Scripts
+# and microservices put that venv's site-packages first on PYTHONPATH, so a
+# copy of openc3 pulled in as a dependency would shadow the system library.
+# The install runs in the background, so the purge happens here rather than in
+# Ruby the way PluginModel.install_phase2 does it. If a package can't be
+# removed, the venv is taken out of use, as PythonVenv.purge_plugin_venv does.
+purge_reserved() {
+    for PKG in ${PIPINSTALL_RESERVED_PACKAGES}; do
+        if uv pip show --python "$VENV" "$PKG" > /dev/null 2>&1; then
+            echo "Removing ${PKG} from ${VENV}: it would shadow the system library"
+            if ! uv pip uninstall --python "$VENV" "$PKG"; then
+                echo "ERROR: could not remove ${PKG} from ${VENV}"
+                retire_venv
+                return 1
+            fi
+        fi
+    done
+}
+
+# Take the plugin venv out of use by deleting its .uv_managed marker. The
+# plugin then runs on the shared packages, but its dependencies were only ever
+# installed in the venv. So copy the venv's packages, minus the reserved ones,
+# into the shared folder first, the way install_phase2 falls back to the
+# shared pipinstall. If the copy fails, keep the marker: a venv with openc3 in
+# it is better than a plugin whose imports fail.
+retire_venv() {
+    SHARED="${PYTHONUSERBASE}"
+    if [ -z "$SHARED" ]; then
+        echo "ERROR: PYTHONUSERBASE is not set, so the plugin's packages can't move to the shared folder. ${VENV} stays in use."
+        return
+    fi
+    REQS=$(mktemp)
+    if uv pip freeze --python "$VENV" > "$REQS"; then
+        for PKG in ${PIPINSTALL_RESERVED_PACKAGES}; do
+            grep -v -i -E "^${PKG}[[:space:]]*(==|@|$)" "$REQS" > "${REQS}.tmp"
+            mv "${REQS}.tmp" "$REQS"
+        done
+        echo "Installing the plugin's packages into the shared folder ${SHARED}"
+        if uv venv "$SHARED" --allow-existing && \
+                uv pip install --python "$SHARED" ${NO_SOURCES} ${OPTS} -r "$REQS"; then
+            rm -f "$REQS" "$(dirname "$VENV")/.uv_managed"
+            echo "The plugin no longer uses ${VENV} and runs on the shared Python packages."
+            return
+        fi
+    fi
+    rm -f "$REQS"
+    echo "ERROR: could not install the plugin's packages into ${SHARED}. ${VENV} stays in use."
+}
+
+succeed() {
+    purge_reserved || exit 1
+    echo "$1"
+    exit 0
+}
+
+uv venv "$VENV" --allow-existing
+echo "uv pip install $*"
+uv pip install --python "$VENV" ${NO_SOURCES} "$@"
+if [ $? -eq 0 ]; then
+    succeed "Command succeeded"
+fi
+
 # If last arg is a directory with pyproject.toml, the build may have failed
 # (e.g. Poetry package-mode = false). Try compiling and installing declared
 # dependencies only, without attempting to build the package itself.
@@ -43,9 +104,8 @@ if [ -d "$LAST_ARG" ] && [ -f "$LAST_ARG/pyproject.toml" ]; then
     if [ $? -eq 0 ] && [ -s "$TMPFILE" ]; then
         uv pip install --python "$VENV" ${NO_SOURCES} ${OPTS} -r "$TMPFILE"
         if [ $? -eq 0 ]; then
-            echo "Dependencies installed successfully"
             rm -f "$TMPFILE"
-            exit 0
+            succeed "Dependencies installed successfully"
         fi
     fi
     rm -f "$TMPFILE"
@@ -57,3 +117,4 @@ if [ $? -ne 0 ]; then
     echo "ERROR: uv pip install failed"
     exit 1
 fi
+purge_reserved || exit 1

@@ -9,11 +9,10 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
-import json
 
 from openc3.models.db_sharded_model import DbShardedModel
 from openc3.models.model import Model
-from openc3.utilities.store import Store
+from openc3.utilities.db_shard_resolver import DbShardResolver
 
 
 # Stores the status about an interface. This class also implements logic
@@ -26,22 +25,38 @@ class InterfaceStatusModel(DbShardedModel, Model):
     _db_shard_cache = {}
 
     @classmethod
-    def _lookup_db_shard(cls, name, scope):
-        """Look up db_shard from the corresponding InterfaceModel or RouterModel."""
-        type_ = cls._get_type()
-        key = f"{scope}__openc3_interfaces" if type_ == "INTERFACESTATUS" else f"{scope}__openc3_routers"
-        json_data = Store.hget(key, name)
-        return int(json.loads(json_data).get("db_shard", 0) or 0) if json_data else 0
+    def _lookup_db_shard(cls, name: str, scope: str) -> int:
+        """Look up db_shard from the corresponding InterfaceModel or RouterModel.
+
+        Args:
+            name: Interface or router name.
+            scope: Scope name.
+
+        Returns:
+            The db_shard or 0 if the interface or router is unknown.
+        """
+        return DbShardResolver.lookup(cls._kind(), name, scope=scope) or 0
 
     @classmethod
-    def _collect_db_shards(cls, scope):
-        """Collect all unique db_shard values from InterfaceModels or RouterModels."""
-        db_shards = {0}
-        type_ = cls._get_type()
-        key = f"{scope}__openc3_interfaces" if type_ == "INTERFACESTATUS" else f"{scope}__openc3_routers"
-        for _name, json_data in Store.hgetall(key).items():
-            db_shards.add(int(json.loads(json_data).get("db_shard", 0) or 0))
-        return db_shards
+    def _collect_db_shards(cls, scope: str) -> set[int]:
+        """Collect all unique db_shard values from InterfaceModels or RouterModels.
+
+        Args:
+            scope: Scope name.
+
+        Returns:
+            The db_shards, always including 0.
+        """
+        return DbShardResolver.active_db_shards([DbShardResolver.model_key(cls._kind(), scope)])
+
+    @classmethod
+    def _kind(cls) -> str:
+        """Return the DbShardResolver kind of the model this status is for.
+
+        Returns:
+            "interface" or "router".
+        """
+        return "interface" if cls._get_type() == "INTERFACESTATUS" else "router"
 
     # NOTE: The following three class methods are used by the ModelController
     # and are reimplemented to enable various Model class methods to work

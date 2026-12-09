@@ -449,6 +449,26 @@ module OpenC3
         .to raise_error(RuntimeError, /Unknown type NILTYPE for INST ADCS/)
       end
 
+      it "yields each packet in name order, fetching them in batches" do
+        names = TargetModel.packet_names("INST", type: :TLM, scope: "DEFAULT")
+        expect(names.length).to be > 2
+        store = Store.instance(db_shard: 0)
+        expect(store).to receive(:hmget).exactly((names.length / 2.0).ceil).times.and_call_original
+        expect(store).not_to receive(:hgetall)
+        yielded = []
+        TargetModel.each_packet("INST", type: :TLM, scope: "DEFAULT", batch_size: 2) do |packet|
+          yielded << packet['packet_name']
+        end
+        expect(yielded).to eql names
+      end
+
+      it "each_packet raises for an unknown type or target" do
+        expect { TargetModel.each_packet("INST", type: :NILTYPE, scope: "DEFAULT") { } }
+        .to raise_error(RuntimeError, /Unknown type NILTYPE for INST/)
+        expect { TargetModel.each_packet("BLAH", type: :TLM, scope: "DEFAULT") { } }
+        .to raise_error(RuntimeError, /Target 'BLAH' does not exist/)
+      end
+
       it "calls limits_groups" do
          lgs = TargetModel.limits_groups(scope: 'DEFAULT')
          expect(lgs).to be_a(Hash)
@@ -663,6 +683,24 @@ module OpenC3
         # Restore timeout
         OpenC3.disable_warnings do
           TargetModel::PACKET_CACHE_TIMEOUT = timeout
+        end
+      end
+
+      it "drops expired entries when it caches another packet" do
+        TargetModel.clear_packet_cache
+        TargetModel.packet("INST", "HEALTH_STATUS", type: :TLM, scope: "DEFAULT")
+        timeout = TargetModel::PACKET_CACHE_TIMEOUT
+        begin
+          OpenC3.disable_warnings do
+            TargetModel::PACKET_CACHE_TIMEOUT = 0
+          end
+          TargetModel.packet("INST", "ADCS", type: :TLM, scope: "DEFAULT")
+          # HEALTH_STATUS expired and isn't requested again, so it must not stay in memory
+          expect(TargetModel.class_variable_get(:@@packet_cache).keys).to eql ["DEFAULT__TLM__INST__ADCS"]
+        ensure
+          OpenC3.disable_warnings do
+            TargetModel::PACKET_CACHE_TIMEOUT = timeout
+          end
         end
       end
 

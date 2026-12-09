@@ -19,6 +19,7 @@ require 'pg'
 require 'set'
 require 'time'
 require 'openc3/models/target_model'
+require 'openc3/utilities/db_shard_resolver'
 
 module OpenC3
   # Utility class for QuestDB data encoding and decoding.
@@ -33,11 +34,6 @@ module OpenC3
     # Value is a Hash: { db_shard_number => PG::Connection }
     @thread_conns = Concurrent::ThreadLocalVar.new { Hash.new } # NOSONAR
 
-    # DB_Shard cache: { "scope__target_name" => [db_shard_number, Time] }
-    @db_shard_cache = {}
-    @db_shard_cache_mutex = Mutex.new
-    DB_SHARD_CACHE_TIMEOUT = 60 # seconds
-
     # Resolve the hostname for a given db_shard number.
     # If OPENC3_TSDB_HOSTNAME contains "SHARDNUM", it is replaced with the db_shard number.
     # Otherwise, all db_shards connect to the same host (backward compatible).
@@ -45,35 +41,11 @@ module OpenC3
       ENV['OPENC3_TSDB_HOSTNAME'].to_s.gsub("SHARDNUM", db_shard.to_s)
     end
 
-    # Look up the db_shard number for a target from TargetModel with a 1-minute cache.
+    # Look up the db_shard number for a target with a 1-minute cache.
     # Non-target-specific data (nil target_name) always returns db_shard 0.
+    # See DbShardResolver.for_target.
     def self.db_shard_for_target(target_name, scope: "DEFAULT")
-      return 0 unless target_name
-
-      cache_key = "#{scope}__#{target_name}"
-      now = Time.now
-
-      @db_shard_cache_mutex.synchronize do
-        cached = @db_shard_cache[cache_key]
-        if cached
-          db_shard, cached_at = cached
-          return db_shard if (now - cached_at) < DB_SHARD_CACHE_TIMEOUT
-        end
-      end
-
-      # Cache miss or expired — look up from TargetModel
-      begin
-        model = TargetModel.get(name: target_name, scope: scope)
-        db_shard = model ? model['db_shard'].to_i : 0
-      rescue
-        db_shard = 0
-      end
-
-      @db_shard_cache_mutex.synchronize do
-        @db_shard_cache[cache_key] = [db_shard, now]
-      end
-
-      db_shard
+      DbShardResolver.for_target(target_name, scope: scope)
     end
 
     # Get or create a thread-local PG connection for the given db_shard with type mapping configured.

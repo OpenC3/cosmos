@@ -111,9 +111,6 @@ export default {
   unmounted() {
     this.limitsSet.release()
   },
-  destroyed() {
-    this.$emit('deleteItem', this.valueId)
-  },
   methods: {
     modifyLimits(limitsSettings) {
       if (!limitsSettings) {
