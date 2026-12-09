@@ -1234,6 +1234,8 @@ export default {
       claiming: null,
       // A lock button click is being handled
       lockBusy: false,
+      // Lock changes from other tabs (AllScriptsChannel)
+      lockSubscription: null,
       showEditingToast: false,
       showSaveAs: false,
       showHelp: false,
@@ -2182,6 +2184,9 @@ export default {
     window.addEventListener('pagehide', this.onPageHide)
 
     this.cable = new Cable('/script-api/cable')
+    if (!this.inline) {
+      this.subscribeLocks()
+    }
 
     if (!this.inline && localStorage['script_runner__explorer']) {
       try {
@@ -2245,6 +2250,8 @@ export default {
       this.subscription.unsubscribe()
       this.subscription = null
     }
+    this.lockSubscription?.unsubscribe()
+    this.lockSubscription = null
     this.cable.disconnect()
   },
   methods: {
@@ -4448,6 +4455,42 @@ export default {
           // since the editor stays read-only and Start disabled
           this.showEditingToast = this.isLocked
         })
+    },
+    // Listens for lock changes made in other tabs, so the lock button and the
+    // editor follow them: a tab finds out when someone takes the lock from it
+    // with Force Unlock, or when the person editing a script closes it.
+    subscribeLocks: async function () {
+      const self = this
+      this.lockSubscription = await this.cable.createSubscription(
+        'AllScriptsChannel',
+        window.openc3Scope,
+        {
+          // Not an arrow function, like RunningScriptChannel's connected
+          connected(data) {
+            // Changes pushed while disconnected are lost, so check a lock
+            // this tab holds is still its own
+            if (data?.reconnected && self.heldLock === self.filename) {
+              self.claimLock()
+            }
+          },
+          received: (event) => this.lockReceived(event),
+        },
+      )
+    },
+    lockReceived: function (event) {
+      // The channel also carries script starts and completes, and is shared
+      // by every scope
+      if (!this.lockingEnabled || this.inline) {
+        return
+      }
+      if (event?.scope !== window.openc3Scope) {
+        return
+      }
+      // A change to a lock this tab holds is checked with the server, which
+      // takes the lock away (lockedBy, read-only editor) if someone forced it
+      if (this.lockChanged(event, this.filename)) {
+        this.claimLock()
+      }
     },
     lockButtonClicked: async function () {
       this.lockBusy = true

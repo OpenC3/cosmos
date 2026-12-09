@@ -22,6 +22,31 @@ test.use({
 
 const EDITING = 'is editing this script'
 
+function lockButton(page: Page) {
+  return page.locator('[data-test=lock-button]')
+}
+
+// Drops the lock changes the server pushes to page (lock and unlock messages
+// on AllScriptsChannel), like a page whose websocket missed them. Call before
+// page loads Script Runner.
+async function missLockChanges(page: Page) {
+  await page.routeWebSocket(/\/script-api\/cable/, (ws) => {
+    const server = ws.connectToServer()
+    server.onMessage((message) => {
+      let type
+      try {
+        type = JSON.parse(message.toString()).message?.type
+      } catch {
+        // Not JSON, so not a lock change
+      }
+      if (type === 'lock' || type === 'unlock') {
+        return
+      }
+      ws.send(message)
+    })
+  })
+}
+
 // The toast saying who is editing the script. The lock button's tooltip and
 // the Force Unlock dialog say it too.
 function editingToast(page: Page) {
@@ -122,16 +147,14 @@ test('locks a script when it is edited, not when it is opened', async ({
   await expect(editingToast(other)).not.toBeVisible()
 
   // Editing takes the lock
-  let lock = scriptResponse(page, `${file}/lock`, 'POST')
+  const lock = scriptResponse(page, `${file}/lock`, 'POST')
   await page.locator('textarea').fill('# edited by the first page\n')
   expect((await lock).status()).toBe(200)
 
-  // The other page opened the script before the lock was taken, so it finds
-  // out when it tries to edit
-  lock = scriptResponse(other, `${file}/lock`, 'POST')
-  await other.locator('textarea').fill('# edited by the other page\n')
-  expect((await lock).status()).toBe(409)
+  // The other page opened the script before the lock was taken. The server
+  // tells it, so it shows the lock without reloading.
   await expect(editingToast(other)).toBeVisible()
+  await expect(lockButton(other)).toHaveAttribute('data-lock-state', 'other')
   await expect(other.locator('[data-test=start-button]')).toBeDisabled()
 
   // Reopening the script from its URL shows the lock too
@@ -151,6 +174,9 @@ test('locks a script when it is edited, not when it is opened', async ({
   await page.locator('text=New File').click()
   await page.locator('button:has-text("Continue")').click()
   await unlocked
+  // The other page is told
+  await expect(lockButton(other)).toHaveAttribute('data-lock-state', 'none')
+  await expect(editingToast(other)).not.toBeVisible()
   await openByUrl(other, file, contents)
   await expect(editingToast(other)).not.toBeVisible()
   await expect(other.locator('[data-test=start-button]')).toBeEnabled()
@@ -260,6 +286,8 @@ test('explains a start blocked by someone editing the script', async ({
   const file = `INST/procedures/lock_start_${Date.now()}.rb`
   await createScript(page, utils, file, 'puts "version 1"')
   const other = await context.newPage()
+  // Missed being told about the lock, so it only finds out when it starts
+  await missLockChanges(other)
   await openByUrl(other, file, 'version 1')
   await openByUrl(page, file, 'version 1')
 
@@ -295,10 +323,6 @@ test('explains a start blocked by someone editing the script', async ({
   await other.close()
 })
 
-function lockButton(page: Page) {
-  return page.locator('[data-test=lock-button]')
-}
-
 test('shows and changes who holds the lock with the lock button', async ({
   page,
   utils,
@@ -315,6 +339,9 @@ test('shows and changes who holds the lock with the lock button', async ({
   await lockButton(page).click()
   expect((await lock).status()).toBe(200)
   await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'mine')
+  // The lock message shares a channel with script starts, and doesn't
+  // blank the running script count in the navigation bar
+  await expect(page.getByText(/Scripts: \d+/)).toBeVisible()
 
   // Someone opening it sees the lock
   const other = await context.newPage()
@@ -331,8 +358,9 @@ test('shows and changes who holds the lock with the lock button', async ({
   expect((await unlocked).status()).toBe(200)
   await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'none')
 
-  // The other page still thinks it's locked, until it tries: the lock is
-  // free now, so it takes it without asking to force it
+  // The other page is told the lock is free, and takes it without being
+  // asked to force it
+  await expect(lockButton(other)).toHaveAttribute('data-lock-state', 'none')
   lock = scriptResponse(other, `${file}/lock`, 'POST')
   await lockButton(other).click()
   expect((await lock).status()).toBe(200)
@@ -344,11 +372,9 @@ test('shows and changes who holds the lock with the lock button', async ({
   await other.locator('textarea').fill('# editable\n')
   await expect(other.locator('.ace_content')).toContainText('editable')
 
-  // Editing on the first page now finds the other page's lock
-  lock = scriptResponse(page, `${file}/lock`, 'POST')
-  await page.locator('textarea').fill('# blocked\n')
-  expect((await lock).status()).toBe(409)
+  // and the first page is told the other page took it
   await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'other')
+  await expect(editingToast(page)).toBeVisible()
 
   await deleteScript(other, file)
   await other.close()
@@ -374,7 +400,37 @@ test('forces the lock from its holder with the lock button', async ({
   await other.locator('button:has-text("Force Unlock")').click()
   await expect(lockButton(other)).toHaveAttribute('data-lock-state', 'mine')
 
-  // Reloading on the first page finds the lock was taken from it
+  // The first page is told its lock was taken, so only one page shows it
+  // holds the lock, and its editor is read-only
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'other')
+  await expect(editingToast(page)).toBeVisible()
+  await expect(page.locator('[data-test=start-button]')).toBeDisabled()
+
+  await deleteScript(other, file)
+  await other.close()
+})
+
+test('checks its lock on reload after missing that it was forced', async ({
+  page,
+  utils,
+  context,
+}) => {
+  const file = `INST/procedures/lock_missed_${Date.now()}.rb`
+  await createScript(page, utils, file, 'puts "missed"')
+  await missLockChanges(page)
+  await openByUrl(page, file, 'missed')
+  await lockButton(page).click()
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'mine')
+
+  const other = await context.newPage()
+  await openByUrl(other, file, 'missed')
+  await lockButton(other).click()
+  await other.locator('button:has-text("Force Unlock")').click()
+  await expect(lockButton(other)).toHaveAttribute('data-lock-state', 'mine')
+
+  // The first page wasn't told, so it still shows the lock as its own, until
+  // reloading checks
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'mine')
   const lock = scriptResponse(page, `${file}/lock`, 'POST')
   await page.locator('[aria-label="Reload File"]').click()
   expect((await lock).status()).toBe(409)

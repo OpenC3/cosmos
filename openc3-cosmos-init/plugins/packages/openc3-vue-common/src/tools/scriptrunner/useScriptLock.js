@@ -193,8 +193,41 @@ export function useScriptLock() {
     return requestLock(filename, {}).then(({ holder }) => holder || true)
   }
 
+  // Applies a lock change the server pushed (a 'lock' or 'unlock' message on
+  // AllScriptsChannel) to filename, the open script. A change to any other
+  // script is ignored. Shows who holds the lock now, or that no one does.
+  // Returns true when this tab holds the lock and should check with the
+  // server that it still does: a pushed change can arrive late or out of
+  // order with this tab's own lock requests, so it isn't trusted to take a
+  // lock away by itself.
+  function lockChanged(event, filename) {
+    if (event?.type !== 'lock' && event?.type !== 'unlock') {
+      return false
+    }
+    if (event.filename !== filename) {
+      return false
+    }
+    // Our own lock, or a lock request in flight whose answer will settle it
+    if (event.type === 'lock' && event.lock_id === lockId) {
+      return false
+    }
+    if (pending?.filename === filename) {
+      return false
+    }
+    if (heldLock.value === filename) {
+      return true
+    }
+    if (event.type === 'lock') {
+      lockedBy.value = event.locked_by || 'Another user'
+    } else if (event.type === 'unlock') {
+      lockedBy.value = null
+    }
+    return false
+  }
+
   return {
     lockId,
+    lockChanged,
     lockedBy,
     heldLock,
     acquireLock,
