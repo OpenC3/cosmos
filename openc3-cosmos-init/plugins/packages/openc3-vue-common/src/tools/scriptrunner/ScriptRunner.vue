@@ -1153,6 +1153,8 @@ export default {
       alertType: null,
       alertText: '',
       state: null,
+      // The state before Start, shown again if the start is cancelled
+      stateBeforeStart: null,
       scriptId: null,
       // Execution lifecycle owned by this component. scriptId is not a
       // reliable "is a script running" marker: the backend publishes the
@@ -2689,9 +2691,11 @@ export default {
     },
     // Undoes initScriptStart when the script can't start because someone else
     // holds the lock. Unlike scriptComplete this doesn't reload the file,
-    // which would throw away the user's unsaved changes.
+    // which would throw away the user's unsaved changes. Nothing failed, so
+    // show the state from before Start rather than 'start failed'. The
+    // editing toast says why it didn't start.
     cancelScriptStart() {
-      this.state = 'start failed'
+      this.state = this.stateBeforeStart
       this.disableSuiteButtons = false
       this.startOrGoButton = START
       this.startOrGoDisabled = this.suiteRunner || this.isLocked
@@ -2707,6 +2711,7 @@ export default {
       this.executionPhase = 'idle'
     },
     initScriptStart() {
+      this.stateBeforeStart = this.state
       this.executionPhase = 'active'
       this.disableSuiteButtons = true
       this.startOrGoDisabled = true
@@ -4343,7 +4348,11 @@ export default {
             }
           }
         })
-        .catch(() => {}) // Cancelled
+        .catch(() => {
+          // Cancelled: keep saying who holds the lock and offering Unlock,
+          // since the editor stays read-only and Start disabled
+          this.showEditingToast = this.isLocked
+        })
     },
     // Whether this tab takes locks on the open script
     canLock: function () {
@@ -4387,6 +4396,11 @@ export default {
       if (!claimed) {
         // Show the toast again, even if it was dismissed for the same user
         this.showEditingToast = true
+        // The holder may have saved since we opened the script. Without
+        // changes of our own, show what's saved now rather than our old copy.
+        if (this.fileModified !== '*' && filename === this.filename) {
+          await this.reloadFile()
+        }
         return false
       }
       const saved = this.takeSavedContents(filename)

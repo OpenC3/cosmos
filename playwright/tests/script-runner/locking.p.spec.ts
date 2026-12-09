@@ -43,6 +43,28 @@ async function openByUrl(page: Page, file: string, contents: string) {
   await page.waitForTimeout(500)
 }
 
+// Starts a new script, which releases the lock on the saved script that was
+// open. Ace can report a change after the save (tokenizerUpdate), marking the
+// script modified again, so continue past the unsaved changes prompt.
+async function closeSavedScript(page: Page, file: string) {
+  const released = scriptResponse(page, `${file}/unlock`, 'POST')
+  await page.locator('[data-test=script-runner-file]').click()
+  await page.locator('text=New File').click()
+  const prompt = page.getByText('You have unsaved changes')
+  const done = await Promise.race([
+    released.then(() => 'released'),
+    prompt
+      .waitFor()
+      .then(() => 'prompt')
+      // Still waiting when the lock is released without a prompt
+      .catch(() => 'released'),
+  ])
+  if (done === 'prompt') {
+    await page.locator('button:has-text("Continue")').click()
+  }
+  await released
+}
+
 // Saves contents as a new script named file, then starts a new script so
 // this page doesn't hold its lock
 async function createScript(
@@ -59,10 +81,7 @@ async function createScript(
   const saved = utils.saveComplete(file)
   await page.locator('[data-test=file-open-save-submit-btn]').click()
   await saved
-  const released = scriptResponse(page, `${file}/unlock`, 'POST')
-  await page.locator('[data-test=script-runner-file]').click()
-  await page.locator('text=New File').click()
-  await released
+  await closeSavedScript(page, file)
 }
 
 // Edits the script open on page and saves it, then closes it, which
@@ -79,10 +98,7 @@ async function saveAndClose(
   const saved = utils.saveComplete(file)
   await utils.ctrlS()
   expect((await saved).status()).toBe(200)
-  const released = scriptResponse(page, `${file}/unlock`, 'POST')
-  await page.locator('[data-test=script-runner-file]').click()
-  await page.locator('text=New File').click()
-  await released
+  await closeSavedScript(page, file)
 }
 
 async function deleteScript(page: Page, file: string) {
@@ -238,6 +254,49 @@ test('keeps the open script when Save As targets a script someone is editing', a
   expect(other.url()).not.toContain('lock_save_as_')
   await other.locator('textarea').fill('# still editable\n')
   await expect(other.locator('.ace_content')).toContainText('still editable')
+
+  await deleteScript(page, file)
+  await other.close()
+})
+
+test('explains a start blocked by someone editing the script', async ({
+  page,
+  utils,
+  context,
+}) => {
+  const file = `INST/procedures/lock_start_${Date.now()}.rb`
+  await createScript(page, utils, file, 'puts "version 1"')
+  const other = await context.newPage()
+  await openByUrl(other, file, 'version 1')
+  await openByUrl(page, file, 'version 1')
+
+  // Someone edits and saves the script, and keeps it open
+  const locked = scriptResponse(page, `${file}/lock`, 'POST')
+  await page.locator('textarea').fill('puts "version 2"\n')
+  expect((await locked).status()).toBe(200)
+  const saved = utils.saveComplete(file)
+  await utils.ctrlS()
+  expect((await saved).status()).toBe(200)
+
+  // Starting the old copy finds the lock. Nothing ran or failed: the page
+  // shows who is editing and what they saved, read-only.
+  const conflict = scriptResponse(other, `${file}/lock`, 'POST')
+  await other.locator('[data-test=start-button]').click()
+  expect((await conflict).status()).toBe(409)
+  await expect(other.getByText(EDITING)).toBeVisible()
+  await expect(other.locator('.ace_content')).toContainText('version 2')
+  await expect(other.locator('[data-test=state] input')).toHaveValue('')
+  await expect(other.locator('[data-test=start-button]')).toBeDisabled()
+
+  // Deciding not to force the unlock still says why Start is disabled
+  await other.locator('[data-test=unlock-button]').click()
+  await other.locator('button:has-text("Cancel")').click()
+  // The dialog also says "is editing this script", so wait for it to go
+  await expect(
+    other.getByText('Are you sure you want to unlock'),
+  ).not.toBeVisible()
+  await expect(other.getByText(EDITING)).toBeVisible()
+  await expect(other.locator('[data-test=state] input')).toHaveValue('')
 
   await deleteScript(page, file)
   await other.close()
