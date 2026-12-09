@@ -85,7 +85,7 @@ dev = [
 # .github/actions/setup-uv-python's version-file. Keep OPENC3_UV_VERSION in
 # openc3-ruby/Dockerfile and Dockerfile-ubi, and the uv_build range in
 # [build-system] below, in step.
-uv = ["uv==0.13.10"]
+uv = ["uv==0.13.13"]
 
 [build-system]
 # uv builds the project itself, with no build environment or download, so the
