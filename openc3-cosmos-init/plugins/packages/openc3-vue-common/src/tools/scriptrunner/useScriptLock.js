@@ -34,6 +34,9 @@ export function useScriptLock() {
   // Bumped on every release, so a lock request that finishes afterwards knows
   // its script was closed while it waited
   let generation = 0
+  // Saved contents that differ from what this tab had open when it took the
+  // lock, until takeSavedContents returns them
+  let savedContents = null
 
   function postUnlock(filename, keepalive = false) {
     const url = `/script-api/scripts/${filename}/unlock`
@@ -62,6 +65,7 @@ export function useScriptLock() {
     generation++
     pending = null
     heldForRun = false
+    savedContents = null
     const filename = heldLock.value
     heldLock.value = null
     if (filename) {
@@ -87,21 +91,14 @@ export function useScriptLock() {
     }
   }
 
-  // Takes the lock on filename, releasing any other lock this tab holds.
-  // Resolves false only when someone else holds the lock, and sets lockedBy
-  // to them. force takes the lock from them instead (Force Unlock). A
-  // request that fails for any other reason resolves true: the lock is
+  // Asks the server for the lock on filename. Resolves { holder } naming
+  // who holds it when someone else does, otherwise { saved } with the saved
+  // contents when they differ from the contents sent, or null. A request
+  // that fails for any other reason counts as taking the lock: the lock is
   // advisory and shouldn't stop anyone saving or running when the API errors.
-  function acquireLock(filename, { force = false, forRun = false } = {}) {
-    if (heldLock.value && heldLock.value !== filename) {
-      releaseLock()
-    }
-    if (!force && pending?.filename === filename) {
-      return pending.promise
-    }
-    const requestGeneration = generation
-    const promise = Api.post(`/script-api/scripts/${filename}/lock`, {
-      data: { lock_id: lockId, force },
+  function requestLock(filename, data) {
+    return Api.post(`/script-api/scripts/${filename}/lock`, {
+      data: { lock_id: lockId, ...data },
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
@@ -109,48 +106,91 @@ export function useScriptLock() {
         'Ignore-Errors': '409',
       },
     })
-      .then(() => true)
+      .then((response) => {
+        const saved = response?.data?.contents
+        return { saved: typeof saved === 'string' ? saved : null }
+      })
       .catch((error) => {
         if (error?.response?.status === 409) {
-          return error.response.data?.locked_by || 'Another user'
+          return { holder: error.response.data?.locked_by || 'Another user' }
         }
         console.error(error)
+        return { saved: null }
+      })
+  }
+
+  // Takes the lock on filename, releasing any other lock this tab holds.
+  // Resolves false only when someone else holds the lock, and sets lockedBy
+  // to them. force takes the lock from them instead (Force Unlock). Pass the
+  // contents this tab has open to find out if someone saved the script since
+  // it opened them: takeSavedContents then returns the saved contents.
+  function acquireLock(
+    filename,
+    { force = false, forRun = false, contents = undefined } = {},
+  ) {
+    if (heldLock.value && heldLock.value !== filename) {
+      releaseLock()
+    }
+    if (!force && pending?.filename === filename) {
+      return pending.promise
+    }
+    const requestGeneration = generation
+    const data = { force }
+    if (typeof contents === 'string') {
+      data.contents = contents
+    }
+    const promise = requestLock(filename, data).then(({ holder, saved }) => {
+      if (pending?.promise === promise) {
+        pending = null
+      }
+      if (requestGeneration !== generation) {
+        // The script closed while we waited. Give back the lock unless the
+        // script was reopened and is being locked again.
+        if (
+          !holder &&
+          heldLock.value !== filename &&
+          pending?.filename !== filename
+        ) {
+          postUnlock(filename)
+        }
+        return !holder
+      }
+      if (!holder) {
+        if (heldLock.value !== filename) {
+          heldForRun = forRun
+        }
+        heldLock.value = filename
+        lockedBy.value = null
+        savedContents = saved === null ? null : { filename, contents: saved }
         return true
-      })
-      .then((result) => {
-        if (pending?.promise === promise) {
-          pending = null
-        }
-        if (requestGeneration !== generation) {
-          // The script closed while we waited. Give back the lock unless the
-          // script was reopened and is being locked again.
-          if (
-            result === true &&
-            heldLock.value !== filename &&
-            pending?.filename !== filename
-          ) {
-            postUnlock(filename)
-          }
-          return result === true
-        }
-        if (result === true) {
-          if (heldLock.value !== filename) {
-            heldForRun = forRun
-          }
-          heldLock.value = filename
-          lockedBy.value = null
-          return true
-        }
-        // Someone else holds it, maybe after a Force Unlock took it from us
-        if (heldLock.value === filename) {
-          heldLock.value = null
-          heldForRun = false
-        }
-        lockedBy.value = result
-        return false
-      })
+      }
+      // Someone else holds it, maybe after a Force Unlock took it from us
+      if (heldLock.value === filename) {
+        heldLock.value = null
+        heldForRun = false
+      }
+      lockedBy.value = holder
+      return false
+    })
     pending = { filename, promise }
     return promise
+  }
+
+  // Returns the saved contents of filename that the last acquireLock found
+  // differ from the contents this tab has open, or null. Returns them once.
+  function takeSavedContents(filename) {
+    const saved = savedContents
+    savedContents = null
+    return saved?.filename === filename ? saved.contents : null
+  }
+
+  // Takes the lock on filename for Save As without touching the lock state of
+  // the script that's open, so a destination someone else is editing leaves
+  // the open script as it was. Resolves true, or the name of whoever holds the
+  // lock. Once the open script changes to filename, acquireLock takes the
+  // same lock again and this tab holds it.
+  function tryLock(filename) {
+    return requestLock(filename, {}).then(({ holder }) => holder || true)
   }
 
   return {
@@ -158,6 +198,8 @@ export function useScriptLock() {
     lockedBy,
     heldLock,
     acquireLock,
+    takeSavedContents,
+    tryLock,
     releaseLock,
     releaseRunLock,
     lockFileChanged,

@@ -216,6 +216,59 @@ describe('useScriptLock', () => {
     expect(unlockCalls()).toHaveLength(0)
   })
 
+  it('sends the contents it has open when taking the lock', async () => {
+    await lock.acquireLock(SCRIPT, { contents: 'puts 1' })
+    expect(Api.post).toHaveBeenCalledWith(
+      `/script-api/scripts/${SCRIPT}/lock`,
+      expect.objectContaining({
+        data: { lock_id: lock.lockId, force: false, contents: 'puts 1' },
+      }),
+    )
+  })
+
+  it('returns contents someone saved after the script was opened', async () => {
+    Api.post.mockResolvedValueOnce({ status: 200, data: { contents: 'v2' } })
+    expect(await lock.acquireLock(SCRIPT, { contents: 'v1' })).toBe(true)
+    expect(lock.takeSavedContents(SCRIPT)).toBe('v2')
+    // Only once, so the user isn't asked again
+    expect(lock.takeSavedContents(SCRIPT)).toBe(null)
+  })
+
+  it('returns no saved contents when they match the open script', async () => {
+    Api.post.mockResolvedValueOnce({ status: 200, data: '' })
+    await lock.acquireLock(SCRIPT, { contents: 'v1' })
+    expect(lock.takeSavedContents(SCRIPT)).toBe(null)
+  })
+
+  it('forgets saved contents when the script closes', async () => {
+    Api.post.mockResolvedValueOnce({ status: 200, data: { contents: 'v2' } })
+    await lock.acquireLock(SCRIPT, { contents: 'v1' })
+    lock.releaseLock()
+    expect(lock.takeSavedContents(SCRIPT)).toBe(null)
+  })
+
+  it('takes a Save As destination lock without changing the open script', async () => {
+    await lock.acquireLock(SCRIPT)
+    expect(await lock.tryLock(OTHER)).toBe(true)
+    expect(Api.post).toHaveBeenLastCalledWith(
+      `/script-api/scripts/${OTHER}/lock`,
+      expect.objectContaining({ data: { lock_id: lock.lockId } }),
+    )
+    // Still holds the open script until it changes to the destination
+    expect(lock.heldLock.value).toBe(SCRIPT)
+    expect(unlockCalls()).toHaveLength(0)
+  })
+
+  it('reports who holds a Save As destination and keeps the open script', async () => {
+    await lock.acquireLock(SCRIPT)
+    Api.post.mockRejectedValueOnce(conflict('operator'))
+    expect(await lock.tryLock(OTHER)).toBe('operator')
+    // A conflict on the destination doesn't make the open script read-only
+    expect(lock.lockedBy.value).toBe(null)
+    expect(lock.heldLock.value).toBe(SCRIPT)
+    expect(unlockCalls()).toHaveLength(0)
+  })
+
   it('releases with a keepalive request when the page unloads', async () => {
     const fetch = vi.fn().mockResolvedValue({})
     vi.stubGlobal('fetch', fetch)

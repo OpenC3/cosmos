@@ -13,6 +13,7 @@
 
 import type { Page } from '@playwright/test'
 import { test, expect } from './../fixture'
+import type { Utilities } from '../../utilities'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -42,14 +43,14 @@ async function openByUrl(page: Page, file: string, contents: string) {
   await page.waitForTimeout(500)
 }
 
-test('locks a script when it is edited, not when it is opened', async ({
-  page,
-  utils,
-  context,
-}) => {
-  // Each run gets its own script, so no other worker or retry holds its lock
-  const file = `INST/procedures/lock_test_${Date.now()}.rb`
-  const contents = 'puts "lock test"'
+// Saves contents as a new script named file, then starts a new script so
+// this page doesn't hold its lock
+async function createScript(
+  page: Page,
+  utils: Utilities,
+  file: string,
+  contents: string,
+) {
   await page.locator('textarea').fill(contents)
   await page.locator('[data-test=script-runner-file]').click()
   await page.locator('text=Save File').click()
@@ -58,12 +59,51 @@ test('locks a script when it is edited, not when it is opened', async ({
   const saved = utils.saveComplete(file)
   await page.locator('[data-test=file-open-save-submit-btn]').click()
   await saved
-
-  // Saving took the lock, and starting a new script releases it
   const released = scriptResponse(page, `${file}/unlock`, 'POST')
   await page.locator('[data-test=script-runner-file]').click()
   await page.locator('text=New File').click()
   await released
+}
+
+// Edits the script open on page and saves it, then closes it, which
+// releases its lock
+async function saveAndClose(
+  page: Page,
+  utils: Utilities,
+  file: string,
+  edit: string,
+) {
+  const locked = scriptResponse(page, `${file}/lock`, 'POST')
+  await page.locator('textarea').fill(edit)
+  expect((await locked).status()).toBe(200)
+  const saved = utils.saveComplete(file)
+  await utils.ctrlS()
+  expect((await saved).status()).toBe(200)
+  const released = scriptResponse(page, `${file}/unlock`, 'POST')
+  await page.locator('[data-test=script-runner-file]').click()
+  await page.locator('text=New File').click()
+  await released
+}
+
+async function deleteScript(page: Page, file: string) {
+  await page.locator('[data-test=script-runner-file]').click()
+  await page.locator('text=Delete File').click()
+  await expect(page.locator('text=Permanently delete file')).toBeVisible()
+  const deleted = scriptResponse(page, `${file}/delete`, 'POST')
+  await page.locator('button:has-text("Delete")').click()
+  expect((await deleted).status()).toBe(200)
+}
+
+test('locks a script when it is edited, not when it is opened', async ({
+  page,
+  utils,
+  context,
+}) => {
+  // Each run gets its own script, so no other worker or retry holds its lock
+  const file = `INST/procedures/lock_test_${Date.now()}.rb`
+  const contents = 'puts "lock test"'
+  // Saving takes the lock, and starting a new script releases it
+  await createScript(page, utils, file, contents)
 
   // Two people open the script and neither locks out the other
   const other = await context.newPage()
@@ -106,11 +146,99 @@ test('locks a script when it is edited, not when it is opened', async ({
   await expect(other.getByText(EDITING)).not.toBeVisible()
   await expect(other.locator('[data-test=start-button]')).toBeEnabled()
 
+  await deleteScript(other, file)
+  await other.close()
+})
+
+test('runs the saved script, not an old copy opened before it was saved', async ({
+  page,
+  utils,
+  context,
+}) => {
+  const file = `INST/procedures/lock_run_${Date.now()}.rb`
+  await createScript(page, utils, file, 'puts "version 1"')
+  const other = await context.newPage()
+  await openByUrl(other, file, 'version 1')
+  await openByUrl(page, file, 'version 1')
+
+  // Someone saves a new version while the other page still shows the old one
+  await saveAndClose(page, utils, file, 'puts "version 2"\n')
+
+  // Starting takes the lock and finds the new version. The other page runs
+  // that instead of saving its old copy over it.
+  await other.locator('[data-test=start-button]').click()
+  await expect(other.locator('[data-test=state] input')).toHaveValue(
+    'completed',
+    { timeout: 20000 },
+  )
+  await expect(other.locator('.ace_content')).toContainText('version 2')
+  await openByUrl(page, file, 'version 2')
+
+  await deleteScript(page, file)
+  await other.close()
+})
+
+test('asks before editing a script saved since it was opened', async ({
+  page,
+  utils,
+  context,
+}) => {
+  const file = `INST/procedures/lock_edit_${Date.now()}.rb`
+  await createScript(page, utils, file, 'puts "version 1"')
+  const other = await context.newPage()
+  await openByUrl(other, file, 'version 1')
+  await openByUrl(page, file, 'version 1')
+  await saveAndClose(page, utils, file, 'puts "version 2"\n')
+
+  // Editing the old copy takes the lock, and the other page asks whether to
+  // keep its changes or reload the saved version
+  await other.locator('textarea').fill('puts "old copy edit"\n')
+  await expect(other.getByText('after you opened it')).toBeVisible()
+  await other.locator('button:has-text("Reload")').click()
+  await expect(other.locator('.ace_content')).toContainText('version 2')
+  await expect(other.locator('.ace_content')).not.toContainText('old copy edit')
+
+  await deleteScript(other, file)
+  await other.close()
+})
+
+test('keeps the open script when Save As targets a script someone is editing', async ({
+  page,
+  utils,
+  context,
+}) => {
+  const file = `INST/procedures/lock_save_as_${Date.now()}.rb`
+  await createScript(page, utils, file, 'puts "theirs"')
+  await openByUrl(page, file, 'theirs')
+  const locked = scriptResponse(page, `${file}/lock`, 'POST')
+  await page.locator('textarea').fill('# editing\n')
+  expect((await locked).status()).toBe(200)
+
+  // Opening the script shows it's locked. A new script isn't, and can be
+  // edited.
+  const other = await context.newPage()
+  await openByUrl(other, file, 'theirs')
+  await expect(other.getByText(EDITING)).toBeVisible()
   await other.locator('[data-test=script-runner-file]').click()
-  await other.locator('text=Delete File').click()
-  await expect(other.locator('text=Permanently delete file')).toBeVisible()
-  const deleted = scriptResponse(other, `${file}/delete`, 'POST')
-  await other.locator('button:has-text("Delete")').click()
-  expect((await deleted).status()).toBe(200)
+  await other.locator('text=New File').click()
+  await expect(other.getByText(EDITING)).not.toBeVisible()
+  await other.locator('textarea').fill('puts "mine"')
+  await expect(other.locator('.ace_content')).toContainText('mine')
+  await expect(other.locator('[data-test=start-button]')).toBeEnabled()
+
+  // Saving the new script over the locked one fails and leaves it open
+  await other.locator('[data-test=script-runner-file]').click()
+  await other.locator('text=Save File').click()
+  await expect(other.locator('text=File Save As')).toBeVisible()
+  await other.locator('[data-test=file-open-save-filename] input').fill(file)
+  await other.locator('[data-test=file-open-save-submit-btn]').click()
+  await other.locator('button:has-text("Overwrite")').click()
+  await expect(other.getByText(`is editing ${file}`)).toBeVisible()
+  await expect(other.getByText(EDITING)).not.toBeVisible()
+  expect(other.url()).not.toContain('lock_save_as_')
+  await other.locator('textarea').fill('# still editable\n')
+  await expect(other.locator('.ace_content')).toContainText('still editable')
+
+  await deleteScript(page, file)
   await other.close()
 })

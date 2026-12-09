@@ -682,6 +682,56 @@ RSpec.describe ScriptsController, type: :controller do
       expect(Script.locked?("DEFAULT", name)).to eq("editor_user")
     end
 
+    it "returns the saved contents when they differ from the contents the tab has open" do
+      # Someone saved the script after this tab opened it
+      allow(Script).to receive(:try_lock).and_return(true)
+      expect(Script).to receive(:body).with("DEFAULT", name).and_return("puts 'saved'\n")
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1", contents: "puts 'opened'\n" }
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)["contents"]).to eq("puts 'saved'\n")
+    end
+
+    it "returns no contents when the tab has the saved contents open" do
+      allow(Script).to receive(:try_lock).and_return(true)
+      # Script bodies come back from the bucket as binary
+      expect(Script).to receive(:body).with("DEFAULT", name).and_return("puts 'é'\n".b)
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1", contents: "puts 'é'\n" }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body.strip).to be_empty
+    end
+
+    it "returns no contents for a script that hasn't been saved" do
+      allow(Script).to receive(:try_lock).and_return(true)
+      expect(Script).to receive(:body).with("DEFAULT", name).and_return(nil)
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1", contents: "puts 'new'\n" }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body.strip).to be_empty
+    end
+
+    it "does not read the script when no contents are sent" do
+      allow(Script).to receive(:try_lock).and_return(true)
+      expect(Script).not_to receive(:body)
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1" }
+
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "does not read the script when the lock is held by someone else" do
+      allow(Script).to receive(:try_lock).and_return("editor_user")
+      expect(Script).not_to receive(:body)
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1", contents: "puts 'opened'\n" }
+
+      expect(response).to have_http_status(:conflict)
+    end
+
     it "rejects an invalid lock_id" do
       expect(Script).not_to receive(:lock)
       expect(Script).not_to receive(:try_lock)
