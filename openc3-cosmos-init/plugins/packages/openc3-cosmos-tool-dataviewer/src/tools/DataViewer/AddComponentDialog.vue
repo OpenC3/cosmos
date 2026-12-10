@@ -162,7 +162,6 @@
 
 <script>
 import { TargetPacketItemChooser } from '@openc3/vue-common/components'
-import { componentFor } from '@/tools/DataViewer/componentFor'
 
 export default {
   components: {
@@ -268,8 +267,11 @@ export default {
     initialComponent: function () {
       if (!this.tab) return this.components[0]
       const available = this.components.filter(this.takesTabInput)
+      // DataViewer stores user widgets (DATAVIEWERXXX) as XxxWidget
       const found = available.find(
-        (component) => componentFor(component).component === this.tab.component,
+        (component) =>
+          component.value === this.tab.component ||
+          `${component.value}WIDGET` === this.tab.component.toUpperCase(),
       )
       // The component may be a user widget that was since uninstalled
       return found || available[0]

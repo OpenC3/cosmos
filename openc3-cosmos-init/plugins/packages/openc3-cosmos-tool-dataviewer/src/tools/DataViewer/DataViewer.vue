@@ -292,8 +292,6 @@ import DynamicComponent from '@/tools/DataViewer/DynamicComponent'
 import DumpComponent from '@/tools/DataViewer/DumpComponent'
 import EventMessageComponent from '@/tools/DataViewer/EventMessageComponent'
 import ItemTableComponent from '@/tools/DataViewer/ItemTableComponent'
-import { componentFor } from '@/tools/DataViewer/componentFor'
-import { itemKey, itemSubscriptionKey } from '@/tools/DataViewer/itemKey'
 import ValueComponent from '@/tools/DataViewer/ValueComponent'
 
 export default {
@@ -324,6 +322,11 @@ export default {
           items: false,
         },
         {
+          label: 'COSMOS Item Table',
+          value: 'ItemTableComponent',
+          items: true,
+        },
+        {
           label: 'COSMOS Item Value',
           value: 'ValueComponent',
           items: true,
@@ -333,11 +336,6 @@ export default {
           value: 'EventMessageComponent',
           items: true,
           array: true,
-        },
-        {
-          label: 'COSMOS Item Table',
-          value: 'ItemTableComponent',
-          items: true,
         },
       ],
       counter: 0,
@@ -805,7 +803,13 @@ export default {
       if (packet.mode === 'DECOM') key += `__${packet.valueType}`
       return key
     },
-    itemKey,
+    // Key of an item's value in the streamed ITEMS data that the components
+    // read. ItemTableComponent builds its columns with the same key.
+    itemKey: function (item) {
+      let key = `${item.mode}__${item.cmdOrTlm}__${item.targetName}__${item.packetName}__${item.itemName}`
+      if (item.mode === 'DECOM') key += `__${item.valueType}`
+      return key
+    },
     // Maybe combine subscriptionKey with itemSubscriptionKey
     subscriptionKey: function (packet) {
       const cmdOrTlm = packet.cmdOrTlm.toUpperCase()
@@ -813,7 +817,11 @@ export default {
       if (packet.mode === 'DECOM') key += `__${packet.valueType}`
       return key
     },
-    itemSubscriptionKey,
+    // Keeps the item's cmdOrTlm so a command item isn't streamed from a
+    // telemetry packet with the same names
+    itemSubscriptionKey: function (item) {
+      return `DECOM__${item.cmdOrTlm}__${item.targetName}__${item.packetName}__${item.itemName}__${item.valueType}`
+    },
     // Each tab subscribes to its items under its own item key, which the
     // stream returns the values under. Otherwise the history replayed when
     // one tab adds an item would also go to the other tabs showing it.
@@ -886,7 +894,18 @@ export default {
         cmdOrTlm: this.newPacketCmdOrTlm,
       }
     },
-    componentFor,
+    // Type and component name stored in a tab for an entry in the components
+    // list. Built-in components are just themselves while user widgets
+    // (DATAVIEWERXXX) are loaded by the DynamicComponent as XxxWidget.
+    componentFor: function (component) {
+      if (component.value.includes('DATAVIEWER')) {
+        const name =
+          component.value.charAt(0).toUpperCase() +
+          component.value.slice(1).toLowerCase()
+        return { type: 'DynamicComponent', component: `${name}Widget` }
+      }
+      return { type: component.value, component: component.value }
+    },
     saveComponent: function (event) {
       if (this.editTabIndex === null) {
         this.addComponent(event)
@@ -922,15 +941,17 @@ export default {
       const oldPackets = tab.packets
       const newPackets = [...event.packets]
       const { type, component } = this.componentFor(event.component)
-      // Components copy their packets when created so a new ref remounts
-      // the component with the new list
-      const newRef = Date.now()
+      // A new ref remounts the component with an empty display. Every tab
+      // shares a packet's stream so the packets this tab keeps can't be
+      // streamed again, and keeping the component keeps their data. Item keys
+      // include the ref so a new ref adds every item again, which backfills
+      // the remounted component without replaying the items into other tabs.
+      const keepComponent = !tab.items && tab.component === component
+      const newRef = keepComponent ? tab.ref : Date.now()
 
       if (this.running) {
         // Only change the subscription for what was added or removed so the
-        // packets this tab keeps continue streaming. Item keys include the
-        // ref so every item is added again, which backfills the remounted
-        // component without replaying the items into other tabs.
+        // packets this tab keeps continue streaming
         const oldKey = (packet) => this.subscriptionKeyFor(tab.ref, packet)
         const newKey = (packet) => this.subscriptionKeyFor(newRef, packet)
         const newKeys = new Set(newPackets.map(newKey))

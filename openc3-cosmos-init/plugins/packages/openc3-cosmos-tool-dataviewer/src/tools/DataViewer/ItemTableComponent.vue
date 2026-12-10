@@ -224,7 +224,6 @@
 import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import debounce from 'lodash/debounce'
 import { useDownloadFile } from '@openc3/vue-common/composables'
-import { itemKey } from '@/tools/DataViewer/itemKey'
 
 const props = defineProps({
   config: {
@@ -239,8 +238,9 @@ const props = defineProps({
 const emit = defineEmits(['config'])
 const { saveBlob } = useDownloadFile()
 
+const DEFAULT_HISTORY = 1000
 const currentConfig = reactive({
-  history: 1000,
+  history: DEFAULT_HISTORY,
   showTimestamp: true, // Packet time
   showReceivedTime: false,
   onlyChanges: false,
@@ -250,17 +250,32 @@ const currentConfig = reactive({
   hiddenItems: [],
   ...props.config,
 })
+// Key DataViewer sends each item's value under (see DataViewer itemKey)
+function itemKey(item) {
+  let key = `${item.mode}__${item.cmdOrTlm}__${item.targetName}__${item.packetName}__${item.itemName}`
+  if (item.mode === 'DECOM') key += `__${item.valueType}`
+  return key
+}
+
 // Forget items removed from the tab so adding one back shows it
 const itemKeys = new Set(props.packets.map(itemKey))
 currentConfig.hiddenItems = currentConfig.hiddenItems.filter((key) =>
   itemKeys.has(key),
 )
-watch(currentConfig, (val) => emit('config', { ...val }), {
-  deep: true,
-  immediate: true,
-})
+// Configs saved while the History Buffer field was empty have a null history
+if (!(currentConfig.history >= 1)) currentConfig.history = DEFAULT_HISTORY
+// :min="1" keeps the value at 1 or more but it's null while the field is
+// empty, so keep trimming to and saving the last valid size until it's filled
+let history = currentConfig.history
+watch(
+  currentConfig,
+  (val) => {
+    if (val.history >= 1) history = val.history
+    emit('config', { ...val, history })
+  },
+  { deep: true, immediate: true },
+)
 
-// :min="1" keeps the value at 1 or more but it's null while the field is empty
 const rules = {
   required: (value) => !!value || 'Required.',
 }
@@ -269,6 +284,11 @@ const rules = {
 // reactive. receive() replaces rows.value once per batch.
 const rows = shallowRef([]) // Oldest first
 const pausedRows = shallowRef([])
+// Row with the last change of each item, by item key. Only show changes keeps
+// these after they leave the History Buffer so items that stopped changing
+// still show their current value.
+const lastChangeRows = shallowRef({})
+const pausedLastChangeRows = shallowRef({})
 const paused = ref(false)
 const filterText = ref(null)
 // Debounced copy of filterText so typing doesn't refilter every keystroke
@@ -386,9 +406,18 @@ const displayRows = computed(() => {
   if (currentConfig.onlyChanges) {
     // A change to a hidden item would show a row that looks unchanged
     const keys = new Set(shownColumns.value.map((column) => column.key))
-    result = result.filter((row) =>
-      row.__changedKeys.some((key) => keys.has(key)),
-    )
+    const changes = paused.value
+      ? pausedLastChangeRows.value
+      : lastChangeRows.value
+    const firstId = result.length > 0 ? result[0].id : rowId
+    const trimmed = [
+      ...new Set([...keys].map((key) => changes[key]).filter(Boolean)),
+    ]
+      .filter((row) => row.id < firstId)
+      .sort((a, b) => a.id - b.id)
+    result = trimmed
+      .concat(result)
+      .filter((row) => row.__changedKeys.some((key) => keys.has(key)))
   }
   if (search.value) {
     const text = search.value.toLowerCase()
@@ -404,7 +433,10 @@ const displayRows = computed(() => {
 })
 
 watch(paused, (val) => {
-  if (val) pausedRows.value = rows.value
+  if (val) {
+    pausedRows.value = rows.value
+    pausedLastChangeRows.value = lastChangeRows.value
+  }
 })
 
 function timeText(nanoseconds) {
@@ -420,6 +452,7 @@ function valueText(value) {
 
 // DataViewer only sends entries with at least one of this table's items
 function receive(data) {
+  const changes = { ...lastChangeRows.value }
   const newRows = data.map((entry) => {
     const changedKeys = []
     const row = {
@@ -442,11 +475,12 @@ function receive(data) {
     // Keep every row so toggling "Only show changes" or hiding an item
     // also applies to the rows already in the table
     row.__changedKeys = changedKeys
+    changedKeys.forEach((key) => (changes[key] = row))
     return row
   })
+  lastChangeRows.value = changes
   // Trim here rather than when the setting changes so editing the
   // History Buffer field doesn't throw away rows
-  const history = currentConfig.history || 1
   rows.value = rows.value.concat(newRows).slice(-history)
 }
 
@@ -454,6 +488,7 @@ function receive(data) {
 // compared against nothing rather than the previous run's last values
 function reset() {
   lastValues = {}
+  lastChangeRows.value = {}
 }
 
 // Local time as YYYY_MM_DD_HH_MM_SS to match the other components' downloads

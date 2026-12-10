@@ -544,6 +544,48 @@ test('edits a stopped component', async ({ page, utils }) => {
   await expect(textarea).not.toHaveValue(/TEMP1: /)
 })
 
+// Editing a packet tab remounted its component, which emptied it, and the
+// packets it kept weren't streamed again
+test('keeps the shown packets when editing a packet tab', async ({
+  page,
+  utils,
+}) => {
+  await page.locator('[data-test="data-viewer-file"]').click()
+  await page.getByText('Reset Configuration').click()
+  await addComponent(page, utils, 'INST', 'HEALTH_STATUS')
+  // Show every entry so the packets from before the edit stay on screen
+  await page.locator('[data-test=history-component-open-settings]').click()
+  await page
+    .locator('[data-test=history-component-settings-history] input')
+    .fill('1000')
+  await page
+    .locator('[data-test=history-component-settings-num-packets] input')
+    .fill('1000')
+  await page.locator('#openc3-menu >> text=Data Viewer').click({ force: true })
+  await page.locator('[data-test=start-button]').click()
+
+  const textarea = page.locator(
+    '[data-test=history-component-text-area] textarea',
+  )
+  await expect(textarea).toHaveValue(/Packet time: /)
+  const entries = async () =>
+    (await textarea.inputValue()).match(/Packet time: \S+/g) || []
+  const before = await entries()
+
+  await page.locator('[data-test=edit-component]').click()
+  await utils.sleep(500) // wait for the packet chooser to be clickable
+  await utils.selectTargetPacketItem('INST', 'ADCS')
+  await page.locator('[data-test=select-send]').click()
+  await page.locator('[data-test=add-component]').click()
+
+  // ADCS arrives at 10Hz so it's streamed when the entries jump. The kept
+  // packet's entries from before the edit remain.
+  await expect
+    .poll(async () => (await entries()).length)
+    .toBeGreaterThan(before.length + 5)
+  expect(await entries()).toEqual(expect.arrayContaining(before))
+})
+
 test('keeps streaming items shared with another tab', async ({
   page,
   utils,
@@ -874,8 +916,10 @@ test('displays command items in a table', async ({ page, utils }) => {
 
   await chooseItemTable(page)
   await page.locator('[data-test=command-packet-radio]').click()
-  await utils.selectTargetPacketItem('INST', 'COLLECT', 'DURATION')
-  await page.locator('button:has-text("Add Item")').click()
+  for (const item of ['DURATION', 'TEMP']) {
+    await utils.selectTargetPacketItem('INST', 'COLLECT', item)
+    await page.locator('button:has-text("Add Item")').click()
+  }
   await page.locator('[data-test=add-component]').click()
   await page.locator('[data-test="start-button"]').click()
 
@@ -883,12 +927,20 @@ test('displays command items in a table', async ({ page, utils }) => {
   await expect(table.locator('thead th')).toHaveText([
     'PACKET TIME',
     'DURATION',
+    'TEMP',
   ])
-  // No other test sends this duration so the row is from this command
-  await sendCmd(page, 'INST COLLECT with TYPE NORMAL, DURATION 7.75')
-  await expect(
-    table.getByRole('cell', { name: '7.75', exact: true }),
-  ).toBeVisible()
+  // No other test sends these durations so the rows are from these commands
+  await sendCmd(page, 'INST COLLECT with TYPE NORMAL, DURATION 7.75, TEMP 12.5')
+  await sendCmd(page, 'INST COLLECT with TYPE NORMAL, DURATION 3.25, TEMP 21.5')
+  const rows = table.locator('tr.v-data-table__tr')
+  const first = rows.filter({
+    has: page.getByRole('cell', { name: '7.75', exact: true }),
+  })
+  const second = rows.filter({
+    has: page.getByRole('cell', { name: '3.25', exact: true }),
+  })
+  await expect(first.locator('td').nth(2)).toHaveText(/^12\.5/)
+  await expect(second.locator('td').nth(2)).toHaveText(/^21\.5/)
 })
 
 test('displays only changed items in a table', async ({ page, utils }) => {
@@ -919,6 +971,16 @@ test('displays only changed items in a table', async ({ page, utils }) => {
   // Turning off only changes shows every packet again
   await page.locator('[data-test=item-table-only-changes] input').uncheck()
   await expect.poll(() => rows.count()).toBeGreaterThan(4)
+
+  // The first packet still shows once it's past the history buffer since
+  // it's when the value was first seen
+  await page.locator('[data-test=item-table-open-settings]').click()
+  await page.locator('[data-test=item-table-settings-history] input').fill('2')
+  await page.keyboard.press('Escape')
+  await expect(rows).toHaveCount(2)
+  await page.locator('[data-test=item-table-only-changes] input').check()
+  await expect(rows).toHaveCount(1)
+  await expect(rows.first().locator('td').nth(1)).toHaveText('0')
 })
 
 test('pauses, searches, and downloads an item table', async ({
@@ -1037,11 +1099,13 @@ test('changes item table settings', async ({ page, utils }) => {
   expect(times.length).toBeGreaterThan(1)
   expect([...times].sort()).toEqual(times)
 
-  // An empty history buffer keeps 1 row until it's filled in
+  // An empty history buffer keeps the rows until it's filled in
   const history = page.locator('[data-test=item-table-settings-history] input')
+  const count = await rows.count()
   await history.fill('')
   await expect(page.getByText('Required.')).toBeVisible()
-  await expect(rows).toHaveCount(1)
+  await utils.sleep(2000) // Wait for more packets
+  expect(await rows.count()).toBeGreaterThan(count)
   await history.fill('3')
   await expect(page.getByText('Required.')).not.toBeVisible()
   await page.keyboard.press('Escape')
