@@ -386,7 +386,10 @@ class DecomMicroservice(Microservice):
                     message += f" ({values[DecomMicroservice.LIMITS_STATE_INDEX[item.limits.state]]})"
                 elif item.limits.state == "GREEN":
                     # If we're green we display the green range (YELLOW_LOW - YELLOW_HIGH)
-                    message += f" ({values[1]} to {values[2]})"
+                    # falling back to red when yellow is undefined and infinity when both are
+                    low = next((value for value in (values[1], values[0]) if value is not None), "-Infinity")
+                    high = next((value for value in (values[2], values[3]) if value is not None), "Infinity")
+                    message += f" ({low} to {high})"
                 elif item.limits.state == "BLUE":
                     # If we're blue we display the blue range (GREEN_LOW - GREEN_HIGH)
                     message += f" ({values[4]} to {values[5]})"

@@ -73,4 +73,32 @@ describe('limitsLevel', () => {
     expect(limitsLevel(5, null)).toBeNull()
     expect(limitsLevel(null, limits)).toBeNull()
   })
+  it('handles undefined (null) red and yellow limits', () => {
+    const yellowOnly = {
+      red_low: null,
+      yellow_low: 10,
+      yellow_high: 90,
+      red_high: null,
+    }
+    expect(limitsLevel(-1000, yellowOnly)).toBe('caution')
+    expect(limitsLevel(50, yellowOnly)).toBe('normal')
+    expect(limitsLevel(1000, yellowOnly)).toBe('caution')
+    const highOnly = {
+      red_low: null,
+      yellow_low: null,
+      yellow_high: 90,
+      red_high: 100,
+    }
+    expect(limitsLevel(-1000, highOnly)).toBe('normal')
+    expect(limitsLevel(95, highOnly)).toBe('caution')
+    expect(limitsLevel(101, highOnly)).toBe('critical')
+    const redOnly = {
+      red_low: 0,
+      yellow_low: null,
+      yellow_high: null,
+      red_high: 100,
+    }
+    expect(limitsLevel(-1, redOnly)).toBe('critical')
+    expect(limitsLevel(50, redOnly)).toBe('normal')
+  })
 })

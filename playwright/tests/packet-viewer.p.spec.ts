@@ -127,9 +127,9 @@ test('gets details with right click', async ({ page, utils }) => {
   await page.locator('[data-test="notifications"]').click({ force: true })
   await expect(detailsDialog).not.toBeVisible()
 
-  // Scroll to the top to allow better right click
-  await page.mouse.wheel(0, 0)
-  await utils.sleep(100)
+  // PACKET_TIMESECONDS is near the end of the packet, so search for it: the
+  // table is virtualized and doesn't render rows far outside the view
+  await page.locator('[data-test="search"] input').fill('PACKET_TIMESECONDS')
   await page
     .getByRole('row', { name: 'PACKET_TIMESECONDS' })
     .locator('[data-test="value"]')
@@ -148,6 +148,7 @@ test('gets details with right click', async ({ page, utils }) => {
   // Get out of the details dialog
   await page.keyboard.press('Escape')
   await expect(detailsDialog).not.toBeVisible()
+  await page.locator('[data-test="search"] input').clear()
 
   // CCSDSSEQCNT has SEQUENCE change limits but is an ignored item
   await page.locator('[data-test=packet-viewer-view]').click()

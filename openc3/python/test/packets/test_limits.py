@@ -182,6 +182,16 @@ class TestLimits(unittest.TestCase):
             ["DEFAULT", 1, True, 1.0, 2.0, 3.0, 4.0, None, None],
         )
 
+    def test_keeps_undefined_none_red_and_yellow_limits(self):
+        self.assertEqual(
+            self.limits.set("TGT1", "PKT1", "ITEM1", None, 2, 3, None, None, None, "TVAC"),
+            ["TVAC", 1, True, None, 2.0, 3.0, None, None, None],
+        )
+        self.assertEqual(
+            self.limits.set("TGT1", "PKT1", "ITEM1", None, None, 3, 4, None, None, "TVAC"),
+            ["TVAC", 1, True, None, None, 3.0, 4.0, None, None],
+        )
+
     def test_enforces_setting_default_limits_first(self):
         with self.assertRaisesRegex(
             RuntimeError,

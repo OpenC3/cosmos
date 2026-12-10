@@ -85,7 +85,7 @@
               flat
               autofocus
               clearable
-              label="Screen Name (without .txt)"
+              label="Screen Name (without .txt, use / for subdirectories)"
               :rules="[rules.required]"
               :error-messages="error"
               data-test="new-screen-name"
@@ -157,8 +157,20 @@ export default {
       }
     },
     error: function () {
-      if (this.newScreenName && this.newScreenName.match(/\*$/)) {
-        return `${this.newScreenName} is not a valid filename. Must not end in '*'.`
+      const name = this.newScreenName
+      // Empty is handled by the required rule
+      if (!name) return null
+      if (name.endsWith('*')) {
+        return `${name} is not a valid filename. Must not end in '*'.`
+      }
+      // A '/' puts the screen in a subdirectory of screens/ (sub/foo) so each
+      // part must be a real name: no empty, '.' or '..' parts
+      if (
+        name
+          .split('/')
+          .some((part) => part === '' || part === '.' || part === '..')
+      ) {
+        return `${name} is not a valid filename. Use '/' only between subdirectory and screen names.`
       }
       return null
     },
@@ -231,9 +243,11 @@ export default {
         return
       }
       this.newScreenSaving = true
+      // Send the name as typed so a new subdirectory keeps its case. The
+      // filename is lowercased on save and the name is shown in uppercase.
       this.$emit(
         'success',
-        this.newScreenName.toUpperCase(),
+        this.newScreenName,
         this.selectedPacketName,
         this.selectedTarget,
       )

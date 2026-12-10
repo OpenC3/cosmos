@@ -62,16 +62,17 @@ class ScriptsController < ApplicationController
     venvs_dir = OpenC3::PythonVenv::PLUGIN_VENVS_DIR
     result = []
     if File.directory?(venvs_dir)
-      # Venv directories are named "<scope>__<plugin>" by
-      # PluginModel.plugin_venv_name, so match that prefix to keep each scope's
-      # venvs private to it. The same tr() the name is built with is applied
-      # here, which also leaves no glob metacharacters in the pattern.
-      prefix = "#{scope}__".tr('^a-zA-Z0-9_-', '_')
+      # Matching the scope prefix keeps each scope's venvs private to it. The
+      # prefix is sanitized like a venv name, so it has no glob metacharacters.
+      prefix = OpenC3::PythonVenv.scope_prefix(scope)
       Dir.glob("#{venvs_dir}/#{prefix}*/").each do |plugin_dir|
         name = File.basename(plugin_dir)
-        next unless File.exist?(File.join(plugin_dir, '.uv_managed'))
-        next unless File.directory?(File.join(plugin_dir, '.venv'))
-        result << { name: name, venv: File.join(plugin_dir, '.venv') }
+        # The glob also matches scope "<scope>_"'s venvs, so check the name too
+        next unless OpenC3::PythonVenv.scope_venv_name?(name, scope)
+
+        # Only venvs whose uvinstall finished, the same ones scripts can run in
+        venv = OpenC3::PythonVenv.complete_venv(name)
+        result << { name: name, venv: venv } if venv
       end
     end
     render json: result

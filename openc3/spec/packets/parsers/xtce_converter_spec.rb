@@ -1497,6 +1497,36 @@ module OpenC3
         FileUtils.rm_rf File.join(spec_install, "TGT1")
       end
 
+      it "round trips undefined (nil) limits as one sided alarm ranges" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'TELEMETRY TGT1 TLMPKT BIG_ENDIAN "Telemetry"'
+        tf.puts '  ID_ITEM ID 0 16 UINT 1 "Identifier"'
+        tf.puts '  ITEM YELLOW_ONLY 16 16 INT "No red limits"'
+        tf.puts '    LIMITS DEFAULT 1 ENABLED NONE -70.0 60.0 NONE'
+        tf.puts '  ITEM HIGH_ONLY 32 16 INT "Only high limits"'
+        tf.puts '    LIMITS DEFAULT 1 ENABLED NONE NONE 60.0 80.0'
+        tf.close
+        @pc.process_file(tf.path, "TGT1")
+        spec_install = File.join("..", "..", "install")
+        @pc.to_xtce(spec_install, "PACKET_TIME")
+        xml_path = File.join(spec_install, "TGT1", "cmd_tlm", "tgt1.xtce")
+        assert_xtce_schema_valid(xml_path)
+        xml = File.read(xml_path)
+        expect(xml).to include('<xtce:WarningRange minInclusive="-70.0" maxInclusive="60.0"/>')
+        expect(xml).to include('<xtce:WarningRange maxInclusive="60.0"/>')
+        expect(xml).to include('<xtce:CriticalRange maxInclusive="80.0"/>')
+        expect(xml.scan('<xtce:CriticalRange').length).to eql 1
+
+        pc = PacketConfig.new
+        pc.process_file(xml_path, "TGT1")
+        packet = pc.telemetry["TGT1"]["TLMPKT"]
+        expect(packet.get_item("YELLOW_ONLY").limits.values[:DEFAULT]).to eql [nil, -70.0, 60.0, nil]
+        expect(packet.get_item("HIGH_ONLY").limits.values[:DEFAULT]).to eql [nil, nil, 60.0, 80.0]
+
+        tf.unlink
+        FileUtils.rm_rf File.join(spec_install, "TGT1")
+      end
+
       it "round trips item names it had to change to write valid XTCE" do
         tf = Tempfile.new('unittest')
         # Two reasons a written name differs from the item name: characters XTCE forbids,

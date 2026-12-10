@@ -299,6 +299,127 @@ module OpenC3
         tf.unlink
       end
 
+      it "creates limits sets defined before DEFAULT" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"'
+        tf.puts '  APPEND_ITEM item1 16 UINT "Item"'
+        tf.puts '    LIMITS TVAC 1 ENABLED 1 2 6 7'
+        tf.puts '    LIMITS DEFAULT 1 ENABLED 0 3 5 8'
+        tf.puts '  APPEND_ITEM item2 16 UINT "Item"'
+        tf.puts '    LIMITS DEFAULT 1 ENABLED 1 2 6 7'
+        tf.close
+        @pc.process_file(tf.path, "TGT1")
+        item = @pc.telemetry["TGT1"]["PKT1"].items["ITEM1"]
+        expect(item.limits.values).to eql({ TVAC: [1.0, 2.0, 6.0, 7.0], DEFAULT: [0.0, 3.0, 5.0, 8.0] })
+        expect(@pc.warnings.grep(/limits/)).to be_empty
+        tf.unlink
+      end
+
+      it "complains if a DEFAULT limits set isn't defined after other limits sets" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"'
+        tf.puts '  APPEND_ITEM item1 16 UINT "Item"'
+        tf.puts '    LIMITS TVAC 1 ENABLED 1 2 6 7'
+        tf.puts '    LIMITS SAFE 1 ENABLED 1 2 6 7'
+        tf.puts '  APPEND_ITEM item2 16 UINT "Item"'
+        tf.close
+        expect { @pc.process_file(tf.path, "TGT1") }.to raise_error(ConfigParser::Error, /DEFAULT limits set must be defined for TGT1 PKT1 ITEM1 when defining limits set TVAC, SAFE/)
+        tf.unlink
+      end
+
+      it "sets a warning if DEFAULT defined after another limits set isn't consistent" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"'
+        tf.puts '  APPEND_ITEM item1 16 UINT "Item"'
+        tf.puts '    LIMITS TVAC 3 ENABLED 1 2 6 7'
+        tf.puts '    LIMITS DEFAULT 1 ENABLED 1 2 6 7'
+        tf.close
+        @pc.process_file(tf.path, "TGT1")
+        expect(@pc.warnings.grep(/limits/)).to eql ["TELEMETRY Item TGT1 PKT1 ITEM1 TVAC limits persistence setting conflict with DEFAULT"]
+        expect(@pc.telemetry["TGT1"]["PKT1"].items["ITEM1"].limits.persistence_setting).to eql 1
+        tf.unlink
+      end
+
+      context "with undefined limits" do
+        def parse_limits(*limits)
+          tf = Tempfile.new('unittest')
+          tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"'
+          tf.puts '  APPEND_ITEM item1 16 INT "Item"'
+          limits.each { |line| tf.puts "    LIMITS #{line}" }
+          tf.close
+          @pc.process_file(tf.path, "TGT1")
+          @pc.telemetry["TGT1"]["PKT1"].items["ITEM1"]
+        ensure
+          tf.unlink
+        end
+
+        it "accepts nil, null, and none in any case for the red and yellow limits" do
+          %w(nil NIL null Null none NONE None).each do |word|
+            @pc = PacketConfig.new
+            item = parse_limits("DEFAULT 1 ENABLED #{word} 10 90 #{word}")
+            expect(item.limits.values[:DEFAULT]).to eql [nil, 10.0, 90.0, nil]
+          end
+        end
+
+        it "allows only high or only low limits" do
+          item = parse_limits("DEFAULT 1 ENABLED NONE NONE 90 100", "LOW 1 ENABLED 0 10 NONE NONE")
+          expect(item.limits.values[:DEFAULT]).to eql [nil, nil, 90.0, 100.0]
+          expect(item.limits.values[:LOW]).to eql [0.0, 10.0, nil, nil]
+        end
+
+        it "allows green limits with undefined red limits" do
+          item = parse_limits("DEFAULT 1 ENABLED NONE 10 90 NONE 40 60")
+          expect(item.limits.values[:DEFAULT]).to eql [nil, 10.0, 90.0, nil, 40.0, 60.0]
+
+          @pc = PacketConfig.new
+          item = parse_limits("DEFAULT 1 ENABLED NONE NONE 90 NONE 40 60")
+          expect(item.limits.values[:DEFAULT]).to eql [nil, nil, 90.0, nil, 40.0, 60.0]
+        end
+
+        it "checks the limits state" do
+          item = parse_limits("DEFAULT 1 ENABLED NONE 10 90 NONE")
+          packet = @pc.telemetry["TGT1"]["PKT1"]
+          packet.enable_limits("ITEM1")
+          { -1000 => :YELLOW_LOW, 50 => :GREEN, 1000 => :YELLOW_HIGH }.each do |value, state|
+            packet.write("ITEM1", value)
+            packet.check_limits(:DEFAULT, true)
+            expect(item.limits.state).to eql state
+          end
+        end
+
+        it "complains if all the red and yellow limits are undefined" do
+          expect { parse_limits("DEFAULT 1 ENABLED NONE NONE NONE NONE") }.to raise_error(ConfigParser::Error, /At least one red or yellow limit must be defined/)
+          @pc = PacketConfig.new
+          expect { parse_limits("DEFAULT 1 ENABLED NONE NONE NONE NONE 1 2") }.to raise_error(ConfigParser::Error, /At least one red or yellow limit must be defined/)
+        end
+
+        it "complains if the defined limits are out of order" do
+          ["NONE 5 3 NONE", "5 NONE NONE 3", "5 NONE NONE 5", "NONE NONE 5 4", "2 1 NONE NONE", "NONE 5 NONE 3", "5 NONE 3 NONE"].each do |values|
+            @pc = PacketConfig.new
+            expect { parse_limits("DEFAULT 1 ENABLED #{values}") }.to raise_error(ConfigParser::Error, /Ensure yellow limits are within red limits/), values
+          end
+        end
+
+        it "complains if the green limits are outside the defined limits" do
+          ["NONE 10 90 NONE 5 60", "NONE 10 90 NONE 40 95", "0 NONE NONE 100 -1 50", "NONE NONE 90 NONE 40 95"].each do |values|
+            @pc = PacketConfig.new
+            expect { parse_limits("DEFAULT 1 ENABLED #{values}") }.to raise_error(ConfigParser::Error, /Ensure green limits are within yellow limits/), values
+          end
+        end
+
+        it "round trips undefined limits through to_config" do
+          item = parse_limits("DEFAULT 1 ENABLED NONE 10 90 NONE", "HIGH 1 ENABLED NONE NONE 90 100 40 60")
+          config = item.to_config(:TELEMETRY, :BIG_ENDIAN)
+          expect(config).to include("LIMITS DEFAULT 1 ENABLED NONE 10.0 90.0 NONE\n")
+          expect(config).to include("LIMITS HIGH 1 ENABLED NONE NONE 90.0 100.0 40.0 60.0\n")
+          expect(item.as_json['limits'][:DEFAULT]).to eql({ 'red_low' => nil, 'yellow_low' => 10.0, 'yellow_high' => 90.0, 'red_high' => nil })
+
+          @pc = PacketConfig.new
+          reparsed = parse_limits(*config.lines.grep(/LIMITS/).map { |line| line.strip.delete_prefix('LIMITS ') })
+          expect(reparsed.limits.values).to eql item.limits.values
+        end
+      end
+
       context "with change limits" do
         def parse_limits(item_def, *limits_lines)
           tf = nil

@@ -84,7 +84,7 @@ import { option } from './options'
 import { seriesColor } from './colors'
 import { itemKey } from '../composables/tlmPoller'
 import { clock, formatTelemetry } from '../composables/format'
-import { limitLines } from '../limits'
+import { checkedLimits, limitLines } from '../limits'
 import { equal } from '../composables/equal'
 import HoverTip from '../components/HoverTip.vue'
 
@@ -356,8 +356,9 @@ function publishHover(time) {
 }
 // Shaded limits bands behind the series
 function drawBands(u) {
-  const l = thresholdLimits.value
-  if (!l) return
+  if (!thresholdLimits.value) return
+  // Undefined (null) limits become infinite so their bands aren't drawn
+  const l = checkedLimits(thresholdLimits.value)
   const { ctx, bbox } = u
   const y = (value) => u.valToPos(value, 'y', true)
   const band = (from, to, color, alpha) => {

@@ -83,13 +83,13 @@ System Python packages (those shipped in the COSMOS Docker image) are pre-seeded
 
 COSMOS tries these installs in order and stops at the first one that succeeds:
 
-1. **Per-plugin venv.** COSMOS runs uv to install into the plugin's own venv, unless the [`OPENC3_USE_UV`](environment.md#common-variables) environment variable is `false` or `uv` is not on `PATH`.
+1. **Per-plugin venv.** COSMOS runs uv to install into the plugin's own venv, unless the [`OPENC3_USE_UV`](environment.md#common-variables) environment variable is `false`.
 2. **Shared folder.** If step 1 failed or was skipped, COSMOS installs the dependencies into the shared `/gems/python_packages` folder, which is on the `PYTHONPATH` of scripts and plugin microservices. It logs a warning first when step 1 failed. If the shared install fails, COSMOS retries it once with `--no-index`. A plugin built with [`offline_install`](#offline-installs-with-bundled-wheels) skips this step: the shared install would need a package index, so COSMOS logs an error instead.
 
 If both fail, COSMOS logs a warning and finishes installing the plugin, so its non-Python parts still work.
 
 :::note[Keep openc3 out of runtime dependencies]
-List `openc3` only in the plugin's dev dependency group, as the generated `pyproject.toml` does. If a plugin lists `openc3` as a runtime dependency, COSMOS removes it from the plugin venv when it installs the plugin, and logs a warning, and the plugin uses the `openc3` library shipped in the COSMOS image. A plugin venv comes first on `PYTHONPATH`, so its own copy would otherwise replace the system library for the plugin's scripts and microservices.
+List `openc3` only in the plugin's dev dependency group, as the generated `pyproject.toml` does. If a plugin lists `openc3` as a runtime dependency, COSMOS removes it from the plugin venv when it installs the plugin, and logs a warning, and the plugin uses the `openc3` library shipped in the COSMOS image. If COSMOS can't remove it, it stops using the plugin venv, logs an error, and installs the plugin's dependencies into the shared folder instead. A plugin venv comes first on `PYTHONPATH`, so its own copy would otherwise replace the system library for the plugin's scripts and microservices.
 :::
 
 Dependencies are resolved against the `pypi_url` Admin Console setting, falling back to the `PYPI_URL` environment variable and then to public PyPI. When that setting names an index other than `https://pypi.org`, COSMOS treats it as authoritative and passes uv `--no-config --no-sources`, so a plugin cannot resolve around it using an index declared in its own `[tool.uv].index` table or a `[tool.uv].sources` pin. A plugin depending on a package published only to its author's private index therefore fails to install unless your index serves that package too.

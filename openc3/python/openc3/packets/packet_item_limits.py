@@ -45,6 +45,61 @@ class PacketItemLimits:
     CHANGE_TYPES = ["SEQUENCE", "CHANGE", "STATIC"]
     # Array of limits states a change limit can go to when violated
     CHANGE_COLORS = ["RED", "YELLOW"]
+    # Words which leave a red or yellow limit undefined in a LIMITS definition
+    NIL_LIMITS_VALUES = ["NIL", "NULL", "NONE"]
+
+    @staticmethod
+    def check_values(
+        red_low: float | None,
+        yellow_low: float | None,
+        yellow_high: float | None,
+        red_high: float | None,
+        green_low: float | None = None,
+        green_high: float | None = None,
+    ) -> None:
+        """Verify a set of limits values.
+
+        Any of the red and yellow limits can be None to leave that limit undefined
+        (e.g. no red limits or only high limits) but at least one must be defined.
+        The defined limits must be in order. The green limits are only checked if
+        both are given.
+
+        Args:
+            red_low: Red low limit
+            yellow_low: Yellow low limit
+            yellow_high: Yellow high limit
+            red_high: Red high limit
+            green_low: Green low limit
+            green_high: Green high limit
+
+        Raises:
+            ValueError: If the limits are invalid
+        """
+        for value in [red_low, yellow_low, yellow_high, red_high, green_low, green_high]:
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+                raise ValueError(f"Invalid limits specified. Limits must be numbers or None but got {value!r}.")
+        if all(value is None for value in [red_low, yellow_low, yellow_high, red_high]):
+            raise ValueError("Invalid limits specified. At least one red or yellow limit must be defined.")
+
+        # A missing yellow limit means the item goes straight from green to red
+        low = red_low if yellow_low is None else yellow_low
+        high = red_high if yellow_high is None else yellow_high
+        if (
+            (red_low is not None and yellow_low is not None and red_low > yellow_low)
+            or (low is not None and high is not None and low >= high)
+            or (yellow_high is not None and red_high is not None and yellow_high > red_high)
+        ):
+            raise ValueError("Invalid limits specified. Ensure yellow limits are within red limits.")
+        if (
+            green_low is not None
+            and green_high is not None
+            and (
+                (low is not None and low > green_low)
+                or (green_low >= green_high)
+                or (high is not None and green_high > high)
+            )
+        ):
+            raise ValueError("Invalid limits specified. Ensure green limits are within yellow limits.")
 
     def __init__(self):
         self.values = None

@@ -35,9 +35,16 @@ export function listScreens() {
     .then((response) => {
       const screens = {}
       for (const path of response.data) {
-        const [target, , file] = path.split('/')
+        // TARGET/screens/foo.txt or TARGET/screens/sub/foo.txt (with a
+        // trailing '*' if modified) is screen FOO or SUB/FOO
+        const [target, , ...rest] = path.split('/')
         screens[target] ||= []
-        screens[target].push(file.replace(/\.txt$/, '').toUpperCase())
+        screens[target].push(
+          rest
+            .join('/')
+            .replace(/\.txt\*?$/, '')
+            .toUpperCase(),
+        )
       }
       return screens
     })

@@ -25,6 +25,7 @@ from openc3.conversions.segmented_polynomial_conversion import (
     SegmentedPolynomialConversion,
 )
 from openc3.packets.packet import Packet
+from openc3.packets.packet_item import PacketItem
 from openc3.packets.parsers.format_string_parser import FormatStringParser
 from openc3.packets.parsers.limits_parser import LimitsParser
 from openc3.packets.parsers.limits_response_parser import LimitsResponseParser
@@ -90,6 +91,8 @@ class PacketConfig:
         self.converted_bit_size = None
         self.proc_text = ""
         self.building_generic_conversion = False
+        # Used for errors raised when finishing an item
+        self._current_parser: ConfigParser | None = None
         # Hash of Hashes. First index by target name and then item name.
         # Returns an array of packets with that target and item.
         self.latest_data = {}
@@ -151,6 +154,7 @@ class PacketConfig:
             raise ValueError("process_target_name is required (XTCE parsing not yet implemented)")
         parser = ConfigParser("https://docs.openc3.com/docs")
         parser.target_name = process_target_name
+        self._current_parser = parser
         for keyword, params in parser.parse_file(filename):
             if self.building_generic_conversion:
                 match keyword:
@@ -370,6 +374,7 @@ class PacketConfig:
 
         # Complete the last defined packet
         self.finish_packet()
+        self._current_parser = None
 
     def to_config(self, output_dir):
         """Export packet configurations to text files
@@ -1214,10 +1219,32 @@ class PacketConfig:
         self.warnings.append(message)
         Logger.warn(message)
 
+    def _verify_default_limits(self, packet: Packet, item: PacketItem) -> None:
+        """Verify the DEFAULT limits set was defined if any limits set was.
+
+        Limits sets can be defined before DEFAULT but DEFAULT must be defined.
+
+        Args:
+            packet: The packet containing the item
+            item: The packet item to verify
+
+        Raises:
+            ConfigParser.Error: If limits sets are defined without DEFAULT
+        """
+        values = item.limits.values
+        if values is None or values["DEFAULT"] is not None:
+            return
+        limits_sets = ", ".join(name for name in values if name != "DEFAULT")
+        message = f"DEFAULT limits set must be defined for {packet.target_name} {packet.packet_name} {item.name} when defining limits set {limits_sets}"
+        if self._current_parser:
+            raise self._current_parser.error(message)
+        raise RuntimeError(message)
+
     def finish_item(self):
         if self.current_item:
             if not self.current_packet:
                 raise RuntimeError("Cannot finish item without a current packet")
+            self._verify_default_limits(self.current_packet, self.current_item)
             if not self.descriptions:
                 self.current_item.description = None
             self.current_packet.set_item(self.current_item)

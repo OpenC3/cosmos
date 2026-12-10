@@ -206,6 +206,26 @@ class TestLimitsApi(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Invalid limits specified"):
             set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 1.0, 2.0, 3.0, 4.0, 5.0)
 
+    def test_set_limits_sets_undefined_none_red_and_yellow_limits(self):
+        set_limits("INST", "HEALTH_STATUS", "TEMP1", None, 10.0, 20.0, None)
+        self.assertEqual(get_limits("INST", "HEALTH_STATUS", "TEMP1")["CUSTOM"], [None, 10.0, 20.0, None])
+        set_limits("INST", "HEALTH_STATUS", "TEMP1", None, None, 20.0, 30.0, 0.0, 10.0)
+        self.assertEqual(get_limits("INST", "HEALTH_STATUS", "TEMP1")["CUSTOM"], [None, None, 20.0, 30.0, 0.0, 10.0])
+
+    def test_set_limits_complains_if_all_the_red_and_yellow_limits_are_none(self):
+        with self.assertRaisesRegex(RuntimeError, "At least one red or yellow limit must be defined"):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", None, None, None, None)
+
+    def test_set_limits_complains_about_invalid_limits_with_none_limits(self):
+        with self.assertRaisesRegex(RuntimeError, "Ensure yellow limits are within red limits"):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", None, 30.0, 20.0, None)
+        with self.assertRaisesRegex(RuntimeError, "Ensure yellow limits are within red limits"):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", 30.0, None, None, 20.0)
+        with self.assertRaisesRegex(RuntimeError, "Ensure green limits are within yellow limits"):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", None, 10.0, 20.0, None, 0.0, 15.0)
+        with self.assertRaisesRegex(RuntimeError, "Limits must be numbers or None"):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", "10", 20.0, 30.0, 40.0)  # ty: ignore[invalid-argument-type]
+
     def test_set_limits_overrides_existing_limits(self):
         item = get_item("INST", "HEALTH_STATUS", "TEMP1")
         self.assertNotEqual(item["limits"]["persistence_setting"], 10)

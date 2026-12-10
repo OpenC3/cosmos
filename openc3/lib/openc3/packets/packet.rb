@@ -1497,10 +1497,17 @@ module OpenC3
       green_high  = limits[5]
       limits_state = nil
 
+      # Any of the red and yellow limits can be nil. A missing yellow limit
+      # goes straight from green to red like a yellow limit equal to the red
+      # limit. A missing red limit never goes red. With neither, that side
+      # never leaves green.
+      yellow_low = red_low if yellow_low.nil?
+      yellow_high = red_high if yellow_high.nil?
+
       # Determine the limits_state based on the limits values and the current
       # value of the item
-      if value > yellow_low
-        if value < yellow_high
+      if yellow_low.nil? || value > yellow_low
+        if yellow_high.nil? || value < yellow_high
           if green_low
             if value < green_high
               if value > green_low
@@ -1514,13 +1521,13 @@ module OpenC3
           else
             limits_state = :GREEN
           end
-        elsif value < red_high
+        elsif red_high.nil? || value < red_high
           limits_state = :YELLOW_HIGH
         else
           limits_state = :RED_HIGH
         end
       else # value <= yellow_low
-        if value > red_low
+        if red_low.nil? || value > red_low
           limits_state = :YELLOW_LOW
         else
           limits_state = :RED_LOW

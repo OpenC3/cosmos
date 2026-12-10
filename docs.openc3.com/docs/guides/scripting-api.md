@@ -774,11 +774,13 @@ These methods notify the user that something has occurred.
 
 Displays a message to the user and waits for them to press an ok button. If the user clicks Cancel instead, the script is paused but remains at the prompt line. Pressing Go re-displays the prompt.
 
+To show the user a large block of text, such as a CSV or JSON file, save it to a bucket and pass its path as `bucket_file`. Script Runner widens the dialog and displays the file in a scrollable monospace area that keeps newlines and leading whitespace.
+
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
 ```python
-prompt("<Message>")
+prompt("<Message>", bucket_file=<bucket_file>)
 ```
 
 </TabItem>
@@ -786,21 +788,26 @@ prompt("<Message>")
 <TabItem value="ruby" label="Ruby Syntax">
 
 ```ruby
-prompt("<Message>")
+prompt("<Message>", bucket_file: <bucket_file>)
 ```
 
 </TabItem>
 </Tabs>
 
-| Parameter | Description                      |
-| --------- | -------------------------------- |
-| Message   | Message to prompt the user with. |
+| Parameter | Description |
+| --------- | ----------- |
+| Message | Message to prompt the user with. |
+| bucket_file <span class="badge badge--secondary">Since _Coming Soon_</span> | Path of a text file to display, in the form `bucket/path/to/file.ext` (e.g. `config/DEFAULT/targets_modified/INST/data/dump.csv`). The file is read by the user's browser, so per-scope bucket permissions apply. Optional parameter, defaults to nil. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
 prompt("Press OK to continue")
+
+# Write a file to the bucket and show it to the user
+put_target_file("INST/data/dump.csv", csv_text)
+prompt("Review the dump", bucket_file="config/DEFAULT/targets_modified/INST/data/dump.csv")
 ```
 
 </TabItem>
@@ -809,6 +816,10 @@ prompt("Press OK to continue")
 
 ```ruby
 prompt("Press OK to continue")
+
+# Write a file to the bucket and show it to the user
+put_target_file("INST/data/dump.csv", csv_text)
+prompt("Review the dump", bucket_file: "config/DEFAULT/targets_modified/INST/data/dump.csv")
 ```
 
 </TabItem>
@@ -5308,6 +5319,10 @@ Disables limits monitoring on a set of telemetry items specified in a limits gro
 
 The target name and cascade parameters are available since 7.6.0. Without a target name the group name must only be defined by one target.
 
+To check a group's saved state, read its `_ENABLED` item in the LIMITS_GROUP packet (see [Limits](#limits)). It's FALSE once limits are disabled on every item in the group, or right away for a group disabled with `cascade=False` (`cascade: false` in Ruby), even if its nested groups still have limits enabled. COSMOS updates this packet shortly after the call, so wait for the value with `wait_check` rather than reading it right away. The decom microservices apply the change separately, so they can still check limits for a moment after the value is FALSE. The call is also logged in the Limits Monitor [Limits Log](../tools/limits-monitor.md#limits-log).
+
+Disabled limits stay disabled, including across COSMOS restarts, until they're enabled again. Uninstalling a target removes the saved state of that target's own items, but items of other targets in its groups keep their saved state. Deleting all data with `openc3.sh cleanup` removes the saved state of every item. Disable the group again after the target is installed.
+
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
@@ -5342,6 +5357,8 @@ disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
 # Only SYSTEM PAYLOAD itself and its own items, not its nested groups
 disable_limits_group("SYSTEM", "PAYLOAD", cascade=False)
+# Confirm every item in INST SAFE_MODE has limits disabled
+wait_check("INST LIMITS_GROUP SAFE_MODE_ENABLED == 'FALSE'", 5)
 ```
 
 </TabItem>
@@ -5353,6 +5370,8 @@ disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
 # Only SYSTEM PAYLOAD itself and its own items, not its nested groups
 disable_limits_group("SYSTEM", "PAYLOAD", cascade: false)
+# Confirm every item in INST SAFE_MODE has limits disabled
+wait_check("INST LIMITS_GROUP SAFE_MODE_ENABLED == 'FALSE'", 5)
 ```
 
 </TabItem>
@@ -5580,7 +5599,7 @@ limits_sets = get_limits_sets()
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Returns hash / dict of all the limits settings for a telemetry point. Items with SEQUENCE, CHANGE, or STATIC change limits have no numeric limits values so an empty hash / dict is returned. Use [get_item](#get_item) to see their change limits settings.
+Returns hash / dict of all the limits settings for a telemetry point. Each limits set is an array / list of red low, yellow low, yellow high, red high, and the optional green low and green high limits. A red or yellow limit that isn't defined is `None` (Python) or `nil` (Ruby). Items with SEQUENCE, CHANGE, or STATIC change limits have no numeric limits values so an empty hash / dict is returned. Use [get_item](#get_item) to see their change limits settings.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5634,7 +5653,7 @@ puts result['DEFAULT'] # => [-80.0, -70.0, 60.0, 80.0, -20.0, 20.0]
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-The set_limits method sets limits settings for a telemetry point. Note: In most cases it would be better to update your config files or use different limits sets rather than changing limits settings in realtime. Items with SEQUENCE, CHANGE, or STATIC change limits can't be changed with set_limits and raise an error.
+The set_limits method sets limits settings for a telemetry point. Any of the red and yellow limits can be `None` (Python) or `nil` (Ruby) to leave that limit undefined, for example to have no red limits or only high limits, but at least one must be given. Note: In most cases it would be better to update your config files or use different limits sets rather than changing limits settings in realtime. Items with SEQUENCE, CHANGE, or STATIC change limits can't be changed with set_limits and raise an error.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5659,10 +5678,10 @@ set_limits(<Target Name>, <Packet Name>, <Item Name>, <Red Low>, <Yellow Low>, <
 | Target Name | Name of the target of the telemetry item.                                                                                                                                           |
 | Packet Name | Name of the telemetry packet of the telemetry item.                                                                                                                                 |
 | Item Name   | Name of the telemetry item.                                                                                                                                                         |
-| Red Low     | Red Low setting for this limits set. Any value below this value will be make the item red.                                                                                          |
-| Yellow Low  | Yellow Low setting for this limits set. Any value below this value but greater than Red Low will be make the item yellow.                                                           |
-| Yellow High | Yellow High setting for this limits set. Any value above this value but less than Red High will be make the item yellow.                                                            |
-| Red High    | Red High setting for this limits set. Any value above this value will be make the item red.                                                                                         |
+| Red Low     | Red Low setting for this limits set. Any value below this value will be make the item red. None / nil for no Red Low limit.                                                         |
+| Yellow Low  | Yellow Low setting for this limits set. Any value below this value but greater than Red Low will be make the item yellow. None / nil for no Yellow Low limit.                       |
+| Yellow High | Yellow High setting for this limits set. Any value above this value but less than Red High will be make the item yellow. None / nil for no Yellow High limit.                       |
+| Red High    | Red High setting for this limits set. Any value above this value will be make the item red. None / nil for no Red High limit.                                                       |
 | Green Low   | Optional. If given, any value greater than Green Low and less than Green_High will make the item blue indicating a good operational value.                                          |
 | Green High  | Optional. If given, any value greater than Green Low and less than Green_High will make the item blue indicating a good operational value.                                          |
 | Limits Set  | Optional. Set the limits for a specific limits set. If not given then it defaults to setting limits for the CUSTOM limits set.                                                      |
@@ -5674,6 +5693,10 @@ set_limits(<Target Name>, <Packet Name>, <Item Name>, <Red Low>, <Yellow Low>, <
 
 ```python
 set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0, 'TVAC', 1, True)
+# Yellow limits only so TEMP1 never goes red
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', None, 0.0, 50.0, None)
+# High limits only so any value below 50 is green
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', None, None, 50.0, 60.0)
 ```
 
 </TabItem>
@@ -5682,6 +5705,10 @@ set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0,
 
 ```ruby
 set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0, 'TVAC', 1, true)
+# Yellow limits only so TEMP1 never goes red
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', nil, 0.0, 50.0, nil)
+# High limits only so any value below 50 is green
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', nil, nil, 50.0, 60.0)
 ```
 
 </TabItem>
@@ -8449,7 +8476,7 @@ stash_delete("run_count")
 
 ## Telemetry Screens
 
-These methods allow the user to open, close or create unique telemetry screens from within a test procedure.
+These methods allow the user to open, close or create unique telemetry screens from within a test procedure. A screen in a subdirectory of the target's screens directory includes the subdirectory in its name, e.g. `display_screen("INST", "SUBSYSTEMS/THERMAL")` opens `INST/screens/subsystems/thermal.txt`.
 
 ### display_screen
 
@@ -8622,13 +8649,13 @@ delete_screen("INST", "ADCS")
 
 <span class="since-heading"><span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.6.0</span></span>
 
-Returns a hash of available telemetry screens keyed by target name, where each value is a list of screen names for that target.
+Returns a hash of available telemetry screens keyed by target name, where each value is a list of screen names for that target. A screen in a subdirectory of the target's screens directory includes the subdirectory in its name, e.g. `POWER/BATTERY` for `TARGET/screens/power/battery.txt`.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
-get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ...], 'INST2': [...]}
+get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ..., 'SUBSYSTEMS/THERMAL'], 'INST2': [...]}
 ```
 
 </TabItem>
@@ -8636,7 +8663,7 @@ get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ...], 'INST2': [...]}
 <TabItem value="ruby" label="Ruby Example">
 
 ```ruby
-get_screen_list() # => {"INST" => ["ADCS", "COMMANDING", ...], "INST2" => [...]}
+get_screen_list() # => {"INST" => ["ADCS", "COMMANDING", ..., "SUBSYSTEMS/THERMAL"], "INST2" => [...]}
 ```
 
 </TabItem>

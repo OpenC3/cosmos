@@ -182,6 +182,30 @@ module OpenC3
         expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 1.0, 2.0, 3.0, 4.0, 5.0)  }.to raise_error(RuntimeError, /Invalid limits specified/)
       end
 
+      it "sets undefined (nil) red and yellow limits" do
+        @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", nil, 10.0, 20.0, nil)
+        expect(@api.get_limits("INST", "HEALTH_STATUS", "TEMP1")['CUSTOM']).to eql([nil, 10.0, 20.0, nil])
+        @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", nil, nil, 20.0, 30.0, 0.0, 10.0)
+        expect(@api.get_limits("INST", "HEALTH_STATUS", "TEMP1")['CUSTOM']).to eql([nil, nil, 20.0, 30.0, 0.0, 10.0])
+        event = LimitsEventTopic.read("0-0", scope: "DEFAULT")[-1][1]
+        expect(event['red_low']).to be_nil
+        expect(event['yellow_low']).to be_nil
+        expect(event['yellow_high']).to eql 20.0
+        expect(event['message']).to include("limits to red_low: nil, yellow_low: nil, yellow_high: 20.0, red_high: 30.0, green_low: 0.0, green_high: 10.0")
+      end
+
+      it "complains if all the red and yellow limits are nil" do
+        expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", nil, nil, nil, nil) }.to \
+          raise_error(RuntimeError, /At least one red or yellow limit must be defined/)
+      end
+
+      it "complains about invalid limits with nil limits" do
+        expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", nil, 30.0, 20.0, nil) }.to raise_error(RuntimeError, /Ensure yellow limits are within red limits/)
+        expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 30.0, nil, nil, 20.0) }.to raise_error(RuntimeError, /Ensure yellow limits are within red limits/)
+        expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", nil, 10.0, 20.0, nil, 0.0, 15.0) }.to raise_error(RuntimeError, /Ensure green limits are within yellow limits/)
+        expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", "10", 20.0, 30.0, 40.0) }.to raise_error(RuntimeError, /Limits must be numbers or nil/)
+      end
+
       it "overrides existing limits" do
         item = @api.get_item("INST", "HEALTH_STATUS", "TEMP1")
         expect(item['limits']['persistence_setting']).to_not eql(10)

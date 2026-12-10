@@ -89,6 +89,11 @@ VENV_DIR="${VENV_BASE}/.venv"
 
 echo "Creating per-plugin venv for '${PLUGIN_VENV_NAME}' at ${VENV_DIR}"
 mkdir -p "${VENV_BASE}"
+# A reinstall changes .venv in place. Drop the marker the last successful
+# install wrote, so a failed reinstall leaves the venv unmarked and unused
+# (PythonVenv.complete_venv) rather than marked finished while half-changed.
+# Every success path below writes it again.
+rm -f "${VENV_BASE}/.uv_managed"
 
 # Path 0: the plugin was built with [tool.openc3] offline_install = true and
 # ships its wheels in the gem. PluginModel sets UVINSTALL_OFFLINE_WHEELS to that
