@@ -1509,6 +1509,42 @@ class PacketCheckLimits(unittest.TestCase):
         self.p.clear_limits_states_without_set("SAFE")
         self.assertIsNone(test1.limits.state)
 
+    def test_restarts_persistence_when_limits_are_disabled_and_re_enabled(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.state_colors = {"ON": "RED"}
+        test1.limits.persistence_setting = 3
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 1)
+        for _ in range(2):
+            self.p.check_limits()
+        self.assertIsNone(test1.limits.state)
+        self.assertEqual(test1.limits.persistence_count, 2)
+
+        self.p.disable_limits("TEST1")
+        self.assertEqual(test1.limits.persistence_count, 0)
+        self.p.enable_limits("TEST1")
+        self.p.check_limits()
+        self.assertIsNone(test1.limits.state)
+        for _ in range(2):
+            self.p.check_limits()
+        self.assertEqual(test1.limits.state, "RED")
+
+    def test_doesnt_color_array_items_with_state(self):
+        self.p.append_item("ARR", 8, "UINT", 16)
+        arr = self.p.get_item("ARR")
+        arr.states = {"ON": 1, "OFF": 0}
+        arr.state_colors = {"ON": "RED"}
+        arr.limits.state_colors = {"TVAC": {"OFF": "YELLOW"}}
+        self.p.update_limits_items_cache(arr)
+        self.p.enable_limits("ARR")
+        self.p.write("ARR", [1, 0])
+        self.p.check_limits("DEFAULT")
+        self.assertIsNone(arr.limits.state)
+        self.p.check_limits("TVAC")
+        self.assertIsNone(arr.limits.state)
+
     def test_applies_persistence_to_state_colors(self):
         test1 = self.p.get_item("TEST1")
         test1.states = {"ON": 1, "OFF": 0}

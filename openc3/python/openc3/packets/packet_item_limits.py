@@ -9,6 +9,8 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+from typing import Any
+
 
 class PacketItemLimits:
     """Maintains knowledge of limits for a PacketItem"""
@@ -101,7 +103,8 @@ class PacketItemLimits:
         ):
             raise ValueError("Invalid limits specified. Ensure green limits are within yellow limits.")
 
-    def __init__(self):
+    def __init__(self) -> None:
+        """Create limits with no limits values, change limits or state colors, disabled, and a persistence of 1."""
         self.values = None
         self.enabled = False
         self.state = None
@@ -219,7 +222,13 @@ class PacketItemLimits:
         else:
             self.__state_colors = None
 
-    def as_json(self):
+    def as_json(self) -> dict[str, Any]:
+        """Get the limits settings and current state as a dict.
+
+        Returns:
+            The limits values, enabled setting, state, response, persistence,
+            change limits (if any) and state colors by limits set (if any)
+        """
         limits = {}
         limits["values"] = self.__values
         limits["enabled"] = self.enabled

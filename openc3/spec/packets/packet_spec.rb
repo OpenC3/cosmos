@@ -1538,6 +1538,42 @@ module OpenC3
           expect(test1.limits.state).to be_nil
         end
 
+        it "restarts persistence when limits are disabled and re-enabled" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.state_colors = { "ON" => :RED }
+          test1.limits.persistence_setting = 3
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          2.times { @p.check_limits }
+          expect(test1.limits.state).to be_nil
+          expect(test1.limits.persistence_count).to eql 2
+
+          @p.disable_limits("TEST1")
+          expect(test1.limits.persistence_count).to eql 0
+          @p.enable_limits("TEST1")
+          @p.check_limits
+          expect(test1.limits.state).to be_nil
+          2.times { @p.check_limits }
+          expect(test1.limits.state).to eql :RED
+        end
+
+        it "doesn't color array items with STATE" do
+          @p.append_item("ARR", 8, :UINT, 16)
+          arr = @p.get_item("ARR")
+          arr.states = { "ON" => 1, "OFF" => 0 }
+          arr.state_colors = { "ON" => :RED }
+          arr.limits.state_colors = { TVAC: { "OFF" => :YELLOW } }
+          @p.update_limits_items_cache(arr)
+          @p.enable_limits("ARR")
+          @p.write("ARR", [1, 0])
+          @p.check_limits(:DEFAULT)
+          expect(arr.limits.state).to be_nil
+          @p.check_limits(:TVAC)
+          expect(arr.limits.state).to be_nil
+        end
+
         it "applies persistence to state colors" do
           test1 = @p.get_item("TEST1")
           test1.states = { "ON" => 1, "OFF" => 0 }

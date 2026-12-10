@@ -17,14 +17,29 @@ from openc3.utilities.logger import Logger
 
 
 class LimitsParser:
-    # self.param parser [ConfigParser] Configuration parser
-    # self.param packet [Packet] The current packet
-    # self.param cmd_or_tlm [String] Whether this is a command or telemetry packet
-    # self.param item [PacketItem] The packet item to create limits on
-    # self.param warnings [Array<String>] Array of string warnings which will be
-    #   appended with any warnings found case parsing the limits:
     @classmethod
-    def parse(cls, parser, packet, cmd_or_tlm, item, warnings):
+    def parse(cls, parser: Any, packet: Any, cmd_or_tlm: str | None, item: PacketItem, warnings: list[str]) -> str:
+        """Parse a LIMITS keyword and create the limits set on the item.
+
+        Items with STATE take only the limits set, persistence and enabled
+        setting, and their state colors come from the LIMITS_STATE keywords that
+        follow. Other items take limits values or change limits.
+
+        Args:
+            parser: Configuration parser
+            packet: The current packet
+            cmd_or_tlm: Whether this is a command or telemetry packet
+            item: The packet item to create limits on
+            warnings: Warnings found while parsing, appended to if the limits
+                sets have different persistence or enabled settings
+
+        Returns:
+            The limits set
+
+        Raises:
+            ConfigParser.Error: If the item is a command parameter or the
+                parameters are invalid
+        """
         parser = LimitsParser(parser)
         if item.states is not None:
             parser.verify_state_parameters(cmd_or_tlm)
@@ -77,7 +92,19 @@ class LimitsParser:
         self.parser = parser
 
     # self.param cmd_or_tlm [String] Whether this is a command or telemetry packet
-    def verify_parameters(self, cmd_or_tlm):
+    def verify_parameters(self, cmd_or_tlm: str | None) -> None:
+        """Verify the parameters of a LIMITS keyword on an item without STATE.
+
+        Change limits (SEQUENCE, CHANGE, STATIC) take 5 or 6 parameters and
+        limits values take 7 or 9.
+
+        Args:
+            cmd_or_tlm: Whether this is a command or telemetry packet
+
+        Raises:
+            ConfigParser.Error: If the item is a command parameter, the limits
+                have no values, or the number of parameters is wrong
+        """
         if cmd_or_tlm == "Command":
             raise self.parser.error("LIMITS only applies to telemetry items")
 
@@ -92,7 +119,7 @@ class LimitsParser:
             self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <RED LOW LIMIT or NONE> <YELLOW LOW LIMIT or NONE> <YELLOW HIGH LIMIT or NONE> <RED HIGH LIMIT or NONE> <GREEN LOW LIMIT (Optional)> <GREEN HIGH LIMIT (Optional)>"
             self.parser.verify_num_parameters(7, 9, self.usage)
 
-    def verify_state_parameters(self, cmd_or_tlm: str) -> None:
+    def verify_state_parameters(self, cmd_or_tlm: str | None) -> None:
         """Verify the parameters of a LIMITS keyword on an item with STATE.
 
         Args:

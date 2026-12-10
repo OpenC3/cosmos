@@ -1631,11 +1631,13 @@ module OpenC3
     # Clear the limits state of an item and report the change. Clearing ignores
     # persistence and isn't logged since the item isn't out of limits.
     def clear_limits_state(item)
+      # Reset a pending persistence count even without a state so a disabled
+      # item restarts persistence when it is re-enabled
+      item.limits.persistence_count = 0
       old_limits_state = item.limits.state
       return if old_limits_state.nil?
 
       item.limits.state = nil
-      item.limits.persistence_count = 0
       @limits_change_callback.call(self, item, old_limits_state, nil, false) if @limits_change_callback
     end
 

@@ -12,6 +12,7 @@
 import copy
 import re
 import sys
+from typing import Any
 
 from openc3.config.config_parser import ConfigParser
 from openc3.conversions.conversion import Conversion
@@ -390,7 +391,20 @@ class PacketItem(StructureItem):
     #                 last = "MAX"
     #     return [first, last]
 
-    def to_config(self, cmd_or_tlm, default_endianness):
+    def to_config(self, cmd_or_tlm: str, default_endianness: str) -> str:
+        """Get the configuration file lines which define this item.
+
+        Includes STATE, LIMITS (with LIMITS_STATE for the limits sets of an item
+        with STATE) and the other item keywords.
+
+        Args:
+            cmd_or_tlm: TELEMETRY or COMMAND
+            default_endianness: The packet's default endianness, so ENDIANNESS
+                is only written when the item differs
+
+        Returns:
+            The item's configuration
+        """
         config = ""
         if self.description:
             description = self.description.replace('"', "'")
@@ -482,7 +496,16 @@ class PacketItem(StructureItem):
 
         return config
 
-    def as_json(self):
+    def as_json(self) -> dict[str, Any]:
+        """Get the item definition as a dict.
+
+        The limits key holds each limits set's values, or for an item with STATE
+        each named limits set's state colors (the DEFAULT colors are on the
+        states).
+
+        Returns:
+            The item definition
+        """
         config = super().as_json()
         config["description"] = self.description
         if self.id_value is not None:
