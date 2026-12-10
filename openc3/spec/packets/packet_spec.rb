@@ -1515,6 +1515,39 @@ module OpenC3
           @p.clear_limits_states_without_set(:DEFAULT)
         end
 
+        it "clears the state of an item without colors in the limits set when it can't be read" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.limits.state_colors = { TVAC: { "ON" => :RED } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :RED
+
+          # e.g. a short packet
+          allow(@p).to receive(:read_item).and_return(nil)
+          @p.clear_limits_states_without_set(:DEFAULT)
+          expect(test1.limits.state).to be_nil
+        end
+
+        it "resets a pending persistence count when the limits set has no colors" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.limits.state_colors = { TVAC: { "ON" => :RED } }
+          test1.limits.persistence_setting = 3
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          2.times { @p.check_limits(:TVAC) }
+          expect(test1.limits.persistence_count).to eql 2
+
+          @p.clear_limits_states_without_set(:DEFAULT)
+          expect(test1.limits.persistence_count).to eql 0
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to be_nil
+        end
+
         it "clears the state of an item whose current state has no color in the limits set" do
           test1 = @p.get_item("TEST1")
           test1.states = { "ON" => 1, "OFF" => 0, "ERROR" => 2 }

@@ -1356,15 +1356,20 @@ class Packet(Structure):
     def _state_limits_cleared_by_set(self, item: PacketItem, limits_set: str) -> bool:
         """Check whether changing to a limits set leaves an item with STATE without a color for its current state.
 
+        Without colors in the limits set or DEFAULT no state has a color, even
+        if the item can't be read (e.g. a short packet).
+
         Args:
             item: The PacketItem with states
             limits_set: The new current limits set
 
         Returns:
-            True if the item's limits state should be cleared
+            True if the item's limits state (and any pending persistence count)
+            should be cleared
         """
-        if item.limits.state is None:
-            return False
+        set_colors = item.limits.state_colors.get(limits_set) if item.limits.state_colors else None
+        if not item.state_colors and not set_colors:
+            return True
         value = self.read_item(item)
         return value is not None and self._state_limits_color(item, value, limits_set) is None
 
@@ -1496,11 +1501,12 @@ class Packet(Structure):
     ) -> None:
         """Update an item's limits state, applying persistence.
 
-        The state changes once the item has been in the new state for its
-        persistence setting (consecutive checks), and a check back in the
-        current state resets the count. On a change the limits_change_callback
-        is called with a log flag that is False when the new state is None
-        (no color), so it isn't logged.
+        Each check whose state differs from the current state counts toward the
+        persistence setting, even if the differing states don't match each
+        other, and a check back in the current state resets the count. Once the
+        count reaches the persistence setting the state changes to the latest
+        state. On a change the limits_change_callback is called with a log flag
+        that is False when the new state is None (no color), so it isn't logged.
 
         Args:
             item: The packet item

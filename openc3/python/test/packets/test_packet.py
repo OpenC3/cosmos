@@ -1487,6 +1487,38 @@ class PacketCheckLimits(unittest.TestCase):
         self.p.clear_limits_states_without_set("DEFAULT")
         mock.assert_called_once_with(self.p, test1, "RED", None, False)
 
+    def test_clears_the_state_of_an_item_without_colors_in_the_limits_set_when_it_cant_be_read(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.limits.state_colors = {"TVAC": {"ON": "RED"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 1)
+        self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.state, "RED")
+
+        # e.g. a short packet
+        with patch.object(self.p, "read_item", return_value=None):
+            self.p.clear_limits_states_without_set("DEFAULT")
+        self.assertIsNone(test1.limits.state)
+
+    def test_resets_a_pending_persistence_count_when_the_limits_set_has_no_colors(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.limits.state_colors = {"TVAC": {"ON": "RED"}}
+        test1.limits.persistence_setting = 3
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 1)
+        for _ in range(2):
+            self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.persistence_count, 2)
+
+        self.p.clear_limits_states_without_set("DEFAULT")
+        self.assertEqual(test1.limits.persistence_count, 0)
+        self.p.check_limits("TVAC")
+        self.assertIsNone(test1.limits.state)
+
     def test_clears_the_state_of_an_item_whose_current_state_has_no_color_in_the_limits_set(self):
         test1 = self.p.get_item("TEST1")
         test1.states = {"ON": 1, "OFF": 0, "ERROR": 2}

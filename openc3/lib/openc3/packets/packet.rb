@@ -1506,9 +1506,13 @@ module OpenC3
     end
 
     # Whether changing to the limits set leaves an item with STATE without a
-    # color for its current state, so its limits state should be cleared
+    # color for its current state, so its limits state (and any pending
+    # persistence count) should be cleared
     def state_limits_cleared_by_set?(item, limits_set)
-      return false unless item.limits.state
+      # Without colors in the limits set or DEFAULT no state has a color, even
+      # if the item can't be read (e.g. a short packet)
+      set_colors = item.limits.state_colors ? item.limits.state_colors[limits_set] : nil
+      return true if (item.state_colors.nil? || item.state_colors.empty?) && (set_colors.nil? || set_colors.empty?)
 
       value = read_item(item)
       !value.nil? && state_limits_color(item, value, limits_set).nil?
