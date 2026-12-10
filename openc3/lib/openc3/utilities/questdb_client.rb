@@ -343,17 +343,19 @@ module OpenC3
           return conn.exec_params(query, params)
         end
       rescue *CONNECTION_ERRORS => e
+        # Disconnect first so a broken connection isn't left behind when retries run out
+        disconnect(db_shard: db_shard)
         retry_count += 1
         if retry_count > (max_retries - 1)
           raise QuestDBError.new("Error querying TSDB#{label ? " (#{label})" : ""}: #{e.message}")
         end
         Logger.warn("TSDB#{label ? " #{label}" : ""}: Retrying due to error: #{e.message}")
         Logger.warn("TSDB#{label ? " #{label}" : ""}: Last query: #{query}")
-        disconnect(db_shard: db_shard)
         sleep 0.1
         retry
       rescue PG::Error => e
-        # PG runs each query in its own transaction so the connection is still usable
+        # Disconnect to reset the connection after a query error, matching the Python client
+        disconnect(db_shard: db_shard)
         raise QuestDBError.new("Error querying TSDB#{label ? " (#{label})" : ""}: #{e.message}")
       end
     end

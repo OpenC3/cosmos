@@ -692,16 +692,18 @@ class QuestDBClient:
                     cursor.execute(query, params or None)
                     return cursor.fetchall()
             except (*cls._CONNECTION_ERROR_TYPES, OSError) as e:
+                # Disconnect first so a broken connection isn't left behind when retries run out
+                cls.disconnect(db_shard=db_shard)
                 retry_count += 1
                 if retry_count >= max_retries:
                     raise RuntimeError(f"Error querying TSDB{label_str}: {e!s}") from e
                 Logger.warn(f"TSDB{label_str}: Retrying due to error: {e!s}")
                 Logger.warn(f"TSDB{label_str}: Last query: {query}")
-                cls.disconnect(db_shard=db_shard)
                 time.sleep(0.1)
             except psycopg.Error as e:
-                # QuestDB doesn't abort the transaction on a query error so the shared
-                # connection is still usable and other threads may be using it
+                # The connection isn't autocommit, so a query error leaves it in a failed
+                # transaction that rejects every later query. Disconnect to reset it.
+                cls.disconnect(db_shard=db_shard)
                 raise RuntimeError(f"Error querying TSDB{label_str}: {e!s}") from e
 
     @classmethod

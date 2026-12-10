@@ -245,17 +245,19 @@ module OpenC3
 
       it "raises a connection error after the last retry" do
         allow(conn).to receive(:exec).and_raise(PG::UnableToSend, "no connection to the server")
-        expect { QuestDBClient.query_with_retry("SELECT 1", max_retries: 3, label: "test") }.to raise_error(QuestDBClient::QuestDBError, "Error querying TSDB (test): no connection to the server")
+        expect { QuestDBClient.query_with_retry("SELECT 1", max_retries: 3, label: "test", db_shard: 2) }.to raise_error(QuestDBClient::QuestDBError, "Error querying TSDB (test): no connection to the server")
         expect(conn).to have_received(:exec).exactly(3).times
+        # The broken connection is dropped after the last attempt too
+        expect(QuestDBClient).to have_received(:disconnect).exactly(3).times.with(db_shard: 2)
       end
 
       it "raises a query error without retrying" do
         # QuestDB rejects an unknown column with a server error
         allow(conn).to receive(:exec_params).and_raise(PG::ServerError, "Invalid column: T0.TEMP1X__C")
         expect(Logger).not_to receive(:warn)
-        expect { QuestDBClient.query_with_retry("SELECT T0.TEMP1X__C", params: [1], label: "tsdb_lookup") }.to raise_error(QuestDBClient::QuestDBError, "Error querying TSDB (tsdb_lookup): Invalid column: T0.TEMP1X__C")
+        expect { QuestDBClient.query_with_retry("SELECT T0.TEMP1X__C", params: [1], label: "tsdb_lookup", db_shard: 2) }.to raise_error(QuestDBClient::QuestDBError, "Error querying TSDB (tsdb_lookup): Invalid column: T0.TEMP1X__C")
         expect(conn).to have_received(:exec_params).once
-        expect(QuestDBClient).not_to have_received(:disconnect)
+        expect(QuestDBClient).to have_received(:disconnect).once.with(db_shard: 2)
         expect(QuestDBClient).not_to have_received(:sleep)
       end
     end

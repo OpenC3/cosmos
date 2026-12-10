@@ -338,12 +338,15 @@ class TestQueryWithRetry(unittest.TestCase):
         conn.cursor.return_value = cursor
         with (
             patch.object(QuestDBClient, "connection", return_value=conn),
-            patch.object(QuestDBClient, "disconnect"),
+            patch.object(QuestDBClient, "disconnect") as disconnect,
             patch("openc3.utilities.questdb_client.time.sleep"),
             self.assertRaisesRegex(RuntimeError, r"^Error querying TSDB \(test\): connection lost$"),
         ):
-            QuestDBClient.query_with_retry("SELECT 1", max_retries=3, label="test")
+            QuestDBClient.query_with_retry("SELECT 1", max_retries=3, label="test", db_shard=2)
         self.assertEqual(cursor.__enter__.return_value.execute.call_count, 3)
+        # The broken connection is dropped after the last attempt too
+        self.assertEqual(disconnect.call_count, 3)
+        disconnect.assert_called_with(db_shard=2)
 
     def test_raises_a_query_error_without_retrying(self):
         # QuestDB rejects an unknown column with an error psycopg raises as a DatabaseError
@@ -364,8 +367,8 @@ class TestQueryWithRetry(unittest.TestCase):
         cursor.__enter__.return_value.execute.assert_called_once()
         sleep.assert_not_called()
         warn.assert_not_called()
-        # QuestDB doesn't abort the transaction on a query error so the shared connection is kept
-        disconnect.assert_not_called()
+        # The connection isn't autocommit, so the failed transaction is reset by disconnecting
+        disconnect.assert_called_once_with(db_shard=2)
 
 
 class TestTlmPacketsWithTables(unittest.TestCase):
