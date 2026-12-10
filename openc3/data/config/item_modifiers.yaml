@@ -175,9 +175,10 @@ LIMITS:
   parameters:
     - name: Limits Set
       required: true
-      description: Name of the limits set. A DEFAULT set is required for
-        every item with limits. Other named sets can be defined before or after
-        it. If you have no unique limits sets use the keyword DEFAULT.
+      description: Name of the limits set. The DEFAULT set is optional so an
+        item can have limits only in named sets, in which case it has no limits
+        state while another set is active. If you have no unique limits sets use
+        the keyword DEFAULT.
       values: .+
     - name: Persistence
       required: true

@@ -1008,9 +1008,14 @@ module OpenC3
     #
     # @param limits_set [Symbol] The new current limits set
     def clear_limits_states_without_set(limits_set)
+      # The limits change callback treats changes while a stored packet is being
+      # processed as historical (e.g. decom doesn't update the current limits) but
+      # this clear comes from the limits set change, not the last packet
+      stored = @stored
       return unless @limits_items
 
       limits_set = limits_set.to_s.upcase.intern
+      @stored = false
       @limits_items.each do |item|
         values = item.limits.values
         next unless values
@@ -1018,6 +1023,8 @@ module OpenC3
 
         clear_limits_state(item)
       end
+    ensure
+      @stored = stored
     end
 
     # Add an item to the limits items cache if necessary.
@@ -1610,8 +1617,6 @@ module OpenC3
       next_value
     end
 
-    # Update the item limits state, applying persistence, and call the
-    # limits_change_callback if the state changes
     # Clear the limits state of an item and report the change. Clearing ignores
     # persistence and isn't logged since the item isn't out of limits.
     def clear_limits_state(item)
@@ -1623,6 +1628,8 @@ module OpenC3
       @limits_change_callback.call(self, item, old_limits_state, nil, false) if @limits_change_callback
     end
 
+    # Update the item limits state, applying persistence, and call the
+    # limits_change_callback if the state changes
     def update_limits_state(item, value, limits_state, ignore_persistence)
       if item.limits.state != limits_state # limits state has changed
         # Save old limits state for use in the callback

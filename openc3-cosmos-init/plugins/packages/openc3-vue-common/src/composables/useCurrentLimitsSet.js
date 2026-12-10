@@ -24,10 +24,14 @@ let cable = null
 let subscription = null
 /** @type {OpenC3Api | null} */
 let api = null
+// Counts LIMITS_SET events so a refresh which was requested before one
+// arrived doesn't overwrite it with the set from before the change
+let setEvents = 0
 
 function refresh() {
+  const requestedAt = setEvents
   api?.get_limits_set().then((limitsSet) => {
-    if (users > 0) {
+    if (users > 0 && requestedAt === setEvents) {
       currentLimitsSet.value = limitsSet
     }
   })
@@ -42,6 +46,7 @@ function handleMessages(messages) {
     }
     const event = JSON.parse(message.event)
     if (event.type === 'LIMITS_SET') {
+      setEvents += 1
       currentLimitsSet.value = event.set
     }
   }

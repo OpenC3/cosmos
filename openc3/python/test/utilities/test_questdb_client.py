@@ -439,7 +439,7 @@ class TestCreateTableConvertedColumns(unittest.TestCase):
         for limits in [{"enabled": True, "DEFAULT": tvac}, {"enabled": True, "TVAC": tvac}]:
             self.ddl.clear()
             item = {"name": "TEMP", "data_type": "FLOAT", "bit_size": 32, "limits": limits}
-            self.assertIn('"TEMP__L" varchar', self._create(item, "TLM"))
+            self.assertIn('"TEMP__L" symbol', self._create(item, "TLM"))
 
     def test_creates_the_limits_state_column_for_items_with_change_limits(self):
         item = {
@@ -448,7 +448,7 @@ class TestCreateTableConvertedColumns(unittest.TestCase):
             "bit_size": 16,
             "limits": {"enabled": True, "DEFAULT": {"change_type": "SEQUENCE", "change_color": "RED"}},
         }
-        self.assertIn('"COUNT__L" varchar', self._create(item, "TLM"))
+        self.assertIn('"COUNT__L" symbol', self._create(item, "TLM"))
 
     def test_creates_the_limits_state_column_for_derived_items_with_limits(self):
         item = {
@@ -460,7 +460,7 @@ class TestCreateTableConvertedColumns(unittest.TestCase):
                 "TVAC": {"red_low": 1.0, "yellow_low": 2.0, "yellow_high": 3.0, "red_high": 4.0},
             },
         }
-        self.assertIn('"CALC__L" varchar', self._create(item, "TLM"))
+        self.assertIn('"CALC__L" symbol', self._create(item, "TLM"))
 
     def test_creates_the_limits_state_column_for_items_with_state_colors(self):
         item = {
@@ -469,7 +469,7 @@ class TestCreateTableConvertedColumns(unittest.TestCase):
             "bit_size": 8,
             "states": {"SAFE": {"value": 0, "color": "GREEN"}, "BAD": {"value": 1, "color": "RED"}},
         }
-        self.assertIn('"MODE__L" varchar', self._create(item, "TLM"))
+        self.assertIn('"MODE__L" symbol', self._create(item, "TLM"))
 
     def test_doesnt_create_the_limits_state_column_without_limits(self):
         items = [
@@ -504,7 +504,25 @@ class TestCreateTableConvertedColumns(unittest.TestCase):
         }
         with patch("openc3.utilities.questdb_client.time.sleep"):
             sql = self._create(item, "TLM")
-        self.assertIn('ADD COLUMN "TEMP__L" varchar', sql)
+        self.assertIn('ADD COLUMN "TEMP__L" symbol', sql)
+
+    def test_converts_a_varchar_limits_state_column_to_symbol(self):
+        # Limits state columns used to be created as varchar
+        self.client._get_existing_columns = lambda table_name, max_retries=3: {"TEMP": "FLOAT", "TEMP__L": "VARCHAR"}
+        self.client._get_existing_ttl = lambda table_name: None
+        self.client.connect_ingest = lambda: None
+        item = {
+            "name": "TEMP",
+            "data_type": "FLOAT",
+            "bit_size": 32,
+            "limits": {
+                "enabled": True,
+                "DEFAULT": {"red_low": 1.0, "yellow_low": 2.0, "yellow_high": 3.0, "red_high": 4.0},
+            },
+        }
+        with patch("openc3.utilities.questdb_client.time.sleep"):
+            sql = self._create(item, "TLM")
+        self.assertIn('ALTER COLUMN "TEMP__L" TYPE symbol', sql)
 
     def test_telemetry_ignores_write_conversion(self):
         item = {

@@ -1494,6 +1494,16 @@ class PacketCheckLimitsWithoutDefault(unittest.TestCase):
         self.p.clear_limits_states_without_set("tvac")
         self.assertEqual(self.test1.limits.state, "RED_HIGH")
 
+    def test_doesnt_report_the_clear_as_stored_data_when_the_last_packet_was_stored(self):
+        self.p.check_limits("TVAC", True)
+        self.p.stored = True
+        stored_in_callback = []
+        self.p.limits_change_callback = lambda packet, *_: stored_in_callback.append(packet.stored)
+        self.p.clear_limits_states_without_set("SAFE")
+        # The decom callback suppresses current limits updates for stored packets
+        self.assertEqual(stored_in_callback, [False])
+        self.assertTrue(self.p.stored)
+
 
 class PacketCheckChangeLimits(unittest.TestCase):
     def setUp(self):

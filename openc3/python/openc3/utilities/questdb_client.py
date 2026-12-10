@@ -1469,7 +1469,7 @@ class QuestDBClient:
             # state is written. Otherwise a query asking for an item's limits state fails
             # until it has one, e.g. an item whose limits are only in a set that isn't active.
             if cmd_or_tlm == "TLM" and self._has_limits_state(item):
-                desired_columns[f"{item_name}__L"] = "varchar"
+                desired_columns[f"{item_name}__L"] = "symbol"
 
             # DERIVED items: check if conversion declares a specific type
             # If so, use that type instead of falling back to VARCHAR/JSON

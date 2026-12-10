@@ -186,7 +186,7 @@ def get_limits(
         scope: COSMOS scope.
 
     Returns:
-        Uppercase limits set names (there is always a DEFAULT) mapped to the limits.
+        The item's uppercase limits set names mapped to their limits.
     """
     target_name = target_name.upper()
     packet_name = packet_name.upper()

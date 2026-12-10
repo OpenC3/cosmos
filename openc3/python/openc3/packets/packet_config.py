@@ -25,7 +25,6 @@ from openc3.conversions.segmented_polynomial_conversion import (
     SegmentedPolynomialConversion,
 )
 from openc3.packets.packet import Packet
-from openc3.packets.packet_item import PacketItem
 from openc3.packets.parsers.format_string_parser import FormatStringParser
 from openc3.packets.parsers.limits_parser import LimitsParser
 from openc3.packets.parsers.limits_response_parser import LimitsResponseParser

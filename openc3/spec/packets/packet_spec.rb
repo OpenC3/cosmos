@@ -1364,6 +1364,17 @@ module OpenC3
           @p.clear_limits_states_without_set('tvac')
           expect(@test1.limits.state).to eql :RED_HIGH
         end
+
+        it "doesn't report the clear as stored data when the last packet was stored" do
+          @p.check_limits(:TVAC, true)
+          @p.stored = true
+          stored_in_callback = nil
+          @p.limits_change_callback = ->(packet, _item, _old, _value, _log) { stored_in_callback = packet.stored }
+          @p.clear_limits_states_without_set(:SAFE)
+          # The decom callback suppresses current limits updates for stored packets
+          expect(stored_in_callback).to be false
+          expect(@p.stored).to be true
+        end
       end
 
       context "with undefined (nil) limits" do
