@@ -50,6 +50,13 @@ RSpec.describe MessageFileReader, type: :model do
     ENV.delete("OPENC3_LOGS_BUCKET")
   end
 
+  # Bucket path of a message log holding entries from first to last (nsec)
+  def message_path(first, last = first)
+    first_stamp = Time.from_nsec_from_epoch(first).getutc.strftime("%Y%m%d%H%M%S%N")
+    last_stamp = Time.from_nsec_from_epoch(last).getutc.strftime("%Y%m%d%H%M%S%N")
+    "DEFAULT/text_logs/openc3_log_messages/#{first_stamp[0..7]}/#{first_stamp}__#{last_stamp}__DEFAULT__messages.txt"
+  end
+
   describe "#initialize" do
     it "initializes with start_time, end_time, and scope" do
       reader = MessageFileReader.new(start_time: start_time, end_time: end_time, scope: scope)
@@ -69,6 +76,7 @@ RSpec.describe MessageFileReader, type: :model do
     end
 
     it "builds file list and hints bucket cache" do
+      file = message_path(start_time)
       expect(@bucket_utilities).to receive(:files_between_time).with(
         "test-bucket",
         "DEFAULT/text_logs/openc3_log_messages",
@@ -76,8 +84,8 @@ RSpec.describe MessageFileReader, type: :model do
         Time.from_nsec_from_epoch(end_time),
         file_suffix: ".txt",
         overlap: true
-      )
-      expect(@bucket_file_cache).to receive(:hint)
+      ).and_return([file])
+      expect(@bucket_file_cache).to receive(:hint).with([file])
 
       MessageFileReader.new(start_time: start_time, end_time: end_time, scope: scope)
     end
@@ -120,8 +128,7 @@ RSpec.describe MessageFileReader, type: :model do
   describe "#read" do
     let(:reader) { MessageFileReader.new(start_time: start_time, end_time: end_time, scope: scope) }
 
-    it "opens current files and returns next log entry" do
-      expect(reader).to receive(:open_current_files)
+    it "returns the next log entry" do
       expect(reader).to receive(:next_log_entry).and_return({"time" => start_time})
 
       result = reader.read
@@ -153,14 +160,32 @@ RSpec.describe MessageFileReader, type: :model do
       expect(open_readers).to include(@message_log_reader)
     end
 
-    it "extends file list when no files available and extend_file_list is true" do
+    it "doesn't list the bucket again" do
       reader.instance_variable_set(:@file_list, [])
       reader.instance_variable_set(:@extend_file_list, true)
 
-      expect(reader).to receive(:build_file_list)
-      expect(@bucket_file_cache).to receive(:hint)
+      expect(reader).not_to receive(:build_file_list)
 
-      reader.open_current_files
+      expect(reader.open_current_files).to be false
+    end
+  end
+
+  describe "#read extending the file list" do
+    let(:reader) { MessageFileReader.new(start_time: start_time, end_time: end_time, scope: scope) }
+
+    before(:each) do
+      reader.instance_variable_set(:@open_readers, [])
+    end
+
+    it "extends file list when no files available and extend_file_list is true" do
+      file = message_path(start_time)
+      reader.instance_variable_set(:@file_list, [])
+      reader.instance_variable_set(:@extend_file_list, true)
+
+      expect(reader).to receive(:build_file_list) { reader.instance_variable_set(:@file_list, [file]) }
+      expect(@bucket_file_cache).to receive(:reserve).with(file).and_return(double("bucket_file", local_path: "/tmp/test.txt"))
+
+      reader.read
 
       expect(reader.instance_variable_get(:@extend_file_list)).to be_falsey
     end
@@ -171,7 +196,7 @@ RSpec.describe MessageFileReader, type: :model do
 
       expect(reader).not_to receive(:build_file_list)
 
-      reader.open_current_files
+      reader.read
     end
   end
 
@@ -239,6 +264,156 @@ RSpec.describe MessageFileReader, type: :model do
 
       result = reader.next_log_entry
       expect(result).to be_nil
+    end
+  end
+
+  describe "opening files" do
+    let(:reader) { MessageFileReader.new(start_time: start_time, end_time: end_time, scope: scope) }
+
+    # Puts files in a fake logs bucket. files maps a bucket path to the entry
+    # times (nsec) it holds. Tracks how many files are reserved at once.
+    def serve_files(files)
+      allow(@bucket_utilities).to receive(:files_between_time).and_return(files.keys)
+      @reserved = 0
+      @max_reserved = 0
+      allow(@bucket_file_cache).to receive(:reserve) do |path|
+        @reserved += 1
+        @max_reserved = [@max_reserved, @reserved].max
+        double(path, bucket_path: path, local_path: "/tmp/#{File.basename(path)}")
+      end
+      allow(@bucket_file_cache).to receive(:unreserve) { |_bucket_file| @reserved -= 1 }
+      allow(MessageLogReader).to receive(:new) do |bucket_file|
+        entries = files[bucket_file.bucket_path].map { |time| { "time" => time.to_s } }
+        log_reader = double("MessageLogReader", bucket_file: bucket_file, open: nil, close: nil)
+        allow(log_reader).to receive(:next_entry_time) { entries[0] && entries[0]["time"].to_i }
+        allow(log_reader).to receive(:read) { entries.shift }
+        log_reader
+      end
+    end
+
+    def read_all_times(reader)
+      times = []
+      reader.each { |entry| times << entry["time"].to_i }
+      times
+    end
+
+    it "opens a file before sending entries later than its start" do
+      second = 1_000_000_000
+      first_times = [start_time, start_time + (10 * second)]
+      second_times = [start_time + (5 * second)]
+      serve_files(
+        message_path(first_times[0], first_times[-1]) => first_times,
+        message_path(second_times[0]) => second_times,
+      )
+
+      expect(read_all_times(reader)).to eq([start_time, start_time + (5 * second), start_time + (10 * second)])
+      expect(@max_reserved).to eq(2)
+      expect(@reserved).to eq(0)
+    end
+
+    it "opens files one at a time when they don't overlap" do
+      files = {}
+      20.times do |minute|
+        first = start_time + (minute * 60_000_000_000)
+        times = [first, first + 30_000_000_000]
+        files[message_path(times[0], times[-1])] = times
+      end
+      serve_files(files)
+
+      times = read_all_times(reader)
+
+      expect(times.length).to eq(34) # Entries past end_time aren't sent
+      expect(times).to eq(times.sort)
+      expect(@max_reserved).to be <= 2
+    end
+
+    it "only asks the cache to prefetch the next few files" do
+      files = {}
+      15.times { |minute| files[message_path(start_time + (minute * 60_000_000_000))] = [start_time + (minute * 60_000_000_000)] }
+      serve_files(files)
+      hinted = []
+      allow(@bucket_file_cache).to receive(:hint) { |paths| hinted << paths }
+
+      read_all_times(reader)
+
+      expect(hinted).to_not be_empty
+      hinted.each do |paths|
+        expect(paths.length).to be <= MessageFileReader::PREFETCH_FILES
+      end
+      expect(hinted[0]).to eq(files.keys.first(MessageFileReader::PREFETCH_FILES))
+    end
+
+    it "keeps overlapping files open together to merge them in order" do
+      files = {}
+      4.times do |index|
+        times = (0..3).map { |entry| start_time + index + (entry * 4) }
+        files[message_path(times[0], times[-1])] = times
+      end
+      serve_files(files)
+
+      times = read_all_times(reader)
+
+      expect(times).to eq(times.sort)
+      expect(times.length).to eq(16)
+      expect(@max_reserved).to eq(4)
+    end
+
+    # See the matching StreamingObjectFileReader spec
+    it "lists the bucket again on the read after the last listed file opens" do
+      second = 1_000_000_000
+      first_times = [start_time, start_time + (10 * second)]
+      files = { message_path(first_times[0], first_times[-1]) => first_times }
+      serve_files(files)
+      allow(@bucket_utilities).to receive(:files_between_time) { files.keys }
+
+      times = []
+      reader.each do |entry|
+        times << entry["time"].to_i
+        # A message log finishes uploading after the stream starts
+        files[message_path(start_time + (5 * second))] = [start_time + (5 * second)]
+      end
+
+      expect(times).to eq([start_time, start_time + (5 * second), start_time + (10 * second)])
+    end
+
+    it "asks the cache to prefetch the files found by listing again" do
+      second = 1_000_000_000
+      first_times = [start_time, start_time + (10 * second)]
+      later_paths = [message_path(start_time + (20 * second)), message_path(start_time + (30 * second))]
+      files = { message_path(first_times[0], first_times[-1]) => first_times }
+      serve_files(files)
+      allow(@bucket_utilities).to receive(:files_between_time) { files.keys }
+      hinted = []
+      allow(@bucket_file_cache).to receive(:hint) { |paths| hinted << paths }
+
+      sent = 0
+      reader.each do |_entry|
+        files[later_paths[0]] = [start_time + (20 * second)]
+        files[later_paths[1]] = [start_time + (30 * second)]
+        # Listing again happens on the second read
+        sent += 1
+        break if sent == 2
+      end
+
+      expect(hinted).to include(later_paths)
+    end
+  end
+
+  describe "PREFETCH_FILES" do
+    around(:each) do |example|
+      saved = ENV['OPENC3_STREAMING_PREFETCH_FILES']
+      example.run
+    ensure
+      ENV['OPENC3_STREAMING_PREFETCH_FILES'] = saved
+    end
+
+    it "treats a negative setting as 0 so readers still build" do
+      ENV['OPENC3_STREAMING_PREFETCH_FILES'] = '-1'
+      expect(MessageFileReader.prefetch_files_setting).to eq(0)
+
+      stub_const("MessageFileReader::PREFETCH_FILES", MessageFileReader.prefetch_files_setting)
+      allow(@bucket_utilities).to receive(:files_between_time).and_return([message_path(start_time)])
+      expect { MessageFileReader.new(start_time: start_time, end_time: end_time, scope: scope) }.to_not raise_error
     end
   end
 
@@ -325,43 +500,55 @@ RSpec.describe MessageFileReader, type: :model do
         anything,
         file_suffix: ".txt",
         overlap: false
-      ).and_return(["file1.txt", "file2.txt"])
+      ).and_return([message_path(start_time), message_path(start_time + 1)])
 
       reader.build_file_list
     end
 
     it "sorts the file list" do
-      files = ["file3.txt", "file1.txt", "file2.txt"]
+      files = [message_path(start_time + 3), message_path(start_time + 1), message_path(start_time + 2)]
       allow(@bucket_utilities).to receive(:files_between_time).and_return(files)
 
       reader.build_file_list
       file_list = reader.instance_variable_get(:@file_list)
 
-      expect(file_list).to eq(["file1.txt", "file2.txt", "file3.txt"])
+      expect(file_list).to eq([files[1], files[2], files[0]])
+    end
+
+    # Merging needs start time order, which isn't the bucket path order when
+    # files sit in different directories
+    it "sorts the file list by start time rather than path" do
+      late = message_path(start_time + 10)
+      early = "DEFAULT/text_logs/openc3_log_messages/zzz/#{File.basename(message_path(start_time))}"
+      allow(@bucket_utilities).to receive(:files_between_time).and_return([late, early])
+
+      reader.build_file_list
+
+      expect(reader.instance_variable_get(:@file_list)).to eq([early, late])
     end
 
     it "removes files that have been seen before" do
-      files = ["file1.txt", "file2.txt", "file3.txt"]
+      files = [message_path(start_time + 1), message_path(start_time + 2), message_path(start_time + 3)]
       allow(@bucket_utilities).to receive(:files_between_time).and_return(files)
 
-      # Mark file2.txt as already seen
-      reader.instance_variable_set(:@historical_file_list, {"file2.txt" => true})
+      # Mark the second file as already seen
+      reader.instance_variable_set(:@historical_file_list, { files[1] => true })
 
       reader.build_file_list
       file_list = reader.instance_variable_get(:@file_list)
 
-      expect(file_list).to eq(["file1.txt", "file3.txt"])
+      expect(file_list).to eq([files[0], files[2]])
     end
 
     it "marks new files as seen in historical_file_list" do
-      files = ["file1.txt", "file2.txt"]
+      files = [message_path(start_time + 1), message_path(start_time + 2)]
       allow(@bucket_utilities).to receive(:files_between_time).and_return(files)
 
       reader.build_file_list
       historical_list = reader.instance_variable_get(:@historical_file_list)
 
-      expect(historical_list["file1.txt"]).to be_truthy
-      expect(historical_list["file2.txt"]).to be_truthy
+      expect(historical_list[files[0]]).to be_truthy
+      expect(historical_list[files[1]]).to be_truthy
     end
   end
 
