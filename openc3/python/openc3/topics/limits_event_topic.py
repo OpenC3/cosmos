@@ -12,6 +12,7 @@
 import json
 import re
 import time
+from typing import TYPE_CHECKING, Any
 
 from openc3.system.system import System
 from openc3.topics.topic import Topic
@@ -19,6 +20,10 @@ from openc3.utilities.db_shard_resolver import DbShardResolver
 from openc3.utilities.json import JsonDecoder, JsonEncoder
 from openc3.utilities.logger import Logger
 from openc3.utilities.store import Store
+
+
+if TYPE_CHECKING:
+    from openc3.packets.packet import Packet
 
 
 # LimitsEventTopic keeps track of not only the <SCOPE>__openc3_limits_events topic
@@ -555,10 +560,20 @@ class LimitsEventTopic(Topic):
         if updates:
             Store.hset(f"{scope}__current_limits", mapping=updates)
 
-    # Process a single limits event dict and update the local System accordingly.
-    # Called inline by DecomMicroservice when reading from the limits events topic.
     @classmethod
-    def process_event(cls, event, scope, telemetry=None):
+    def process_event(
+        cls, event: dict[str, Any], scope: str, telemetry: "dict[str, dict[str, Packet]] | None" = None
+    ) -> None:
+        """Process a single limits event and update the local System accordingly.
+
+        Called inline by DecomMicroservice when reading from the limits events topic.
+
+        Args:
+            event: The decoded limits event, e.g. {"type": "LIMITS_SET", "set": "TVAC"}
+            scope: COSMOS scope
+            telemetry: Packets by target and packet name to update. Defaults to
+                every telemetry packet in System.
+        """
         if telemetry is None:
             telemetry = System.telemetry.all()
         match event["type"]:
@@ -647,7 +662,16 @@ class LimitsEventTopic(Topic):
                         )
 
             case "LIMITS_SET":
-                System.set_limits_set(event["set"], scope)
+                # Read the current set rather than the event's set. Decoms sharing a process
+                # share System.limits_set, so a decom still catching up on old events must
+                # not switch the others back to an obsolete set.
+                System.set_limits_set(cls.current_set(scope), scope)
+                # Items don't have to define every limits set (not even DEFAULT) so clear
+                # the state of items left without limits rather than wait for their next packet
+                limits_set = System.limits_set(scope)
+                for packets in telemetry.values():
+                    for packet in packets.values():
+                        packet.clear_limits_states_without_set(limits_set)
 
     # Update the local system based on limits events (standalone read loop).
     # Still available for non-decom consumers that need to sync limits.

@@ -174,7 +174,7 @@ def get_limits(
 
     Each value is a list of red low, yellow low, yellow high, red high and the
     optional green low and green high limits. A red or yellow limit is None if
-    it isn't defined. For example::
+    it isn't defined. The DEFAULT limits set is optional. For example::
 
         {"DEFAULT": [-80, -70, 60, 80, -20, 20], "TVAC": [-25, -10, 50, 55]}
 
@@ -186,7 +186,7 @@ def get_limits(
         scope: COSMOS scope.
 
     Returns:
-        Uppercase limits set names (there is always a DEFAULT) mapped to the limits.
+        The item's uppercase limits set names mapped to their limits.
     """
     target_name = target_name.upper()
     packet_name = packet_name.upper()

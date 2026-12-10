@@ -70,14 +70,33 @@ class TestLimitsParser(unittest.TestCase):
             self.pc.process_file(tf.name, "TGT1")
         tf.close()
 
-    def test_complains_if_a_default_limits_set_isnt_defined(self):
+    def test_creates_limits_without_a_default_limits_set(self):
         tf = tempfile.NamedTemporaryFile(mode="w")
         tf.write('TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"\n')
         tf.write('  APPEND_ITEM item1 16 UINT "Item"\n')
         tf.write("    LIMITS TVAC 3 ENABLED 1 2 6 7 3 5\n")
         tf.seek(0)
-        with self.assertRaisesRegex(ConfigParser.Error, "DEFAULT limits set must be defined"):
-            self.pc.process_file(tf.name, "TGT1")
+        self.pc.process_file(tf.name, "TGT1")
+        pkt = self.pc.telemetry["TGT1"]["PKT1"]
+        item = pkt.items["ITEM1"]
+        self.assertEqual(item.limits.values, {"TVAC": [1.0, 2.0, 6.0, 7.0, 3.0, 5.0]})
+        self.assertTrue(item.limits.enabled)
+        self.assertEqual(item.limits.persistence_setting, 3)
+        self.assertIn(item, pkt.limits_items)
+        self.assertIn("TVAC", self.pc.limits_sets)
+        limits = item.as_json()["limits"]
+        self.assertEqual(
+            limits["TVAC"],
+            {
+                "red_low": 1.0,
+                "yellow_low": 2.0,
+                "yellow_high": 6.0,
+                "red_high": 7.0,
+                "green_low": 3.0,
+                "green_high": 5.0,
+            },
+        )
+        self.assertNotIn("DEFAULT", limits)
         tf.close()
 
     def test_complains_if_states_are_defined(self):
@@ -351,18 +370,29 @@ class TestLimitsParser(unittest.TestCase):
         self.assertEqual(item.limits.values, {"TVAC": [1.0, 2.0, 6.0, 7.0], "DEFAULT": [0.0, 3.0, 5.0, 8.0]})
         self.assertEqual([warning for warning in self.pc.warnings if "limits" in warning], [])
 
-    def test_complains_if_a_default_limits_set_isnt_defined_after_other_limits_sets(self):
-        with self.assertRaisesRegex(
-            ConfigParser.Error,
-            "DEFAULT limits set must be defined for TGT1 PKT1 ITEM1 when defining limits set TVAC, SAFE",
-        ):
-            self.process_lines(
-                'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"',
-                '  APPEND_ITEM item1 16 UINT "Item"',
-                "    LIMITS TVAC 1 ENABLED 1 2 6 7",
-                "    LIMITS SAFE 1 ENABLED 1 2 6 7",
-                '  APPEND_ITEM item2 16 UINT "Item"',
-            )
+    def test_creates_multiple_limits_sets_without_default(self):
+        self.process_lines(
+            'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"',
+            '  APPEND_ITEM item1 16 UINT "Item"',
+            "    LIMITS TVAC 1 ENABLED 1 2 6 7",
+            "    LIMITS SAFE 1 ENABLED 1 2 6 7",
+            '  APPEND_ITEM item2 16 UINT "Item"',
+        )
+        item = self.pc.telemetry["TGT1"]["PKT1"].items["ITEM1"]
+        self.assertEqual(item.limits.values, {"TVAC": [1.0, 2.0, 6.0, 7.0], "SAFE": [1.0, 2.0, 6.0, 7.0]})
+        self.assertEqual([warning for warning in self.pc.warnings if "limits" in warning], [])
+
+    def test_sets_a_warning_if_limits_sets_without_default_arent_consistent(self):
+        self.process_lines(
+            'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"',
+            '  APPEND_ITEM item1 16 UINT "Item"',
+            "    LIMITS TVAC 1 ENABLED 1 2 6 7",
+            "    LIMITS SAFE 2 ENABLED 1 2 6 7",
+        )
+        self.assertEqual(
+            [warning for warning in self.pc.warnings if "limits" in warning],
+            ["TELEMETRY Item TGT1 PKT1 ITEM1 SAFE limits persistence setting conflict with TVAC"],
+        )
 
     def test_sets_a_warning_if_default_defined_after_another_limits_set_isnt_consistent(self):
         self.process_lines(
@@ -373,9 +403,44 @@ class TestLimitsParser(unittest.TestCase):
         )
         self.assertEqual(
             [warning for warning in self.pc.warnings if "limits" in warning],
-            ["TELEMETRY Item TGT1 PKT1 ITEM1 TVAC limits persistence setting conflict with DEFAULT"],
+            ["TELEMETRY Item TGT1 PKT1 ITEM1 DEFAULT limits persistence setting conflict with TVAC"],
         )
         self.assertEqual(self.pc.telemetry["TGT1"]["PKT1"].items["ITEM1"].limits.persistence_setting, 1)
+
+    def test_names_the_previous_limits_set_in_the_warning(self):
+        self.process_lines(
+            'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"',
+            '  APPEND_ITEM item1 16 UINT "Item"',
+            "    LIMITS DEFAULT 1 ENABLED 1 2 6 7",
+            "    LIMITS TVAC 2 ENABLED 1 2 6 7",
+            # SAFE matches DEFAULT but the persistence is now TVAC's
+            "    LIMITS SAFE 1 ENABLED 1 2 6 7",
+        )
+        self.assertEqual(
+            [warning for warning in self.pc.warnings if "limits" in warning],
+            [
+                "TELEMETRY Item TGT1 PKT1 ITEM1 TVAC limits persistence setting conflict with DEFAULT",
+                "TELEMETRY Item TGT1 PKT1 ITEM1 SAFE limits persistence setting conflict with TVAC",
+            ],
+        )
+
+    def test_names_a_redefined_limits_set_as_the_previous_set(self):
+        self.process_lines(
+            'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"',
+            '  APPEND_ITEM item1 16 UINT "Item"',
+            "    LIMITS DEFAULT 1 ENABLED 1 2 6 7",
+            "    LIMITS TVAC 1 ENABLED 1 2 6 7",
+            "    LIMITS DEFAULT 2 ENABLED 1 2 6 7",
+            # SAFE matches TVAC but the persistence is now the redefined DEFAULT's
+            "    LIMITS SAFE 1 ENABLED 1 2 6 7",
+        )
+        self.assertEqual(
+            [warning for warning in self.pc.warnings if "limits" in warning],
+            [
+                "TELEMETRY Item TGT1 PKT1 ITEM1 DEFAULT limits persistence setting conflict with TVAC",
+                "TELEMETRY Item TGT1 PKT1 ITEM1 SAFE limits persistence setting conflict with DEFAULT",
+            ],
+        )
 
 
 class TestLimitsParserUndefinedLimits(unittest.TestCase):

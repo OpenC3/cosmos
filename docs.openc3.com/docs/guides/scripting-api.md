@@ -5459,7 +5459,7 @@ puts inst_groups  # =>
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Sets the current limits set. The default limits set is DEFAULT.
+Sets the current limits set. The default limits set is DEFAULT. Items without limits in the current limits set use their DEFAULT limits, and items without DEFAULT limits have no limits state until one of their limits sets is current.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5599,7 +5599,7 @@ limits_sets = get_limits_sets()
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Returns hash / dict of all the limits settings for a telemetry point. Each limits set is an array / list of red low, yellow low, yellow high, red high, and the optional green low and green high limits. A red or yellow limit that isn't defined is `None` (Python) or `nil` (Ruby). Items with SEQUENCE, CHANGE, or STATIC change limits have no numeric limits values so an empty hash / dict is returned. Use [get_item](#get_item) to see their change limits settings.
+Returns hash / dict of all the limits settings for a telemetry point. Each limits set is an array / list of red low, yellow low, yellow high, red high, and the optional green low and green high limits. A red or yellow limit that isn't defined is `None` (Python) or `nil` (Ruby). Only the limits sets the item defines are returned, which might not include DEFAULT. Items with SEQUENCE, CHANGE, or STATIC change limits have no numeric limits values so an empty hash / dict is returned. Use [get_item](#get_item) to see their change limits settings.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">

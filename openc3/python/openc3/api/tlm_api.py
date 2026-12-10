@@ -464,7 +464,7 @@ def get_tlm_available(items: list[str], manual: bool = False, scope: str = OPENC
             result_item = "__".join([target_name, orig_packet_name, item_name, available_type])
 
             # Tack on __LIMITS to notify that we have an available limits value
-            if any(item_config.get("limits", {}).get("DEFAULT") for item_config in item_configs):
+            if any(_tlm_limits_values(item_config) for item_config in item_configs):
                 result_item += "__LIMITS"
 
             results.append(result_item)
@@ -552,7 +552,7 @@ def get_tlm_values(
                 for candidate in _tlm_packet_names(target_name, packet_name, item_name, scope):
                     packets.add((target_name, candidate))
                     candidate_item = _tlm_packet_item(packet_items_by_name, target_name, candidate, item_name, scope)
-                    candidate_limits = limits if limits and candidate_item.get("limits", {}).get("DEFAULT") else None
+                    candidate_limits = limits if limits and _tlm_limits_values(candidate_item) else None
                     candidate_type = _tlm_available_value_type(candidate_item, item_name, value_type)
                     candidates.append(TlmItem(target_name, candidate, item_name, candidate_type, candidate_limits))
                 latest_candidates[len(cvt_items)] = candidates
@@ -1001,6 +1001,24 @@ def _tlm_resolve_packet_name(
 
 
 VALUE_TYPE_ORDER = ["RAW", "CONVERTED", "FORMATTED"]
+
+
+def _tlm_limits_values(item_config: dict[str, Any]) -> bool:
+    """Return whether an item defines limits values or change limits.
+
+    Items don't have to define the DEFAULT limits set so any limits set with
+    values (or SEQUENCE, CHANGE, STATIC change limits) counts.
+
+    Args:
+        item_config: The item definition from the packet JSON
+
+    Returns:
+        Whether the item defines limits values in any limits set or change limits
+    """
+    limits = item_config.get("limits") or {}
+    return any(
+        isinstance(values, dict) and ("red_low" in values or "change_type" in values) for values in limits.values()
+    )
 
 
 # Returns the value type available for an item given the requested value type

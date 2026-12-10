@@ -148,7 +148,7 @@ module OpenC3
     end
 
     # Get a Hash of all the limits sets defined for an item. Hash keys are the limit
-    # set name in uppercase (note there is always a DEFAULT) and the value is an array
+    # set name in uppercase (DEFAULT is optional) and the value is an array
     # of limit values: red low, yellow low, yellow high, red high, <green low, green high>.
     # Green low and green high are optional. A red or yellow limit is nil if it isn't defined.
     #

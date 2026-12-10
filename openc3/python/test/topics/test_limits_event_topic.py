@@ -628,8 +628,48 @@ class TestLimitsEventTopic(unittest.TestCase):
 
     def test_process_event_updates_the_limits_set(self):
         self.assertEqual(System.limits_set(), "DEFAULT")
+        Store.hset("DEFAULT__limits_sets", mapping={"DEFAULT": "false", "TVAC": "true"})
         LimitsEventTopic.process_event({"type": "LIMITS_SET", "set": "TVAC"}, "DEFAULT")
         self.assertEqual(System.limits_set(), "TVAC")
+
+    def test_process_event_applies_the_current_limits_set_rather_than_an_older_events_set(self):
+        Store.hset("DEFAULT__limits_sets", mapping={"DEFAULT": "true", "TVAC": "false"})
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        temp1 = packet.get_item("TEMP1")
+        original = temp1.limits.values
+        self.addCleanup(setattr, temp1.limits, "values", original)
+        temp1.limits.values = {"DEFAULT": [-80.0, -70.0, 60.0, 80.0]}
+        temp1.limits.state = "RED_HIGH"
+        self.addCleanup(setattr, temp1.limits, "state", None)
+        # A delayed reader processing an old switch to TVAC after the switch back to DEFAULT
+        LimitsEventTopic.process_event({"type": "LIMITS_SET", "set": "TVAC"}, "DEFAULT")
+        self.assertEqual(System.limits_set(), "DEFAULT")
+        self.assertEqual(temp1.limits.state, "RED_HIGH")
+
+    def test_process_event_clears_the_state_of_items_without_limits_in_the_new_set(self):
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        temp1 = packet.get_item("TEMP1")
+        temp2 = packet.get_item("TEMP2")
+        original = temp1.limits.values
+        self.addCleanup(setattr, temp1.limits, "values", original)
+        temp1.limits.values = {"TVAC": [-80.0, -70.0, 60.0, 80.0]}
+        temp1.limits.state = "RED_HIGH"
+        temp2.limits.state = "RED_HIGH"  # Falls back to DEFAULT
+        calls = []
+        packet.limits_change_callback = lambda _p, item, old_state, _value, log_change: calls.append(
+            (item.name, old_state, log_change)
+        )
+        self.addCleanup(setattr, packet, "limits_change_callback", None)
+        Store.hset("DEFAULT__limits_sets", mapping={"DEFAULT": "false", "TVAC": "true"})
+        LimitsEventTopic.process_event({"type": "LIMITS_SET", "set": "TVAC"}, "DEFAULT")
+        self.assertEqual(calls, [])
+        self.assertEqual(temp1.limits.state, "RED_HIGH")
+
+        Store.hset("DEFAULT__limits_sets", mapping={"DEFAULT": "true", "TVAC": "false"})
+        LimitsEventTopic.process_event({"type": "LIMITS_SET", "set": "DEFAULT"}, "DEFAULT")
+        self.assertEqual(calls, [("TEMP1", "RED_HIGH", False)])
+        self.assertIsNone(temp1.limits.state)
+        self.assertEqual(temp2.limits.state, "RED_HIGH")
 
     def test_resync_system_reloads_item_settings_from_the_store(self):
         Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1", json.dumps({"enabled": False}))

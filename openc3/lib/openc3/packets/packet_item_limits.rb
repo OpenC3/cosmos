@@ -70,14 +70,15 @@ module OpenC3
     end
 
     # Hash of arrays - Hash key is uppercase symbol designating limits set.
-    # :DEFAULT limits set is required if item has limits. nil indicates the
-    # item does not have limits. For defined limits, each array in the hash
-    # contains [:RED_LOW, :YELLOW_LOW, :YELLOW_HIGH, :RED_HIGH,
-    # :GREEN_LOW (optional), GREEN_HIGH (optional)]. Any of the red and
-    # yellow limits can be nil if that limit isn't defined.
+    # nil indicates the item does not have limits. The :DEFAULT limits set is
+    # optional. An item without limits for the current limits set falls back
+    # to :DEFAULT and has no limits state if :DEFAULT isn't defined either.
+    # For defined limits, each array in the hash contains [:RED_LOW,
+    # :YELLOW_LOW, :YELLOW_HIGH, :RED_HIGH, :GREEN_LOW (optional),
+    # GREEN_HIGH (optional)]. Any of the red and yellow limits can be nil if
+    # that limit isn't defined.
     # @return [Hash{Symbol=>Array}] Hash of all the limits defined for this
-    #   item. Must include a hash key of :DEFAULT which returns the default
-    #   limits.
+    #   item keyed by limits set
     attr_reader :values
 
     # Whether limits checking is enabled for an item with defined limit values
@@ -147,7 +148,6 @@ module OpenC3
     def values=(values)
       if values
         raise ArgumentError, "values must be a Hash but is a #{values.class}" unless Hash === values
-        raise ArgumentError, "values must be a Hash with a :DEFAULT key" unless values.keys.include?(:DEFAULT)
 
         @values = values.clone
       else
