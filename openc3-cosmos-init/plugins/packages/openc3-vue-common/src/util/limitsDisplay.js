@@ -64,3 +64,21 @@ export function limitsDescription(limits) {
     .filter(isDefined)
     .join(' ')
 }
+
+// Description of custom limits like CUSTOM TempRiseLimits 4.0 5.5 60 from
+// the limits set entry get_item returns ({ custom, filename, params })
+export function customLimitsDescription(limit) {
+  return ['CUSTOM', limit.custom, ...(limit.params ?? [])].join(' ')
+}
+
+// Names of the limits sets which use custom limits code, from the limits
+// hash get_item returns
+export function customLimitsSets(limits) {
+  if (!limits) return []
+  return Object.keys(limits).filter(
+    (key) =>
+      limits[key] !== null &&
+      typeof limits[key] === 'object' &&
+      limits[key].custom !== undefined,
+  )
+}

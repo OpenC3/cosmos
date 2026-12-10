@@ -13,7 +13,11 @@
 
 import Widget from './Widget'
 import { OpenC3Api } from '@openc3/js-common/services'
-import { fillLimitsForBar, LIMITS_COLORS } from '../util/limitsDisplay'
+import {
+  customLimitsSets,
+  fillLimitsForBar,
+  LIMITS_COLORS,
+} from '../util/limitsDisplay'
 import { useCurrentLimitsSet } from '../composables/useCurrentLimitsSet'
 
 export default {
@@ -37,6 +41,8 @@ export default {
       limitsSettings: {
         DEFAULT: [],
       },
+      // Limits sets which use custom limits code. They have no values to draw.
+      customSets: [],
       // Holds the shared current limits set (see useCurrentLimitsSet)
       limitsSet: null,
     }
@@ -47,9 +53,7 @@ export default {
         return {}
       }
       let value = this.screenValues[this.valueId][0]
-      let limits = this.modifyLimits(
-        this.limitsSettings[this.selectedLimitsSet],
-      )
+      let limits = this.modifyLimits(this.selectedLimits)
       this.calcLimits(limits)
       return {
         '--height': this.height + 'px',
@@ -74,6 +78,21 @@ export default {
       // limitsSet is reactive so its ref is unwrapped and tracked here
       return this.limitsSet?.currentLimitsSet ?? 'DEFAULT'
     },
+    // Limits values for the current limits set, or undefined when the current
+    // set uses custom limits code which has no values to draw
+    selectedLimits: function () {
+      if (this.customSets.includes(this.currentLimitsSet)) {
+        return undefined
+      }
+      return this.limitsSettings[this.selectedLimitsSet]
+    },
+    // Whether the item has any limits, numeric or custom
+    hasLimits: function () {
+      return (
+        Object.keys(this.limitsSettings).length > 0 ||
+        this.customSets.length > 0
+      )
+    },
     selectedLimitsSet: function () {
       return this.limitsSettings.hasOwnProperty(this.currentLimitsSet)
         ? this.currentLimitsSet
@@ -86,11 +105,15 @@ export default {
     const parsed = this.parseItemName(this.parameters[2])
     this.parameters[2] = parsed.name
 
-    this.api
-      .get_limits(this.parameters[0], this.parameters[1], parsed.name)
-      .then((data) => {
-        this.limitsSettings = data
-      })
+    void Promise.all([
+      this.api.get_limits(this.parameters[0], this.parameters[1], parsed.name),
+      this.api
+        .get_item(this.parameters[0], this.parameters[1], parsed.name)
+        .catch(() => null),
+    ]).then(([data, item]) => {
+      this.customSets = customLimitsSets(item?.limits)
+      this.limitsSettings = data
+    })
     this.limitsSet = useCurrentLimitsSet()
 
     this.appliedSettings.forEach((setting) => {

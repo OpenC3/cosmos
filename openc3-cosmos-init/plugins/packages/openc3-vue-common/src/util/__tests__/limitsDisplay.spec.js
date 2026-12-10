@@ -12,7 +12,12 @@
 */
 
 import { describe, expect, it } from 'vitest'
-import { fillLimitsForBar, limitsDescription } from '../limitsDisplay'
+import {
+  customLimitsDescription,
+  customLimitsSets,
+  fillLimitsForBar,
+  limitsDescription,
+} from '../limitsDisplay'
 
 describe('fillLimitsForBar', () => {
   it('leaves fully defined limits alone', () => {
@@ -68,5 +73,38 @@ describe('limitsDescription', () => {
     expect(limitsDescription([null, -70, 60, null, -20, 20])).toBe(
       'YL/-70 YH/60 GL/-20 GH/20',
     )
+  })
+})
+
+describe('customLimitsDescription', () => {
+  it('describes custom limits with their parameters', () => {
+    expect(
+      customLimitsDescription({
+        custom: 'TempRiseLimits',
+        filename: 'temp_rise_limits.rb',
+        params: ['4.0', '5.5', '60'],
+      }),
+    ).toBe('CUSTOM TempRiseLimits 4.0 5.5 60')
+    expect(customLimitsDescription({ custom: 'MyLimits', params: [] })).toBe(
+      'CUSTOM MyLimits',
+    )
+    expect(customLimitsDescription({ custom: 'MyLimits' })).toBe(
+      'CUSTOM MyLimits',
+    )
+  })
+})
+
+describe('customLimitsSets', () => {
+  it('lists the limits sets with custom limits', () => {
+    expect(
+      customLimitsSets({
+        enabled: true,
+        persistence_setting: 1,
+        DEFAULT: { red_low: 1, yellow_low: 2, yellow_high: 3, red_high: 4 },
+        TVAC: { custom: 'TempRiseLimits', params: [] },
+      }),
+    ).toEqual(['TVAC'])
+    expect(customLimitsSets(undefined)).toEqual([])
+    expect(customLimitsSets(null)).toEqual([])
   })
 })
