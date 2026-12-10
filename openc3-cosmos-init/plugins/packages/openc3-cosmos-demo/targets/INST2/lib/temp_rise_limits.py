@@ -16,9 +16,9 @@ from openc3.packets.custom_limits import CustomLimits
 
 # Custom limits which go YELLOW or RED when the value rises by more than a
 # given amount within a time window. For example:
-#   LIMITS TVAC 1 ENABLED temp_rise_limits.py 4.0 5.5 60
-# goes YELLOW when the value is 4.0 above its lowest value in the last 60
-# seconds and RED when it is 5.5 above it.
+#   LIMITS TVAC 1 ENABLED temp_rise_limits.py 1.5 2.0 60
+# goes YELLOW when the value is 1.5 above its lowest value in the last 60
+# seconds and RED when it is 2.0 above it.
 class TempRiseLimits(CustomLimits):
     def __init__(self, yellow_rise, red_rise, window_sec):
         super().__init__()

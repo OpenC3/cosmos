@@ -217,7 +217,7 @@ test('gets details with right click', async ({ page, utils }) => {
     .click()
   await expect(detailsDialog).toBeVisible()
   await expect(detailsDialog).toContainText('RL/-80 YL/-70 YH/60 RH/80')
-  await expect(detailsDialog).toContainText('CUSTOM TempRiseLimits 4.0 5.5 60')
+  await expect(detailsDialog).toContainText('CUSTOM TempRiseLimits 1.5 2.0 60')
   await page.keyboard.press('Escape')
   await expect(detailsDialog).not.toBeVisible()
 
