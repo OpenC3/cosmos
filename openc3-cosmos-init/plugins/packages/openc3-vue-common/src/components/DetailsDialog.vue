@@ -411,19 +411,18 @@ export default {
   methods: {
     // This check is necessary because COSMOS 5.20 was setting limits.enabled to false
     // even if the item did not have limits. While the backend changed we still need to
-    // support the old results. Thus we check if the item has limits by checking if the
-    // limits.DEFAULT key exists, if any of the states have a color, or if a
-    // limits set gives state colors (LIMITS_STATE).
+    // support the old results. Thus we check if the item has limits by checking if any
+    // limits set is defined (DEFAULT is optional), if a limits set gives state colors
+    // (LIMITS_STATE), or if any of the states have a color.
     hasLimits(details) {
-      let result = false
-      if (details.limits.DEFAULT) {
-        result = true
-      }
-      Object.values(details.limits).forEach((limit) => {
-        if (limit?.state_colors) {
-          result = true
-        }
-      })
+      let result = Object.values(details.limits).some(
+        (limit) =>
+          limit !== null &&
+          typeof limit === 'object' &&
+          (limit.red_low !== undefined ||
+            limit.change_type !== undefined ||
+            limit.state_colors !== undefined),
+      )
       if (details.states) {
         Object.getOwnPropertyNames(details.states).forEach((state) => {
           if (details.states[state].color) {

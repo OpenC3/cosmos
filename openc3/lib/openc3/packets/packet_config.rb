@@ -1079,7 +1079,6 @@ module OpenC3
     # Finish updating packet item
     def finish_item
       if @current_item
-        verify_default_limits(@current_item)
         @current_item.description = nil unless @descriptions
         @current_packet.set_item(@current_item)
         if @current_cmd_or_tlm == TELEMETRY
@@ -1091,16 +1090,6 @@ module OpenC3
         @current_item = nil
       end
       @current_state_limits_set = nil
-    end
-
-    # Limits sets can be defined before DEFAULT but DEFAULT must be defined
-    def verify_default_limits(item)
-      values = item.limits.values
-      return unless values && values[:DEFAULT].nil?
-
-      limits_sets = (values.keys - [:DEFAULT]).join(', ')
-      message = "DEFAULT limits set must be defined for #{@current_packet.target_name} #{@current_packet.packet_name} #{item.name} when defining limits set #{limits_sets}"
-      raise @current_parser ? @current_parser.error(message) : message
     end
 
     # Skipping a limits group isn't fatal, but log it since parser warnings aren't shown on install

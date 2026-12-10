@@ -103,6 +103,9 @@ test('gets help info', async ({ page, utils }) => {
 
 test('gets details with right click', async ({ page, utils }) => {
   await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
+  // The derived items come first and the table is virtualized, so search for
+  // TEMP1 since it might not be rendered
+  await page.locator('[data-test="search"] input').fill('TEMP1')
   await page
     .getByRole('cell', { name: 'TEMP1', exact: true })
     .locator('xpath=..') // parent row
@@ -148,12 +151,13 @@ test('gets details with right click', async ({ page, utils }) => {
   // Get out of the details dialog
   await page.keyboard.press('Escape')
   await expect(detailsDialog).not.toBeVisible()
-  await page.locator('[data-test="search"] input').clear()
 
-  // CCSDSSEQCNT has SEQUENCE change limits but is an ignored item
+  // CCSDSSEQCNT has SEQUENCE change limits but is an ignored item. It comes
+  // after the derived items so search for it like PACKET_TIMESECONDS above.
   await page.locator('[data-test=packet-viewer-view]').click()
   await page.locator('text=Show Ignored').click()
   await page.locator('[data-test=packet-viewer-view]').click()
+  await page.locator('[data-test="search"] input').fill('CCSDSSEQCNT')
   await page
     .getByRole('cell', { name: 'CCSDSSEQCNT', exact: true })
     .locator('xpath=..') // parent row
@@ -197,6 +201,7 @@ test('gets details with right click', async ({ page, utils }) => {
   await page.keyboard.press('Escape')
   await expect(detailsDialog).not.toBeVisible()
   await page.unroute('**/openc3-api/api')
+  await page.locator('[data-test="search"] input').clear()
   await page.locator('[data-test=packet-viewer-view]').click()
   await page.locator('text=Show Ignored').click()
   await page.locator('[data-test=packet-viewer-view]').click()
@@ -314,6 +319,8 @@ test('stops polling a removed target and resumes when it returns', async ({
     timeout: RECOVERY_TIMEOUT,
   })
   await page.waitForRequest(isPacketPoll)
+  // TEMP1 might not be rendered in the virtualized table so search for it
+  await page.locator('[data-test="search"] input').fill('TEMP1')
   await matchItem(page, 'TEMP1', /\d+/)
 })
 
@@ -354,6 +361,8 @@ test('stops polling a removed packet and resumes when it returns', async ({
   await expect(unavailableAlert(page)).not.toBeVisible({
     timeout: RECOVERY_TIMEOUT,
   })
+  // TEMP1 might not be rendered in the virtualized table so search for it
+  await page.locator('[data-test="search"] input').fill('TEMP1')
   await matchItem(page, 'TEMP1', /\d+/)
 })
 

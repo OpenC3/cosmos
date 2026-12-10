@@ -125,13 +125,8 @@ module OpenC3
       else
         limits_set = System.limits_set
       end
-      if !limits.values
-        if limits_set == :DEFAULT
-          limits.values = { :DEFAULT => [] }
-        else
-          raise "DEFAULT limits must be defined for #{target_name} #{packet_name} #{item_name} before setting limits set #{limits_set}"
-        end
-      end
+      # Items don't have to define the DEFAULT limits set
+      limits.values = {} unless limits.values
       limits_for_set = limits.values[limits_set]
       unless limits_for_set
         limits.values[limits_set] = []

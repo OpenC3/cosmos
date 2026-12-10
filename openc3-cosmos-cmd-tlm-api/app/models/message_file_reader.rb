@@ -17,6 +17,12 @@ require_relative 'message_log_reader'
 class MessageFileReader
   FILE_TIMESTAMP_FORMAT = "%Y%m%d%H%M%S%N"
   DIRECTORY_TIMESTAMP_FORMAT = "%Y%m%d"
+  # See StreamingObjectFileReader::PREFETCH_FILES
+  # @return [Integer] OPENC3_STREAMING_PREFETCH_FILES (default 10), at least 0
+  def self.prefetch_files_setting
+    [(ENV['OPENC3_STREAMING_PREFETCH_FILES'] || 10).to_i, 0].max
+  end
+  PREFETCH_FILES = prefetch_files_setting
 
   def initialize(start_time:, end_time:, scope:)
     @scope = scope
@@ -28,8 +34,9 @@ class MessageFileReader
     @end_time_object = Time.from_nsec_from_epoch(end_time) if end_time
     @current_time_object = @start_time_object
     @historical_file_list = {}
+    @file_start_times = {}
     build_file_list(overlap: true)
-    BucketFileCache.hint(@file_list)
+    prefetch()
     @open_readers = []
     @extend_file_list = true
   end
@@ -67,50 +74,61 @@ class MessageFileReader
   end
 
   def read
-    open_current_files()
+    extend_file_list() if @extend_file_list and @file_list.empty?
     return next_log_entry()
   end
 
-  def open_current_files
-    opened_files = nil
-    if not @file_list[0]
-      if @extend_file_list
-        # See if any new files have showed up once
-        build_file_list()
-        BucketFileCache.hint(@file_list)
-        @extend_file_list = false
-      else
-        return # All files have been opened
-      end
-    end
+  # Lists the bucket once more after every file found so far has been opened,
+  # to pick up files uploaded since the stream started. This runs at the start
+  # of a read rather than while opening files, so it happens after the entries
+  # already read have been sent rather than before the first one.
+  def extend_file_list
+    build_file_list()
+    @extend_file_list = false
+    prefetch()
+  end
 
-    @file_list.each do |bucket_path|
-      file_start_time_object, file_end_time_object = get_file_times(bucket_path)
-      if file_start_time_object <= @current_time_object
-        bucket_file = BucketFileCache.reserve(bucket_path)
-        mlr = MessageLogReader.new(bucket_file)
-        mlr.open(bucket_file.local_path)
-        @open_readers << mlr
-        opened_files ||= []
-        opened_files << bucket_path
-      else
-        if @open_readers.length <= 0
-          # Need to advance current time and try again
-          @current_time_object = file_start_time_object
-          redo
-        else
-          break
-        end
-      end
+  # Opens the files that could hold an entry at or before next_time, in start
+  # time order. A log file's start time is the earliest entry in it, so a file
+  # starting after next_time can wait. With nothing open (next_time nil) it
+  # opens the earliest file left.
+  #
+  # @param next_time [Integer|nil] Time in nsec of the earliest entry waiting in an open file
+  # @return [Boolean] Whether any file was opened
+  def open_current_files(next_time = nil)
+    opened = false
+    while (bucket_path = @file_list[0])
+      break if next_time and file_start_time(bucket_path) > next_time
+
+      @file_list.shift
+      @file_start_times.delete(bucket_path)
+      reader = open_file(bucket_path)
+      opened = true
+      time = reader.next_entry_time
+      next_time = time if time and (next_time.nil? or time < next_time)
     end
-    if opened_files
-      opened_files.each do |opened_file|
-        @file_list.delete(opened_file)
-      end
-    end
+    prefetch() if opened
+    return opened
   end
 
   def next_log_entry
+    while true
+      next_reader, next_time = earliest_reader()
+      # Opening a file can put an earlier entry ahead of next_reader's
+      break unless open_current_files(next_time)
+    end
+    return nil unless next_reader
+
+    log_entry = next_reader.read
+    @current_time_object = Time.from_nsec_from_epoch(log_entry['time'].to_i)
+    return log_entry
+  end
+
+  # Finds the open reader with the earliest entry, and closes and releases the
+  # readers that have run out of entries.
+  #
+  # @return [Array<MessageLogReader|nil, Integer|nil>] The reader and its entry time in nsec
+  def earliest_reader
     next_time = nil
     next_reader = nil
     closed_readers = nil
@@ -133,18 +151,20 @@ class MessageFileReader
         @open_readers.delete(reader)
       end
     end
-    if next_reader
-      log_entry = next_reader.read
-      @current_time_object = Time.from_nsec_from_epoch(log_entry['time'].to_i)
-      return log_entry
-    else
-      if @file_list.length > 0
-        open_current_files()
-        return next_log_entry()
-      else
-        return nil
-      end
-    end
+    return next_reader, next_time
+  end
+
+  def open_file(bucket_path)
+    bucket_file = BucketFileCache.reserve(bucket_path)
+    reader = MessageLogReader.new(bucket_file)
+    reader.open(bucket_file.local_path)
+    @open_readers << reader
+    return reader
+  end
+
+  # Queue the next few files for background download
+  def prefetch
+    BucketFileCache.hint(@file_list.first(PREFETCH_FILES)) unless @file_list.empty?
   end
 
   def build_file_list(overlap: false)
@@ -152,18 +172,14 @@ class MessageFileReader
     prefix = "#{@scope}/text_logs/openc3_log_messages"
     list.concat(OpenC3::BucketUtilities.files_between_time(ENV['OPENC3_LOGS_BUCKET'], prefix, @start_time_object, @end_time_object, file_suffix: ".txt", overlap: overlap))
 
-    @file_list = list.sort
-    to_remove = []
-    @file_list.each do |file|
-      if @historical_file_list[file]
-        to_remove << file
-      else
-        @historical_file_list[file] = true
-      end
-    end
-    to_remove.each do |file|
-      @file_list.delete(file)
-    end
+    @file_list = list.uniq.reject { |file| @historical_file_list[file] }
+    @file_list.each { |file| @historical_file_list[file] = true }
+    @file_list.sort_by! { |file| [file_start_time(file), file] }
+  end
+
+  # @return [Integer] Start time in nsec from the file name, parsed once per file
+  def file_start_time(bucket_path)
+    @file_start_times[bucket_path] ||= get_file_times(bucket_path)[0].to_nsec_from_epoch
   end
 
   def get_file_times(bucket_path)

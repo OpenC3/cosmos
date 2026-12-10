@@ -67,6 +67,23 @@ export default {
           '--redlow-color': this.lowEdgeColor,
           '--redhigh-color': this.highEdgeColor,
         }
+      } else if (Object.keys(this.limitsSettings).length > 0) {
+        // Items don't have to define the DEFAULT limits set so draw an empty
+        // column without a value marker when the item has no limits in the
+        // current set. modifyLimits cleared the zones.
+        return {
+          '--height': this.height + 'px',
+          '--width': this.width + 'px',
+          '--container-width': this.width - 5 + 'px',
+          '--marker-display': 'none',
+          '--redlow-height': '0%',
+          '--redhigh-height': '0%',
+          '--yellowlow-height': '0%',
+          '--yellowhigh-height': '0%',
+          '--greenlow-height': '0%',
+          '--greenhigh-height': '0%',
+          '--blue-height': '0%',
+        }
       } else {
         throw this.screenError(
           'LIMITSCOLUMN',
@@ -157,6 +174,7 @@ export default {
   background-color: rgb(0, 153, 255);
 }
 .limitsbar__line {
+  display: var(--marker-display, block);
   position: absolute;
   bottom: var(--position);
   width: var(--container-width);
@@ -165,6 +183,7 @@ export default {
 }
 $arrow-size: 5px;
 .limitsbar__arrow {
+  display: var(--marker-display, block);
   position: absolute;
   bottom: var(--position);
   left: var(--container-width);

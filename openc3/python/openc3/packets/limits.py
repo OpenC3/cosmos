@@ -137,13 +137,9 @@ class Limits:
             limits_set = str(limits_set).upper()
         else:
             limits_set = self.system.limits_set()
+        # Items don't have to define the DEFAULT limits set
         if limits.values is None:
-            if limits_set == "DEFAULT":
-                limits.values = {"DEFAULT": []}
-            else:
-                raise RuntimeError(
-                    f"DEFAULT limits must be defined for {target_name} {packet_name} {item_name} before setting limits set {limits_set}"
-                )
+            limits.values = {}
         limits_for_set = limits.values.get(limits_set)
         if limits_for_set is None:
             limits.values[limits_set] = []

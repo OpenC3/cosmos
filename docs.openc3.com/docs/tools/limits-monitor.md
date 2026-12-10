@@ -35,7 +35,7 @@ This dialog displays all the items which the user has manually ignored by clicki
 
 #### Change Limits Set
 
-Limits sets are defined with the [LIMITS](../configuration/telemetry#limits) keyword on telemetry items. Each item must have at least a DEFAULT limits set but can also have other named limit sets. COSMOS only has a single limits set active at one time. This dialog allows the user to change the active limits set and apply new limit values across all of COSMOS.
+Limits sets are defined with the [LIMITS](../configuration/telemetry#limits) keyword on telemetry items. Items can define a DEFAULT limits set and other named limits sets. COSMOS only has a single limits set active at one time. An item without limits in the active set uses its DEFAULT limits, and an item without DEFAULT limits has no limits (it isn't colored) until one of its limits sets is active. This dialog allows the user to change the active limits set and apply new limit values across all of COSMOS.
 
 ![Change Limits Set](/img/limits_monitor/change_limits_set.png)
 

@@ -156,6 +156,22 @@ TELEMETRY <%= target_name %> HEALTH_STATUS BIG_ENDIAN "Health and status from th
     UNITS CELSIUS C
     FORMAT_STRING "%0.3f"
     LIMITS DEFAULT 1 ENABLED -20.0 NONE NONE 70.0
+  ITEM TVAC_ONLY 0 0 DERIVED "TEMP3 with only TVAC limits (no limits until TVAC is the current limits set)"
+    GENERIC_READ_CONVERSION_START
+      packet.read('TEMP3')
+    GENERIC_READ_CONVERSION_END
+    CONVERTED_DATA 32 FLOAT
+    UNITS CELSIUS C
+    FORMAT_STRING "%0.3f"
+    LIMITS TVAC 1 ENABLED -20.0 0.0 50.0 70.0
+  ITEM TVAC_HIGH_ONLY 0 0 DERIVED "TEMP3 with only TVAC high limits (no limits until TVAC is the current limits set)"
+    GENERIC_READ_CONVERSION_START
+      packet.read('TEMP3')
+    GENERIC_READ_CONVERSION_END
+    CONVERTED_DATA 32 FLOAT
+    UNITS CELSIUS C
+    FORMAT_STRING "%0.3f"
+    LIMITS TVAC 1 ENABLED NONE NONE 30.0 40.0
 
 TELEMETRY <%= target_name %> ADCS BIG_ENDIAN "Position and attitude data"
   META TYPE 'struct adcs'

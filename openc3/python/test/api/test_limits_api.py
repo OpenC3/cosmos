@@ -169,6 +169,21 @@ class TestLimitsApi(unittest.TestCase):
             ([0.0, 10.0, 20.0, 30.0]),
         )
 
+    @patch("openc3.api.limits_api.Logger")
+    def test_set_limits_logs_the_limits_with_their_names(self, logger):
+        set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0)
+        set_limits("INST", "HEALTH_STATUS", "TEMP1", -4.0, -3.0, 2.0, 3.0, 0.0, 1.0, "DEFAULT", 10, False)
+        messages = [call.args[0] for call in logger.info.call_args_list]
+        self.assertEqual(
+            messages,
+            [
+                "Setting 'INST HEALTH_STATUS TEMP1' limits to red_low: 0.0, yellow_low: 10.0, yellow_high: 20.0, "
+                + "red_high: 30.0 in set CUSTOM with persistence None as enabled True",
+                "Setting 'INST HEALTH_STATUS TEMP1' limits to red_low: -4.0, yellow_low: -3.0, yellow_high: 2.0, "
+                + "red_high: 3.0, green_low: 0.0, green_high: 1.0 in set DEFAULT with persistence 10 as enabled False",
+            ],
+        )
+
     def test_set_limits_keeps_zero_green_limits(self):
         set_limits("INST", "HEALTH_STATUS", "TEMP1", -4.0, -3.0, 2.0, 3.0, 0.0, 1.0)
         self.assertEqual(

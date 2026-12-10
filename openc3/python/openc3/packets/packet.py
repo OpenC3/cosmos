@@ -931,23 +931,72 @@ class Packet(Structure):
     def enable_limits(self, name):
         self.get_item(name).limits.enabled = True
 
-    # Disable limits on an item by name
-    #
-    # self.param name [String] Name of the item to disable limits
-    def disable_limits(self, name):
+    def disable_limits(self, name: str) -> None:
+        """Disable limits on an item by name and clear its limits state.
+
+        Args:
+            name: Name of the item to disable limits
+
+        Raises:
+            RuntimeError: If the item doesn't exist
+        """
         item = self.get_item(name)
         item.limits.enabled = False
         # Forget the previous values so change limits restart cleanly when re-enabled
         item.limits.last_value = None
         item.limits.last_stored_value = None
-        old_limits_state = item.limits.state
         # Only report an actual change. Disabling an item that is already disabled
         # (None) must not fire the callback, because sync_system re-disables every
         # persisted-disabled item and each callback publishes a limits event.
-        if old_limits_state is not None:
-            item.limits.state = None
-            if self.limits_change_callback is not None:
-                self.limits_change_callback(self, item, old_limits_state, None, False)
+        self._clear_limits_state(item)
+
+    def clear_limits_states_without_set(self, limits_set: str) -> None:
+        """Clear the limits state of items which have no limits in the given limits set.
+
+        Items don't have to define every limits set (not even DEFAULT) so changing
+        the limits set can leave an item without limits. Its state is cleared right
+        away rather than on the next packet so it doesn't keep reporting an out of
+        limits state from the previous limits set.
+
+        Args:
+            limits_set: The new current limits set
+        """
+        if not self.limits_items:
+            return
+
+        limits_set = str(limits_set).upper()
+        # The limits change callback treats changes while a stored packet is being
+        # processed as historical (e.g. decom doesn't update the current limits) but
+        # this clear comes from the limits set change, not the last packet
+        stored = self.stored
+        self.stored = False
+        try:
+            for item in self.limits_items:
+                values = item.limits.values
+                if values is None:
+                    continue
+                if values.get(limits_set) is not None or values.get("DEFAULT") is not None:
+                    continue
+                self._clear_limits_state(item)
+        finally:
+            self.stored = stored
+
+    def _clear_limits_state(self, item: Any) -> None:
+        """Clear the limits state of an item and report the change.
+
+        Clearing ignores persistence and isn't logged since the item isn't out of limits.
+
+        Args:
+            item: The packet item to clear
+        """
+        old_limits_state = item.limits.state
+        if old_limits_state is None:
+            return
+
+        item.limits.state = None
+        item.limits.persistence_count = 0
+        if self.limits_change_callback is not None:
+            self.limits_change_callback(self, item, old_limits_state, None, False)
 
     # Add an item to the limits items cache if necessary.:
     # You MUST call this after adding limits to an item
@@ -1272,7 +1321,18 @@ class Packet(Structure):
 
         self.update_limits_state(item, value, limits_state, ignore_persistence)
 
-    def handle_limits_values(self, item, value, limits_set, ignore_persistence):
+    def handle_limits_values(self, item: PacketItem, value: Any, limits_set: str, ignore_persistence: bool) -> None:
+        """Check a value against the item's limits and update its limits state.
+
+        Uses the limits for the given limits set, falling back to DEFAULT. If the
+        item has neither (items don't have to define DEFAULT) its state is cleared.
+
+        Args:
+            item: The item with limits values
+            value: The item's current value
+            limits_set: The current limits set
+            ignore_persistence: Whether to change the state without reaching persistence
+        """
         limits = None
 
         # Retrieve limits settings for the specified limits_set
@@ -1281,7 +1341,13 @@ class Packet(Structure):
         # Use the default limits set if limits aren't specified for the:
         # particular limits set
         if limits is None:
-            limits = item.limits.values["DEFAULT"]
+            limits = item.limits.values.get("DEFAULT")
+
+        # Items don't have to define the DEFAULT limits set. Without limits for
+        # this limits set the item has no limits state.
+        if limits is None:
+            self._clear_limits_state(item)
+            return
 
         # Extract limits from array
         red_low = limits[0]
