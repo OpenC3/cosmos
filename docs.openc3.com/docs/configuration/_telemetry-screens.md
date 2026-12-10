@@ -22,7 +22,7 @@ This document provides the information necessary to generate and use COSMOS Tele
 
 ## Telemetry Screen Definition Files
 
-Telemetry screen definition files define the the contents of telemetry screens. They take the general form of a SCREEN keyword followed by a series of widget keywords that define the telemetry screen. Screen definition files specific to a particular target go in that target's screens directory. For example: TARGET/screens/version.txt. Screen definition files must be lowercase.
+Telemetry screen definition files define the the contents of telemetry screens. They take the general form of a SCREEN keyword followed by a series of widget keywords that define the telemetry screen. Screen definition files specific to a particular target go in that target's screens directory. For example: TARGET/screens/version.txt. Lowercase screen filenames are recommended. Screens can also be organized in subdirectories of the screens directory, and the subdirectory becomes part of the screen name. For example, TARGET/screens/power/battery.txt is the screen POWER/BATTERY in Telemetry Viewer and in scripts such as `display_screen("TARGET", "POWER/BATTERY")`. Lowercase subdirectories are recommended as well. Partials rendered with `render` are found relative to the screen file, so a screen in a subdirectory renders a partial from the screens directory with `render "../_footer.txt"`.
 
 ## New Widgets
 
