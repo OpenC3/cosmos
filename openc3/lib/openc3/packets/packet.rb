@@ -1035,7 +1035,7 @@ module OpenC3
     # This is an optimization so we don't have to iterate through all the items when
     # checking for limits.
     def update_limits_items_cache(item)
-      if item.limits_values || item.limits_change_type || item.limits.custom || item.state_colors
+      if item.limits_values || item.limits_change_type || item.limits_custom || item.state_colors
         @limits_items ||= []
         @limits_items_hash ||= {}
         unless @limits_items_hash[item]
@@ -1586,7 +1586,7 @@ module OpenC3
           log_custom_limits_error(item, "#{PacketItemLimits.custom_name(custom)} returned invalid limits state #{limits_state.inspect}")
           limits_state = nil
         end
-      rescue StandardError => e
+      rescue StandardError, ScriptError => e
         log_custom_limits_error(item, "#{PacketItemLimits.custom_name(custom)} failed: #{e.message}")
         limits_state = nil
       end
@@ -1618,7 +1618,7 @@ module OpenC3
         next if OpenC3::PythonProxy === custom
 
         custom.reset
-      rescue StandardError => e
+      rescue StandardError, ScriptError => e
         Logger.error("#{@target_name} #{@packet_name} #{item.name} custom limits reset failed: #{e.message}")
       end
     end

@@ -1071,7 +1071,7 @@ class Packet(Structure):
     # checking for limits.
     def update_limits_items_cache(self, item):
         if (
-            item.limits_values or item.limits_change_type or item.limits.custom or item.state_colors
+            item.limits_values or item.limits_change_type or item.limits_custom or item.state_colors
         ) and not self.limits_items_hash.get(item.name):
             self.limits_items.append(item)
             self.limits_items_hash[item.name] = True

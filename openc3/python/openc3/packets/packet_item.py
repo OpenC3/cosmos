@@ -15,6 +15,7 @@ import sys
 
 from openc3.config.config_parser import ConfigParser
 from openc3.conversions.conversion import Conversion
+from openc3.packets.custom_limits import CustomLimits
 from openc3.packets.packet_item_limits import PacketItemLimits
 from openc3.packets.structure_item import StructureItem
 from openc3.utilities.string import quote_if_necessary, simple_formatted
@@ -328,6 +329,15 @@ class PacketItem(StructureItem):
     @property
     def limits_change_type(self):
         return self.__limits.change_type if self.__limits is not None else None
+
+    @property
+    def limits_custom(self) -> dict[str, CustomLimits] | None:
+        """The custom limits by limits set, without creating PacketItemLimits.
+
+        Returns:
+            The custom limits by limits set, or None if the item has no limits
+        """
+        return self.__limits.custom if self.__limits is not None else None
 
     @limits.setter
     def limits(self, limits):

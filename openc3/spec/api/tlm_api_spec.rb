@@ -761,6 +761,12 @@ module OpenC3
     end
 
     describe "get_tlm_available" do
+      it "treats items with only custom limits as having limits" do
+        custom = { 'enabled' => true, 'TVAC' => { 'custom' => 'MyLimits', 'filename' => 'my_limits.rb', 'params' => [] } }
+        expect(@api.send(:_tlm_limits_values?, { 'limits' => custom })).to be true
+        expect(@api.send(:_tlm_limits_values?, { 'limits' => { 'enabled' => true } })).to be false
+      end
+
       it "returns the best value type and limits of any LATEST packet" do
         allow(TargetModel).to receive(:get_item_to_packet_map).and_return({ 'TEMP1' => ['PARAMS', 'HEALTH_STATUS'] })
         allow(CvtModel).to receive(:determine_latest_packets_for_items).and_return({ 'TEMP1' => 'PARAMS' })

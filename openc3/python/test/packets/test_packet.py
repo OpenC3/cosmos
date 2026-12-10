@@ -2677,6 +2677,10 @@ class TestPacketCustomLimits(unittest.TestCase):
         self.test1.limits.enabled = True
         self.p.update_limits_items_cache(self.test1)
 
+    def test_doesnt_create_limits_for_items_without_limits(self):
+        item = self.p.append_item("no_limits", 8, "UINT")
+        self.assertIsNone(item._PacketItem__limits)
+
     def test_uses_the_custom_limits_for_their_limits_set(self):
         self.set_custom_limits({"TVAC": self.custom}, {"DEFAULT": [1, 2, 4, 5]})
         self.custom.states = ["RED_HIGH"]

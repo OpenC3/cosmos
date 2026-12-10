@@ -774,6 +774,29 @@ class TestLimitsEventTopic(unittest.TestCase):
         finally:
             limits.custom = None
 
+    def test_resync_system_ignores_saved_lower_case_settings_for_limits_sets_with_custom_limits(self):
+        limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
+        values = dict(limits.values)
+        custom = CustomLimits()
+        limits.custom = {"TVAC": custom}
+        try:
+            numeric = {"red_low": -50.0, "yellow_low": -40.0, "yellow_high": 40.0, "red_high": 50.0}
+            Store.hset(
+                "DEFAULT__current_limits_settings",
+                "INST__HEALTH_STATUS__TEMP1",
+                json.dumps({"tvac": numeric, "persistence_setting": 1, "enabled": True}),
+            )
+            with patch.object(Logger.instance(), "warn") as warn:
+                LimitsEventTopic.resync_system("DEFAULT")
+            messages = [call[0][0] for call in warn.call_args_list]
+            self.assertIn(
+                "Ignoring saved tvac limits settings for INST HEALTH_STATUS TEMP1 which has custom limits", messages
+            )
+            self.assertIs(limits.custom["TVAC"], custom)
+        finally:
+            limits.custom = None
+            limits.values = values
+
     def test_resync_system_ignores_saved_numeric_settings_for_items_with_change_limits(self):
         limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
         limits.change_type = "SEQUENCE"

@@ -197,6 +197,12 @@ module OpenC3
         @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, nil, nil, 'DEFAULT')
       end
 
+      it "complains about a lower case limits set with custom limits" do
+        add_custom_limits("TEMP1", 'TVAC')
+        expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, nil, nil, 'tvac') }.to \
+          raise_error(RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with custom limits in tvac")
+      end
+
       it "complains about invalid limits" do
         expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 2.0, 1.0, 4.0, 5.0)  }.to raise_error(RuntimeError, /Invalid limits specified/)
         expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 1.0, 2.0, 3.0, 4.0, 5.0)  }.to raise_error(RuntimeError, /Invalid limits specified/)

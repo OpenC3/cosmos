@@ -1017,7 +1017,8 @@ def _tlm_limits_values(item_config: dict[str, Any]) -> bool:
     """
     limits = item_config.get("limits") or {}
     return any(
-        isinstance(values, dict) and ("red_low" in values or "change_type" in values) for values in limits.values()
+        isinstance(values, dict) and ("red_low" in values or "change_type" in values or "custom" in values)
+        for values in limits.values()
     )
 
 

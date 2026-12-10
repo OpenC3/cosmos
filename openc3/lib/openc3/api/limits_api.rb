@@ -209,7 +209,7 @@ module OpenC3
         if default.is_a?(Hash) && default['change_type']
           raise "Cannot set_limits on item '#{target_name} #{name} #{item_name}' with #{default['change_type']} limits"
         end
-        existing = item['limits'][limits_set.to_s]
+        existing = item['limits'][limits_set.to_s.upcase]
         if existing.is_a?(Hash) && existing['custom']
           raise "Cannot set_limits on item '#{target_name} #{name} #{item_name}' with custom limits in #{limits_set}"
         end

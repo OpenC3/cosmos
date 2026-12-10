@@ -526,8 +526,8 @@ class LimitsEventTopic(Topic):
                             continue
                         if (
                             packet_item is not None
-                            and packet_item.limits.custom
-                            and limits_set in packet_item.limits.custom
+                            and packet_item.limits_custom
+                            and limits_set.upper() in packet_item.limits_custom
                         ):
                             Logger.warn(
                                 f"Ignoring saved {limits_set} limits settings for {target_name} {packet_name} {item_name} which has custom limits"

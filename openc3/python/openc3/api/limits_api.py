@@ -287,7 +287,7 @@ def set_limits(
             raise RuntimeError(
                 f"Cannot set_limits on item '{target_name} {name} {item_name}' with {default['change_type']} limits"
             )
-        existing = item["limits"].get(str(limits_set))
+        existing = item["limits"].get(str(limits_set).upper())
         if isinstance(existing, dict) and existing.get("custom"):
             raise RuntimeError(
                 f"Cannot set_limits on item '{target_name} {name} {item_name}' with custom limits in {limits_set}"

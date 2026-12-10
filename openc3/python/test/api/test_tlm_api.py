@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import *
 
 from openc3.api.tlm_api import *
+from openc3.api.tlm_api import _tlm_limits_values
 from openc3.microservices.decom_microservice import DecomMicroservice
 from openc3.models.interface_model import InterfaceModel
 from openc3.models.microservice_model import MicroserviceModel
@@ -1666,3 +1667,10 @@ class TestTlmApiMultipleDbShards(unittest.TestCase):
         )
         _, packets = get_packets(id)
         self.assertEqual(sorted(packet["target_name"] for packet in packets), ["INST", "SYSTEM"])
+
+
+class TestTlmLimitsValues(unittest.TestCase):
+    def test_treats_items_with_only_custom_limits_as_having_limits(self):
+        custom = {"enabled": True, "TVAC": {"custom": "MyLimits", "filename": "my_limits.py", "params": []}}
+        self.assertTrue(_tlm_limits_values({"limits": custom}))
+        self.assertFalse(_tlm_limits_values({"limits": {"enabled": True}}))

@@ -1415,7 +1415,7 @@ class QuestDBClient:
         """
         limits = item.get("limits") or {}
         for values in limits.values():
-            if isinstance(values, dict) and ("red_low" in values or "change_type" in values):
+            if isinstance(values, dict) and ("red_low" in values or "change_type" in values or "custom" in values):
                 return True
         states = item.get("states") or {}
         return any(isinstance(state, dict) and state.get("color") for state in states.values())

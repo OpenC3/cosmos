@@ -127,6 +127,13 @@ class TestLimitsApi(unittest.TestCase):
         # Other limits sets can still be set
         set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, None, None, "DEFAULT")
 
+    def test_set_limits_complains_about_a_lower_case_limits_set_with_custom_limits(self):
+        self.set_custom_limits("TEMP1", "TVAC")
+        with self.assertRaisesRegex(
+            RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with custom limits in tvac"
+        ):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, None, None, "tvac")
+
     def test_skips_change_limits_which_have_no_numeric_values(self):
         self.set_change_limits("TEMP1")
         self.assertEqual(get_limits("INST", "HEALTH_STATUS", "TEMP1"), {})

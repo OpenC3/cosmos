@@ -425,6 +425,23 @@ module OpenC3
         limits&.custom = nil
       end
 
+      it "ignores saved lower case numeric settings for limits sets with custom limits" do
+        limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
+        values = limits.values.dup
+        custom = CustomLimits.new
+        limits.custom = { TVAC: custom }
+        numeric = { 'red_low' => -50.0, 'yellow_low' => -40.0, 'yellow_high' => 40.0, 'red_high' => 50.0 }
+        settings = JSON.generate({ 'tvac' => numeric, 'persistence_setting' => 1, 'enabled' => true })
+        Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1", settings)
+        expect(Logger).to receive(:warn).with(/Ignoring saved tvac limits settings for INST HEALTH_STATUS TEMP1 which has custom limits/)
+        allow(Logger).to receive(:warn)
+        LimitsEventTopic.resync_system(scope: "DEFAULT")
+        expect(limits.custom[:TVAC]).to be custom
+      ensure
+        limits&.custom = nil
+        limits&.values = values
+      end
+
       it "ignores saved numeric settings for items with change limits" do
         limits = nil
         limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits

@@ -1856,6 +1856,28 @@ module OpenC3
           expect(@test1.limits.state).to be_nil
         end
 
+        it "doesn't create limits for items without limits" do
+          item = @p.append_item("NO_LIMITS", 8, :UINT)
+          expect(item.instance_variable_get(:@limits)).to be_nil
+        end
+
+        it "clears the state and logs when the custom limits raise a ScriptError" do
+          set_custom_limits({ DEFAULT: @custom })
+          @test1.limits.state = :RED
+          allow(@custom).to receive(:call).and_raise(NotImplementedError, "unfinished")
+          expect(Logger).to receive(:error).with(/TGT PKT TEST1 custom limits .* failed: unfinished/)
+          @p.check_limits
+          expect(@test1.limits.state).to be_nil
+        end
+
+        it "logs a ScriptError from reset and still disables limits" do
+          set_custom_limits({ DEFAULT: @custom })
+          allow(@custom).to receive(:reset).and_raise(NotImplementedError, "no reset")
+          expect(Logger).to receive(:error).with(/TGT PKT TEST1 custom limits reset failed: no reset/)
+          @p.disable_limits("TEST1")
+          expect(@test1.limits.enabled).to be false
+        end
+
         it "logs again after a minute" do
           set_custom_limits({ DEFAULT: @custom })
           @custom.states = ['broken', 'broken']
