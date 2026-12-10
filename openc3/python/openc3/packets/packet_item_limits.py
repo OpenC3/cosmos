@@ -9,6 +9,10 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+from typing import Any
+
+from openc3.packets.custom_limits import CustomLimits
+
 
 class PacketItemLimits:
     """Maintains knowledge of limits for a PacketItem"""
@@ -45,6 +49,8 @@ class PacketItemLimits:
     CHANGE_TYPES = ["SEQUENCE", "CHANGE", "STATIC"]
     # Array of limits states a change limit can go to when violated
     CHANGE_COLORS = ["RED", "YELLOW"]
+    # Limits states which custom limits can return
+    CUSTOM_STATES = [state for state in LIMITS_STATES if state != "STALE"]
     # Words which leave a red or yellow limit undefined in a LIMITS definition
     NIL_LIMITS_VALUES = ["NIL", "NULL", "NONE"]
 
@@ -101,8 +107,21 @@ class PacketItemLimits:
         ):
             raise ValueError("Invalid limits specified. Ensure green limits are within yellow limits.")
 
+    @staticmethod
+    def custom_name(custom: Any) -> str:
+        """Return the name of a custom limits class.
+
+        Args:
+            custom: Custom limits object.
+
+        Returns:
+            The class name.
+        """
+        return str(custom)
+
     def __init__(self):
         self.values = None
+        self.custom = None
         self.enabled = False
         self.state = None
         self.response = None
@@ -130,6 +149,52 @@ class PacketItemLimits:
             self.__values = values
         else:
             self.__values = None
+
+    @property
+    def custom(self) -> dict[str, CustomLimits] | None:
+        """Custom limits keyed by limits set, or None.
+
+        A limits set has either values or custom limits, never both.
+
+        Returns:
+            The custom limits by limits set.
+        """
+        return self.__custom
+
+    @custom.setter
+    def custom(self, custom: dict[str, CustomLimits] | None) -> None:
+        if custom is not None:
+            if not isinstance(custom, dict) or not all(isinstance(value, CustomLimits) for value in custom.values()):
+                raise TypeError(f"custom must be a dict of CustomLimits but is {custom!r}")
+            self.__custom = dict(custom)
+        else:
+            self.__custom = None
+
+    def resolve_set(self, limits_set: str) -> str:
+        """Return the limits set to check.
+
+        Args:
+            limits_set: The current limits set.
+
+        Returns:
+            limits_set if the item defines values or custom limits for it, otherwise "DEFAULT".
+        """
+        if (self.__values and limits_set in self.__values) or (self.__custom and limits_set in self.__custom):
+            return limits_set
+        return "DEFAULT"
+
+    def custom_for(self, limits_set: str) -> CustomLimits | None:
+        """Return the custom limits to check for a limits set.
+
+        Args:
+            limits_set: The current limits set.
+
+        Returns:
+            The custom limits for the limits set (falling back to DEFAULT) or None.
+        """
+        if not self.__custom:
+            return None
+        return self.__custom.get(self.resolve_set(limits_set))
 
     @property
     def state(self):
@@ -195,6 +260,14 @@ class PacketItemLimits:
             limits["response"] = None
         limits["persistence_setting"] = self.persistence_setting
         limits["persistence_count"] = self.persistence_count
+        if self.__custom:
+            limits["custom"] = {}
+            for limits_set, custom in self.__custom.items():
+                limits["custom"][limits_set] = {
+                    "class": PacketItemLimits.custom_name(custom),
+                    "filename": custom.filename,
+                    "params": custom.params,
+                }
         if self.__change_type:
             limits["change_type"] = self.__change_type
             limits["change_color"] = self.__change_color
