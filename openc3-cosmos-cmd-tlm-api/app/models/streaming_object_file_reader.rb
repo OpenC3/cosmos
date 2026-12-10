@@ -22,7 +22,11 @@ class StreamingObjectFileReader
   # Number of upcoming files, in start time order, queued with BucketFileCache
   # for background download. Bounded so one long request can't fill the queue
   # and the disk cache for every other request in the process.
-  PREFETCH_FILES = (ENV['OPENC3_STREAMING_PREFETCH_FILES'] || 10).to_i
+  # @return [Integer] OPENC3_STREAMING_PREFETCH_FILES (default 10), at least 0
+  def self.prefetch_files_setting
+    [(ENV['OPENC3_STREAMING_PREFETCH_FILES'] || 10).to_i, 0].max
+  end
+  PREFETCH_FILES = prefetch_files_setting
 
   def initialize(collection, scope:)
     @scope = scope
@@ -74,7 +78,19 @@ class StreamingObjectFileReader
   end
 
   def read
+    extend_file_list() if @extend_file_list and @file_list.empty?
     return next_packet_and_topic()
+  end
+
+  # Lists the bucket once more after every file found so far has been opened,
+  # to pick up files uploaded since the stream started. This runs at the start
+  # of a read rather than while opening files, so it happens after the packets
+  # already read have been sent rather than before the first one.
+  def extend_file_list
+    targets_and_types, _start_time, end_time, _packets_by_target = @collection.target_info
+    build_file_list(targets_and_types, @current_time, end_time)
+    @extend_file_list = false
+    prefetch()
   end
 
   # Opens the files that could hold a packet at or before next_time, in start
@@ -85,15 +101,6 @@ class StreamingObjectFileReader
   # @param next_time [Time|nil] Time of the earliest packet waiting in an open file
   # @return [Boolean] Whether any file was opened
   def open_current_files(next_time = nil)
-    if @file_list.empty?
-      return false unless @extend_file_list
-
-      # See if any new files have showed up once
-      targets_and_types, _start_time, end_time, _packets_by_target = @collection.target_info
-      build_file_list(targets_and_types, @current_time, end_time)
-      @extend_file_list = false
-    end
-
     opened = false
     while (bucket_path = @file_list[0])
       break if next_time and file_start_time(bucket_path) > next_time
@@ -110,7 +117,6 @@ class StreamingObjectFileReader
   end
 
   def next_packet_and_topic
-    next_reader = nil
     while true
       next_reader, next_time = earliest_reader()
       # Opening a file can put an earlier packet ahead of next_reader's

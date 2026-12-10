@@ -160,6 +160,23 @@ RSpec.describe MessageFileReader, type: :model do
       expect(open_readers).to include(@message_log_reader)
     end
 
+    it "doesn't list the bucket again" do
+      reader.instance_variable_set(:@file_list, [])
+      reader.instance_variable_set(:@extend_file_list, true)
+
+      expect(reader).not_to receive(:build_file_list)
+
+      expect(reader.open_current_files).to be false
+    end
+  end
+
+  describe "#read extending the file list" do
+    let(:reader) { MessageFileReader.new(start_time: start_time, end_time: end_time, scope: scope) }
+
+    before(:each) do
+      reader.instance_variable_set(:@open_readers, [])
+    end
+
     it "extends file list when no files available and extend_file_list is true" do
       file = message_path(start_time)
       reader.instance_variable_set(:@file_list, [])
@@ -168,7 +185,7 @@ RSpec.describe MessageFileReader, type: :model do
       expect(reader).to receive(:build_file_list) { reader.instance_variable_set(:@file_list, [file]) }
       expect(@bucket_file_cache).to receive(:reserve).with(file).and_return(double("bucket_file", local_path: "/tmp/test.txt"))
 
-      reader.open_current_files
+      reader.read
 
       expect(reader.instance_variable_get(:@extend_file_list)).to be_falsey
     end
@@ -179,7 +196,7 @@ RSpec.describe MessageFileReader, type: :model do
 
       expect(reader).not_to receive(:build_file_list)
 
-      reader.open_current_files
+      reader.read
     end
   end
 
@@ -339,6 +356,64 @@ RSpec.describe MessageFileReader, type: :model do
       expect(times).to eq(times.sort)
       expect(times.length).to eq(16)
       expect(@max_reserved).to eq(4)
+    end
+
+    # See the matching StreamingObjectFileReader spec
+    it "lists the bucket again on the read after the last listed file opens" do
+      second = 1_000_000_000
+      first_times = [start_time, start_time + (10 * second)]
+      files = { message_path(first_times[0], first_times[-1]) => first_times }
+      serve_files(files)
+      allow(@bucket_utilities).to receive(:files_between_time) { files.keys }
+
+      times = []
+      reader.each do |entry|
+        times << entry["time"].to_i
+        # A message log finishes uploading after the stream starts
+        files[message_path(start_time + (5 * second))] = [start_time + (5 * second)]
+      end
+
+      expect(times).to eq([start_time, start_time + (5 * second), start_time + (10 * second)])
+    end
+
+    it "asks the cache to prefetch the files found by listing again" do
+      second = 1_000_000_000
+      first_times = [start_time, start_time + (10 * second)]
+      later_paths = [message_path(start_time + (20 * second)), message_path(start_time + (30 * second))]
+      files = { message_path(first_times[0], first_times[-1]) => first_times }
+      serve_files(files)
+      allow(@bucket_utilities).to receive(:files_between_time) { files.keys }
+      hinted = []
+      allow(@bucket_file_cache).to receive(:hint) { |paths| hinted << paths }
+
+      sent = 0
+      reader.each do |_entry|
+        files[later_paths[0]] = [start_time + (20 * second)]
+        files[later_paths[1]] = [start_time + (30 * second)]
+        # Listing again happens on the second read
+        sent += 1
+        break if sent == 2
+      end
+
+      expect(hinted).to include(later_paths)
+    end
+  end
+
+  describe "PREFETCH_FILES" do
+    around(:each) do |example|
+      saved = ENV['OPENC3_STREAMING_PREFETCH_FILES']
+      example.run
+    ensure
+      ENV['OPENC3_STREAMING_PREFETCH_FILES'] = saved
+    end
+
+    it "treats a negative setting as 0 so readers still build" do
+      ENV['OPENC3_STREAMING_PREFETCH_FILES'] = '-1'
+      expect(MessageFileReader.prefetch_files_setting).to eq(0)
+
+      stub_const("MessageFileReader::PREFETCH_FILES", MessageFileReader.prefetch_files_setting)
+      allow(@bucket_utilities).to receive(:files_between_time).and_return([message_path(start_time)])
+      expect { MessageFileReader.new(start_time: start_time, end_time: end_time, scope: scope) }.to_not raise_error
     end
   end
 

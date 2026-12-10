@@ -178,6 +178,72 @@ RSpec.describe StreamingObjectFileReader, type: :model do
       expect(times.length).to eq(16)
       expect(@max_reserved).to eq(4)
     end
+
+    # The bucket is listed once more after every listed file has been opened.
+    # That has to wait for the next read, so files uploaded while the stream
+    # runs are found. Listing again before the first packet goes out finds
+    # nothing new.
+    it "lists the bucket again on the read after the last listed file opens" do
+      rt_times = [start_time, start_time + 10]
+      stored_path = log_path("INST", start_time + 5, start_time + 5, mode: "stored")
+      files = { log_path("INST", rt_times[0], rt_times[-1]) => rt_times }
+      serve_files(files)
+
+      times = []
+      reader.each do |packet, _topic|
+        times << packet.packet_time
+        # The stored file finishes uploading after the stream starts
+        files[stored_path] = [start_time + 5]
+      end
+
+      expect(times).to eq([start_time, start_time + 5, start_time + 10])
+    end
+
+    it "asks the cache to prefetch the files found by listing again" do
+      rt_times = [start_time, start_time + 10]
+      later_paths = [
+        log_path("INST", start_time + 20, start_time + 20),
+        log_path("INST", start_time + 30, start_time + 30),
+      ]
+      files = { log_path("INST", rt_times[0], rt_times[-1]) => rt_times }
+      serve_files(files)
+      hinted = []
+      allow(@bucket_file_cache).to receive(:hint) { |paths| hinted << paths }
+
+      sent = 0
+      reader.each do |_packet, _topic|
+        files[later_paths[0]] = [start_time + 20]
+        files[later_paths[1]] = [start_time + 30]
+        # Listing again happens on the second read
+        sent += 1
+        break if sent == 2
+      end
+
+      expect(hinted).to include(later_paths)
+    end
+  end
+
+  describe "PREFETCH_FILES" do
+    around(:each) do |example|
+      saved = ENV['OPENC3_STREAMING_PREFETCH_FILES']
+      example.run
+    ensure
+      ENV['OPENC3_STREAMING_PREFETCH_FILES'] = saved
+    end
+
+    it "defaults to 10" do
+      ENV.delete('OPENC3_STREAMING_PREFETCH_FILES')
+      expect(StreamingObjectFileReader.prefetch_files_setting).to eq(10)
+    end
+
+    it "treats a negative setting as 0 so readers still build" do
+      ENV['OPENC3_STREAMING_PREFETCH_FILES'] = '-1'
+      expect(StreamingObjectFileReader.prefetch_files_setting).to eq(0)
+
+      stub_const("StreamingObjectFileReader::PREFETCH_FILES", StreamingObjectFileReader.prefetch_files_setting)
+      serve_files(log_path("INST", start_time, start_time) => [start_time])
+      expect(read_all_times(reader)).to eq([start_time])
+    end
   end
 
   describe "#close" do
