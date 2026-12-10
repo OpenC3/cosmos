@@ -23,8 +23,8 @@ module OpenC3
   # time period or when the log file reaches a predefined size.
   class TextLogWriter < LogWriter
     NEWLINE = "\n".freeze
-    def initialize(*args)
-      super(*args)
+    def initialize(*args, **kwargs)
+      super(*args, **kwargs)
       @container_name = Socket.gethostname
     end
 
@@ -36,16 +36,23 @@ module OpenC3
     # @param time_nsec_since_epoch [Integer] 64 bit integer nsecs since EPOCH
     # @param data [String] String of data
     # @param redis_offset [Integer] The offset of this packet in its Redis stream
+    # @return [Boolean] true if the entry was written. false if it wasn't: logging
+    #   is disabled, no log file could be opened, or the write raised an error
+    #   (which is logged here, not raised)
     def write(time_nsec_since_epoch, data, redis_topic, redis_offset)
-      return if !@logging_enabled
+      return false if !@logging_enabled
 
       @mutex.synchronize do
         prepare_write(time_nsec_since_epoch, data.length, redis_topic, redis_offset)
-        write_entry(time_nsec_since_epoch, data) if @file
+        next false unless @file
+
+        write_entry(time_nsec_since_epoch, data)
+        true
       end
     rescue => e
       Logger.instance.error "Error writing #{@filename} : #{e.formatted}"
       OpenC3.handle_critical_exception(e)
+      false
     end
 
     def write_entry(time_nsec_since_epoch, data)
