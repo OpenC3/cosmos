@@ -701,6 +701,34 @@ module OpenC3
             raise_error(ConfigParser::Error, /LIMITS only applies to telemetry items/)
         end
 
+        it "writes custom limits in to_config and as_json" do
+          item = parse_limits('LIMITS DEFAULT 2 ENABLED 1 2 6 7', 'LIMITS TVAC 2 ENABLED my_custom_limits.rb 1 "a b"')
+          config = item.to_config(:TELEMETRY, :BIG_ENDIAN)
+          expect(config).to include("LIMITS DEFAULT 2 ENABLED 1.0 2.0 6.0 7.0\n")
+          expect(config).to include("LIMITS TVAC 2 ENABLED my_custom_limits.rb 1 \"a b\"\n")
+          json = item.as_json
+          expect(json['limits']['enabled']).to be true
+          expect(json['limits']['persistence_setting']).to eql 2
+          expect(json['limits'][:TVAC]).to eql({ 'custom' => 'MyCustomLimits', 'filename' => 'my_custom_limits.rb', 'params' => ['1', 'a b'] })
+          expect(json['limits'][:DEFAULT]).to eql({ 'red_low' => 1.0, 'yellow_low' => 2.0, 'yellow_high' => 6.0, 'red_high' => 7.0 })
+
+          @pc = PacketConfig.new
+          reparsed = parse_limits(*config.lines.grep(/LIMITS/).map(&:strip))
+          expect(reparsed.limits.values).to eql item.limits.values
+          expect(reparsed.limits.custom[:TVAC].params).to eql ['1', 'a b']
+          expect(reparsed.limits.persistence_setting).to eql 2
+          expect(reparsed.limits.enabled).to be true
+        end
+
+        it "writes custom-only limits in as_json" do
+          item = parse_limits('LIMITS DEFAULT 3 DISABLED my_custom_limits.rb')
+          json = item.as_json
+          expect(json['limits']['enabled']).to be false
+          expect(json['limits']['persistence_setting']).to eql 3
+          expect(json['limits'][:DEFAULT]['custom']).to eql 'MyCustomLimits'
+          expect(item.to_config(:TELEMETRY, :BIG_ENDIAN)).to include("LIMITS DEFAULT 3 DISABLED my_custom_limits.rb\n")
+        end
+
         it "complains if the class can't be loaded" do
           expect { parse_limits('LIMITS DEFAULT 1 ENABLED does_not_exist_limits.rb') }.to \
             raise_error(ConfigParser::Error, /does_not_exist_limits/)

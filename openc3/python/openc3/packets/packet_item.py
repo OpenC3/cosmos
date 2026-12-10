@@ -457,6 +457,12 @@ class PacketItem(StructureItem):
                 if limits.change_type == "SEQUENCE" and limits.sequence_step != 1:
                     config += f" {limits.sequence_step}"
                 config += "\n"
+            if limits.custom:
+                for limits_set, custom in limits.custom.items():
+                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} {custom.filename}"
+                    for param in custom.params:
+                        config += f" {quote_if_necessary(str(param))}"
+                    config += "\n"
             if limits.response:
                 config += limits.response.to_config()
 
@@ -509,7 +515,7 @@ class PacketItem(StructureItem):
         else:
             config["limits"]["enabled"] = False
         if item_limits:
-            if item_limits.values or item_limits.change_type:
+            if item_limits.values or item_limits.change_type or item_limits.custom:
                 config["limits"]["persistence_setting"] = item_limits.persistence_setting
                 if item_limits.response:
                     config["limits"]["response"] = str(item_limits.response)
@@ -531,6 +537,13 @@ class PacketItem(StructureItem):
                 }
                 if item_limits.change_type == "SEQUENCE":
                     config["limits"]["DEFAULT"]["sequence_step"] = item_limits.sequence_step
+            if item_limits.custom:
+                for limits_set, custom in item_limits.custom.items():
+                    config["limits"][limits_set] = {
+                        "custom": PacketItemLimits.custom_name(custom),
+                        "filename": custom.filename,
+                        "params": custom.params,
+                    }
             if item_limits.response:
                 config["limits_response"] = item_limits.response.as_json()
 

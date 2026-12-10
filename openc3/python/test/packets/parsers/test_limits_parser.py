@@ -732,6 +732,37 @@ class TestLimitsParserCustomLimits(unittest.TestCase):
         with self.assertRaisesRegex(ConfigParser.Error, "LIMITS only applies to telemetry items"):
             self.parse_limits(f"LIMITS DEFAULT 1 ENABLED {CUSTOM_FILE}", cmd_or_tlm="COMMAND")
 
+    def test_writes_custom_limits_in_to_config_and_as_json(self):
+        item = self.parse_limits("LIMITS DEFAULT 2 ENABLED 1 2 6 7", f'LIMITS TVAC 2 ENABLED {CUSTOM_FILE} 1 "a b"')
+        config = item.to_config("TELEMETRY", "BIG_ENDIAN")
+        self.assertIn("LIMITS DEFAULT 2 ENABLED 1.0 2.0 6.0 7.0\n", config)
+        self.assertIn(f'LIMITS TVAC 2 ENABLED {CUSTOM_FILE} 1 "a b"\n', config)
+        json = item.as_json()
+        self.assertTrue(json["limits"]["enabled"])
+        self.assertEqual(json["limits"]["persistence_setting"], 2)
+        self.assertEqual(
+            json["limits"]["TVAC"], {"custom": "MyCustomLimits", "filename": CUSTOM_FILE, "params": ["1", "a b"]}
+        )
+        self.assertEqual(
+            json["limits"]["DEFAULT"], {"red_low": 1.0, "yellow_low": 2.0, "yellow_high": 6.0, "red_high": 7.0}
+        )
+
+        self.pc = PacketConfig()
+        lines = [line.strip() for line in config.splitlines() if "LIMITS" in line]
+        reparsed = self.parse_limits(*lines)
+        self.assertEqual(reparsed.limits.values, item.limits.values)
+        self.assertEqual(reparsed.limits.custom["TVAC"].params, ["1", "a b"])
+        self.assertEqual(reparsed.limits.persistence_setting, 2)
+        self.assertTrue(reparsed.limits.enabled)
+
+    def test_writes_custom_only_limits_in_as_json(self):
+        item = self.parse_limits(f"LIMITS DEFAULT 3 DISABLED {CUSTOM_FILE}")
+        json = item.as_json()
+        self.assertFalse(json["limits"]["enabled"])
+        self.assertEqual(json["limits"]["persistence_setting"], 3)
+        self.assertEqual(json["limits"]["DEFAULT"]["custom"], "MyCustomLimits")
+        self.assertIn(f"LIMITS DEFAULT 3 DISABLED {CUSTOM_FILE}\n", item.to_config("TELEMETRY", "BIG_ENDIAN"))
+
     def test_complains_if_the_class_cant_be_loaded(self):
         with self.assertRaisesRegex(ConfigParser.Error, "does_not_exist_limits"):
             self.parse_limits("LIMITS DEFAULT 1 ENABLED does_not_exist_limits.py")
