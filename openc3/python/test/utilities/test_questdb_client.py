@@ -81,6 +81,24 @@ class TestTsdbLookup(unittest.TestCase):
             QuestDBClient.tsdb_lookup(items, start_time="2026-09-13T00:00:00Z")
         query.assert_not_called()
 
+    def test_raises_for_a_packet_which_does_not_exist_with_a_timestamp_item_without_querying(self):
+        # Stored and calculated timestamp items are handled separately from other items
+        for item_name in ["PACKET_TIMESECONDS", "RECEIVED_TIMEFORMATTED"]:
+            with (
+                self.subTest(item_name=item_name),
+                patch.object(QuestDBClient, "db_shard_for_target", return_value=0),
+                patch(
+                    "openc3.models.target_model.TargetModel.packet",
+                    side_effect=RuntimeError("Packet definition 'INST BOGUS' does not exist"),
+                ),
+                patch.object(QuestDBClient, "query_with_retry") as query,
+            ):
+                with self.assertRaisesRegex(RuntimeError, r"^Packet 'INST BOGUS' does not exist$"):
+                    QuestDBClient.tsdb_lookup(
+                        [["INST", "BOGUS", item_name, "RAW", None]], start_time="2026-09-13T00:00:00Z"
+                    )
+                query.assert_not_called()
+
     def test_queries_the_items_which_exist_and_the_timestamp_items(self):
         items = [
             ["INST", "HEALTH_STATUS", "TEMP1", "CONVERTED", None],

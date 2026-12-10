@@ -1178,6 +1178,16 @@ class QuestDBClient:
                 current_position += 1
                 continue
 
+            cache_key = (target_name, packet_name)
+            if cache_key not in packet_cache:
+                packet_cache[cache_key] = cls.fetch_packet_def(target_name, packet_name, scope=scope)
+
+            packet_def = packet_cache[cache_key]
+            # Check the definitions since QuestDB rejects an unknown table or column with an SQL error.
+            # Check the packet before the timestamp items since they need its table too.
+            if packet_def is None:
+                raise RuntimeError(f"Packet '{target_name} {packet_name}' does not exist")
+
             table_name, _ = cls.sanitize_table_name(target_name, packet_name, scope=scope)
             tables[table_name] = 1
             index = list(tables.keys()).index(table_name)
@@ -1201,15 +1211,6 @@ class QuestDBClient:
                 continue
 
             safe_item_name = cls.sanitize_column_name(item_name)
-
-            cache_key = (target_name, packet_name)
-            if cache_key not in packet_cache:
-                packet_cache[cache_key] = cls.fetch_packet_def(target_name, packet_name, scope=scope)
-
-            packet_def = packet_cache[cache_key]
-            # Check the definitions since QuestDB rejects an unknown table or column with an SQL error
-            if packet_def is None:
-                raise RuntimeError(f"Packet '{target_name} {packet_name}' does not exist")
             item_def = cls.find_item_def(packet_def, item_name)
             if item_def is None:
                 raise RuntimeError(f"Item '{target_name} {packet_name} {item_name}' does not exist")

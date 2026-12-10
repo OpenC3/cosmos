@@ -1192,6 +1192,17 @@ module OpenC3
           current_position += 1
           next
         end
+
+        cache_key = [target_name, packet_name]
+        unless packet_cache.key?(cache_key)
+          packet_cache[cache_key] = fetch_packet_def(target_name, packet_name, scope: scope)
+        end
+
+        packet_def = packet_cache[cache_key]
+        # Check the definitions since QuestDB rejects an unknown table or column with an SQL error.
+        # Check the packet before the timestamp items since they need its table too.
+        raise "Packet '#{target_name} #{packet_name}' does not exist" unless packet_def
+
         table_name = sanitize_table_name(target_name, packet_name, scope: scope)
         tables[table_name] = 1
         index = tables.find_index {|k,_v| k == table_name }
@@ -1216,16 +1227,6 @@ module OpenC3
         end
 
         safe_item_name = sanitize_column_name(orig_item_name)
-
-        cache_key = [target_name, packet_name]
-        unless packet_cache.key?(cache_key)
-          packet_cache[cache_key] = fetch_packet_def(target_name, packet_name, scope: scope)
-        end
-
-        packet_def = packet_cache[cache_key]
-        # Check the definitions since QuestDB rejects an unknown table or column with an SQL error
-        raise "Packet '#{target_name} #{packet_name}' does not exist" unless packet_def
-
         item_def = find_item_def(packet_def, orig_item_name)
         raise "Item '#{target_name} #{packet_name} #{orig_item_name}' does not exist" unless item_def
 

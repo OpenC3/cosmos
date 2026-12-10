@@ -55,6 +55,17 @@ module OpenC3
         expect { QuestDBClient.tsdb_lookup(items, start_time: "2026-09-13T00:00:00Z") }.to raise_error(RuntimeError, "Packet 'INST BOGUS' does not exist")
       end
 
+      # Stored and calculated timestamp items are handled separately from other items
+      ["PACKET_TIMESECONDS", "RECEIVED_TIMEFORMATTED"].each do |item_name|
+        it "raises for a packet which doesn't exist with #{item_name} without querying" do
+          allow(QuestDBClient).to receive(:db_shard_for_target).and_return(0)
+          allow(TargetModel).to receive(:packet).and_raise(RuntimeError, "Packet definition 'INST BOGUS' does not exist")
+          expect(QuestDBClient).not_to receive(:query_with_retry)
+          items = [["INST", "BOGUS", item_name, "RAW", nil]]
+          expect { QuestDBClient.tsdb_lookup(items, start_time: "2026-09-13T00:00:00Z") }.to raise_error(RuntimeError, "Packet 'INST BOGUS' does not exist")
+        end
+      end
+
       it "queries the items which exist and the timestamp items" do
         allow(QuestDBClient).to receive(:db_shard_for_target).and_return(0)
         allow(QuestDBClient).to receive(:fetch_packet_def).and_return({ 'items' => [{ 'name' => 'TEMP1' }] })
