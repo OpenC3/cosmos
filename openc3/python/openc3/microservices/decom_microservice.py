@@ -390,6 +390,10 @@ class DecomMicroservice(Microservice):
             # Items don't have to define DEFAULT so an enabled item can have no
             # limits in the current limits set, which clears its state
             message = f"{packet.target_name} {packet.packet_name} {item.name} has no {System.limits_set()} limits"
+        elif item.limits.state is None and item.limits.enabled and item.states and value is None:
+            # Changing the limits set cleared an item with STATE whose current state
+            # has no color in the new limits set (or DEFAULT)
+            message = f"{packet.target_name} {packet.packet_name} {item.name} has no {System.limits_set()} color for its state"
         elif value is not None:
             message = f"{packet.target_name} {packet.packet_name} {item.name} = {value} is {item.limits.state}"
             values = None

@@ -1004,7 +1004,9 @@ module OpenC3
     # set. Items don't have to define every limits set (not even DEFAULT) so
     # changing the limits set can leave an item without limits. Its state is
     # cleared right away rather than on the next packet so it doesn't keep
-    # reporting an out of limits state from the previous limits set.
+    # reporting an out of limits state from the previous limits set. An item
+    # with STATE is cleared when its current state has no color in the limits
+    # set or DEFAULT.
     #
     # @param limits_set [Symbol] The new current limits set
     def clear_limits_states_without_set(limits_set)
@@ -1017,9 +1019,13 @@ module OpenC3
       limits_set = limits_set.to_s.upcase.intern
       @stored = false
       @limits_items.each do |item|
-        values = item.limits.values
-        next unless values
-        next if values[limits_set] || values[:DEFAULT]
+        if item.states
+          next unless state_limits_cleared_by_set?(item, limits_set)
+        else
+          values = item.limits.values
+          next unless values
+          next if values[limits_set] || values[:DEFAULT]
+        end
 
         clear_limits_state(item)
       end
@@ -1484,17 +1490,28 @@ module OpenC3
     end
 
     # Determine the limits state of an item with STATE from the color of its
-    # current state. A limits set gives the colors that differ from the DEFAULT
-    # colors so a state it doesn't list uses its DEFAULT color.
+    # current state
     def handle_limits_states(item, value, limits_set, ignore_persistence)
-      set_colors = item.limits.state_colors ? item.limits.state_colors[limits_set] : nil
-      if set_colors && set_colors.key?(value)
-        limits_state = set_colors[value]
-      else
-        limits_state = item.state_colors ? item.state_colors[value] : nil
-      end
+      update_limits_state(item, value, state_limits_color(item, value, limits_set), ignore_persistence)
+    end
 
-      update_limits_state(item, value, limits_state, ignore_persistence)
+    # The color of a state in a limits set. A limits set gives the colors that
+    # differ from the DEFAULT colors so a state it doesn't list uses its
+    # DEFAULT color.
+    def state_limits_color(item, value, limits_set)
+      set_colors = item.limits.state_colors ? item.limits.state_colors[limits_set] : nil
+      return set_colors[value] if set_colors && set_colors.key?(value)
+
+      item.state_colors ? item.state_colors[value] : nil
+    end
+
+    # Whether changing to the limits set leaves an item with STATE without a
+    # color for its current state, so its limits state should be cleared
+    def state_limits_cleared_by_set?(item, limits_set)
+      return false unless item.limits.state
+
+      value = read_item(item)
+      !value.nil? && state_limits_color(item, value, limits_set).nil?
     end
 
     def handle_limits_values(item, value, limits_set, ignore_persistence)

@@ -1455,7 +1455,8 @@ class PacketCheckLimits(unittest.TestCase):
     def test_checks_an_item_whose_only_state_colors_are_in_a_limits_set(self):
         test1 = self.p.get_item("TEST1")
         test1.states = {"ON": 1, "OFF": 0}
-        test1.limits.state_colors = {"DEFAULT": {}, "TVAC": {"ON": "RED"}}
+        # LIMITS TVAC with LIMITS_STATE and no STATE colors or DEFAULT set
+        test1.limits.state_colors = {"TVAC": {"ON": "RED"}}
         self.p.update_limits_items_cache(test1)
         self.p.enable_limits("TEST1")
         self.p.write("TEST1", 1)
@@ -1463,6 +1464,50 @@ class PacketCheckLimits(unittest.TestCase):
         self.assertIsNone(test1.limits.state)
         self.p.check_limits("TVAC")
         self.assertEqual(test1.limits.state, "RED")
+        self.p.check_limits("DEFAULT")
+        self.assertIsNone(test1.limits.state)
+
+    def test_clears_the_state_of_an_item_whose_only_state_colors_are_in_another_limits_set(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.limits.state_colors = {"TVAC": {"ON": "RED"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 1)
+        self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.state, "RED")
+
+        mock = Mock()
+        self.p.limits_change_callback = mock
+        self.p.clear_limits_states_without_set("TVAC")
+        self.assertEqual(test1.limits.state, "RED")
+        self.p.clear_limits_states_without_set("DEFAULT")
+        self.assertIsNone(test1.limits.state)
+        # Already cleared so the callback isn't called again
+        self.p.clear_limits_states_without_set("DEFAULT")
+        mock.assert_called_once_with(self.p, test1, "RED", None, False)
+
+    def test_clears_the_state_of_an_item_whose_current_state_has_no_color_in_the_limits_set(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0, "ERROR": 2}
+        test1.state_colors = {"ON": "GREEN"}
+        test1.limits.state_colors = {"TVAC": {"ON": "RED", "ERROR": "BLUE"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+
+        # ON has a DEFAULT color so it keeps its state until its next check
+        self.p.write("TEST1", 1)
+        self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.state, "RED")
+        self.p.clear_limits_states_without_set("DEFAULT")
+        self.assertEqual(test1.limits.state, "RED")
+
+        # ERROR only has a TVAC color
+        self.p.write("TEST1", 2)
+        self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.state, "BLUE")
+        self.p.clear_limits_states_without_set("SAFE")
+        self.assertIsNone(test1.limits.state)
 
     def test_applies_persistence_to_state_colors(self):
         test1 = self.p.get_item("TEST1")

@@ -956,7 +956,8 @@ class Packet(Structure):
         Items don't have to define every limits set (not even DEFAULT) so changing
         the limits set can leave an item without limits. Its state is cleared right
         away rather than on the next packet so it doesn't keep reporting an out of
-        limits state from the previous limits set.
+        limits state from the previous limits set. An item with STATE is cleared
+        when its current state has no color in the limits set or DEFAULT.
 
         Args:
             limits_set: The new current limits set
@@ -972,11 +973,15 @@ class Packet(Structure):
         self.stored = False
         try:
             for item in self.limits_items:
-                values = item.limits.values
-                if values is None:
-                    continue
-                if values.get(limits_set) is not None or values.get("DEFAULT") is not None:
-                    continue
+                if item.states:
+                    if not self._state_limits_cleared_by_set(item, limits_set):
+                        continue
+                else:
+                    values = item.limits.values
+                    if values is None:
+                        continue
+                    if values.get(limits_set) is not None or values.get("DEFAULT") is not None:
+                        continue
                 self._clear_limits_state(item)
         finally:
             self.stored = stored
@@ -1303,9 +1308,6 @@ class Packet(Structure):
     def handle_limits_states(self, item: PacketItem, value: Any, limits_set: str, ignore_persistence: bool) -> None:
         """Determine the limits state of an item with STATE from the color of its current state.
 
-        A limits set gives the colors that differ from the DEFAULT colors so a
-        state it doesn't list uses its DEFAULT color.
-
         Args:
             item: The PacketItem with states
             value: The item's converted value (the state name)
@@ -1313,13 +1315,41 @@ class Packet(Structure):
             ignore_persistence: Whether to change the limits state without waiting
                 for the persistence setting
         """
+        self.update_limits_state(item, value, self._state_limits_color(item, value, limits_set), ignore_persistence)
+
+    def _state_limits_color(self, item: PacketItem, value: Any, limits_set: str) -> str | None:
+        """Get the color of a state in a limits set.
+
+        A limits set gives the colors that differ from the DEFAULT colors so a
+        state it doesn't list uses its DEFAULT color.
+
+        Args:
+            item: The PacketItem with states
+            value: The item's converted value (the state name)
+            limits_set: The limits set to get the state colors from
+
+        Returns:
+            The state color, or None if the state has no color in the limits set
+        """
         set_colors = item.limits.state_colors.get(limits_set) if item.limits.state_colors else None
         if set_colors is not None and value in set_colors:
-            limits_state = set_colors[value]
-        else:
-            limits_state = item.state_colors.get(value) if item.state_colors else None
+            return set_colors[value]
+        return item.state_colors.get(value) if item.state_colors else None
 
-        self.update_limits_state(item, value, limits_state, ignore_persistence)
+    def _state_limits_cleared_by_set(self, item: PacketItem, limits_set: str) -> bool:
+        """Check whether changing to a limits set leaves an item with STATE without a color for its current state.
+
+        Args:
+            item: The PacketItem with states
+            limits_set: The new current limits set
+
+        Returns:
+            True if the item's limits state should be cleared
+        """
+        if item.limits.state is None:
+            return False
+        value = self.read_item(item)
+        return value is not None and self._state_limits_color(item, value, limits_set) is None
 
     def handle_limits_values(self, item: PacketItem, value: Any, limits_set: str, ignore_persistence: bool) -> None:
         """Check a value against the item's limits and update its limits state.

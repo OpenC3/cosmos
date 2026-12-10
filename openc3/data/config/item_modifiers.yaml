@@ -167,6 +167,9 @@ LIMITS:
     DEFAULT colors (the colors given on the STATE keywords), so any other state keeps
     its DEFAULT color. A LIMITS DEFAULT line sets the persistence and initial state
     without a named set, and LIMITS_STATE keywords after it change the DEFAULT colors.
+    If the STATE keywords have no colors and there is no LIMITS DEFAULT line, the
+    item only has state colors in the named limits sets and has no limits state
+    while another set is active.
   example: |
     LIMITS DEFAULT 3 ENABLED -80.0 -70.0 60.0 80.0 -20.0 20.0
     LIMITS TVAC 3 ENABLED -80.0 -30.0 30.0 80.0
@@ -198,6 +201,13 @@ LIMITS:
         LIMITS_STATE IDLE YELLOW
         LIMITS_STATE MVT_BURN GREEN
         LIMITS_STATE RCS_OPS YELLOW
+    # STATE item which is only colored when TVAC is the current limits set
+    APPEND_ITEM HEATER 8 UINT "Heater state"
+      STATE OFF 0
+      STATE ON 1
+      LIMITS TVAC 1 ENABLED
+        LIMITS_STATE OFF RED
+        LIMITS_STATE ON GREEN
   parameters:
     - name: Limits Set
       required: true

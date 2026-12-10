@@ -1481,7 +1481,8 @@ module OpenC3
         it "checks an item whose only state colors are in a limits set" do
           test1 = @p.get_item("TEST1")
           test1.states = { "ON" => 1, "OFF" => 0 }
-          test1.limits.state_colors = { DEFAULT: {}, TVAC: { "ON" => :RED } }
+          # LIMITS TVAC with LIMITS_STATE and no STATE colors or DEFAULT set
+          test1.limits.state_colors = { TVAC: { "ON" => :RED } }
           @p.update_limits_items_cache(test1)
           @p.enable_limits("TEST1")
           @p.write("TEST1", 1)
@@ -1489,6 +1490,52 @@ module OpenC3
           expect(test1.limits.state).to be_nil
           @p.check_limits(:TVAC)
           expect(test1.limits.state).to eql :RED
+          @p.check_limits(:DEFAULT)
+          expect(test1.limits.state).to be_nil
+        end
+
+        it "clears the state of an item whose only state colors are in another limits set" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.limits.state_colors = { TVAC: { "ON" => :RED } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :RED
+
+          callback = double("callback")
+          expect(callback).to receive(:call).with(@p, test1, :RED, nil, false).once
+          @p.limits_change_callback = callback
+          @p.clear_limits_states_without_set(:TVAC)
+          expect(test1.limits.state).to eql :RED
+          @p.clear_limits_states_without_set(:DEFAULT)
+          expect(test1.limits.state).to be_nil
+          # Already cleared so the callback isn't called again
+          @p.clear_limits_states_without_set(:DEFAULT)
+        end
+
+        it "clears the state of an item whose current state has no color in the limits set" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0, "ERROR" => 2 }
+          test1.state_colors = { "ON" => :GREEN }
+          test1.limits.state_colors = { TVAC: { "ON" => :RED, "ERROR" => :BLUE } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+
+          # ON has a DEFAULT color so it keeps its state until its next check
+          @p.write("TEST1", 1)
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :RED
+          @p.clear_limits_states_without_set(:DEFAULT)
+          expect(test1.limits.state).to eql :RED
+
+          # ERROR only has a TVAC color
+          @p.write("TEST1", 2)
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :BLUE
+          @p.clear_limits_states_without_set(:SAFE)
+          expect(test1.limits.state).to be_nil
         end
 
         it "applies persistence to state colors" do
