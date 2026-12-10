@@ -21,6 +21,19 @@ require 'openc3/packets/packet_config'
 require 'openc3/packets/parsers/limits_parser'
 require 'tempfile'
 
+class MyCustomLimits < OpenC3::CustomLimits
+  attr_reader :args
+
+  def initialize(*args)
+    super()
+    @args = args
+  end
+
+  def call(_value, _packet, _item, _limits_set)
+    :GREEN
+  end
+end
+
 module OpenC3
   describe LimitsParser do
     describe "parse" do
@@ -599,6 +612,98 @@ module OpenC3
           expect(json['limits']['enabled']).to be true
           expect(json['limits']['persistence_setting']).to eql 3
           expect(json['limits']['DEFAULT']).to eql({ 'change_type' => 'CHANGE', 'change_color' => 'RED' })
+        end
+      end
+
+      context "with custom limits" do
+        def parse_limits(*limits_lines, language: 'ruby', cmd_or_tlm: 'TELEMETRY')
+          tf = nil
+          tf = Tempfile.new('unittest')
+          tf.puts "#{cmd_or_tlm} tgt1 pkt1 LITTLE_ENDIAN \"Packet\""
+          if cmd_or_tlm == 'COMMAND'
+            tf.puts '  APPEND_PARAMETER item1 16 UINT 0 0 0 "Item"'
+          else
+            tf.puts '  APPEND_ITEM item1 16 UINT "Item"'
+          end
+          limits_lines.each { |line| tf.puts "    #{line}" }
+          tf.close
+          @pc.process_file(tf.path, "TGT1", language)
+          @pc.telemetry["TGT1"]["PKT1"].items["ITEM1"]
+        ensure
+          tf&.unlink
+        end
+
+        it "creates custom limits for the limits set" do
+          item = parse_limits('LIMITS TVAC 2 DISABLED my_custom_limits.rb 1 2')
+          custom = item.limits.custom[:TVAC]
+          expect(custom).to be_a MyCustomLimits
+          expect(custom.args).to eql ['1', '2']
+          expect(custom.filename).to eql 'my_custom_limits.rb'
+          expect(custom.params).to eql ['1', '2']
+          expect(item.limits.values).to be_nil
+          expect(item.limits.persistence_setting).to eql 2
+          expect(item.limits.enabled).to be false
+          expect(@pc.telemetry["TGT1"]["PKT1"].limits_items).to include(item)
+          expect(@pc.limits_sets).to include(:TVAC)
+        end
+
+        it "creates custom limits without parameters" do
+          item = parse_limits('LIMITS DEFAULT 1 ENABLED MY_CUSTOM_LIMITS.RB')
+          expect(item.limits.custom[:DEFAULT].params).to eql []
+          expect(item.limits.enabled).to be true
+        end
+
+        it "creates a PythonProxy for python targets" do
+          item = parse_limits('LIMITS DEFAULT 1 ENABLED my_custom_limits.py 5', language: 'python')
+          custom = item.limits.custom[:DEFAULT]
+          expect(custom).to be_a PythonProxy
+          expect(custom.filename).to eql 'my_custom_limits.py'
+          expect(custom.params).to eql ['5']
+        end
+
+        it "keeps numeric and custom limits in different limits sets" do
+          item = parse_limits('LIMITS DEFAULT 1 ENABLED 1 2 6 7', 'LIMITS TVAC 1 ENABLED my_custom_limits.rb')
+          expect(item.limits.values).to eql({ DEFAULT: [1.0, 2.0, 6.0, 7.0] })
+          expect(item.limits.custom.keys).to eql [:TVAC]
+          expect(@pc.warnings.grep(/limits/)).to be_empty
+        end
+
+        it "replaces numeric limits in the same limits set with a warning" do
+          item = parse_limits('LIMITS DEFAULT 1 ENABLED 1 2 6 7', 'LIMITS DEFAULT 1 ENABLED my_custom_limits.rb')
+          expect(item.limits.values).to be_nil
+          expect(item.limits.custom.keys).to eql [:DEFAULT]
+          expect(@pc.warnings).to include(/DEFAULT custom limits replace numeric limits/)
+        end
+
+        it "ignores numeric limits after custom limits in the same limits set with a warning" do
+          item = parse_limits('LIMITS TVAC 1 ENABLED my_custom_limits.rb', 'LIMITS TVAC 1 ENABLED 1 2 6 7', 'LIMITS DEFAULT 1 ENABLED 1 2 6 7')
+          expect(item.limits.values).to eql({ DEFAULT: [1.0, 2.0, 6.0, 7.0] })
+          expect(item.limits.custom.keys).to eql [:TVAC]
+          expect(@pc.warnings).to include(/TVAC numeric limits ignored because custom limits are defined/)
+        end
+
+        it "warns if the enabled or persistence settings conflict with another limits set" do
+          parse_limits('LIMITS DEFAULT 1 ENABLED 1 2 6 7', 'LIMITS TVAC 3 DISABLED my_custom_limits.rb')
+          expect(@pc.warnings).to include(/TVAC limits enable setting conflict with DEFAULT/)
+          expect(@pc.warnings).to include(/TVAC limits persistence setting conflict with DEFAULT/)
+        end
+
+        it "complains if combined with change limits" do
+          expect { parse_limits('LIMITS DEFAULT 1 ENABLED CHANGE RED', 'LIMITS TVAC 1 ENABLED my_custom_limits.rb') }.to \
+            raise_error(ConfigParser::Error, /already has CHANGE limits and can't also define custom LIMITS/)
+          @pc = PacketConfig.new
+          expect { parse_limits('LIMITS TVAC 1 ENABLED my_custom_limits.rb', 'LIMITS DEFAULT 1 ENABLED CHANGE RED') }.to \
+            raise_error(ConfigParser::Error, /already has LIMITS defined/)
+        end
+
+        it "complains if applied to a command" do
+          expect { parse_limits('LIMITS DEFAULT 1 ENABLED my_custom_limits.rb', cmd_or_tlm: 'COMMAND') }.to \
+            raise_error(ConfigParser::Error, /LIMITS only applies to telemetry items/)
+        end
+
+        it "complains if the class can't be loaded" do
+          expect { parse_limits('LIMITS DEFAULT 1 ENABLED does_not_exist_limits.rb') }.to \
+            raise_error(ConfigParser::Error, /does_not_exist_limits/)
         end
       end
     end

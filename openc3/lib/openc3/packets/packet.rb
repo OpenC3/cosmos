@@ -1032,7 +1032,7 @@ module OpenC3
     # This is an optimization so we don't have to iterate through all the items when
     # checking for limits.
     def update_limits_items_cache(item)
-      if item.limits_values || item.limits_change_type || item.state_colors
+      if item.limits_values || item.limits_change_type || item.limits.custom || item.state_colors
         @limits_items ||= []
         @limits_items_hash ||= {}
         unless @limits_items_hash[item]

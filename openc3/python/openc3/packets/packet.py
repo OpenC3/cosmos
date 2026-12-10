@@ -1003,9 +1003,9 @@ class Packet(Structure):
     # This is an optimization so we don't have to iterate through all the items case
     # checking for limits.
     def update_limits_items_cache(self, item):
-        if (item.limits_values or item.limits_change_type or item.state_colors) and not self.limits_items_hash.get(
-            item.name
-        ):
+        if (
+            item.limits_values or item.limits_change_type or item.limits.custom or item.state_colors
+        ) and not self.limits_items_hash.get(item.name):
             self.limits_items.append(item)
             self.limits_items_hash[item.name] = True
 

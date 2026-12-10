@@ -9,10 +9,14 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import re
 from typing import Any
 
+from openc3.packets.custom_limits import CustomLimits
 from openc3.packets.packet_item_limits import PacketItemLimits
+from openc3.top_level import get_class_from_module
 from openc3.utilities.logger import Logger
+from openc3.utilities.string import filename_to_class_name, filename_to_module
 
 
 class LimitsParser:
@@ -39,7 +43,10 @@ class LimitsParser:
         if cmd_or_tlm == "Command":
             raise self.parser.error("LIMITS only applies to telemetry items")
 
-        if self._change_limits():
+        if self._custom_limits():
+            self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <CUSTOM LIMITS FILENAME> <CUSTOM LIMITS SPECIFIC OPTIONS>"
+            self.parser.verify_num_parameters(4, None, self.usage)
+        elif self._change_limits():
             self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <SEQUENCE/CHANGE/STATIC> <RED/YELLOW> <SEQUENCE STEP (Optional)>"
             self.parser.verify_num_parameters(5, 6, self.usage)
         else:
@@ -48,6 +55,8 @@ class LimitsParser:
 
     # self.param packet [Packet] The packet the item should be added to
     def create_limits(self, packet, item, warnings):
+        if self._custom_limits():
+            return self._create_custom_limits(packet, item, warnings)
         if self._change_limits():
             return self._create_change_limits(packet, item)
 
@@ -63,7 +72,15 @@ class LimitsParser:
         enabled = self._get_enabled()
         persistence = self._get_persistence()
 
-        first_set = item.limits.values is None
+        # Custom limits win over numeric limits in the same limits set
+        if item.limits.custom and limits_set in item.limits.custom:
+            warnings.append(
+                f"TELEMETRY Item {packet.target_name} {packet.packet_name} {item.name} {limits_set} numeric limits ignored because custom limits are defined"
+            )
+            Logger.warn(warnings[-1])
+            return limits_set
+
+        first_set = item.limits.values is None and item.limits.custom is None
         self._initialize_limits_values(item)
         if not first_set:
             self._ensure_consistency_with_previous_set(packet, item, warnings)
@@ -79,6 +96,91 @@ class LimitsParser:
         packet.update_limits_items_cache(item)
         return limits_set
 
+    def _custom_limits(self) -> bool:
+        """Return whether the LIMITS keyword defines custom limits.
+
+        Returns:
+            True if the fourth parameter is a Ruby or Python filename rather than a limits value.
+        """
+        params = self.parser.parameters
+        return len(params) > 3 and re.search(r"\.(rb|py)$", params[3], re.IGNORECASE) is not None
+
+    def _create_custom_limits(self, packet: Any, item: Any, warnings: list[str]) -> str:
+        """Add custom limits for the limits set to the item.
+
+        Custom limits replace numeric limits in the same limits set.
+
+        Args:
+            packet: The packet containing the item.
+            item: The packet item getting limits.
+            warnings: List of warnings to append to.
+
+        Returns:
+            The limits set.
+
+        Raises:
+            ConfigParser.Error: If the item has change limits or the class can't be loaded.
+        """
+        if item.limits.change_type:
+            raise self.parser.error(
+                f"Item {item.name} already has {item.limits.change_type} limits and can't also define custom LIMITS",
+                self.usage,
+            )
+
+        # Parse everything before changing the item so an error doesn't leave it partially updated
+        limits_set = self._get_limits_set()
+        enabled = self._get_enabled()
+        persistence = self._get_persistence()
+        custom = self._load_custom_limits()
+
+        first_set = item.limits.values is None and item.limits.custom is None
+        if not first_set:
+            self._ensure_consistency_with_previous_set(packet, item, warnings)
+
+        # Custom limits win over numeric limits in the same limits set
+        if item.limits.values and limits_set in item.limits.values:
+            warnings.append(
+                f"TELEMETRY Item {packet.target_name} {packet.packet_name} {item.name} {limits_set} custom limits replace numeric limits"
+            )
+            Logger.warn(warnings[-1])
+            values = {name: value for name, value in item.limits.values.items() if name != limits_set}
+            item.limits.values = values or None
+
+        custom_dict = dict(item.limits.custom or {})
+        custom_dict.pop(limits_set, None)
+        custom_dict[limits_set] = custom
+        item.limits.custom = custom_dict
+        item.limits.enabled = enabled
+        item.limits.persistence_setting = persistence
+        item.limits.persistence_count = 0
+
+        packet.update_limits_items_cache(item)
+        return limits_set
+
+    def _load_custom_limits(self) -> CustomLimits:
+        """Create the custom limits object named in the LIMITS keyword.
+
+        Returns:
+            The custom limits object.
+
+        Raises:
+            ConfigParser.Error: If the class can't be loaded or isn't a CustomLimits.
+        """
+        filename = self.parser.parameters[3]
+        params = self.parser.parameters[4:]
+        try:
+            klass = get_class_from_module(filename_to_module(filename), filename_to_class_name(filename))
+            custom = klass(*params)
+        except Exception as error:
+            raise self.parser.error(f"Unable to load custom limits {filename}: {error}", self.usage) from error
+        if not isinstance(custom, CustomLimits):
+            raise self.parser.error(
+                f"Custom limits {filename} must be a CustomLimits but is a {custom.__class__.__name__}", self.usage
+            )
+        custom.filename = filename
+        custom.params = list(params)
+        return custom
+
     # Whether the LIMITS keyword defines change limits (SEQUENCE, CHANGE, or STATIC)
     # rather than numeric limits
     def _change_limits(self):
@@ -90,7 +192,7 @@ class LimitsParser:
         change_type = self.parser.parameters[3].upper()
         if limits_set != "DEFAULT":
             raise self.parser.error(f"{change_type} limits can only be defined in the DEFAULT limits set", self.usage)
-        if item.limits.values is not None or item.limits.change_type:
+        if item.limits.values is not None or item.limits.change_type or item.limits.custom:
             raise self.parser.error(f"Item {item.name} already has LIMITS defined", self.usage)
 
         if change_type == "SEQUENCE" and item.array_size is not None:
@@ -154,7 +256,9 @@ class LimitsParser:
             warnings: List of warnings to append to
         """
         limits_set = self._get_limits_set()
-        other_sets = [name for name in item.limits.values if name != limits_set]
+        other_sets = [
+            name for name in list(item.limits.values or {}) + list(item.limits.custom or {}) if name != limits_set
+        ]
         if not other_sets:
             return
         previous_set = other_sets[-1]
