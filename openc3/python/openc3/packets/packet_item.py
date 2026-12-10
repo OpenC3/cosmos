@@ -22,7 +22,7 @@ from openc3.utilities.string import quote_if_necessary, simple_formatted
 
 class PacketItem(StructureItem):
     # The allowable state colors
-    VALID_STATE_COLORS = ["GREEN", "YELLOW", "RED"]
+    VALID_STATE_COLORS = ["GREEN", "YELLOW", "RED", "BLUE"]
 
     # Default values (case insensitive) meaning a REQUIRED parameter has no default
     NIL_DEFAULTS = ("NIL", "NONE", "NULL")
@@ -329,6 +329,15 @@ class PacketItem(StructureItem):
     def limits_change_type(self):
         return self.__limits.change_type if self.__limits is not None else None
 
+    @property
+    def limits_state_colors(self) -> dict[str, dict[str, str]] | None:
+        """The state colors by limits set without creating PacketItemLimits.
+
+        Returns:
+            The state colors given as {LIMITS_SET: {STATE_NAME: COLOR}} or None.
+        """
+        return self.__limits.state_colors if self.__limits is not None else None
+
     @limits.setter
     def limits(self, limits):
         if limits is not None:
@@ -457,6 +466,12 @@ class PacketItem(StructureItem):
                 if limits.change_type == "SEQUENCE" and limits.sequence_step != 1:
                     config += f" {limits.sequence_step}"
                 config += "\n"
+            elif limits.state_colors is not None:
+                # The DEFAULT colors were written on the STATE lines above
+                for limits_set, colors in limits.state_colors.items():
+                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'}\n"
+                    for state_name, color in colors.items():
+                        config += f"      LIMITS_STATE {quote_if_necessary(state_name)} {color}\n"
             if limits.response:
                 config += limits.response.to_config()
 
@@ -509,7 +524,7 @@ class PacketItem(StructureItem):
         else:
             config["limits"]["enabled"] = False
         if item_limits:
-            if item_limits.values or item_limits.change_type:
+            if item_limits.values or item_limits.change_type or item_limits.state_colors is not None:
                 config["limits"]["persistence_setting"] = item_limits.persistence_setting
                 if item_limits.response:
                     config["limits"]["response"] = str(item_limits.response)
@@ -531,6 +546,11 @@ class PacketItem(StructureItem):
                 }
                 if item_limits.change_type == "SEQUENCE":
                     config["limits"]["DEFAULT"]["sequence_step"] = item_limits.sequence_step
+            elif item_limits.state_colors is not None:
+                # The DEFAULT colors are given by each state's color
+                for limits_set, colors in item_limits.state_colors.items():
+                    if limits_set != "DEFAULT":
+                        config["limits"][limits_set] = {"state_colors": dict(colors)}
             if item_limits.response:
                 config["limits_response"] = item_limits.response.as_json()
 

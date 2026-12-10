@@ -17,6 +17,7 @@ import copy
 import datetime
 import hashlib
 import traceback
+from typing import Any
 
 from openc3.conversions.packet_time_formatted_conversion import (
     PacketTimeFormattedConversion,
@@ -953,9 +954,9 @@ class Packet(Structure):
     # This is an optimization so we don't have to iterate through all the items case
     # checking for limits.
     def update_limits_items_cache(self, item):
-        if (item.limits_values or item.limits_change_type or item.state_colors) and not self.limits_items_hash.get(
-            item.name
-        ):
+        if (
+            item.limits_values or item.limits_change_type or item.state_colors or item.limits_state_colors is not None
+        ) and not self.limits_items_hash.get(item.name):
             self.limits_items.append(item)
             self.limits_items_hash[item.name] = True
 
@@ -1005,7 +1006,7 @@ class Packet(Structure):
 
                 # Handle state monitoring and value monitoring differently
                 if item.states is not None:
-                    self.handle_limits_states(item, value)
+                    self.handle_limits_states(item, value, limits_set, ignore_persistence)
                 elif item.limits.change_type:
                     self.handle_limits_change(item, value, ignore_persistence)
                 elif item.limits.values is not None:
@@ -1250,21 +1251,26 @@ class Packet(Structure):
         for _, processor in self.processors.items():
             processor.call(self, buffer)
 
-    def handle_limits_states(self, item, value):
-        # Retrieve limits state for the given value
-        limits_state = item.state_colors.get(value) if item.state_colors else None
+    def handle_limits_states(self, item: PacketItem, value: Any, limits_set: str, ignore_persistence: bool) -> None:
+        """Determine the limits state of an item with STATE from the color of its current state.
 
-        if item.limits.state != limits_state:  # PacketItemLimits state has changed
-            # Save old limits state
-            old_limits_state = item.limits.state
-            # Update to new limits state
-            item.limits.state = limits_state
+        A limits set gives the colors that differ from the DEFAULT colors so a
+        state it doesn't list uses its DEFAULT color.
 
-            if self.limits_change_callback is not None:
-                if item.limits.state is None:
-                    self.limits_change_callback(self, item, old_limits_state, value, False)
-                else:
-                    self.limits_change_callback(self, item, old_limits_state, value, True)
+        Args:
+            item: The PacketItem with states
+            value: The item's converted value (the state name)
+            limits_set: The limits set to get the state colors from
+            ignore_persistence: Whether to change the limits state without waiting
+                for the persistence setting
+        """
+        set_colors = item.limits.state_colors.get(limits_set) if item.limits.state_colors else None
+        if set_colors is not None and value in set_colors:
+            limits_state = set_colors[value]
+        else:
+            limits_state = item.state_colors.get(value) if item.state_colors else None
+
+        self.update_limits_state(item, value, limits_state, ignore_persistence)
 
     def handle_limits_values(self, item, value, limits_set, ignore_persistence):
         limits = None
@@ -1387,9 +1393,10 @@ class Packet(Structure):
             if (item.limits.persistence_count >= item.limits.persistence_setting) or ignore_persistence:
                 item.limits.state = limits_state
 
-                # Additional actions for limits change
+                # Additional actions for limits change. Changing to a state
+                # without a color (None) isn't logged.
                 if self.limits_change_callback is not None:
-                    self.limits_change_callback(self, item, old_limits_state, value, True)
+                    self.limits_change_callback(self, item, old_limits_state, value, limits_state is not None)
 
                 # Clear persistence since we've entered a new state
                 item.limits.persistence_count = 0

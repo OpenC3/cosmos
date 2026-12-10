@@ -1378,6 +1378,79 @@ module OpenC3
           expect(callback).to receive(:call).once.with(@p, test2, :RED, 2, false)
           @p.check_limits
         end
+
+        it "uses the state colors of the limits set and falls back to DEFAULT" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0, "ERROR" => 2 }
+          test1.state_colors = { "ON" => :GREEN, "OFF" => :YELLOW }
+          test1.limits.state_colors = { TVAC: { "ON" => :RED, "ERROR" => :BLUE } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+
+          {
+            [1, :DEFAULT] => :GREEN,
+            [1, :TVAC] => :RED,
+            [0, :TVAC] => :YELLOW, # Not in TVAC so uses the DEFAULT color
+            [2, :DEFAULT] => nil,
+            [2, :TVAC] => :BLUE,
+            [1, :UNKNOWN] => :GREEN, # A set without state colors uses DEFAULT
+          }.each do |(value, limits_set), state|
+            @p.write("TEST1", value)
+            @p.check_limits(limits_set)
+            expect(test1.limits.state).to eql(state), "value #{value} in #{limits_set} was #{test1.limits.state.inspect}"
+          end
+        end
+
+        it "checks an item whose only state colors are in a limits set" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.limits.state_colors = { DEFAULT: {}, TVAC: { "ON" => :RED } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          @p.check_limits(:DEFAULT)
+          expect(test1.limits.state).to be_nil
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :RED
+        end
+
+        it "applies persistence to state colors" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.state_colors = { "ON" => :GREEN, "OFF" => :RED }
+          test1.limits.state_colors = { DEFAULT: {} }
+          test1.limits.persistence_setting = 3
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          calls = []
+          @p.limits_change_callback = ->(packet, item, old_state, value, log_change) { calls << [packet, item, old_state, value, log_change] }
+
+          @p.write("TEST1", 0)
+          2.times { @p.check_limits }
+          expect(calls).to be_empty
+          expect(test1.limits.state).to be_nil
+          expect(test1.limits.persistence_count).to eql 2
+
+          @p.check_limits
+          expect(calls).to eql [[@p, test1, nil, "OFF", true]]
+          expect(test1.limits.state).to eql :RED
+          expect(test1.limits.persistence_count).to eql 0
+
+          # A value back in the current state clears the persistence count
+          @p.write("TEST1", 1)
+          @p.check_limits
+          expect(test1.limits.persistence_count).to eql 1
+          @p.write("TEST1", 0)
+          @p.check_limits
+          expect(test1.limits.persistence_count).to eql 0
+
+          # ignore_persistence changes the state on the first sample
+          @p.write("TEST1", 1)
+          @p.check_limits(:DEFAULT, true)
+          expect(calls.length).to eql 2
+          expect(calls[-1]).to eql [@p, test1, :RED, "ON", true]
+          expect(test1.limits.state).to eql :GREEN
+        end
       end
 
       context "with values" do

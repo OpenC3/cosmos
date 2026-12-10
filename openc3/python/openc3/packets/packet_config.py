@@ -350,6 +350,7 @@ class PacketConfig:
                         | "CONVERTED_DATA"
                         | "REQUIRED"
                         | "LIMITS"
+                        | "LIMITS_STATE"
                         | "LIMITS_RESPONSE"
                         | "UNITS"
                         | "FORMAT_STRING"
@@ -658,6 +659,7 @@ class PacketConfig:
         self.current_packet = None
         self.current_item = None
         self.current_limits_group = None
+        self.current_state_limits_set = None
 
     def process_current_packet(self, parser, keyword, params):
         if not self.current_packet:
@@ -1013,16 +1015,23 @@ class PacketConfig:
 
             # Define a set of limits for the current telemetry item
             case "LIMITS":
-                self.limits_sets.append(
-                    LimitsParser.parse(
-                        parser,
-                        self.current_packet,
-                        self.current_cmd_or_tlm,
-                        self.current_item,
-                        self.warnings,
-                    )
+                limits_set = LimitsParser.parse(
+                    parser,
+                    self.current_packet,
+                    self.current_cmd_or_tlm,
+                    self.current_item,
+                    self.warnings,
                 )
+                self.limits_sets.append(limits_set)
                 self.limits_sets = list(set(self.limits_sets))
+                # LIMITS_STATE keywords that follow set the state colors in this limits set
+                self.current_state_limits_set = limits_set if self.current_item.states is not None else None
+
+            # Set the color of a state in the limits set of the previous LIMITS keyword
+            case "LIMITS_STATE":
+                LimitsParser.parse_state(
+                    parser, self.current_cmd_or_tlm, self.current_item, self.current_state_limits_set
+                )
 
             # Define a response class that will be called case the limits state of the:
             # current item changes.
@@ -1256,3 +1265,4 @@ class PacketConfig:
                 if self.current_packet not in latest_data_packets:
                     latest_data_packets.append(self.current_packet)
             self.current_item = None
+        self.current_state_limits_set = None

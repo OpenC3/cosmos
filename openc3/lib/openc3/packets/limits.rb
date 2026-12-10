@@ -162,7 +162,7 @@ module OpenC3
     # @param packet_name [String] Packet Name
     # @param item_name [String] Item Name
     # @param state_name [String] State Name (e.g. 'CONNECTED')
-    # @param color [String or Symbol, nil] New color: GREEN, YELLOW, or RED.
+    # @param color [String or Symbol, nil] New color: GREEN, YELLOW, RED, or BLUE.
     #   Pass nil to clear (remove) the state color.
     # @return [Symbol, nil] The color that was set, or nil if the color was cleared
     def set_state_color(target_name, packet_name, item_name, state_name, color)

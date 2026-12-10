@@ -167,7 +167,7 @@
             <v-row v-for="(state, key) in details.states" :key="key" no-gutters>
               <v-col cols="1"></v-col>
               <v-col cols="4" class="label">{{ key }}</v-col>
-              <v-col>{{ state.value }}</v-col>
+              <v-col>{{ formatState(state) }}</v-col>
             </v-row>
           </div>
           <v-row v-else no-gutters>
@@ -412,12 +412,18 @@ export default {
     // This check is necessary because COSMOS 5.20 was setting limits.enabled to false
     // even if the item did not have limits. While the backend changed we still need to
     // support the old results. Thus we check if the item has limits by checking if the
-    // limits.DEFAULT key exists or if any of the states have a color.
+    // limits.DEFAULT key exists, if any of the states have a color, or if a
+    // limits set gives state colors (LIMITS_STATE).
     hasLimits(details) {
       let result = false
       if (details.limits.DEFAULT) {
         result = true
       }
+      Object.values(details.limits).forEach((limit) => {
+        if (limit?.state_colors) {
+          result = true
+        }
+      })
       if (details.states) {
         Object.getOwnPropertyNames(details.states).forEach((state) => {
           if (details.states[state].color) {
@@ -513,6 +519,13 @@ export default {
         )
       }
     },
+    // The state value followed by its DEFAULT color if it has one
+    formatState(state) {
+      if (state.color) {
+        return `${state.value} (${state.color})`
+      }
+      return state.value
+    },
     formatLimit(limit) {
       if (limit.hasOwnProperty('change_type')) {
         let text = limit.change_type + ' ' + limit.change_color
@@ -520,6 +533,11 @@ export default {
           text += ' STEP ' + limit.sequence_step
         }
         return text
+      } else if (limit.hasOwnProperty('state_colors')) {
+        // The state colors which differ from the DEFAULT state colors
+        return Object.entries(limit.state_colors)
+          .map(([state, color]) => `${state} ${color}`)
+          .join(', ')
       } else if (limit.hasOwnProperty('red_low')) {
         // Undefined (null) limits are left out
         return limitsDescription([

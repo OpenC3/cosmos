@@ -83,7 +83,7 @@ module OpenC3
     attr_reader :state_colors
 
     # The allowable state colors
-    STATE_COLORS = [:GREEN, :YELLOW, :RED]
+    STATE_COLORS = [:GREEN, :YELLOW, :RED, :BLUE]
 
     # Default values (case insensitive) meaning a REQUIRED parameter has no default
     NIL_DEFAULTS = ['NIL', 'NONE', 'NULL']
@@ -108,6 +108,11 @@ module OpenC3
     # @return [Symbol, nil] The change limits type without creating PacketItemLimits
     def limits_change_type
       @limits ? @limits.change_type : nil
+    end
+
+    # @return [Hash, nil] The state colors by limits set without creating PacketItemLimits
+    def limits_state_colors
+      @limits ? @limits.state_colors : nil
     end
 
     # @return [Boolean] Whether the parameter must be obfuscated from logs or not
@@ -442,6 +447,14 @@ module OpenC3
         config << "    LIMITS DEFAULT #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} #{@limits.change_type} #{@limits.change_color}"
         config << " #{@limits.sequence_step}" if @limits.change_type == :SEQUENCE && @limits.sequence_step != 1
         config << "\n"
+      elsif limits_state_colors
+        # The DEFAULT colors were written on the STATE lines above
+        @limits.state_colors.each do |limits_set, colors|
+          config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'}\n"
+          colors.each do |state_name, color|
+            config << "      LIMITS_STATE #{state_name.to_s.quote_if_necessary} #{color}\n"
+          end
+        end
       end
       config << @limits.response.to_config if @limits && @limits.response
 
@@ -490,12 +503,12 @@ module OpenC3
       config['limits'] ||= {}
       if @limits && @limits.enabled
         config['limits']['enabled'] = true
-      elsif limits_values || limits_change_type || (self.state_colors && self.state_colors.length > 0)
+      elsif limits_values || limits_change_type || limits_state_colors || (self.state_colors && self.state_colors.length > 0)
         # Only set to false if there are limits or state colors
         # to avoid items without limits acting like they can be enabled
         config['limits']['enabled'] = false
       end
-      if limits_values || limits_change_type
+      if limits_values || limits_change_type || limits_state_colors
         # Only set these if there are limits because persistence_setting has a default
         # and we don't want keys on the 'limits' hash if there aren't any limits
         config['limits']['persistence_setting'] = @limits.persistence_setting if @limits.persistence_setting
@@ -510,6 +523,13 @@ module OpenC3
             limits['green_low'] = limits_values[4] if limits_values[4]
             limits['green_high'] = limits_values[5] if limits_values[5]
             config['limits'][limits_set] = limits
+          end
+        elsif limits_state_colors
+          # The DEFAULT colors are given by each state's color
+          @limits.state_colors.each do |limits_set, colors|
+            next if limits_set == :DEFAULT
+
+            config['limits'][limits_set] = { 'state_colors' => colors.transform_values(&:to_s) }
           end
         else
           config['limits']['DEFAULT'] = { 'change_type' => @limits.change_type.to_s, 'change_color' => @limits.change_color.to_s }

@@ -186,7 +186,7 @@ class Limits:
     # @param packet_name [str] Packet Name
     # @param item_name [str] Item Name
     # @param state_name [str] State Name (e.g. 'CONNECTED')
-    # @param color [str, None] New color: GREEN, YELLOW, or RED.
+    # @param color [str, None] New color: GREEN, YELLOW, RED, or BLUE.
     #   Pass None to clear (remove) the state color.
     # @return [str, None] The color that was set, or None if the color was cleared
     def set_state_color(self, target_name, packet_name, item_name, state_name, color):

@@ -1431,6 +1431,77 @@ class PacketCheckLimits(unittest.TestCase):
         self.assertIsNone(test2.limits.state)
         mock.assert_called_with(self.p, test2, "RED", 2, False)
 
+    def test_uses_the_state_colors_of_the_limits_set_and_falls_back_to_default(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0, "ERROR": 2}
+        test1.state_colors = {"ON": "GREEN", "OFF": "YELLOW"}
+        test1.limits.state_colors = {"TVAC": {"ON": "RED", "ERROR": "BLUE"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+
+        expected = [
+            (1, "DEFAULT", "GREEN"),
+            (1, "TVAC", "RED"),
+            (0, "TVAC", "YELLOW"),  # Not in TVAC so uses the DEFAULT color
+            (2, "DEFAULT", None),
+            (2, "TVAC", "BLUE"),
+            (1, "UNKNOWN", "GREEN"),  # A set without state colors uses DEFAULT
+        ]
+        for value, limits_set, state in expected:
+            self.p.write("TEST1", value)
+            self.p.check_limits(limits_set)
+            self.assertEqual(test1.limits.state, state, f"value {value} in {limits_set}")
+
+    def test_checks_an_item_whose_only_state_colors_are_in_a_limits_set(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.limits.state_colors = {"DEFAULT": {}, "TVAC": {"ON": "RED"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 1)
+        self.p.check_limits("DEFAULT")
+        self.assertIsNone(test1.limits.state)
+        self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.state, "RED")
+
+    def test_applies_persistence_to_state_colors(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.state_colors = {"ON": "GREEN", "OFF": "RED"}
+        test1.limits.state_colors = {"DEFAULT": {}}
+        test1.limits.persistence_setting = 3
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        mock = Mock()
+        self.p.limits_change_callback = mock
+
+        self.p.write("TEST1", 0)
+        self.p.check_limits()
+        self.p.check_limits()
+        mock.assert_not_called()
+        self.assertIsNone(test1.limits.state)
+        self.assertEqual(test1.limits.persistence_count, 2)
+
+        self.p.check_limits()
+        mock.assert_called_once_with(self.p, test1, None, "OFF", True)
+        self.assertEqual(test1.limits.state, "RED")
+        self.assertEqual(test1.limits.persistence_count, 0)
+
+        # A value back in the current state clears the persistence count
+        self.p.write("TEST1", 1)
+        self.p.check_limits()
+        self.assertEqual(test1.limits.persistence_count, 1)
+        self.p.write("TEST1", 0)
+        self.p.check_limits()
+        self.assertEqual(test1.limits.persistence_count, 0)
+
+        # ignore_persistence changes the state on the first sample
+        self.p.write("TEST1", 1)
+        self.p.check_limits("DEFAULT", True)
+        self.assertEqual(mock.call_count, 2)
+        mock.assert_called_with(self.p, test1, "RED", "ON", True)
+        self.assertEqual(test1.limits.state, "GREEN")
+
 
 class PacketCheckChangeLimits(unittest.TestCase):
     def setUp(self):

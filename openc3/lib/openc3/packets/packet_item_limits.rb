@@ -121,6 +121,15 @@ module OpenC3
     #   Negative values count down.
     attr_reader :sequence_step
 
+    # State colors for each limits set of an item with STATE, given as
+    # { LIMITS_SET => { STATE_NAME => COLOR } }. A set only holds the states
+    # whose color differs from the item's state_colors (the DEFAULT colors),
+    # so a state it doesn't list falls back to its DEFAULT color. The :DEFAULT
+    # set is always empty because its colors are the item's state_colors.
+    # nil if the item has no LIMITS keyword.
+    # @return [Hash{Symbol=>Hash{String=>Symbol}}, nil] State colors by limits set
+    attr_reader :state_colors
+
     # @return [Object, nil] Previous value used to evaluate change limits
     attr_accessor :last_value
 
@@ -140,6 +149,7 @@ module OpenC3
       @change_type = nil
       @change_color = nil
       @sequence_step = 1
+      @state_colors = nil
       @last_value = nil
       @last_stored_value = nil
     end
@@ -211,10 +221,21 @@ module OpenC3
       @sequence_step = sequence_step
     end
 
+    def state_colors=(state_colors)
+      if state_colors
+        raise ArgumentError, "state_colors must be a Hash but is a #{state_colors.class}" unless Hash === state_colors
+
+        @state_colors = state_colors.transform_values(&:clone)
+      else
+        @state_colors = nil
+      end
+    end
+
     # Make a light weight clone of this limits
     def clone
       limits = super()
       limits.values = self.values.clone if self.values
+      limits.state_colors = self.state_colors if self.state_colors
       limits.response = self.response.clone if self.response
       limits
     end
@@ -237,6 +258,9 @@ module OpenC3
         hash['change_color'] = self.change_color.to_s
         hash['sequence_step'] = self.sequence_step if self.change_type == :SEQUENCE
       end
+      if self.state_colors
+        hash['state_colors'] = self.state_colors.to_h { |limits_set, colors| [limits_set.to_s, colors.transform_values(&:to_s)] }
+      end
       hash
     end
 
@@ -252,6 +276,9 @@ module OpenC3
       limits.change_type = hash['change_type'].to_sym if hash['change_type']
       limits.change_color = hash['change_color'].to_sym if hash['change_color']
       limits.sequence_step = hash['sequence_step'] if hash['sequence_step']
+      if hash['state_colors']
+        limits.state_colors = hash['state_colors'].to_h { |limits_set, colors| [limits_set.to_sym, colors.transform_values(&:to_sym)] }
+      end
       limits
     end
   end

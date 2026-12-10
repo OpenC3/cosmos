@@ -194,6 +194,26 @@ module OpenC3
         expect(@l.persistence_count).to eql l2.persistence_count
         expect(@l.persistence_setting).to eql l2.persistence_setting
       end
+
+      it "duplicates the state colors of each limits set" do
+        @l.state_colors = { DEFAULT: {}, TVAC: { "ON" => :RED } }
+        l2 = @l.clone
+        expect(l2.state_colors).to eql @l.state_colors
+        l2.state_colors[:TVAC]["OFF"] = :GREEN
+        expect(@l.state_colors[:TVAC]).to eql({ "ON" => :RED })
+      end
+    end
+
+    describe "state_colors=" do
+      it "complains about state_colors that aren't Hashes" do
+        expect { @l.state_colors = [] }.to raise_error(ArgumentError, "state_colors must be a Hash but is a Array")
+      end
+
+      it "sets the state_colors to nil" do
+        @l.state_colors = { DEFAULT: {} }
+        @l.state_colors = nil
+        expect(@l.state_colors).to be_nil
+      end
     end
 
     describe "as_json" do
@@ -279,6 +299,14 @@ module OpenC3
         # We don't reconsitute the LimitsResponse
         expect(pil.persistence_setting).to eql @l.persistence_setting
         expect(pil.persistence_count).to eql @l.persistence_count
+      end
+
+      it "converts state colors from JSON" do
+        @l.state_colors = { DEFAULT: {}, TVAC: { "ON" => :RED, "OFF" => :BLUE } }
+        json = @l.as_json()
+        expect(json['state_colors']).to eql({ 'DEFAULT' => {}, 'TVAC' => { 'ON' => 'RED', 'OFF' => 'BLUE' } })
+        pil = PacketItemLimits.from_json(JSON.parse(JSON.generate(json)))
+        expect(pil.state_colors).to eql @l.state_colors
       end
     end
   end

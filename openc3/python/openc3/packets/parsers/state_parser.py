@@ -48,7 +48,7 @@ class StateParser:
             self.usage += "<HAZARDOUS / DISABLE_MESSAGES (Optional)> <Hazardous Description (Optional)>"
             self.parser.verify_num_parameters(2, 4, self.usage)
         else:
-            self.usage += "<COLOR: GREEN/YELLOW/RED (Optional)>"
+            self.usage += f"<COLOR: {'/'.join(PacketItem.VALID_STATE_COLORS)} (Optional)>"
             self.parser.verify_num_parameters(2, 3, self.usage)
 
     # self.param packet [Packet] The current packet
@@ -137,7 +137,9 @@ class StateParser:
                 self.usage,
             )
 
-        item.limits.enabled = True
+        # A LIMITS keyword sets whether limits are enabled
+        if item.limits.state_colors is None:
+            item.limits.enabled = True
         if item.state_colors is None:
             item.state_colors = {}
         item.state_colors[self._get_state_name()] = color

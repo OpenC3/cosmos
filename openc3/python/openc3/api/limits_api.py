@@ -336,9 +336,10 @@ def set_state_color(
 ) -> None:
     """Change the color of a telemetry item state in realtime.
 
-    Items with states use the state color (GREEN, YELLOW, RED) to determine
-    their limits state rather than numeric limits. Setting a color also
-    enables limits checking for the item.
+    Items with states use the state color (GREEN, YELLOW, RED, BLUE) to determine
+    their limits state rather than numeric limits. This sets the DEFAULT color,
+    which also applies in limits sets that don't give the state a color with
+    LIMITS_STATE. Setting a color also enables limits checking for the item.
 
     Args:
         target_name: Target name.
@@ -346,7 +347,7 @@ def set_state_color(
             contains the item.
         item_name: Item name.
         state_name: Name of the state to change, e.g. CONNECTED.
-        color: New color for the state: GREEN, YELLOW or RED. None clears the
+        color: New color for the state: GREEN, YELLOW, RED or BLUE. None clears the
             state color.
         scope: COSMOS scope.
 

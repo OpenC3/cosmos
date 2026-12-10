@@ -186,7 +186,7 @@ module OpenC3
           tf.unlink
         end
 
-        it "only allows GREEN YELLOW or RED" do
+        it "only allows GREEN YELLOW RED or BLUE" do
           tf = Tempfile.new('unittest')
           tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Description"'
           tf.puts '  APPEND_ITEM item1 8 UINT "state item"'
@@ -203,11 +203,12 @@ module OpenC3
           tf.puts '    STATE STATE1 1 RED'
           tf.puts '    STATE STATE2 2 YELLOW'
           tf.puts '    STATE STATE3 3 GREEN'
-          tf.puts '    STATE STATE4 4'
+          tf.puts '    STATE STATE4 4 BLUE'
+          tf.puts '    STATE STATE5 5'
           tf.close
           @pc.process_file(tf.path, "TGT1")
           index = 1
-          colors = [:RED, :YELLOW, :GREEN]
+          colors = [:RED, :YELLOW, :GREEN, :BLUE, nil]
           @pc.telemetry["TGT1"]["PKT1"].items["ITEM1"].states.each do |name, val|
             expect(name).to eql "STATE#{index}"
             expect(val).to eql index
