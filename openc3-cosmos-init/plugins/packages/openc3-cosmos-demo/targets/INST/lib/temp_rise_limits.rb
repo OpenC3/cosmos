@@ -15,7 +15,7 @@ require 'openc3/packets/custom_limits'
 
 # Custom limits which go YELLOW or RED when the value rises by more than a
 # given amount within a time window. For example:
-#   LIMITS TVAC 1 ENABLED temp_rise_limits.rb 1.5 2.0 60
+#   LIMITS TVAC 1 ENABLED CUSTOM temp_rise_limits.rb 1.5 2.0 60
 # goes YELLOW when the value is 1.5 above its lowest value in the last 60
 # seconds and RED when it is 2.0 above it.
 class TempRiseLimits < OpenC3::CustomLimits

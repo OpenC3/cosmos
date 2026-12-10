@@ -13,10 +13,10 @@
 
 module OpenC3
   # Custom limits decide the limits state of a telemetry item with user code.
-  # They are defined for a limits set with the LIMITS keyword by giving a
-  # filename in place of the limits values:
+  # They are defined for a limits set with the LIMITS keyword by giving
+  # CUSTOM and a filename in place of the limits values:
   #
-  #   LIMITS TVAC 1 ENABLED temp_rise_limits.rb 4.0 5.5 60
+  #   LIMITS TVAC 1 ENABLED CUSTOM temp_rise_limits.rb 1.5 2.0 60
   #
   # The parameters after the filename are passed to initialize. Subclass this
   # class and implement call. Do NOT use this class directly.

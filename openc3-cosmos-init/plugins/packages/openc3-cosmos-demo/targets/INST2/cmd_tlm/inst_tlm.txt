@@ -41,7 +41,7 @@ TELEMETRY <%= target_name %> HEALTH_STATUS BIG_ENDIAN "Health and status from th
     FORMAT_STRING "%0.3f"
     LIMITS DEFAULT 1 ENABLED -80.0 -70.0 60.0 80.0
     # Custom limits: YELLOW after rising 1.5 C and RED after rising 2.0 C within 60 seconds
-    LIMITS TVAC 1 ENABLED temp_rise_limits.py 1.5 2.0 60
+    LIMITS TVAC 1 ENABLED CUSTOM temp_rise_limits.py 1.5 2.0 60
   APPEND_ARRAY_ITEM ARY         8 UINT 80 "Array data"
     UNITS VOLTS V
   APPEND_ITEM DURATION 32 FLOAT "Most recent collect duration"

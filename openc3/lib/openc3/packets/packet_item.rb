@@ -450,7 +450,7 @@ module OpenC3
       end
       if @limits && @limits.custom
         @limits.custom.each do |limits_set, custom|
-          config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} #{custom.filename}"
+          config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} CUSTOM #{custom.filename}"
           custom.params.each { |param| config << " #{param.to_s.quote_if_necessary}" }
           config << "\n"
         end

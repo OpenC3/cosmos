@@ -44,8 +44,8 @@ module OpenC3
       end
 
       if custom_limits?
-        @usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <CUSTOM LIMITS FILENAME> <CUSTOM LIMITS SPECIFIC OPTIONS>"
-        @parser.verify_num_parameters(4, nil, @usage)
+        @usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> CUSTOM <CUSTOM LIMITS FILENAME> <CUSTOM LIMITS SPECIFIC OPTIONS>"
+        @parser.verify_num_parameters(5, nil, @usage)
       elsif change_limits?
         @usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <SEQUENCE/CHANGE/STATIC> <RED/YELLOW> <SEQUENCE STEP (Optional)>"
         @parser.verify_num_parameters(5, 6, @usage)
@@ -95,11 +95,11 @@ module OpenC3
 
     private
 
-    # @return [Boolean] Whether the LIMITS keyword defines custom limits with
-    #   a Ruby or Python filename rather than limits values
+    # @return [Boolean] Whether the LIMITS keyword defines custom limits
+    #   (CUSTOM followed by a Ruby or Python filename) rather than limits values
     def custom_limits?
       type = @parser.parameters[3]
-      type && type.match?(/\.(rb|py)\z/i) ? true : false
+      type && type.upcase == 'CUSTOM' ? true : false
     end
 
     def create_custom_limits(packet, item, warnings)
@@ -138,8 +138,8 @@ module OpenC3
 
     # @return [CustomLimits, PythonProxy] The custom limits object
     def load_custom_limits
-      filename = @parser.parameters[3]
-      params = @parser.parameters[4..-1]
+      filename = @parser.parameters[4]
+      params = @parser.parameters[5..-1]
       if @language == 'ruby'
         begin
           custom = OpenC3.require_class(filename).new(*params)

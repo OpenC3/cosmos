@@ -9,7 +9,6 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
-import re
 from typing import Any
 
 from openc3.packets.custom_limits import CustomLimits
@@ -44,8 +43,8 @@ class LimitsParser:
             raise self.parser.error("LIMITS only applies to telemetry items")
 
         if self._custom_limits():
-            self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <CUSTOM LIMITS FILENAME> <CUSTOM LIMITS SPECIFIC OPTIONS>"
-            self.parser.verify_num_parameters(4, None, self.usage)
+            self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> CUSTOM <CUSTOM LIMITS FILENAME> <CUSTOM LIMITS SPECIFIC OPTIONS>"
+            self.parser.verify_num_parameters(5, None, self.usage)
         elif self._change_limits():
             self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <SEQUENCE/CHANGE/STATIC> <RED/YELLOW> <SEQUENCE STEP (Optional)>"
             self.parser.verify_num_parameters(5, 6, self.usage)
@@ -100,10 +99,11 @@ class LimitsParser:
         """Return whether the LIMITS keyword defines custom limits.
 
         Returns:
-            True if the fourth parameter is a Ruby or Python filename rather than a limits value.
+            True if the fourth parameter is CUSTOM (followed by a Ruby or Python filename)
+            rather than a limits value.
         """
         params = self.parser.parameters
-        return len(params) > 3 and re.search(r"\.(rb|py)$", params[3], re.IGNORECASE) is not None
+        return len(params) > 3 and params[3].upper() == "CUSTOM"
 
     def _create_custom_limits(self, packet: Any, item: Any, warnings: list[str]) -> str:
         """Add custom limits for the limits set to the item.
@@ -166,8 +166,8 @@ class LimitsParser:
         Raises:
             ConfigParser.Error: If the class can't be loaded or isn't a CustomLimits.
         """
-        filename = self.parser.parameters[3]
-        params = self.parser.parameters[4:]
+        filename = self.parser.parameters[4]
+        params = self.parser.parameters[5:]
         try:
             klass = get_class_from_module(filename_to_module(filename), filename_to_class_name(filename))
             custom = klass(*params)

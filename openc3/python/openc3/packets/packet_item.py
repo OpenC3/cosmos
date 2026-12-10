@@ -469,7 +469,7 @@ class PacketItem(StructureItem):
                 config += "\n"
             if limits.custom:
                 for limits_set, custom in limits.custom.items():
-                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} {custom.filename}"
+                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} CUSTOM {custom.filename}"
                     for param in custom.params:
                         config += f" {quote_if_necessary(str(param))}"
                     config += "\n"

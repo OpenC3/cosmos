@@ -217,7 +217,7 @@ Usage: cli generate custom_limits <TARGET> <NAME>
 openc3-cosmos-gse % openc3.sh cli generate custom_limits GSE temp_rise
 Custom limits targets/GSE/lib/temp_rise_custom_limits.py successfully generated!
 To use the custom limits add the following to a telemetry item:
-  LIMITS <LIMITS SET> 1 ENABLED temp_rise_custom_limits.py <PARAMS...>
+  LIMITS <LIMITS SET> 1 ENABLED CUSTOM temp_rise_custom_limits.py <PARAMS...>
 ```
 
 For more information about custom limits and how to apply them, see the [LIMITS](/docs/configuration/telemetry#limits) keyword documentation.

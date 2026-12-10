@@ -911,7 +911,7 @@ module OpenC3
         template_source: 'custom_limits',
         class_var: 'custom_limits_class',
         usage_intro: 'To use the custom limits add the following to a telemetry item:',
-        usage_directive: 'LIMITS <LIMITS SET> 1 ENABLED %{basename} <PARAMS...>',
+        usage_directive: 'LIMITS <LIMITS SET> 1 ENABLED CUSTOM %{basename} <PARAMS...>',
         docs: 'https://docs.openc3.com/docs/configuration/telemetry#limits',
         help_example: 'TEMP_RISE',
       }

@@ -158,9 +158,9 @@ LIMITS:
     display them. They can only be defined in the DEFAULT limits set, can't be combined
     with numeric limits on the same item, and can't be changed with set_limits.
 
-    Custom limits decide the limits state with Ruby or Python code. Pass a filename ending
-    in .rb or .py, followed by any parameters for the class, in place of the limits values:
-    `LIMITS <Limits Set> <Persistence> <Initial State> <Filename> <Parameters...>`.
+    Custom limits decide the limits state with Ruby or Python code. Pass CUSTOM and the
+    filename of the class, followed by any parameters for the class, in place of the limits values:
+    `LIMITS <Limits Set> <Persistence> <Initial State> CUSTOM <Filename> <Parameters...>`.
     The class must subclass CustomLimits and implement `call(value, packet, item, limits_set)`,
     which returns RED, RED_HIGH, RED_LOW, YELLOW, YELLOW_HIGH, YELLOW_LOW, GREEN, GREEN_HIGH,
     GREEN_LOW, BLUE, or nil / None for no limits state. Persistence and the initial state work
@@ -190,7 +190,7 @@ LIMITS:
     LIMITS DEFAULT 1 ENABLED STATIC RED
     # Custom limits example (numeric DEFAULT limits plus custom TVAC limits)
     LIMITS DEFAULT 1 ENABLED -80.0 -70.0 60.0 80.0
-    LIMITS TVAC 1 ENABLED temp_rise_limits.rb 4.0 5.5 60
+    LIMITS TVAC 1 ENABLED CUSTOM temp_rise_limits.rb 1.5 2.0 60
   parameters:
     - name: Limits Set
       required: true
@@ -217,8 +217,8 @@ LIMITS:
         For change limits this is instead
         SEQUENCE, CHANGE, or STATIC followed by RED or YELLOW. SEQUENCE can also
         take an optional integer step (default 1). No other parameters are allowed.
-        For custom limits this is instead the Ruby or Python filename of the
-        custom limits class, followed by any parameters to pass to the class.
+        For custom limits this is instead CUSTOM followed by the Ruby or Python
+        filename of the custom limits class and any parameters to pass to the class.
       values: .+
     - name: Yellow Low Limit
       required: true

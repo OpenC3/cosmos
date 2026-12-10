@@ -674,7 +674,7 @@ class TestLimitsParserCustomLimits(unittest.TestCase):
         return [warning for warning in self.pc.warnings if "limits" in warning]
 
     def test_creates_custom_limits_for_the_limits_set(self):
-        item = self.parse_limits(f"LIMITS TVAC 2 DISABLED {CUSTOM_FILE} 1 2")
+        item = self.parse_limits(f"LIMITS TVAC 2 DISABLED CUSTOM {CUSTOM_FILE} 1 2")
         custom = item.limits.custom["TVAC"]
         self.assertEqual(custom.__class__.__name__, "MyCustomLimits")
         self.assertEqual(custom.args, ["1", "2"])
@@ -687,25 +687,27 @@ class TestLimitsParserCustomLimits(unittest.TestCase):
         self.assertIn("TVAC", self.pc.limits_sets)
 
     def test_creates_custom_limits_without_parameters(self):
-        item = self.parse_limits(f"LIMITS DEFAULT 1 ENABLED {CUSTOM_FILE}")
+        item = self.parse_limits(f"LIMITS DEFAULT 1 ENABLED CUSTOM {CUSTOM_FILE}")
         self.assertEqual(item.limits.custom["DEFAULT"].params, [])
         self.assertTrue(item.limits.enabled)
 
     def test_keeps_numeric_and_custom_limits_in_different_limits_sets(self):
-        item = self.parse_limits("LIMITS DEFAULT 1 ENABLED 1 2 6 7", f"LIMITS TVAC 1 ENABLED {CUSTOM_FILE}")
+        item = self.parse_limits("LIMITS DEFAULT 1 ENABLED 1 2 6 7", f"LIMITS TVAC 1 ENABLED CUSTOM {CUSTOM_FILE}")
         self.assertEqual(item.limits.values, {"DEFAULT": [1.0, 2.0, 6.0, 7.0]})
         self.assertEqual(list(item.limits.custom.keys()), ["TVAC"])
         self.assertEqual(self.limits_warnings(), [])
 
     def test_replaces_numeric_limits_in_the_same_limits_set_with_a_warning(self):
-        item = self.parse_limits("LIMITS DEFAULT 1 ENABLED 1 2 6 7", f"LIMITS DEFAULT 1 ENABLED {CUSTOM_FILE}")
+        item = self.parse_limits("LIMITS DEFAULT 1 ENABLED 1 2 6 7", f"LIMITS DEFAULT 1 ENABLED CUSTOM {CUSTOM_FILE}")
         self.assertIsNone(item.limits.values)
         self.assertEqual(list(item.limits.custom.keys()), ["DEFAULT"])
         self.assertIn("DEFAULT custom limits replace numeric limits", self.limits_warnings()[-1])
 
     def test_ignores_numeric_limits_after_custom_limits_in_the_same_limits_set(self):
         item = self.parse_limits(
-            f"LIMITS TVAC 1 ENABLED {CUSTOM_FILE}", "LIMITS TVAC 1 ENABLED 1 2 6 7", "LIMITS DEFAULT 1 ENABLED 1 2 6 7"
+            f"LIMITS TVAC 1 ENABLED CUSTOM {CUSTOM_FILE}",
+            "LIMITS TVAC 1 ENABLED 1 2 6 7",
+            "LIMITS DEFAULT 1 ENABLED 1 2 6 7",
         )
         self.assertEqual(item.limits.values, {"DEFAULT": [1.0, 2.0, 6.0, 7.0]})
         self.assertEqual(list(item.limits.custom.keys()), ["TVAC"])
@@ -714,7 +716,7 @@ class TestLimitsParserCustomLimits(unittest.TestCase):
         )
 
     def test_warns_if_settings_conflict_with_another_limits_set(self):
-        self.parse_limits("LIMITS DEFAULT 1 ENABLED 1 2 6 7", f"LIMITS TVAC 3 DISABLED {CUSTOM_FILE}")
+        self.parse_limits("LIMITS DEFAULT 1 ENABLED 1 2 6 7", f"LIMITS TVAC 3 DISABLED CUSTOM {CUSTOM_FILE}")
         warnings = self.limits_warnings()
         self.assertTrue(any("TVAC limits enable setting conflict with DEFAULT" in w for w in warnings))
         self.assertTrue(any("TVAC limits persistence setting conflict with DEFAULT" in w for w in warnings))
@@ -723,20 +725,22 @@ class TestLimitsParserCustomLimits(unittest.TestCase):
         with self.assertRaisesRegex(
             ConfigParser.Error, "already has CHANGE limits and can't also define custom LIMITS"
         ):
-            self.parse_limits("LIMITS DEFAULT 1 ENABLED CHANGE RED", f"LIMITS TVAC 1 ENABLED {CUSTOM_FILE}")
+            self.parse_limits("LIMITS DEFAULT 1 ENABLED CHANGE RED", f"LIMITS TVAC 1 ENABLED CUSTOM {CUSTOM_FILE}")
         self.pc = PacketConfig()
         with self.assertRaisesRegex(ConfigParser.Error, "already has LIMITS defined"):
-            self.parse_limits(f"LIMITS TVAC 1 ENABLED {CUSTOM_FILE}", "LIMITS DEFAULT 1 ENABLED CHANGE RED")
+            self.parse_limits(f"LIMITS TVAC 1 ENABLED CUSTOM {CUSTOM_FILE}", "LIMITS DEFAULT 1 ENABLED CHANGE RED")
 
     def test_complains_if_applied_to_a_command(self):
         with self.assertRaisesRegex(ConfigParser.Error, "LIMITS only applies to telemetry items"):
-            self.parse_limits(f"LIMITS DEFAULT 1 ENABLED {CUSTOM_FILE}", cmd_or_tlm="COMMAND")
+            self.parse_limits(f"LIMITS DEFAULT 1 ENABLED CUSTOM {CUSTOM_FILE}", cmd_or_tlm="COMMAND")
 
     def test_writes_custom_limits_in_to_config_and_as_json(self):
-        item = self.parse_limits("LIMITS DEFAULT 2 ENABLED 1 2 6 7", f'LIMITS TVAC 2 ENABLED {CUSTOM_FILE} 1 "a b"')
+        item = self.parse_limits(
+            "LIMITS DEFAULT 2 ENABLED 1 2 6 7", f'LIMITS TVAC 2 ENABLED CUSTOM {CUSTOM_FILE} 1 "a b"'
+        )
         config = item.to_config("TELEMETRY", "BIG_ENDIAN")
         self.assertIn("LIMITS DEFAULT 2 ENABLED 1.0 2.0 6.0 7.0\n", config)
-        self.assertIn(f'LIMITS TVAC 2 ENABLED {CUSTOM_FILE} 1 "a b"\n', config)
+        self.assertIn(f'LIMITS TVAC 2 ENABLED CUSTOM {CUSTOM_FILE} 1 "a b"\n', config)
         json = item.as_json()
         self.assertTrue(json["limits"]["enabled"])
         self.assertEqual(json["limits"]["persistence_setting"], 2)
@@ -756,13 +760,25 @@ class TestLimitsParserCustomLimits(unittest.TestCase):
         self.assertTrue(reparsed.limits.enabled)
 
     def test_writes_custom_only_limits_in_as_json(self):
-        item = self.parse_limits(f"LIMITS DEFAULT 3 DISABLED {CUSTOM_FILE}")
+        item = self.parse_limits(f"LIMITS DEFAULT 3 DISABLED CUSTOM {CUSTOM_FILE}")
         json = item.as_json()
         self.assertFalse(json["limits"]["enabled"])
         self.assertEqual(json["limits"]["persistence_setting"], 3)
         self.assertEqual(json["limits"]["DEFAULT"]["custom"], "MyCustomLimits")
-        self.assertIn(f"LIMITS DEFAULT 3 DISABLED {CUSTOM_FILE}\n", item.to_config("TELEMETRY", "BIG_ENDIAN"))
+        self.assertIn(f"LIMITS DEFAULT 3 DISABLED CUSTOM {CUSTOM_FILE}\n", item.to_config("TELEMETRY", "BIG_ENDIAN"))
+
+    def test_accepts_a_lower_case_custom_keyword(self):
+        item = self.parse_limits(f"LIMITS TVAC 1 ENABLED custom {CUSTOM_FILE}")
+        self.assertEqual(type(item.limits.custom["TVAC"]).__name__, "MyCustomLimits")
+
+    def test_complains_if_custom_has_no_filename(self):
+        with self.assertRaisesRegex(ConfigParser.Error, "Not enough parameters for LIMITS"):
+            self.parse_limits("LIMITS TVAC 1 ENABLED CUSTOM")
+
+    def test_doesnt_treat_a_filename_without_custom_as_custom_limits(self):
+        with self.assertRaisesRegex(ConfigParser.Error, "Not enough parameters for LIMITS"):
+            self.parse_limits(f"LIMITS TVAC 1 ENABLED {CUSTOM_FILE}")
 
     def test_complains_if_the_class_cant_be_loaded(self):
         with self.assertRaisesRegex(ConfigParser.Error, "does_not_exist_limits"):
-            self.parse_limits("LIMITS DEFAULT 1 ENABLED does_not_exist_limits.py")
+            self.parse_limits("LIMITS DEFAULT 1 ENABLED CUSTOM does_not_exist_limits.py")
