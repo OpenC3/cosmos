@@ -436,7 +436,8 @@ module OpenC3
         @limits.values.each do |limits_set, limits_values|
           # Undefined red and yellow limits are written as NONE
           red_yellow = limits_values[0..3].map { |value| value.nil? ? 'NONE' : value }.join(' ')
-          config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} #{red_yellow}"
+          # Limits set names can contain spaces when quoted in the config
+          config << "    LIMITS #{limits_set.to_s.quote_if_necessary} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} #{red_yellow}"
           if limits_values[4] && limits_values[5]
             config << " #{limits_values[4]} #{limits_values[5]}\n"
           else
@@ -450,7 +451,7 @@ module OpenC3
       elsif limits_state_colors
         # The DEFAULT colors were written on the STATE lines above
         @limits.state_colors.each do |limits_set, colors|
-          config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'}\n"
+          config << "    LIMITS #{limits_set.to_s.quote_if_necessary} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'}\n"
           colors.each do |state_name, color|
             config << "      LIMITS_STATE #{state_name.to_s.quote_if_necessary} #{color}\n"
           end

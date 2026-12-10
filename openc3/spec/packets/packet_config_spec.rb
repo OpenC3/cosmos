@@ -166,6 +166,29 @@ module OpenC3
         FileUtils.rm_rf(File.join(OpenC3::USERPATH, 'TGT1'))
       end
 
+      it "quotes limits set names with spaces when outputting definitions" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'TELEMETRY TGT1 PKT1 BIG_ENDIAN "Telemetry"'
+        tf.puts '  APPEND_ITEM TEMP 16 INT "Temp"'
+        tf.puts '    LIMITS DEFAULT 1 ENABLED -80 -70 60 80'
+        tf.puts '    LIMITS "Thermal vac" 1 ENABLED -50 -40 40 50'
+        tf.puts '  APPEND_ITEM MODE 8 UINT "Mode"'
+        tf.puts '    STATE ON 1 GREEN'
+        tf.puts '    STATE OFF 0 YELLOW'
+        tf.puts '    LIMITS "Thermal vac" 1 ENABLED'
+        tf.puts '      LIMITS_STATE ON RED'
+        tf.close
+        @pc.process_file(tf.path, "TGT1")
+        @pc.to_config(OpenC3::USERPATH)
+        pc = PacketConfig.new
+        pc.process_file(File.join(OpenC3::USERPATH, 'TGT1', 'cmd_tlm', 'tgt1_tlm.txt'), "TGT1")
+        packet = pc.telemetry["TGT1"]["PKT1"]
+        expect(packet.get_item("TEMP").limits.values).to eql({ DEFAULT: [-80.0, -70.0, 60.0, 80.0], "THERMAL VAC": [-50.0, -40.0, 40.0, 50.0] })
+        expect(packet.get_item("MODE").limits.state_colors).to eql({ "THERMAL VAC": { "ON" => :RED } })
+        tf.unlink
+        FileUtils.rm_rf(File.join(OpenC3::USERPATH, 'TGT1'))
+      end
+
       context "with all telemetry keywords" do
         before(:all) do
           # top level keywords

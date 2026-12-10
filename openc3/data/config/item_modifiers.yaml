@@ -213,7 +213,8 @@ LIMITS:
       required: true
       description: Name of the limits set. The DEFAULT set is optional so an
         item can have limits only in named sets, in which case it has no limits
-        state while another set is active. If you have no unique limits sets use
+        state while another set is active. Limits set names are uppercased, and a
+        name with spaces must be quoted. If you have no unique limits sets use
         the keyword DEFAULT.
       values: .+
     - name: Persistence

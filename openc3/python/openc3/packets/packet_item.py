@@ -470,7 +470,8 @@ class PacketItem(StructureItem):
                 for limits_set, limits_values in limits.values.items():
                     # Undefined red and yellow limits are written as NONE
                     red_yellow = " ".join("NONE" if value is None else str(value) for value in limits_values[0:4])
-                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} {red_yellow}"
+                    # Limits set names can contain spaces when quoted in the config
+                    config += f"    LIMITS {quote_if_necessary(limits_set)} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} {red_yellow}"
                     if len(limits_values) > 4 and limits_values[4] is not None and limits_values[5] is not None:
                         config += f" {limits_values[4]} {limits_values[5]}\n"
                     else:
@@ -483,7 +484,7 @@ class PacketItem(StructureItem):
             elif limits.state_colors is not None:
                 # The DEFAULT colors were written on the STATE lines above
                 for limits_set, colors in limits.state_colors.items():
-                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'}\n"
+                    config += f"    LIMITS {quote_if_necessary(limits_set)} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'}\n"
                     for state_name, color in colors.items():
                         config += f"      LIMITS_STATE {quote_if_necessary(state_name)} {color}\n"
             if limits.response:
