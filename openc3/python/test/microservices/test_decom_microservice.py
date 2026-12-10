@@ -20,6 +20,7 @@ from unittest.mock import Mock, patch
 
 from openc3.api.tlm_api import tlm
 from openc3.microservices.decom_microservice import DecomMicroservice
+from openc3.packets.custom_limits import CustomLimits
 from openc3.microservices.interface_decom_common import handle_inject_tlm_with_ack
 from openc3.models.microservice_model import MicroserviceModel
 from openc3.models.target_model import TargetModel
@@ -235,6 +236,30 @@ class TestDecomMicroservice(unittest.TestCase):
                 self.assertIn("INST HEALTH_STATUS COLLECTS = False is RED (SEQUENCE)", stdout.getvalue())
         finally:
             item.limits.change_type = None
+            item.limits.state = None
+
+    def test_limits_change_includes_the_custom_limits_class_name(self):
+        class TempRiseLimits(CustomLimits):
+            pass
+
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        packet.received_time = datetime.now(timezone.utc)
+        item = packet.get_item("TEMP1")
+        original = item.limits.values
+        item.limits.custom = {"DEFAULT": TempRiseLimits()}
+        item.limits.values = {"TVAC": [-80.0, -30.0, 30.0, 80.0]}
+        item.limits.state = "RED"
+        try:
+            for stdout in capture_io():
+                self.dm.limits_change_callback(packet, item, "GREEN", 5, True)
+                self.assertIn("INST HEALTH_STATUS TEMP1 = 5 is RED (TempRiseLimits)", stdout.getvalue())
+            item.limits.state = None
+            self.dm.limits_change_callback(packet, item, "RED", None, False)
+            events = LimitsEventTopic.read(0, scope="DEFAULT")
+            self.assertEqual(events[-1][1]["message"], "INST HEALTH_STATUS TEMP1 has no TempRiseLimits limits state")
+        finally:
+            item.limits.custom = None
+            item.limits.values = original
             item.limits.state = None
 
     @patch("openc3.microservices.decom_microservice.System.limits_set")

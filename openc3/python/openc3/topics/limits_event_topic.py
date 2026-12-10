@@ -524,6 +524,15 @@ class LimitsEventTopic(Topic):
                                 f"Ignoring saved {limits_set} limits settings for {target_name} {packet_name} {item_name} which has {change_type} limits"
                             )
                             continue
+                        if (
+                            packet_item is not None
+                            and packet_item.limits.custom
+                            and limits_set in packet_item.limits.custom
+                        ):
+                            Logger.warn(
+                                f"Ignoring saved {limits_set} limits settings for {target_name} {packet_name} {item_name} which has custom limits"
+                            )
+                            continue
                         System.limits.set(
                             target_name,
                             packet_name,

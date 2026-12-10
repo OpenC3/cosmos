@@ -206,6 +206,15 @@ module OpenC3
         expect { @limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4, nil, nil, :DEFAULT) }.to raise_error(RuntimeError, "Cannot set numeric limits on TGT1 PKT1 ITEM5 which has SEQUENCE limits")
       end
 
+      it "complains about a limits set with custom limits" do
+        item = @tlm.packet("TGT1", "PKT1").get_item("ITEM5")
+        item.limits.custom = { TVAC: CustomLimits.new }
+        expect { @limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4, nil, nil, :TVAC) }.to raise_error(RuntimeError, "Cannot set numeric limits on TGT1 PKT1 ITEM5 which has custom limits in TVAC")
+        expect(@limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4, nil, nil, :DEFAULT)).to eql [:DEFAULT, 1, true, 1.0, 2.0, 3.0, 4.0, nil, nil]
+      ensure
+        item&.limits&.custom = nil
+      end
+
       it "sets a limits set on an item without DEFAULT limits" do
         expect(@limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4)).to eql [:CUSTOM, 1, true, 1.0, 2.0, 3.0, 4.0, nil, nil]
         expect(@tlm.packet("TGT1", "PKT1").get_item("ITEM5").limits.values).to eql({ CUSTOM: [1.0, 2.0, 3.0, 4.0] })

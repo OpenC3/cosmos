@@ -28,6 +28,7 @@ from openc3.microservices.interface_decom_common import (
 from openc3.microservices.interface_microservice import InterfaceMicroservice
 from openc3.microservices.microservice import Microservice
 from openc3.models.target_model import TargetModel
+from openc3.packets.packet_item_limits import PacketItemLimits
 from openc3.system.system import System
 from openc3.top_level import kill_thread
 from openc3.topics.limits_event_topic import LimitsEventTopic
@@ -386,16 +387,22 @@ class DecomMicroservice(Microservice):
             packet_time = packet.packet_time
         else:
             packet_time = datetime.now(timezone.utc)
-        if item.limits.state is None and item.limits.enabled and item.limits.values:
+        custom = item.limits.custom_for(System.limits_set())
+        if item.limits.state is None and item.limits.enabled and custom is not None:
+            # Custom limits returned no limits state (or failed)
+            message = f"{packet.target_name} {packet.packet_name} {item.name} has no {PacketItemLimits.custom_name(custom)} limits state"
+        elif item.limits.state is None and item.limits.enabled and (item.limits.values or item.limits.custom):
             # Items don't have to define DEFAULT so an enabled item can have no
             # limits in the current limits set, which clears its state
             message = f"{packet.target_name} {packet.packet_name} {item.name} has no {System.limits_set()} limits"
         elif value is not None:
             message = f"{packet.target_name} {packet.packet_name} {item.name} = {value} is {item.limits.state}"
             values = None
-            if item.limits.values:
+            if item.limits.values and custom is None:
                 values = item.limits.values.get(System.limits_set()) or item.limits.values.get("DEFAULT")
-            if values:
+            if custom is not None:
+                message += f" ({PacketItemLimits.custom_name(custom)})"
+            elif values:
                 # Check if the state is RED_LOW, YELLOW_LOW, YELLOW_HIGH, RED_HIGH, GREEN_LOW, GREEN_HIGH
                 if DecomMicroservice.LIMITS_STATE_INDEX.get(item.limits.state, None) is not None:
                     # Directly index into the values and return the value

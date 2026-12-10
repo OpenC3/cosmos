@@ -211,6 +211,31 @@ module OpenC3
         item&.limits&.state = nil
       end
 
+      it "includes the class name for custom limits" do
+        item = nil
+        packet = System.telemetry.packet('INST', 'HEALTH_STATUS')
+        packet.received_time = Time.now.sys
+        item = packet.get_item("TEMP1")
+        stub_const("OpenC3::TempRiseLimits", Class.new(CustomLimits))
+        item.limits.custom = { DEFAULT: TempRiseLimits.new }
+        original = item.limits.values
+        item.limits.values = { TVAC: [-80.0, -30.0, 30.0, 80.0] }
+        item.limits.state = :RED
+        capture_io do |stdout|
+          @dm.limits_change_callback(packet, item, :GREEN, 5, true)
+          expect(stdout.string).to include("INST HEALTH_STATUS TEMP1 = 5 is RED (TempRiseLimits)")
+        end
+        item.limits.state = nil
+        capture_io do |_stdout|
+          @dm.limits_change_callback(packet, item, :RED, nil, false)
+          expect(LimitsEventTopic.read(0, scope: 'DEFAULT')[-1][1]['message']).to eql "INST HEALTH_STATUS TEMP1 has no TempRiseLimits limits state"
+        end
+      ensure
+        item&.limits&.custom = nil
+        item&.limits&.values = original if item
+        item&.limits&.state = nil
+      end
+
       it "falls back to DEFAULT limits set for GREEN and BLUE states" do
         packet = System.telemetry.packet('INST', 'HEALTH_STATUS')
         packet.received_time = Time.now.sys

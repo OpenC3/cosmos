@@ -282,17 +282,23 @@ module OpenC3
       else
         packet_time = Time.now.utc
       end
-      if item.limits.state.nil? && item.limits.enabled && item.limits.values
+      custom = item.limits.custom_for(System.limits_set)
+      if item.limits.state.nil? && item.limits.enabled && custom
+        # Custom limits returned no limits state (or failed)
+        message = "#{packet.target_name} #{packet.packet_name} #{item.name} has no #{PacketItemLimits.custom_name(custom)} limits state"
+      elsif item.limits.state.nil? && item.limits.enabled && (item.limits.values || item.limits.custom)
         # Items don't have to define DEFAULT so an enabled item can have no
         # limits in the current limits set, which clears its state
         message = "#{packet.target_name} #{packet.packet_name} #{item.name} has no #{System.limits_set} limits"
       elsif !value.nil?
         message = "#{packet.target_name} #{packet.packet_name} #{item.name} = #{value} is #{item.limits.state}"
         values = nil
-        if item.limits.values
+        if item.limits.values && !custom
           values = item.limits.values[System.limits_set] || item.limits.values[:DEFAULT]
         end
-        if values
+        if custom
+          message += " (#{PacketItemLimits.custom_name(custom)})"
+        elsif values
           # Check if the state is RED_LOW, YELLOW_LOW, YELLOW_HIGH, RED_HIGH, GREEN_LOW, GREEN_HIGH
           if LIMITS_STATE_INDEX[item.limits.state]
             # Directly index into the values and return the value

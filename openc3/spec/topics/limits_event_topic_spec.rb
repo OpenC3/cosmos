@@ -407,6 +407,24 @@ module OpenC3
         expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP1")).to be false
       end
 
+      it "ignores saved numeric settings for limits sets with custom limits" do
+        limits = nil
+        limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
+        custom = CustomLimits.new
+        limits.custom = { CUSTOM: custom }
+        numeric = { 'red_low' => -50.0, 'yellow_low' => -40.0, 'yellow_high' => 40.0, 'red_high' => 50.0 }
+        settings = JSON.generate({ 'CUSTOM' => numeric, 'TVAC' => numeric, 'persistence_setting' => 1, 'enabled' => true })
+        Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1", settings)
+        expect(Logger).to receive(:warn).with(/Ignoring saved CUSTOM limits settings for INST HEALTH_STATUS TEMP1 which has custom limits/)
+        allow(Logger).to receive(:warn)
+        LimitsEventTopic.resync_system(scope: "DEFAULT")
+        expect(limits.custom[:CUSTOM]).to be custom
+        expect(limits.values).not_to have_key(:CUSTOM)
+        expect(limits.values[:TVAC]).to eql [-50.0, -40.0, 40.0, 50.0]
+      ensure
+        limits&.custom = nil
+      end
+
       it "ignores saved numeric settings for items with change limits" do
         limits = nil
         limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits

@@ -125,6 +125,8 @@ module OpenC3
       else
         limits_set = System.limits_set
       end
+      raise "Cannot set numeric limits on #{target_name} #{packet_name} #{item_name} which has custom limits in #{limits_set}" if limits.custom&.key?(limits_set)
+
       # Items don't have to define the DEFAULT limits set
       limits.values = {} unless limits.values
       limits_for_set = limits.values[limits_set]

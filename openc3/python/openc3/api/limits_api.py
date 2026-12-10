@@ -287,6 +287,11 @@ def set_limits(
             raise RuntimeError(
                 f"Cannot set_limits on item '{target_name} {name} {item_name}' with {default['change_type']} limits"
             )
+        existing = item["limits"].get(str(limits_set))
+        if isinstance(existing, dict) and existing.get("custom"):
+            raise RuntimeError(
+                f"Cannot set_limits on item '{target_name} {name} {item_name}' with custom limits in {limits_set}"
+            )
         items.append((name, packet, item))
     for name, packet, item in items:
         if persistence:

@@ -16,6 +16,7 @@ from openc3.packets.limits import Limits
 from openc3.packets.packet_config import PacketConfig
 from openc3.packets.telemetry import Telemetry
 from openc3.system.system import System
+from openc3.packets.custom_limits import CustomLimits
 from test.test_helper import mock_redis, setup_system
 
 
@@ -175,6 +176,18 @@ class TestLimits(unittest.TestCase):
             RuntimeError, "Cannot set numeric limits on TGT1 PKT1 ITEM5 which has SEQUENCE limits"
         ):
             self.limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4, None, None, "DEFAULT")
+
+    def test_set_complains_about_a_limits_set_with_custom_limits(self):
+        item = self.tlm.packet("TGT1", "PKT1").get_item("ITEM5")
+        item.limits.custom = {"TVAC": CustomLimits()}
+        try:
+            with self.assertRaisesRegex(
+                RuntimeError, "Cannot set numeric limits on TGT1 PKT1 ITEM5 which has custom limits in TVAC"
+            ):
+                self.limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4, None, None, "TVAC")
+            self.limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4, None, None, "DEFAULT")
+        finally:
+            item.limits.custom = None
 
     def test_sets_limits_for_an_item(self):
         self.assertEqual(

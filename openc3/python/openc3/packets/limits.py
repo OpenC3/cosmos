@@ -137,6 +137,10 @@ class Limits:
             limits_set = str(limits_set).upper()
         else:
             limits_set = self.system.limits_set()
+        if limits.custom and limits_set in limits.custom:
+            raise RuntimeError(
+                f"Cannot set numeric limits on {target_name} {packet_name} {item_name} which has custom limits in {limits_set}"
+            )
         # Items don't have to define the DEFAULT limits set
         if limits.values is None:
             limits.values = {}

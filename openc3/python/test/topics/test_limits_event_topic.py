@@ -13,7 +13,9 @@ import json
 import unittest
 from unittest.mock import *
 
+from openc3.packets.custom_limits import CustomLimits
 from openc3.topics.limits_event_topic import LimitsEventTopic
+from openc3.utilities.logger import Logger
 from openc3.topics.topic import Topic
 from test.test_helper import *
 
@@ -748,6 +750,29 @@ class TestLimitsEventTopic(unittest.TestCase):
         self.assertFalse(Store.hexists("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP2"))
         self.assertEqual(Store.hget("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP3"), b"RED_HIGH")
         self.assertEqual(LimitsEventTopic.out_of_limits("DEFAULT"), [["INST", "HEALTH_STATUS", "TEMP3", "RED_HIGH"]])
+
+    def test_resync_system_ignores_saved_numeric_settings_for_limits_sets_with_custom_limits(self):
+        limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
+        custom = CustomLimits()
+        limits.custom = {"CUSTOM": custom}
+        try:
+            numeric = {"red_low": -50.0, "yellow_low": -40.0, "yellow_high": 40.0, "red_high": 50.0}
+            Store.hset(
+                "DEFAULT__current_limits_settings",
+                "INST__HEALTH_STATUS__TEMP1",
+                json.dumps({"CUSTOM": numeric, "TVAC": numeric, "persistence_setting": 1, "enabled": True}),
+            )
+            with patch.object(Logger.instance(), "warn") as warn:
+                LimitsEventTopic.resync_system("DEFAULT")
+            messages = [call[0][0] for call in warn.call_args_list]
+            self.assertIn(
+                "Ignoring saved CUSTOM limits settings for INST HEALTH_STATUS TEMP1 which has custom limits", messages
+            )
+            self.assertIs(limits.custom["CUSTOM"], custom)
+            self.assertNotIn("CUSTOM", limits.values)
+            self.assertEqual(limits.values["TVAC"][0:4], [-50.0, -40.0, 40.0, 50.0])
+        finally:
+            limits.custom = None
 
     def test_resync_system_ignores_saved_numeric_settings_for_items_with_change_limits(self):
         limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
