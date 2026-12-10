@@ -1721,6 +1721,170 @@ module OpenC3
         end
       end
 
+      context "with custom limits" do
+        let(:custom_class) do
+          Class.new(CustomLimits) do
+            attr_accessor :states, :calls, :resets
+
+            def initialize
+              super()
+              @states = []
+              @calls = []
+              @resets = 0
+            end
+
+            def call(value, packet, item, limits_set)
+              @calls << [value, packet, item, limits_set]
+              state = @states.shift
+              raise state if state.is_a?(String)
+
+              state
+            end
+
+            def reset
+              @resets += 1
+            end
+          end
+        end
+
+        before(:each) do
+          @changes = []
+          @p.limits_change_callback = ->(_packet, item, old_state, _value, _log_change) { @changes << [old_state, item.limits.state] }
+          @test1 = @p.get_item("TEST1")
+          @custom = custom_class.new
+        end
+
+        def set_custom_limits(custom, numeric = nil, persistence = 1)
+          @test1.limits.custom = custom
+          @test1.limits.values = numeric
+          @test1.limits.persistence_setting = persistence
+          @test1.limits.enabled = true
+          @p.update_limits_items_cache(@test1)
+        end
+
+        it "uses the custom limits for their limits set" do
+          set_custom_limits({ TVAC: @custom }, { DEFAULT: [1, 2, 4, 5] })
+          @custom.states = [:RED_HIGH]
+          @p.write("TEST1", 3)
+          @p.check_limits(:TVAC)
+          expect(@test1.limits.state).to eql :RED_HIGH
+          expect(@custom.calls.length).to eql 1
+          value, packet, item, limits_set = @custom.calls[0]
+          expect([value, packet, item, limits_set]).to eql [3, @p, @test1, :TVAC]
+        end
+
+        it "uses the numeric limits in other limits sets" do
+          set_custom_limits({ TVAC: @custom }, { DEFAULT: [1, 2, 4, 5] })
+          @p.write("TEST1", 3)
+          @p.check_limits(:DEFAULT)
+          expect(@test1.limits.state).to eql :GREEN
+          expect(@custom.calls).to be_empty
+        end
+
+        it "falls back to DEFAULT custom limits" do
+          set_custom_limits({ DEFAULT: @custom })
+          @custom.states = [:YELLOW]
+          @p.write("TEST1", 3)
+          @p.check_limits(:TVAC)
+          expect(@test1.limits.state).to eql :YELLOW
+          expect(@custom.calls[0][3]).to eql :DEFAULT
+        end
+
+        it "applies persistence" do
+          set_custom_limits({ DEFAULT: @custom }, nil, 2)
+          @custom.states = [:RED, :RED]
+          @p.check_limits
+          expect(@test1.limits.state).to be_nil
+          @p.check_limits
+          expect(@test1.limits.state).to eql :RED
+          expect(@changes).to eql [[nil, :RED]]
+        end
+
+        it "isn't called while limits are disabled" do
+          set_custom_limits({ DEFAULT: @custom })
+          @test1.limits.enabled = false
+          @p.check_limits
+          expect(@custom.calls).to be_empty
+        end
+
+        it "resets every custom limits object and clears the state when limits are disabled" do
+          other = custom_class.new
+          set_custom_limits({ DEFAULT: @custom, TVAC: other })
+          @custom.states = [:RED]
+          @p.check_limits
+          @p.disable_limits("TEST1")
+          expect(@custom.resets).to eql 1
+          expect(other.resets).to eql 1
+          expect(@test1.limits.state).to be_nil
+        end
+
+        it "skips Python custom limits when disabling limits" do
+          set_custom_limits({ DEFAULT: PythonProxy.new('CustomLimits', 'my_limits.py') })
+          expect(Logger).not_to receive(:error)
+          @p.disable_limits("TEST1")
+          expect(@test1.limits.enabled).to be false
+        end
+
+        it "logs an error from reset and still disables limits" do
+          set_custom_limits({ DEFAULT: @custom })
+          allow(@custom).to receive(:reset).and_raise("bad reset")
+          expect(Logger).to receive(:error).with(/TGT PKT TEST1 custom limits reset failed: bad reset/)
+          @p.disable_limits("TEST1")
+          expect(@test1.limits.enabled).to be false
+        end
+
+        it "clears the state and logs once a minute for an invalid state" do
+          set_custom_limits({ DEFAULT: @custom })
+          @custom.states = [:RED, :PURPLE, 'GREEN']
+          expect(Logger).to receive(:error).with(/TGT PKT TEST1 custom limits .* returned invalid limits state :PURPLE/).once
+          @p.check_limits
+          expect(@test1.limits.state).to eql :RED
+          @p.check_limits
+          expect(@test1.limits.state).to be_nil
+          @p.check_limits
+          expect(@test1.limits.state).to be_nil
+        end
+
+        it "clears the state and logs when the custom limits raise" do
+          set_custom_limits({ DEFAULT: @custom })
+          @custom.states = [:RED, 'broken', 'broken']
+          expect(Logger).to receive(:error).with(/TGT PKT TEST1 custom limits .* failed: broken/).once
+          @p.check_limits
+          @p.check_limits
+          expect(@test1.limits.state).to be_nil
+          @p.check_limits
+          expect(@test1.limits.state).to be_nil
+        end
+
+        it "logs again after a minute" do
+          set_custom_limits({ DEFAULT: @custom })
+          @custom.states = ['broken', 'broken']
+          expect(Logger).to receive(:error).twice
+          now = Time.now
+          allow(Time).to receive(:now).and_return(now)
+          @p.check_limits
+          allow(Time).to receive(:now).and_return(now + 61)
+          @p.check_limits
+        end
+
+        it "keeps the state of items with custom limits for the new limits set" do
+          other = @p.get_item("TEST2")
+          other_custom = custom_class.new
+          other.limits.custom = { TVAC: other_custom }
+          other.limits.enabled = true
+          @p.update_limits_items_cache(other)
+          set_custom_limits({ DEFAULT: @custom })
+          @custom.states = [:RED]
+          other_custom.states = [:RED]
+          @p.check_limits(:TVAC)
+          expect(@test1.limits.state).to eql :RED
+          expect(other.limits.state).to eql :RED
+          @p.clear_limits_states_without_set(:SAFE)
+          expect(@test1.limits.state).to eql :RED
+          expect(other.limits.state).to be_nil
+        end
+      end
+
       context "with change limits" do
         before(:each) do
           @states = []

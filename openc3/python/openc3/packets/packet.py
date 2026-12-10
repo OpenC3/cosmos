@@ -16,6 +16,7 @@ import base64
 import copy
 import datetime
 import hashlib
+import time
 import traceback
 from typing import Any
 
@@ -945,6 +946,7 @@ class Packet(Structure):
         # Forget the previous values so change limits restart cleanly when re-enabled
         item.limits.last_value = None
         item.limits.last_stored_value = None
+        self._reset_custom_limits(item)
         # Only report an actual change. Disabling an item that is already disabled
         # (None) must not fire the callback, because sync_system re-disables every
         # persisted-disabled item and each callback publishes a limits event.
@@ -973,13 +975,78 @@ class Packet(Structure):
         try:
             for item in self.limits_items:
                 values = item.limits.values
-                if values is None:
+                custom = item.limits.custom
+                if values is None and custom is None:
                     continue
-                if values.get(limits_set) is not None or values.get("DEFAULT") is not None:
+                if values and (values.get(limits_set) is not None or values.get("DEFAULT") is not None):
+                    continue
+                if custom and (custom.get(limits_set) is not None or custom.get("DEFAULT") is not None):
                     continue
                 self._clear_limits_state(item)
         finally:
             self.stored = stored
+
+    CUSTOM_LIMITS_ERROR_LOG_PERIOD = 60.0
+
+    def handle_limits_custom(
+        self, item: Any, value: Any, custom: Any, limits_set: str, ignore_persistence: bool
+    ) -> None:
+        """Determine the limits state of an item by calling its custom limits.
+
+        Errors and invalid states clear the limits state and are logged at most
+        once a minute per item so a broken class doesn't flood the log.
+
+        Args:
+            item: The packet item being checked.
+            value: The converted item value.
+            custom: The CustomLimits object for the limits set.
+            limits_set: The limits set being checked.
+            ignore_persistence: Whether to ignore persistence.
+        """
+        try:
+            limits_state = custom.call(value, self, item, limits_set)
+            if limits_state not in PacketItemLimits.CUSTOM_STATES:
+                self._log_custom_limits_error(
+                    item, f"{PacketItemLimits.custom_name(custom)} returned invalid limits state {limits_state!r}"
+                )
+                limits_state = None
+        except Exception as error:
+            self._log_custom_limits_error(item, f"{PacketItemLimits.custom_name(custom)} failed: {error}")
+            limits_state = None
+
+        if limits_state is None:
+            self._clear_limits_state(item)
+        else:
+            self.update_limits_state(item, value, limits_state, ignore_persistence)
+
+    def _log_custom_limits_error(self, item: Any, message: str) -> None:
+        """Log a custom limits error at most once a minute per item.
+
+        Args:
+            item: The packet item with custom limits.
+            message: The error message.
+        """
+        error_times = self.__dict__.setdefault("_custom_limits_error_times", {})
+        now = time.monotonic()
+        last = error_times.get(item.name)
+        if last is not None and (now - last) < Packet.CUSTOM_LIMITS_ERROR_LOG_PERIOD:
+            return
+        error_times[item.name] = now
+        Logger.error(f"{self.target_name} {self.packet_name} {item.name} custom limits {message}")
+
+    def _reset_custom_limits(self, item: Any) -> None:
+        """Call reset on every custom limits object of an item.
+
+        Args:
+            item: The packet item whose limits are being disabled.
+        """
+        if not item.limits.custom:
+            return
+        for custom in item.limits.custom.values():
+            try:
+                custom.reset()
+            except Exception as error:
+                Logger.error(f"{self.target_name} {self.packet_name} {item.name} custom limits reset failed: {error}")
 
     def _clear_limits_state(self, item: Any) -> None:
         """Clear the limits state of an item and report the change.
@@ -1058,8 +1125,15 @@ class Packet(Structure):
                     self.handle_limits_states(item, value)
                 elif item.limits.change_type:
                     self.handle_limits_change(item, value, ignore_persistence)
+                elif (custom := item.limits.custom_for(limits_set)) is not None:
+                    self.handle_limits_custom(
+                        item, value, custom, item.limits.resolve_set(limits_set), ignore_persistence
+                    )
                 elif item.limits.values is not None:
                     self.handle_limits_values(item, value, limits_set, ignore_persistence)
+                else:
+                    # Custom limits in other limits sets but none for this one
+                    self._clear_limits_state(item)
 
     # Reset temporary packet data
     # This includes packet received time, received count, and processor state
