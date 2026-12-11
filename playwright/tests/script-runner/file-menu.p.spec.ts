@@ -12,7 +12,9 @@
 # All Rights Reserved
 */
 
+import type { Page } from '@playwright/test'
 import { test, expect } from './../fixture'
+import type { Utilities } from '../../utilities'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -360,4 +362,110 @@ test('handles Download', async ({ page, utils }) => {
   await page.locator('text=Delete File').click()
   await expect(page.locator('text=Permanently delete file')).toBeVisible()
   await page.locator('button:has-text("Delete")').click()
+})
+
+// Saves contents as a new script named file, which stays open
+async function saveNewScript(
+  page: Page,
+  utils: Utilities,
+  file: string,
+  contents: string,
+) {
+  await page.locator('textarea').fill(contents)
+  await page.locator('[data-test=script-runner-file]').click()
+  await page.locator('text=Save File').click()
+  await expect(page.locator('text=File Save As')).toBeVisible()
+  await page.locator('[data-test=file-open-save-filename] input').fill(file)
+  const saved = utils.saveComplete(file)
+  await page.locator('[data-test=file-open-save-submit-btn]').click()
+  expect((await saved).status()).toBe(200)
+  await expect(page.locator('[data-test=filename] input')).toHaveValue(file)
+}
+
+async function deleteOpenScript(page: Page) {
+  await page.locator('[data-test=script-runner-file]').click()
+  await page.locator('text=Delete File').click()
+  await page.locator('button:has-text("Delete")').click()
+  await expect(page.locator('[data-test=filename] input')).toHaveValue(
+    '<Untitled>',
+  )
+}
+
+test('stays saved when the editor reports a change after saving', async ({
+  page,
+  utils,
+}) => {
+  const file = `INST/procedures/saved_marker_${Date.now()}.rb`
+  await saveNewScript(page, utils, file, 'puts "saved"')
+
+  // Ace's background tokenizer reports its updates after an edit, which can
+  // be after the save that followed the edit finished
+  await page.evaluate(async () => {
+    const editor = (document.querySelector('.ace_editor') as any).env.editor
+    editor.session._signal('tokenizerUpdate', { data: { first: 0, last: 0 } })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  })
+  await expect(page.locator('[data-test=filename] input')).toHaveValue(file)
+
+  // So closing it doesn't ask about unsaved changes
+  await page.locator('[data-test=script-runner-file]').click()
+  await page.locator('text=New File').click()
+  await expect(page.locator('[data-test=filename] input')).toHaveValue(
+    '<Untitled>',
+  )
+  await expect(page.getByText('You have unsaved changes')).not.toBeVisible()
+
+  await page.goto(`/tools/scriptrunner?file=${encodeURIComponent(file)}`, {
+    waitUntil: 'domcontentloaded',
+  })
+  await expect(page.locator('.ace_content')).toContainText('saved')
+  await deleteOpenScript(page)
+})
+
+test('keeps edits made while a save is in progress', async ({
+  page,
+  utils,
+}) => {
+  const file = `INST/procedures/saving_edits_${Date.now()}.rb`
+  await saveNewScript(page, utils, file, 'puts "first"\n')
+
+  // Hold the next save so there's time to type while it's in flight
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => (release = resolve))
+  await page.route(
+    (url) => url.pathname === `/script-api/scripts/${file}`,
+    async (route) => {
+      if (route.request().method() === 'POST') {
+        await held
+      }
+      await route.continue()
+    },
+  )
+  await page.locator('textarea').press('End')
+  await page.keyboard.type('# saved')
+  await expect(page.locator('[data-test=filename] input')).toHaveValue(
+    `${file} *`,
+  )
+  const saved = utils.saveComplete(file)
+  // Saving takes the lock before it reads the text, so wait until the save
+  // request has the text before typing more
+  const saving = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname === `/script-api/scripts/${file}` &&
+      request.method() === 'POST',
+  )
+  await utils.ctrlS()
+  await saving
+  await page.keyboard.type(' # not saved')
+  release()
+  expect((await saved).status()).toBe(200)
+  await page.unroute((url) => url.pathname === `/script-api/scripts/${file}`)
+
+  // The save ended, but the edit made during it isn't saved
+  await utils.sleep(500)
+  await expect(page.locator('[data-test=filename] input')).toHaveValue(
+    `${file} *`,
+  )
+
+  await deleteOpenScript(page)
 })

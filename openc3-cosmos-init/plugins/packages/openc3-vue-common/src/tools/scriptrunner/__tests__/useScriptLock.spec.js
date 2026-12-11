@@ -216,6 +216,125 @@ describe('useScriptLock', () => {
     expect(unlockCalls()).toHaveLength(0)
   })
 
+  it('sends the contents it has open when taking the lock', async () => {
+    await lock.acquireLock(SCRIPT, { contents: 'puts 1' })
+    expect(Api.post).toHaveBeenCalledWith(
+      `/script-api/scripts/${SCRIPT}/lock`,
+      expect.objectContaining({
+        data: { lock_id: lock.lockId, force: false, contents: 'puts 1' },
+      }),
+    )
+  })
+
+  it('returns contents someone saved after the script was opened', async () => {
+    Api.post.mockResolvedValueOnce({ status: 200, data: { contents: 'v2' } })
+    expect(await lock.acquireLock(SCRIPT, { contents: 'v1' })).toBe(true)
+    expect(lock.takeSavedContents(SCRIPT)).toBe('v2')
+    // Only once, so the user isn't asked again
+    expect(lock.takeSavedContents(SCRIPT)).toBe(null)
+  })
+
+  it('returns no saved contents when they match the open script', async () => {
+    Api.post.mockResolvedValueOnce({ status: 200, data: '' })
+    await lock.acquireLock(SCRIPT, { contents: 'v1' })
+    expect(lock.takeSavedContents(SCRIPT)).toBe(null)
+  })
+
+  it('forgets saved contents when the script closes', async () => {
+    Api.post.mockResolvedValueOnce({ status: 200, data: { contents: 'v2' } })
+    await lock.acquireLock(SCRIPT, { contents: 'v1' })
+    lock.releaseLock()
+    expect(lock.takeSavedContents(SCRIPT)).toBe(null)
+  })
+
+  it('takes a Save As destination lock without changing the open script', async () => {
+    await lock.acquireLock(SCRIPT)
+    expect(await lock.tryLock(OTHER)).toBe(true)
+    expect(Api.post).toHaveBeenLastCalledWith(
+      `/script-api/scripts/${OTHER}/lock`,
+      expect.objectContaining({ data: { lock_id: lock.lockId } }),
+    )
+    // Still holds the open script until it changes to the destination
+    expect(lock.heldLock.value).toBe(SCRIPT)
+    expect(unlockCalls()).toHaveLength(0)
+  })
+
+  it('reports who holds a Save As destination and keeps the open script', async () => {
+    await lock.acquireLock(SCRIPT)
+    Api.post.mockRejectedValueOnce(conflict('operator'))
+    expect(await lock.tryLock(OTHER)).toBe('operator')
+    // A conflict on the destination doesn't make the open script read-only
+    expect(lock.lockedBy.value).toBe(null)
+    expect(lock.heldLock.value).toBe(SCRIPT)
+    expect(unlockCalls()).toHaveLength(0)
+  })
+
+  describe('lock changes pushed by the server', () => {
+    const locked = (lockId, lockedBy = 'operator') => ({
+      type: 'lock',
+      filename: SCRIPT,
+      scope: 'DEFAULT',
+      locked_by: lockedBy,
+      lock_id: lockId,
+    })
+    const unlocked = { type: 'unlock', filename: SCRIPT, scope: 'DEFAULT' }
+
+    it('shows who took the lock on the open script', () => {
+      expect(lock.lockChanged(locked('tab-2'), SCRIPT)).toBe(false)
+      expect(lock.lockedBy.value).toBe('operator')
+    })
+
+    it('shows when the lock on the open script is released', () => {
+      lock.lockedBy.value = 'operator'
+      expect(lock.lockChanged(unlocked, SCRIPT)).toBe(false)
+      expect(lock.lockedBy.value).toBe(null)
+    })
+
+    it('ignores changes to other scripts', async () => {
+      expect(lock.lockChanged(locked('tab-2'), OTHER)).toBe(false)
+      expect(lock.lockedBy.value).toBe(null)
+      // even when it holds a lock on the script it has open
+      await lock.acquireLock(OTHER)
+      expect(lock.lockChanged(locked('tab-2'), OTHER)).toBe(false)
+      expect(lock.lockChanged(unlocked, OTHER)).toBe(false)
+      expect(lock.heldLock.value).toBe(OTHER)
+    })
+
+    it('ignores script start and complete messages', async () => {
+      const start = { type: 'start', filename: SCRIPT, active_scripts: 1 }
+      expect(lock.lockChanged(start, SCRIPT)).toBe(false)
+      expect(lock.lockedBy.value).toBe(null)
+      // Starting the script it holds the lock on doesn't make it check
+      await lock.acquireLock(SCRIPT)
+      expect(lock.lockChanged(start, SCRIPT)).toBe(false)
+      const complete = { ...start, type: 'complete', active_scripts: 0 }
+      expect(lock.lockChanged(complete, SCRIPT)).toBe(false)
+    })
+
+    it('ignores its own lock', async () => {
+      await lock.acquireLock(SCRIPT)
+      expect(lock.lockChanged(locked(lock.lockId), SCRIPT)).toBe(false)
+      expect(lock.heldLock.value).toBe(SCRIPT)
+      expect(lock.lockedBy.value).toBe(null)
+    })
+
+    it('asks to check a lock it holds when someone else takes it', async () => {
+      // Force Unlock in another tab. The tab doesn't give up the lock on the
+      // event alone, since it could be older than the tab's own lock.
+      await lock.acquireLock(SCRIPT)
+      expect(lock.lockChanged(locked('tab-2'), SCRIPT)).toBe(true)
+      expect(lock.heldLock.value).toBe(SCRIPT)
+      expect(lock.lockChanged(unlocked, SCRIPT)).toBe(true)
+    })
+
+    it('leaves a lock request in flight to settle it', () => {
+      Api.post.mockReturnValueOnce(deferred().promise)
+      lock.acquireLock(SCRIPT)
+      expect(lock.lockChanged(locked('tab-2'), SCRIPT)).toBe(false)
+      expect(lock.lockedBy.value).toBe(null)
+    })
+  })
+
   it('releases with a keepalive request when the page unloads', async () => {
     const fetch = vi.fn().mockResolvedValue({})
     vi.stubGlobal('fetch', fetch)

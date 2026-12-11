@@ -682,6 +682,99 @@ RSpec.describe ScriptsController, type: :controller do
       expect(Script.locked?("DEFAULT", name)).to eq("editor_user")
     end
 
+    it "tells the scope's Script Runners who took the lock" do
+      allow(Script).to receive(:try_lock).and_return(true)
+      expect(ActionCable.server).to receive(:broadcast).with(
+        "script-api:all-scripts-channel",
+        { type: 'lock', filename: name, scope: "DEFAULT", locked_by: "anonymous", lock_id: "tab-1" }
+      )
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1" }
+
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "tells the scope's Script Runners when a lock is forced" do
+      allow(Script).to receive(:lock)
+      expect(ActionCable.server).to receive(:broadcast).with(
+        "script-api:all-scripts-channel",
+        { type: 'lock', filename: name, scope: "DEFAULT", locked_by: "anonymous", lock_id: "tab-1" }
+      )
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1", force: true }
+
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "still grants the lock when telling the Script Runners fails" do
+      allow(Script).to receive(:try_lock).and_return(true)
+      allow(ActionCable.server).to receive(:broadcast).and_raise(StandardError, "cable down")
+      expect(OpenC3::Logger).to receive(:error).with(/cable down/, scope: "DEFAULT")
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1" }
+
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "tells no one when someone else holds the lock" do
+      allow(Script).to receive(:try_lock).and_return("editor_user")
+      expect(ActionCable.server).not_to receive(:broadcast)
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1" }
+
+      expect(response).to have_http_status(:conflict)
+    end
+
+    it "returns the saved contents when they differ from the contents the tab has open" do
+      # Someone saved the script after this tab opened it
+      allow(Script).to receive(:try_lock).and_return(true)
+      expect(Script).to receive(:body).with("DEFAULT", name).and_return("puts 'saved'\n")
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1", contents: "puts 'opened'\n" }
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)["contents"]).to eq("puts 'saved'\n")
+    end
+
+    it "returns no contents when the tab has the saved contents open" do
+      allow(Script).to receive(:try_lock).and_return(true)
+      # Script bodies come back from the bucket as binary
+      expect(Script).to receive(:body).with("DEFAULT", name).and_return("puts 'é'\n".b)
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1", contents: "puts 'é'\n" }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body.strip).to be_empty
+    end
+
+    it "returns no contents for a script that hasn't been saved" do
+      allow(Script).to receive(:try_lock).and_return(true)
+      expect(Script).to receive(:body).with("DEFAULT", name).and_return(nil)
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1", contents: "puts 'new'\n" }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body.strip).to be_empty
+    end
+
+    it "does not read the script when no contents are sent" do
+      allow(Script).to receive(:try_lock).and_return(true)
+      expect(Script).not_to receive(:body)
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1" }
+
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "does not read the script when the lock is held by someone else" do
+      allow(Script).to receive(:try_lock).and_return("editor_user")
+      expect(Script).not_to receive(:body)
+
+      post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1", contents: "puts 'opened'\n" }
+
+      expect(response).to have_http_status(:conflict)
+    end
+
     it "rejects an invalid lock_id" do
       expect(Script).not_to receive(:lock)
       expect(Script).not_to receive(:try_lock)
@@ -708,6 +801,27 @@ RSpec.describe ScriptsController, type: :controller do
 
       expect(response).to have_http_status(:ok)
       expect(Script.locked?("DEFAULT", name)).to be false
+    end
+
+    it "tells the scope's Script Runners the lock was released" do
+      Script.lock("DEFAULT", name, "anonymous", lock_id: "tab-1")
+      expect(ActionCable.server).to receive(:broadcast).with(
+        "script-api:all-scripts-channel",
+        { type: 'unlock', filename: name, scope: "DEFAULT", locked_by: nil, lock_id: nil }
+      )
+
+      post :unlock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1" }
+
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "tells no one when it doesn't release the lock" do
+      Script.lock("DEFAULT", name, "anonymous", lock_id: "tab-2")
+      expect(ActionCable.server).not_to receive(:broadcast)
+
+      post :unlock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1" }
+
+      expect(response).to have_http_status(:ok)
     end
 
     it "releases the lock held by the Script Runner tab" do
@@ -926,6 +1040,19 @@ RSpec.describe ScriptsController, type: :controller do
       allow(OpenC3::Logger).to receive(:info)
 
       delete :destroy, params: {scope: "DEFAULT", name: "INST/procedures/test.rb"}
+
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "tells the scope's Script Runners the deleted script's lock is gone" do
+      allow(Script).to receive(:destroy)
+      allow(OpenC3::Logger).to receive(:info)
+      expect(ActionCable.server).to receive(:broadcast).with(
+        "script-api:all-scripts-channel",
+        { type: 'unlock', filename: "INST/procedures/test.rb", scope: "DEFAULT", locked_by: nil, lock_id: nil }
+      )
+
+      delete :destroy, params: { scope: "DEFAULT", name: "INST/procedures/test.rb" }
 
       expect(response).to have_http_status(:ok)
     end

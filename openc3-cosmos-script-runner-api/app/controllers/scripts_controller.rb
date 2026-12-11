@@ -299,6 +299,20 @@ class ScriptsController < ApplicationController
         return
       end
     end
+    broadcast_lock(scope, name, 'lock', locked_by: username(), lock_id: lock_id)
+    # Script Runner opens a script without locking it, so someone else may have
+    # saved it since. It sends the contents it has open when it takes the lock,
+    # and gets back the saved contents if they differ, so it doesn't save or
+    # run its old copy over them.
+    contents = params[:contents]
+    if contents.is_a?(String)
+      saved = Script.body(scope, name)
+      if saved and saved.b != contents.b
+        # See #body for why this isn't render json:
+        render plain: JSON.generate({ contents: saved }, allow_nan: true)
+        return
+      end
+    end
     render status: :ok
   end
 
@@ -312,7 +326,9 @@ class ScriptsController < ApplicationController
     lock_id = lock_id_param
     return if lock_id == false
 
-    Script.unlock(scope, name, username: username(), lock_id: lock_id)
+    if Script.unlock(scope, name, username: username(), lock_id: lock_id)
+      broadcast_lock(scope, name, 'unlock')
+    end
     render status: :ok
   end
 
@@ -326,6 +342,8 @@ class ScriptsController < ApplicationController
       return
     end
     Script.destroy(scope, name)
+    # Deleting a script releases its lock
+    broadcast_lock(scope, name, 'unlock')
     # Enterprise-only: record the deletion in git history.
     if defined?(::VersionStore)
       ::VersionStore.delete(scope: scope, name: name, username: username())
@@ -390,6 +408,23 @@ class ScriptsController < ApplicationController
   end
 
   private
+
+  # Tells Script Runners a script's lock was taken ('lock') or released
+  # ('unlock'), so one with the script open shows who holds it now: a tab
+  # that lost its lock to a Force Unlock stops showing it as its own. Sent on
+  # all-scripts-channel, which every scope shares, so it carries the scope.
+  # lock_id is the Script Runner tab that took the lock, if any, so a tab can
+  # tell its own lock from another tab of the same user. Lock ids grant
+  # nothing: releasing a lock also needs its user, and anyone who can edit can
+  # force a lock.
+  def broadcast_lock(scope, name, type, locked_by: nil, lock_id: nil)
+    message = { type: type, filename: Script.strip_modified(name), scope: scope, locked_by: locked_by, lock_id: lock_id }
+    ActionCable.server.broadcast(AllScriptsChannel::STREAM, message)
+  rescue StandardError => e
+    # Script Runner also checks the lock when it next edits, saves or reloads,
+    # so a lost notice isn't worth failing the request
+    OpenC3::Logger.error("Script lock broadcast failed: #{e.message}", scope: scope)
+  end
 
   # Returns the lock_id param, nil if none was given, or false after rendering
   # a 400 if it isn't a short id (Script Runner sends a UUID)

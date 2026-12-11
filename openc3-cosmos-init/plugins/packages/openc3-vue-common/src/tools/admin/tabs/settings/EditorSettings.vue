@@ -41,10 +41,11 @@
       <v-switch v-model="vimMode" label="Vim mode" color="primary" />
       <v-switch
         v-model="scriptLockingEnabled"
-        label="Script File Locking - When enabled, a script being edited or
-        run by one user is read-only for other users until it's closed or they
-        explicitly force unlock. Disable to allow multiple users to edit the
-        same script concurrently (last save wins)."
+        label="Script File Locking - When enabled, a script being edited by one
+        user is read-only for other users until it's closed or they explicitly
+        force unlock. Starting a script also locks it until the run completes.
+        Users who can only run scripts don't lock them. Disable to allow
+        multiple users to edit the same script concurrently (last save wins)."
         color="primary"
         :disabled="settingsLoading"
         data-test="script-locking-enabled"

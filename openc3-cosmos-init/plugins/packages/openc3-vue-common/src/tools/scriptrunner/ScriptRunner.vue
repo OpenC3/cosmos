@@ -60,7 +60,7 @@
           color="danger"
           text="Unlock"
           data-test="unlock-button"
-          @click="confirmLocalUnlock"
+          @click="takeLock"
         />
         <v-btn
           variant="text"
@@ -180,8 +180,33 @@
                         density="compact"
                         :disabled="scriptActive || filename === NEW_FILENAME"
                         aria-label="Reload File"
-                        @click="reloadFile"
+                        @click="reloadClicked"
                       />
+                    </template>
+                  </v-tooltip>
+                  <v-tooltip
+                    v-if="lockState"
+                    :open-delay="600"
+                    location="top"
+                    :text="lockTooltip"
+                  >
+                    <template #activator="{ props }">
+                      <!-- The span shows the tooltip when the button is disabled -->
+                      <span v-bind="props">
+                        <v-btn
+                          :icon="lockIcon"
+                          :color="lockColor"
+                          variant="text"
+                          density="compact"
+                          class="ml-1"
+                          :disabled="lockButtonDisabled"
+                          :loading="lockBusy"
+                          :aria-label="lockTooltip"
+                          data-test="lock-button"
+                          :data-lock-state="lockState"
+                          @click="lockButtonClicked"
+                        />
+                      </span>
                     </template>
                   </v-tooltip>
                 </div>
@@ -1153,6 +1178,8 @@ export default {
       alertType: null,
       alertText: '',
       state: null,
+      // The state before Start, shown again if the start is cancelled
+      stateBeforeStart: null,
       scriptId: null,
       // Execution lifecycle owned by this component. scriptId is not a
       // reliable "is a script running" marker: the backend publishes the
@@ -1200,6 +1227,15 @@ export default {
       tempFilename: null,
       fileModified: '',
       fileOpen: false,
+      // The open script's contents as last loaded or saved, so taking its lock
+      // can tell whether someone saved it since
+      loadedContents: null,
+      // The lock claim in flight, so an edit and a save share one claim
+      claiming: null,
+      // A lock button click is being handled
+      lockBusy: false,
+      // Lock changes from other tabs (AllScriptsChannel)
+      lockSubscription: null,
       showEditingToast: false,
       showSaveAs: false,
       showHelp: false,
@@ -1455,6 +1491,68 @@ export default {
       }
       return !!this.lockedBy
     },
+    // The lock button's state: 'none' when no one is known to hold the
+    // script's lock, 'mine' when this tab holds it, 'other' when someone else
+    // does, or null to hide the button. Someone can take or release the lock
+    // without this tab knowing until it next claims the lock or reloads.
+    lockState: function () {
+      if (
+        !this.lockingEnabled ||
+        this.inline ||
+        this.filename === NEW_FILENAME
+      ) {
+        return null
+      }
+      if (this.heldLock === this.filename) {
+        return 'mine'
+      }
+      return this.isLocked ? 'other' : 'none'
+    },
+    lockIcon: function () {
+      return {
+        none: 'mdi-lock-open-variant-outline',
+        mine: 'mdi-lock',
+        other: 'mdi-lock-alert',
+      }[this.lockState]
+    },
+    lockColor: function () {
+      return { mine: 'success', other: 'orange' }[this.lockState]
+    },
+    deleteFileTooltip: function () {
+      if (this.scriptApproved) {
+        return 'Script is approved and cannot be deleted. Move it back to review to delete.'
+      }
+      if (this.isLocked) {
+        return `${this.lockedBy} is editing this script. Unlock it to delete it.`
+      }
+      return null
+    },
+    lockTooltip: function () {
+      switch (this.lockState) {
+        case 'mine':
+          if (this.scriptActive) {
+            return 'Locked while the script runs'
+          }
+          return 'You have the lock, so no one else can edit or start this script. Click to unlock it.'
+        case 'other':
+          return `${this.lockedBy} is editing this script. Click to take the lock.`
+        default:
+          if (!this.canLock()) {
+            return 'Not locked'
+          }
+          return 'Not locked. Click to lock it so no one else can edit or start it. Editing or starting it also locks it.'
+      }
+    },
+    lockButtonDisabled: function () {
+      if (this.scriptActive || this.lockBusy) {
+        return true
+      }
+      // Anyone can take a lock someone else holds (Force Unlock), like the
+      // editing toast's Unlock button. Only users who edit take or release
+      // their own. != because SonarCloud takes this.lockState for the
+      // computed's function and calls !== always true.
+      return this.lockState != 'other' && !this.canLock()
+    },
     // Users with only the script_run (runner) permission may only run
     // approved scripts when the lifecycle feature is enabled
     runBlocked: function () {
@@ -1590,11 +1688,7 @@ export default {
                 this.readOnlyUser ||
                 this.scriptApproved ||
                 this.isLocked,
-              tooltip: this.scriptApproved
-                ? 'Script is approved and cannot be deleted. Move it back to review to delete.'
-                : this.isLocked
-                  ? `${this.lockedBy} is editing this script. Unlock it to delete it.`
-                  : null,
+              tooltip: this.deleteFileTooltip,
               command: () => {
                 this.delete()
               },
@@ -2096,6 +2190,10 @@ export default {
     window.addEventListener('pagehide', this.onPageHide)
 
     this.cable = new Cable('/script-api/cable')
+    if (!this.inline) {
+      // Doesn't reject: subscribeLocks handles its own errors
+      void this.subscribeLocks()
+    }
 
     if (!this.inline && localStorage['script_runner__explorer']) {
       try {
@@ -2159,6 +2257,8 @@ export default {
       this.subscription.unsubscribe()
       this.subscription = null
     }
+    this.lockSubscription?.unsubscribe()
+    this.lockSubscription = null
     this.cable.disconnect()
   },
   methods: {
@@ -2232,7 +2332,7 @@ export default {
         this.editor.session.insert(position, `cmd("${commandString}")\n`)
       }
 
-      this.fileModified = true
+      this.fileModified = '*'
       this.commandEditor.show = false
     },
     closeCommandDialog: function () {
@@ -2631,11 +2731,16 @@ export default {
       if (this.scriptActive || this.editor.getReadOnly() === true) {
         return
       }
-      if (this.editor.session.getUndoManager().canUndo()) {
+      // Modified means changed since it was opened or last saved, which is
+      // where saveFile marks the undo history clean. Having undo history
+      // isn't enough: Ace keeps it across saves, and tokenizerUpdate can
+      // fire after a save, which would mark the saved script modified again.
+      if (!this.editor.session.getUndoManager().isClean()) {
         this.fileModified = '*'
-        // Editing takes the lock, so no one else edits the script meanwhile
+        // Editing takes the lock, so no one else edits the script meanwhile.
+        // Not awaited: claimLock doesn't reject, and shows a conflict itself.
         if (this.heldLock !== this.filename) {
-          this.claimLock()
+          void this.claimLock()
         }
       } else {
         this.fileModified = ''
@@ -2684,9 +2789,11 @@ export default {
     },
     // Undoes initScriptStart when the script can't start because someone else
     // holds the lock. Unlike scriptComplete this doesn't reload the file,
-    // which would throw away the user's unsaved changes.
+    // which would throw away the user's unsaved changes. Nothing failed, so
+    // show the state from before Start rather than 'start failed'. The
+    // editing toast says why it didn't start.
     cancelScriptStart() {
-      this.state = 'start failed'
+      this.state = this.stateBeforeStart
       this.disableSuiteButtons = false
       this.startOrGoButton = START
       this.startOrGoDisabled = this.suiteRunner || this.isLocked
@@ -2702,6 +2809,7 @@ export default {
       this.executionPhase = 'idle'
     },
     initScriptStart() {
+      this.stateBeforeStart = this.state
       this.executionPhase = 'active'
       this.disableSuiteButtons = true
       this.startOrGoDisabled = true
@@ -3703,6 +3811,10 @@ export default {
       this.filename = NEW_FILENAME
       this.currentFilename = null
       this.tempFilename = null
+      // A new script isn't locked by anyone. Clearing this also makes the
+      // editor writable if the script we left was locked.
+      this.lockedBy = null
+      this.loadedContents = null
       this.resetLifecycle()
       this.files = {} // Clear the cached file list
       this.editor.session.setValue('')
@@ -3887,6 +3999,7 @@ export default {
       }
       this.currentFilename = null
       this.editor.session.setValue(file.contents)
+      this.loadedContents = file.contents
       this.breakpoints[this.filename] = breakpoints
       this.restoreBreakpoints(this.filename)
       this.fileModified = ''
@@ -3945,7 +4058,9 @@ export default {
     },
     // saveFile takes a type to indicate if it was called by the Menu
     // or automatically by 'Start' (to ensure a consistent backend file) or autoSave
-    async saveFile(type = 'menu') {
+    // checkSaved: false skips asking about changes someone else saved, for
+    // Save As where the user already chose to overwrite the script
+    async saveFile(type = 'menu', { checkSaved = true } = {}) {
       if (this.readOnlyUser) {
         return
       }
@@ -3984,10 +4099,19 @@ export default {
         }
         // Saving is editing, so make sure this tab holds the lock. If someone
         // else has it, don't save over their changes.
-        if (!(await this.claimLock({ forRun: type === 'start' }))) {
+        if (!(await this.claimLock({ forRun: type === 'start', checkSaved }))) {
           return false
         }
         this.showSave = true
+        // The undo revision of the text being saved, marked clean once the
+        // save succeeds. startNewGroup ends the current undo group, so edits
+        // made while the save is in flight get a later revision (Ace merges
+        // typing into one group without changing its revision) and still
+        // count as modified. Opening another script meanwhile bumps
+        // sessionEpoch and resets the undo history, so don't mark it then.
+        const undoManager = this.editor.session.getUndoManager()
+        const savedRevision = undoManager.startNewGroup()
+        const savedEpoch = this.sessionEpoch
         const data = {
           text: this.editor.getValue(), // Pass in the raw file text
           breakpoints,
@@ -4020,7 +4144,11 @@ export default {
                 this.suiteError = response.data.error
                 this.showSuiteError = true
               }
-              this.fileModified = ''
+              if (savedEpoch === this.sessionEpoch) {
+                undoManager.markClean(savedRevision)
+                this.fileModified = undoManager.isClean() ? '' : '*'
+                this.loadedContents = data.text
+              }
               this.$refs.explorer?.refreshFile(this.filename)
               setTimeout(() => {
                 this.showSave = false
@@ -4100,6 +4228,17 @@ export default {
         await this.copyScript(source, filename)
         return
       }
+      // Take the lock on the destination first, so if someone else is editing
+      // it the open script stays as it was, along with its temp file
+      if (this.lockingEnabled && !this.readOnlyUser && !this.inline) {
+        const holder = await this.tryLock(filename)
+        if (holder !== true) {
+          this.setError(
+            `${holder} is editing ${filename}. Save it under another name.`,
+          )
+          return
+        }
+      }
       // The filename watcher releases the old file's lock
       this.filename = filename
       this.currentFilename = null
@@ -4113,7 +4252,8 @@ export default {
         )
         this.tempFilename = null
       }
-      await this.saveFile('menu')
+      // The Save As dialog already asked before overwriting a script
+      await this.saveFile('menu', { checkSaved: false })
       // Pick up the actual lifecycle state of the file we saved over
       this.fetchLifecycle(this.filename)
     },
@@ -4288,7 +4428,7 @@ export default {
       this.highlightedFilename = null
     },
     confirmLocalUnlock: function () {
-      this.$dialog
+      return this.$dialog
         .confirm(
           'Are you sure you want to unlock this script for editing? If another user is editing this script, your changes might conflict with each other.',
           {
@@ -4303,10 +4443,116 @@ export default {
             return
           }
           // Take the lock from its holder, so it's ours until we close the
-          // script and anyone else who opens it sees we're editing it
-          await this.acquireLock(this.filename, { force: true })
+          // script and anyone else who opens it sees we're editing it. They
+          // may have saved it since we opened it, so check for that too.
+          const filename = this.filename
+          if (
+            await this.acquireLock(filename, {
+              force: true,
+              contents: this.loadedContents,
+            })
+          ) {
+            const saved = this.takeSavedContents(filename)
+            if (saved !== null && filename === this.filename) {
+              await this.useSavedContents(saved)
+            }
+          }
         })
-        .catch(() => {}) // Cancelled
+        .catch(() => {
+          // Cancelled: keep saying who holds the lock and offering Unlock,
+          // since the editor stays read-only and Start disabled
+          this.showEditingToast = this.isLocked
+        })
+    },
+    // Listens for lock changes made in other tabs, so the lock button and the
+    // editor follow them: a tab finds out when someone takes the lock from it
+    // with Force Unlock, or when the person editing a script closes it.
+    subscribeLocks: async function () {
+      try {
+        this.lockSubscription = await this.cable.createSubscription(
+          'AllScriptsChannel',
+          window.openc3Scope,
+          {
+            connected: (data) => {
+              // Changes pushed while disconnected are lost, so check a lock
+              // this tab holds is still its own
+              if (data?.reconnected && this.heldLock === this.filename) {
+                void this.claimLock()
+              }
+            },
+            received: (event) => this.lockReceived(event),
+          },
+        )
+      } catch (error) {
+        // The tab still finds out about a lock when it edits, saves or
+        // reloads, so carry on without the pushed changes
+        console.error('Failed to subscribe to script lock changes', error)
+      }
+    },
+    lockReceived: function (event) {
+      // The channel also carries script starts and completes, and is shared
+      // by every scope
+      if (!this.lockingEnabled || this.inline) {
+        return
+      }
+      if (event?.scope !== window.openc3Scope) {
+        return
+      }
+      // A change to a lock this tab holds is checked with the server, which
+      // takes the lock away (lockedBy, read-only editor) if someone forced it
+      if (this.lockChanged(event, this.filename)) {
+        void this.claimLock()
+      }
+    },
+    lockButtonClicked: async function () {
+      this.lockBusy = true
+      try {
+        if (this.lockState === 'mine') {
+          await this.unlockScript()
+        } else {
+          await this.takeLock()
+        }
+      } finally {
+        this.lockBusy = false
+      }
+    },
+    // Takes the lock on the open script. Whoever held it may have closed the
+    // script since we last looked, so try that first, and only offer Force
+    // Unlock if someone still holds it.
+    takeLock: async function () {
+      if (this.canLock() && (await this.claimLock())) {
+        return
+      }
+      if (this.isLocked) {
+        await this.confirmLocalUnlock()
+      }
+    },
+    // Releases this tab's lock so others can edit or start the script. With
+    // unsaved changes, the next edit or save takes the lock again.
+    unlockScript: async function () {
+      if (this.fileModified === '*') {
+        const unlock = await this.$dialog
+          .confirm(
+            'You have unsaved changes. Unlocking lets someone else edit this script and save over them. Your next edit or save locks it again.',
+            { okText: 'Unlock', cancelText: 'Cancel' },
+          )
+          .then(
+            () => true,
+            () => false,
+          )
+        if (!unlock) {
+          return
+        }
+      }
+      this.releaseLock()
+    },
+    // The Reload File button. Also checks a lock this tab holds is still its
+    // own, in case someone forced it away, so the lock button is accurate.
+    reloadClicked: async function () {
+      await this.reloadFile()
+      if (this.heldLock === this.filename) {
+        await this.claimLock()
+      }
     },
     // Whether this tab takes locks on the open script
     canLock: function () {
@@ -4319,17 +4565,77 @@ export default {
     },
     // Takes the lock on the open script when the user edits or runs it.
     // Resolves false when someone else holds it, which makes the editor
-    // read-only.
-    claimLock: async function ({ forRun = false } = {}) {
+    // read-only. When this tab didn't already hold the lock, also checks
+    // whether someone saved the script since it was opened here (see
+    // useSavedContents). checkSaved: false skips that.
+    claimLock: function ({ forRun = false, checkSaved = true } = {}) {
       if (!this.canLock()) {
-        return true
+        return Promise.resolve(true)
       }
-      const claimed = await this.acquireLock(this.filename, { forRun })
+      const filename = this.filename
+      // An edit and a save share one claim, so the user is asked about
+      // changes someone else saved only once, before anything is saved
+      if (this.claiming?.filename === filename) {
+        return this.claiming.promise
+      }
+      // Return the promise finally makes, not the one it hangs off, so a
+      // rejection reaches the caller rather than going unhandled
+      const promise = this.claimLockOnce(filename, {
+        forRun,
+        checkSaved,
+      }).finally(() => {
+        if (this.claiming?.promise === promise) {
+          this.claiming = null
+        }
+      })
+      this.claiming = { filename, promise }
+      return promise
+    },
+    claimLockOnce: async function (filename, { forRun, checkSaved }) {
+      const contents =
+        checkSaved && this.heldLock !== filename
+          ? this.loadedContents
+          : undefined
+      const claimed = await this.acquireLock(filename, { forRun, contents })
       if (!claimed) {
         // Show the toast again, even if it was dismissed for the same user
         this.showEditingToast = true
+        // The holder may have saved since we opened the script. Without
+        // changes of our own, show what's saved now rather than our old copy.
+        if (this.fileModified !== '*' && filename === this.filename) {
+          await this.reloadFile()
+        }
+        return false
       }
-      return claimed
+      const saved = this.takeSavedContents(filename)
+      if (saved !== null && filename === this.filename) {
+        await this.useSavedContents(saved)
+      }
+      return true
+    },
+    // Someone saved the open script after this tab opened it, and this tab
+    // just took the lock. Without changes of our own, show theirs so we don't
+    // save or run our old copy over them. With changes, let the user choose.
+    useSavedContents: async function (saved) {
+      if (this.fileModified === '*') {
+        const keep = await this.$dialog
+          .confirm(
+            `Someone saved ${this.filename} after you opened it. Keep your changes, which replace theirs when you save, or reload the script with their changes and lose yours?`,
+            { okText: 'Keep Mine', cancelText: 'Reload' },
+          )
+          .then(
+            () => true,
+            () => false,
+          )
+        if (keep) {
+          this.loadedContents = saved
+          return
+        }
+      }
+      // setValue also clears the undo history, like opening the script
+      this.editor.session.setValue(saved)
+      this.loadedContents = saved
+      this.fileModified = ''
     },
     onPageHide: function () {
       this.releaseLock({ keepalive: true })
