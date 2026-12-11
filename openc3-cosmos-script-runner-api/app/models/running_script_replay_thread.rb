@@ -34,7 +34,20 @@ require 'openc3'
 class RunningScriptReplayThread
   MAX_BATCH_SIZE = 100
 
-  def initialize(subscription_key, id, start_offset = '0-0', arm_delay: 0.0)
+  # An output event for Script Messages, used to say output isn't shown
+  def self.output_notice(text)
+    { 'type' => 'output', 'color' => 'BLUE', 'line' => "#{Time.now.sys.formatted} (SCRIPTRUNNER): #{text}\n" }
+  end
+
+  def self.lines_text(count, adjective = nil)
+    noun = count == 1 ? 'line' : 'lines'
+    [count, adjective, noun].compact.join(' ')
+  end
+
+  # output_lines is the script's output line count after the last entry the
+  # channel transmitted (see RUNNING_SCRIPT_REPLAY_LINES in running_script.rb),
+  # or nil if unknown
+  def initialize(subscription_key, id, start_offset = '0-0', arm_delay: 0.0, output_lines: nil)
     @subscription_key = subscription_key
     @topic = "running-script-channel:#{id}:replay"
     # Stream strictly after the backlog the channel already transmitted.
@@ -49,6 +62,7 @@ class RunningScriptReplayThread
     # (proving registration); arm_delay bounds a 'ready' that never arrives.
     @arm_delay = arm_delay
     @armed = arm_delay <= 0.0
+    @output_lines = output_lines
     @cancel_thread = false
     @thread = nil
   end
@@ -75,6 +89,10 @@ class RunningScriptReplayThread
           # live.
           OpenC3::Topic.read_topics([@topic], @offsets) do |_topic, msg_id, msg_hash, _redis|
             @offsets[0] = msg_id
+            skipped = skipped_output_lines(msg_hash)
+            if skipped > 0
+              events << self.class.output_notice("#{self.class.lines_text(skipped)} of output skipped because the script printed faster than Script Runner could show it. The script's message log has the full output")
+            end
             data = msg_hash['data']
             if data
               event = JSON.parse(data)
@@ -111,6 +129,22 @@ class RunningScriptReplayThread
   end
 
   private
+
+  # Output lines trimmed from the stream between the last entry read and this
+  # one. MAXLEN trims entries before they're read when a fast script writes more
+  # than MAXLEN entries in one queue flush. Returns 0 when nothing was trimmed
+  # or the writer is an older script process that doesn't record counts.
+  def skipped_output_lines(msg_hash)
+    lines_before = msg_hash['lines_before']
+    lines_after = msg_hash['lines_after']
+    if lines_before.nil? || lines_after.nil?
+      @output_lines = nil
+      return 0
+    end
+    skipped = @output_lines ? lines_before.to_i - @output_lines : 0
+    @output_lines = lines_after.to_i
+    [skipped, 0].max
+  end
 
   def transmit_events(events)
     return if events.empty?

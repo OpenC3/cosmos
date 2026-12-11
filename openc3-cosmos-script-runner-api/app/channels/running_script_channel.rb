@@ -64,6 +64,10 @@ class RunningScriptChannel < ApplicationCable::Channel
     # there (those are written later, after stream_from is registered).
     topic = "running-script-channel:#{params[:id]}:replay"
     last_offset = '0-0'
+    # Output line count after the newest entry, for the replay thread to spot
+    # entries trimmed before it reads them. 0 for an empty stream since the
+    # script hasn't written anything yet; nil when the writer doesn't record it.
+    output_lines = 0
     complete = false
     begin
       newest = true
@@ -72,7 +76,10 @@ class RunningScriptChannel < ApplicationCable::Channel
       backlog = [] # Newest first
       # Walk newest to oldest so the size cap keeps the most recent events
       OpenC3::Topic.xrevrange(topic, '+', '-').each do |msg_id, msg_hash|
-        last_offset = msg_id if newest
+        if newest
+          last_offset = msg_id
+          output_lines = msg_hash['lines_after']&.to_i
+        end
         data = msg_hash['data']
         # Only parse here if it could be 'complete'; everything is parsed below
         if newest && data&.include?('"complete"')
@@ -96,15 +103,19 @@ class RunningScriptChannel < ApplicationCable::Channel
           next
         end
         replay_bytes += data.bytesize
-        backlog << data
+        backlog << [data, msg_hash['lines_before']]
       end
 
       events = []
-      if omitted > 0
-        events << { 'type' => 'output', 'color' => 'BLUE',
-                    'line' => "#{Time.now.sys.formatted} (SCRIPTRUNNER): Script history too large to replay, #{omitted} earlier events omitted\n" }
+      # Output lines published before the oldest entry replayed, whether MAXLEN
+      # trimmed them or the size cap left them out
+      earlier_lines = backlog.empty? ? 0 : backlog.last.last.to_i
+      if earlier_lines > 0
+        events << RunningScriptReplayThread.output_notice("#{RunningScriptReplayThread.lines_text(earlier_lines, 'earlier')} of output not shown. The script's message log has the full output")
+      elsif omitted > 0
+        events << RunningScriptReplayThread.output_notice("Script history too large to replay, #{omitted} earlier events omitted")
       end
-      backlog.reverse_each do |data|
+      backlog.reverse_each do |data, _lines_before|
         # Parse individually so one corrupt entry cannot take the rest with it
         event = parse_replay_event(data)
         events << event if event
@@ -133,7 +144,7 @@ class RunningScriptChannel < ApplicationCable::Channel
     # a 'ready' that never comes.
     begin
       broadcaster = RunningScriptReplayThread.new(key, params[:id], last_offset,
-                                                  arm_delay: ARM_TIMEOUT)
+                                                  arm_delay: ARM_TIMEOUT, output_lines: output_lines)
       broadcaster.start
       @@broadcasters[key] = broadcaster
     rescue StandardError => e

@@ -210,6 +210,24 @@ class TestTopicDbShardRouting(unittest.TestCase):
         self.assertEqual(messages, [{b"received_count": b"5"}])
         self.assertEqual(list(Topic.read_topics(["DEFAULT__TOPIC__X"], ["0-0"], 1)), [])
 
+    def test_says_whether_a_topic_was_trimmed_past_an_offset_on_the_given_db_shard(self):
+        Topic.write_topic("TOPIC", {"index": "0"}, "9-5", db_shard=1)
+        Topic.write_topic("TOPIC", {"index": "1"}, "10-0", db_shard=1)
+        Topic.write_topic("TOPIC", {"index": "2"}, "11-0", db_shard=1)
+        # Trimming drops the oldest entries first, so an offset older than the
+        # oldest entry left means entries after the offset may have been trimmed
+        shard(1).xtrim("TOPIC", 2, approximate=False)
+        self.assertTrue(Topic.trimmed_past("TOPIC", "9-5", db_shard=1))
+        # Compares milliseconds as numbers, then the sequence number
+        self.assertTrue(Topic.trimmed_past("TOPIC", "9-9", db_shard=1))
+        self.assertFalse(Topic.trimmed_past("TOPIC", "10-0", db_shard=1))
+        self.assertFalse(Topic.trimmed_past("TOPIC", "10-1", db_shard=1))
+        self.assertFalse(Topic.trimmed_past("TOPIC", "11-0", db_shard=1))
+        # Reading from the start never misses anything
+        self.assertFalse(Topic.trimmed_past("TOPIC", "0-0", db_shard=1))
+        # The topic is empty on db_shard 0
+        self.assertFalse(Topic.trimmed_past("TOPIC", "9-5"))
+
     def test_clears_and_trims_a_topic_on_the_given_db_shard_only(self):
         for index in range(3):
             Topic.write_topic("TOPIC", {"index": str(index)}, f"{index + 1}-0", db_shard=1)

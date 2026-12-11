@@ -4193,7 +4193,7 @@ subscribe_packets(packets)
 | --------- | ----------------------------------------------------------------------------------- |
 | packets   | Nested array of target name/packet name pairs that the user wishes to subscribe to. |
 
-Returns a unique id string which should be passed to [get_packets](#get_packets) to retrieve the subscribed data.
+Returns a unique id string which should be passed to [get_packets](#get_packets) to retrieve the subscribed data. Treat the id as opaque: pass it to `get_packets` unchanged rather than building or editing it.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
@@ -4256,6 +4256,10 @@ id, packets = get_packets(id)
 packets.sort_by! { |p| p['time'].to_i }
 ```
 
+:::
+
+:::warning[Call get_packets at least once a minute]
+COSMOS only keeps recent packets for `get_packets`. The TSDB microservice removes packets older than 60 seconds once a minute, so packets are kept for 60 to 120 seconds. Without TSDB, packets older than `OPENC3_STREAM_MAX_AGE_SECONDS` (default 600) are removed. Packets removed before your next call are never returned. When that happens COSMOS logs a warning in the Log Messages such as `get_packets missed 12 INST HEALTH_STATUS packets that were removed from the stream before they were read`.
 :::
 
 Returns a two element array containing the updated id and an array of packet hashes/dictionaries. Each packet hash/dictionary contains the following keys:
