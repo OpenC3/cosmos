@@ -55,10 +55,21 @@ async function saveAs(page, filename: string) {
   )
 }
 
-async function deleteFile(page) {
+async function deleteFile(page: Page) {
   await page.locator('[data-test=script-runner-file]').click()
   await page.locator('text=Delete File').click()
+  // Wait for the delete to finish: a test that ends first closes the page
+  // before the request is sent, leaving the script and its lock behind, and
+  // the next run's Save As then finds the script locked
+  const deleted = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      /\/script-api\/scripts\/.*\/delete$/.test(
+        new URL(response.url()).pathname,
+      ),
+  )
   await page.locator('button:has-text("Delete")').click()
+  expect((await deleted).status()).toBe(200)
 }
 
 // Run by clicking on the passed startLocator and then wait for the results dialog

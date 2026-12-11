@@ -40,18 +40,62 @@ class Script < OpenC3::TargetFile
     super(scope, nil, target: target) # No path matchers
   end
 
-  def self.lock(scope, name, username)
-    OpenC3::Store.hset("#{scope}__script-locks", strip_modified(name), username)
+  # Script locks say who is editing or running a script. Each is stored as JSON
+  # with the username and the lock_id of the Script Runner tab that holds it.
+  # The lock_id is nil for locks taken by script_lock, which can't tell tabs
+  # apart. COSMOS Core users all share one username, so the lock_id is what
+  # keeps one tab from releasing a lock another tab holds.
+
+  # Takes the lock, replacing anyone else's
+  def self.lock(scope, name, username, lock_id: nil)
+    OpenC3::Store.hset(lock_key(scope), strip_modified(name), lock_value(username, lock_id))
   end
 
-  def self.unlock(scope, name)
-    OpenC3::Store.hdel("#{scope}__script-locks", strip_modified(name))
+  # Takes the lock unless someone else holds it. Returns true when the caller
+  # holds the lock, otherwise the username of the holder.
+  def self.try_lock(scope, name, username, lock_id: nil)
+    holder = parse_lock(OpenC3::Store.hget(lock_key(scope), strip_modified(name)))
+    return holder['username'] if holder and !(holder['username'] == username and holder['id'] == lock_id)
+
+    lock(scope, name, username, lock_id: lock_id)
+    true
   end
 
+  # Without a username, releases the lock whoever holds it. With a username,
+  # releases it only if that user holds it, and with a lock_id only if that
+  # tab holds it. Returns true if the lock was released.
+  def self.unlock(scope, name, username: nil, lock_id: nil)
+    if username
+      holder = parse_lock(OpenC3::Store.hget(lock_key(scope), strip_modified(name)))
+      return false if holder.nil? or holder['username'] != username or (lock_id and holder['id'] != lock_id)
+    end
+    OpenC3::Store.hdel(lock_key(scope), strip_modified(name)) > 0
+  end
+
+  # Returns the username holding the lock, or false if the script is unlocked
   def self.locked?(scope, name)
-    locked_by = OpenC3::Store.hget("#{scope}__script-locks", strip_modified(name))
-    locked_by ||= false
-    locked_by
+    holder = parse_lock(OpenC3::Store.hget(lock_key(scope), strip_modified(name)))
+    holder ? holder['username'] : false
+  end
+
+  def self.lock_key(scope)
+    "#{scope}__script-locks"
+  end
+
+  def self.lock_value(username, lock_id)
+    JSON.generate({ 'username' => username, 'id' => lock_id })
+  end
+
+  # Returns the lock as a hash with 'username' and 'id', or nil if unlocked.
+  # Older locks hold only a username. Those were taken whenever an editor
+  # opened a script and were often never released, so they're ignored.
+  def self.parse_lock(value)
+    return nil unless value
+
+    lock = JSON.parse(value)
+    lock.is_a?(Hash) && lock['username'] ? lock : nil
+  rescue JSON::ParserError
+    nil
   end
 
   def self.get_breakpoints(scope, name)
@@ -256,6 +300,9 @@ class Script < OpenC3::TargetFile
   def self.destroy(scope, name)
     super(scope, name)
     OpenC3::Store.hdel("#{scope}__script-breakpoints", name)
+    # Nobody can be editing a script that's gone, and a lock left behind would
+    # lock out whoever next saves a script with the same name
+    OpenC3::Store.hdel(lock_key(scope), strip_modified(name))
   end
 
   def self.run(
