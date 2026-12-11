@@ -175,4 +175,80 @@ RSpec.describe RunningScriptReplayThread, type: :model do
       expect(broadcasts).to eq([[event]])
     end
   end
+
+  # The writer records the output line count before and after each entry, so
+  # entries trimmed by MAXLEN before this thread read them show up as a jump
+  describe 'skipped output' do
+    def entry(event, before, after)
+      { 'data' => event.to_json, 'lines_before' => before.to_s, 'lines_after' => after.to_s }
+    end
+
+    let(:broadcast_events) { [] }
+
+    before(:each) do
+      allow(ActionCable.server).to receive(:broadcast) { |_key, events| broadcast_events.concat(events) }
+    end
+
+    it 'tells the client exactly how many output lines were trimmed before it read them' do
+      first = { 'type' => 'output', 'line' => "one\n" }
+      second = { 'type' => 'output', 'line' => "five\n" }
+      complete = { 'type' => 'complete' }
+      allow(OpenC3::Topic).to receive(:read_topics) do |_topics, _offsets, &block|
+        block.call(topic, '101-0', entry(first, 0, 1), nil)
+        # Lines 2-4 were trimmed before this read
+        block.call(topic, '105-0', entry(second, 4, 5), nil)
+        block.call(topic, '106-0', entry(complete, 5, 5), nil)
+      end
+
+      thread = start_thread(output_lines: 0)
+      expect(thread.instance_variable_get(:@thread).join(2)).not_to be_nil
+      expect(broadcast_events.length).to eq(4)
+      expect(broadcast_events[0]).to eq(first)
+      notice = broadcast_events[1]
+      expect(notice['type']).to eq('output')
+      expect(notice['line']).to include('(SCRIPTRUNNER): 3 lines of output skipped')
+      expect(notice['line']).to include('message log')
+      expect(broadcast_events[2..]).to eq([second, complete])
+    end
+
+    it 'reports a gap right at the start of streaming' do
+      event = { 'type' => 'output', 'line' => "later\n" }
+      allow(OpenC3::Topic).to receive(:read_topics) do |_topics, _offsets, &block|
+        block.call(topic, '120-0', entry(event, 12, 13), nil)
+        block.call(topic, '121-0', entry({ 'type' => 'complete' }, 13, 13), nil)
+      end
+
+      # The channel's backlog ended with 10 lines published
+      thread = start_thread(start_offset: '110-0', output_lines: 10)
+      expect(thread.instance_variable_get(:@thread).join(2)).not_to be_nil
+      expect(broadcast_events[0]['line']).to include('2 lines of output skipped')
+      expect(broadcast_events[1]).to eq(event)
+    end
+
+    it 'says nothing when only line updates were trimmed' do
+      line = { 'type' => 'line', 'line_no' => 7 }
+      complete = { 'type' => 'complete' }
+      allow(OpenC3::Topic).to receive(:read_topics) do |_topics, _offsets, &block|
+        block.call(topic, '101-0', entry(line, 3, 3), nil)
+        # Entries 102-109 were trimmed, but they printed nothing
+        block.call(topic, '110-0', entry(complete, 3, 3), nil)
+      end
+
+      thread = start_thread(output_lines: 3)
+      expect(thread.instance_variable_get(:@thread).join(2)).not_to be_nil
+      expect(broadcast_events).to eq([line, complete])
+    end
+
+    it 'does not guess for entries from a writer that does not record line counts' do
+      events = [{ 'type' => 'output', 'line' => "old\n" }, { 'type' => 'complete' }]
+      allow(OpenC3::Topic).to receive(:read_topics) do |_topics, _offsets, &block|
+        block.call(topic, '101-0', { 'data' => events[0].to_json }, nil)
+        block.call(topic, '102-0', { 'data' => events[1].to_json }, nil)
+      end
+
+      thread = start_thread(output_lines: 0)
+      expect(thread.instance_variable_get(:@thread).join(2)).not_to be_nil
+      expect(broadcast_events).to eq(events)
+    end
+  end
 end

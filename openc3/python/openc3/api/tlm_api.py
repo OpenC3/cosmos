@@ -36,6 +36,7 @@ from openc3.utilities.extract import (
     extract_fields_from_set_tlm_text,
     extract_fields_from_tlm_text,
 )
+from openc3.utilities.logger import Logger
 from openc3.utilities.questdb_client import TlmItem
 from openc3.utilities.store import Store  # noqa: F401 - kept for star imports
 
@@ -715,6 +716,9 @@ def get_item(*args: str, scope: str = OPENC3_SCOPE, cache_timeout: float = 0.1) 
 
 # 2x double underscore since __ is reserved
 SUBSCRIPTION_DELIMITER = "____"
+# Separates a stream's last read ID from the received count of that packet in
+# the subscription ID, e.g. "1700000000000-0@42"
+RECEIVED_COUNT_DELIMITER = "@"
 
 
 def subscribe_packets(packets: list[list[str]], scope: str = OPENC3_SCOPE) -> str:
@@ -745,8 +749,15 @@ def subscribe_packets(packets: list[list[str]], scope: str = OPENC3_SCOPE) -> st
             scope=scope,
         )
         topic = f"{scope}__DECOM__{{{target_name}}}__{packet_name}"
-        id_, _ = Topic.get_newest_message(topic)
-        result[topic] = id_ if id_ else "0-0"
+        id_, msg_hash = Topic.get_newest_message(topic)
+        received_count = None
+        if msg_hash:
+            received_count = msg_hash.get(b"received_count", msg_hash.get("received_count"))
+        if isinstance(id_, bytes):
+            id_ = id_.decode()
+        if isinstance(received_count, bytes):
+            received_count = received_count.decode()
+        result[topic] = _packets_offset(id_ if id_ else "0-0", received_count)
 
     mylist = []
     for k, v in result.items():
@@ -773,23 +784,82 @@ def get_packets(id: str, count: int = 1000, scope: str = OPENC3_SCOPE) -> tuple[
         The ID to pass to the next call, and the decommutated packets found.
     """
     authorize(permission="tlm", scope=scope)
-    # Split the list of topic, ID values and turn it into a hash for easy updates
+    # Split the list of topic, ID values and turn them into dicts for easy
+    # updates. IDs from before received counts were saved have no count.
     items = id.split(SUBSCRIPTION_DELIMITER)
-    # Convert it back into a dict to create a lookup
-    lookup = dict(zip(items[::2], items[1::2], strict=False))
+    offsets: dict[str, str] = {}
+    received_counts: dict[str, str | None] = {}
+    for topic, value in zip(items[::2], items[1::2], strict=False):
+        offset, _, received_count = value.partition(RECEIVED_COUNT_DELIMITER)
+        offsets[topic] = offset
+        received_counts[topic] = received_count or None
     packets = []
+    checked = set()
     # Topic reads each topic from its target's db_shard. Always don't block.
-    for topic, topic_id, msg_hash, _ in Topic.read_topics(list(lookup.keys()), list(lookup.values()), None, count):
-        lookup[topic] = topic_id  # save the new ID
+    for topic, topic_id, msg_hash, _ in Topic.read_topics(list(offsets.keys()), list(offsets.values()), None, count):
         # decode the binary string keys and values to strings
         msg_hash = {k.decode(): v.decode() for (k, v) in msg_hash.items()}
+        if topic not in checked:
+            checked.add(topic)
+            _packets_check_missed(topic, offsets[topic], received_counts[topic], msg_hash, scope)
+        offsets[topic] = topic_id.decode() if isinstance(topic_id, bytes) else topic_id  # save the new ID
+        received_counts[topic] = msg_hash.get("received_count")
         json_hash = json.loads(msg_hash["json_data"])
         msg_hash.pop("json_data")
         packets.append(msg_hash | json_hash)
     mylist = []
-    for k, v in lookup.items():
-        mylist += [k, v]
+    for topic, offset in offsets.items():
+        mylist += [topic, _packets_offset(offset, received_counts[topic])]
     return (SUBSCRIPTION_DELIMITER.join(mylist), packets)
+
+
+def _packets_offset(offset: str, received_count: str | None) -> str:
+    """Build the value saved for a stream in a subscription ID.
+
+    Args:
+        offset: The stream ID last read.
+        received_count: The received count of that packet, or None if unknown.
+
+    Returns:
+        The offset, followed by the received count when it's known.
+    """
+    if not received_count:
+        return offset
+    return f"{offset}{RECEIVED_COUNT_DELIMITER}{received_count}"
+
+
+def _packets_check_missed(
+    topic: str, offset: str, saved_count: str | None, msg_hash: dict[str, str], scope: str
+) -> None:
+    """Log a warning when packets were trimmed from a DECOM stream before get_packets read them.
+
+    The decom streams only keep recent packets, so a caller that waits too long
+    between calls misses some. received_count goes up by one per packet, so a
+    jump flags missed packets. Several interfaces for one target can also make
+    it jump, so only warn when the stream was trimmed past the saved offset.
+
+    Args:
+        topic: The DECOM topic read.
+        offset: The stream ID the last call read up to.
+        saved_count: The received count of that packet, or None if unknown.
+        msg_hash: The first entry read after offset.
+        scope: COSMOS scope.
+    """
+    received_count = msg_hash.get("received_count")
+    if saved_count is None or received_count is None:
+        return
+    try:
+        missed = int(received_count) - int(saved_count) - 1
+    except ValueError:
+        return
+    if missed <= 0:
+        return
+    if not Topic.trimmed_past(topic, offset):
+        return
+    Logger.warn(
+        f"get_packets missed {missed} {msg_hash.get('target_name')} {msg_hash.get('packet_name')} packets that were removed from the stream before they were read. Call get_packets more often to get every packet.",
+        scope=scope,
+    )
 
 
 def get_tlm_cnt(*args: str, scope: str = OPENC3_SCOPE) -> int:

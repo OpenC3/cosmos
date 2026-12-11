@@ -28,7 +28,9 @@ from openc3.models.interface_model import InterfaceModel
 from openc3.models.microservice_model import MicroserviceModel
 from openc3.topics.telemetry_decom_topic import TelemetryDecomTopic
 from openc3.topics.telemetry_topic import TelemetryTopic
+from openc3.utilities.logger import Logger
 from openc3.utilities.questdb_client import TlmItem
+from openc3.utilities.store import EphemeralStore
 from openc3.utilities.time import formatted
 from test.test_helper import System, mock_redis, setup_system, shard_redis
 
@@ -1631,6 +1633,94 @@ class TestTlmApi(unittest.TestCase):
 
 # INST is installed on db_shard 1 while SYSTEM stays on db_shard 0. Data is
 # written straight to each db_shard so only the API reads are under test.
+class TestGetPacketsMissed(unittest.TestCase):
+    TOPIC = "DEFAULT__DECOM__{INST}__HEALTH_STATUS"
+
+    def setUp(self):
+        mock_redis(self)
+        setup_system()
+        # Newer than anything the setup wrote, so the stream accepts the IDs
+        self.base_ms = int(time.time() * 1000) + 60_000
+        patcher = patch.object(Logger.instance(), "warn")
+        self.warn = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write_entry(self, received_count):
+        """Write the packet with this received count. Its stream ID grows with the count."""
+        Topic.write_topic(
+            self.TOPIC,
+            {
+                "target_name": "INST",
+                "packet_name": "HEALTH_STATUS",
+                "received_count": str(received_count),
+                "json_data": json.dumps({"COUNT": received_count}),
+            },
+            f"{self.base_ms + received_count}-0",
+        )
+
+    def trim_to(self, length):
+        EphemeralStore.instance().xtrim(self.TOPIC, length, approximate=False)
+
+    def missed_warnings(self):
+        return [call for call in self.warn.call_args_list if "get_packets missed" in str(call.args[0])]
+
+    def test_warns_with_the_number_of_packets_missed(self):
+        self.write_entry(1)
+        id = subscribe_packets([["INST", "HEALTH_STATUS"]])
+        for count in range(2, 5):
+            self.write_entry(count)
+        # Packets 1-3 are trimmed before get_packets reads them
+        self.trim_to(1)
+
+        _, packets = get_packets(id)
+        self.assertEqual([packet["COUNT"] for packet in packets], [4])
+        warnings = self.missed_warnings()
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("get_packets missed 2 INST HEALTH_STATUS packets", warnings[0].args[0])
+        self.assertEqual(warnings[0].kwargs["scope"], "DEFAULT")
+
+    def test_keeps_finding_missed_packets_on_later_calls(self):
+        self.write_entry(1)
+        id = subscribe_packets([["INST", "HEALTH_STATUS"]])
+        self.write_entry(2)
+        # A slow packet: the trim only removed the packet already read
+        self.trim_to(1)
+        id, packets = get_packets(id)
+        self.assertEqual([packet["COUNT"] for packet in packets], [2])
+        self.assertEqual(self.missed_warnings(), [])
+
+        for count in range(3, 7):
+            self.write_entry(count)
+        self.trim_to(1)
+        _, packets = get_packets(id)
+        self.assertEqual([packet["COUNT"] for packet in packets], [6])
+        self.assertIn("get_packets missed 3 INST HEALTH_STATUS packets", self.missed_warnings()[0].args[0])
+
+    def test_does_not_warn_when_the_received_count_jumps_but_nothing_was_trimmed(self):
+        # Another interface for the same target can advance the count
+        self.write_entry(1)
+        id = subscribe_packets([["INST", "HEALTH_STATUS"]])
+        self.write_entry(5)
+        _, packets = get_packets(id)
+        self.assertEqual([packet["COUNT"] for packet in packets], [5])
+        self.assertEqual(self.missed_warnings(), [])
+
+    def test_accepts_an_id_saved_before_received_counts_were_kept_in_it(self):
+        self.write_entry(1)
+        self.write_entry(2)
+        self.trim_to(1)
+        id, packets = get_packets(f"{self.TOPIC}____999-0")
+        self.assertEqual([packet["COUNT"] for packet in packets], [2])
+        self.assertEqual(self.missed_warnings(), [])
+
+        self.write_entry(3)
+        self.write_entry(4)
+        self.trim_to(1)
+        _, packets = get_packets(id)
+        self.assertEqual([packet["COUNT"] for packet in packets], [4])
+        self.assertIn("get_packets missed 1 INST HEALTH_STATUS packets", self.missed_warnings()[0].args[0])
+
+
 class TestTlmApiMultipleDbShards(unittest.TestCase):
     def setUp(self):
         mock_redis(self)
@@ -1666,3 +1756,28 @@ class TestTlmApiMultipleDbShards(unittest.TestCase):
         )
         _, packets = get_packets(id)
         self.assertEqual(sorted(packet["target_name"] for packet in packets), ["INST", "SYSTEM"])
+
+    def test_get_packets_checks_for_packets_trimmed_from_the_target_db_shard(self):
+        topic = "DEFAULT__DECOM__{INST}__HEALTH_STATUS"
+        base_ms = int(time.time() * 1000) + 60_000
+        for received_count in range(1, 4):
+            Topic.write_topic(
+                topic,
+                {
+                    "target_name": "INST",
+                    "packet_name": "HEALTH_STATUS",
+                    "received_count": str(received_count),
+                    "json_data": "{}",
+                },
+                f"{base_ms + received_count}-0",
+            )
+            if received_count == 1:
+                id = subscribe_packets([["INST", "HEALTH_STATUS"]])
+        shard_redis(1).xtrim(topic, 1, approximate=False)
+        # An untrimmed copy on db_shard 0 would hide the trim if checked there
+        shard_redis(0).xadd(topic, {"json_data": "{}"}, id="1-0")
+
+        with patch.object(Logger.instance(), "warn") as warn:
+            get_packets(id)
+        messages = [call.args[0] for call in warn.call_args_list]
+        self.assertTrue(any("get_packets missed 1 INST HEALTH_STATUS packets" in message for message in messages))

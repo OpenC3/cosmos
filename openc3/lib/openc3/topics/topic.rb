@@ -32,6 +32,10 @@ module OpenC3
     #   * DECOM__ / DECOMCMD__ are trimmed by the TSDB microservice which keeps
     #     TsdbMicroservice::TRIM_KEEP_MS of data.
     #
+    # Other readers that save an offset between reads (e.g. get_packets) must read again
+    # within TRIM_KEEP_MS or entries after their offset can be trimmed before they read
+    # them. trimmed_past? tells such a reader that the stream was trimmed past its offset.
+    #
     # If a trimmer is absent (logging disabled, no TSDB) or falls far behind, the streams
     # would grow without bound. As a safety net every write to these streams also passes
     # an approximate XADD MINID so no entry older than the safety max age is retained.
@@ -285,6 +289,33 @@ module OpenC3
 
     def self.get_oldest_message(topic, db_shard: nil)
       store_for_topic(topic, db_shard: db_shard).get_oldest_message(topic)
+    end
+
+    # Whether entries after offset may have been trimmed from topic. Trimming
+    # drops the oldest entries first, so this is true when the oldest entry left
+    # is newer than offset. That doesn't prove anything was lost: the trim might
+    # only have dropped offset itself and entries before it.
+    #
+    # @param topic [String] Topic name
+    # @param offset [String] Stream ID the reader last read, e.g. '1700000000000-0'
+    # @return [Boolean] false when offset is '0-0' or the topic is empty
+    def self.trimmed_past?(topic, offset, db_shard: nil)
+      offset_id = parse_stream_id(offset)
+      return false if offset_id.nil? || offset_id == [0, 0]
+
+      oldest_id, _ = get_oldest_message(topic, db_shard: db_shard)
+      oldest_id = parse_stream_id(oldest_id)
+      return false if oldest_id.nil?
+
+      return (oldest_id <=> offset_id) > 0
+    end
+
+    # @return [Array<Integer>, nil] [milliseconds, sequence] or nil if not a stream ID
+    def self.parse_stream_id(id)
+      match = /\A(\d+)(?:-(\d+))?\z/.match(id.to_s)
+      return nil unless match
+
+      return [match[1].to_i, match[2].to_i]
     end
 
     def self.get_last_offset(topic, db_shard: nil)

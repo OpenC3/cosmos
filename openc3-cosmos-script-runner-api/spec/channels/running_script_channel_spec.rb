@@ -41,6 +41,15 @@ RSpec.describe RunningScriptChannel, type: :channel do
     end
   end
 
+  # Seed entries the way the current writer does, with the script's output
+  # line count before and after each one
+  def counted_backlog(*entries)
+    entries.each_with_index do |(event, lines_before, lines_after), i|
+      msg_hash = { 'data' => event.to_json, 'lines_before' => lines_before, 'lines_after' => lines_after }
+      OpenC3::Topic.write_topic("running-script-channel:42:replay", msg_hash, "10#{i}-0")
+    end
+  end
+
   describe '#subscribed' do
     it 'transmits the backlog and starts streaming live events bounded by the arm timeout' do
       backlog({ 'type' => 'line', 'line_no' => 1 }, { 'type' => 'output', 'line' => 'hi' })
@@ -55,7 +64,7 @@ RSpec.describe RunningScriptChannel, type: :channel do
       # duplicates) and stay unarmed for up to ARM_TIMEOUT unless the
       # client performs 'ready'
       expect(RunningScriptReplayThread).to have_received(:new).with(
-        subscription_key, '42', '101-0', arm_delay: RunningScriptChannel::ARM_TIMEOUT
+        subscription_key, '42', '101-0', arm_delay: RunningScriptChannel::ARM_TIMEOUT, output_lines: nil
       )
       expect(broadcaster).to have_received(:start)
     end
@@ -111,7 +120,7 @@ RSpec.describe RunningScriptChannel, type: :channel do
       expect(replayed[1..]).to eq(events[3..])
       # Streaming still starts after the newest entry, not the oldest replayed
       expect(RunningScriptReplayThread).to have_received(:new).with(
-        subscription_key, '42', '104-0', arm_delay: RunningScriptChannel::ARM_TIMEOUT
+        subscription_key, '42', '104-0', arm_delay: RunningScriptChannel::ARM_TIMEOUT, output_lines: nil
       )
     end
 
@@ -135,6 +144,50 @@ RSpec.describe RunningScriptChannel, type: :channel do
 
       expect(transmissions.flatten.last).to eq({ 'type' => 'complete' })
       expect(RunningScriptReplayThread).not_to have_received(:new)
+    end
+
+    it 'says how many earlier output lines are not shown when the stream was trimmed' do
+      # The first 7 lines were trimmed from the stream before this subscribe
+      counted_backlog(
+        [{ 'type' => 'output', 'line' => "eight\n" }, 7, 8],
+        [{ 'type' => 'line', 'line_no' => 3 }, 8, 8],
+      )
+      subscribe id: '42'
+
+      replayed = transmissions.flatten
+      expect(replayed[0]['type']).to eq('output')
+      expect(replayed[0]['line']).to include('(SCRIPTRUNNER): 7 earlier lines of output not shown')
+      expect(replayed[0]['line']).to include('message log')
+      expect(replayed[1..]).to eq([{ 'type' => 'output', 'line' => "eight\n" }, { 'type' => 'line', 'line_no' => 3 }])
+      # Streaming checks for trimmed lines from the newest entry's count on
+      expect(RunningScriptReplayThread).to have_received(:new).with(
+        subscription_key, '42', '101-0', arm_delay: RunningScriptChannel::ARM_TIMEOUT, output_lines: 8
+      )
+    end
+
+    it 'counts lines left out by the size cap as earlier lines not shown' do
+      stub_const('RunningScriptChannel::MAX_REPLAY_BYTES', 100)
+      events = (1..5).map { |i| { 'type' => 'output', 'line' => "line #{i}".ljust(20) } }
+      counted_backlog(*events.each_with_index.map { |event, i| [event, i, i + 1] })
+
+      subscribe id: '42'
+
+      replayed = transmissions.flatten
+      expect(replayed[0]['line']).to include('3 earlier lines of output not shown')
+      expect(replayed[1..]).to eq(events[3..])
+    end
+
+    it 'says nothing when every output line is in the backlog' do
+      counted_backlog([{ 'type' => 'output', 'line' => "one\n" }, 0, 1])
+      subscribe id: '42'
+      expect(transmissions).to eq([[{ 'type' => 'output', 'line' => "one\n" }]])
+    end
+
+    it 'starts streaming from a zero line count before the script has written anything' do
+      subscribe id: '42'
+      expect(RunningScriptReplayThread).to have_received(:new).with(
+        subscription_key, '42', '0-0', arm_delay: RunningScriptChannel::ARM_TIMEOUT, output_lines: 0
+      )
     end
 
     it 'stops a leftover broadcaster for the same connection before starting a new one' do

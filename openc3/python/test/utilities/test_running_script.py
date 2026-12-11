@@ -9,6 +9,7 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import json
 import os
 import sys
 import tempfile
@@ -608,6 +609,49 @@ class TestScriptrunnerPuts(unittest.TestCase):
         self.running_script.scriptrunner_puts("Cannot execute selection")
         self.mock_publish.assert_called_once()
         self.message_log.write.assert_not_called()
+
+
+class TestReplayLineCounts(unittest.TestCase):
+    CHANNEL = "running-script-channel:777"
+
+    def setUp(self):
+        running_script.RUNNING_SCRIPT_REPLAY_LINES.clear()
+        self.store = MagicMock()
+        patcher = patch.object(running_script.EphemeralStoreQueued, "instance", return_value=self.store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def counts(self):
+        return [
+            (call.args[1]["lines_before"], call.args[1]["lines_after"])
+            for call in self.store.write_topic.call_args_list
+        ]
+
+    def test_records_output_line_count_before_and_after_each_entry(self):
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": "one\ntwo\n"})
+        running_script.running_script_anycable_publish(
+            self.CHANNEL, {"type": "line", "filename": "a.py", "line_no": 2, "state": "running"}
+        )
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": "three"})
+        # A reader that sees lines_before above the last lines_after it read knows
+        # exactly how many output lines were trimmed before it could read them
+        self.assertEqual(self.counts(), [(0, 2), (2, 2), (2, 3)])
+        first = self.store.write_topic.call_args_list[0].args[1]
+        self.assertEqual(json.loads(first["data"])["line"], "one\ntwo\n")
+
+    def test_counts_lines_like_script_messages_skipping_blank_lines(self):
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": "a\n\nb\n\n"})
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": None})
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": {"key": "value"}})
+        self.assertEqual(self.counts(), [(0, 2), (2, 2), (2, 3)])
+
+    def test_keeps_a_separate_count_for_each_scripts_stream(self):
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": "one"})
+        running_script.running_script_anycable_publish(
+            "running-script-channel:778", {"type": "output", "line": "other"}
+        )
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": "two"})
+        self.assertEqual(self.counts(), [(0, 1), (0, 1), (1, 2)])
 
 
 class TestMessageLogDir(unittest.TestCase):

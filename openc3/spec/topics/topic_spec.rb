@@ -243,6 +243,25 @@ module OpenC3
         expect(messages.length).to eql 1
       end
 
+      it "says whether a topic was trimmed past an offset on the given db_shard" do
+        Topic.write_topic('TOPIC', { 'index' => '0' }, '9-5', db_shard: 1)
+        Topic.write_topic('TOPIC', { 'index' => '1' }, '10-0', db_shard: 1)
+        Topic.write_topic('TOPIC', { 'index' => '2' }, '11-0', db_shard: 1)
+        # Trimming drops the oldest entries first, so an offset older than the
+        # oldest entry left means entries after the offset may have been trimmed
+        shard(1).xtrim('TOPIC', 2)
+        expect(Topic.trimmed_past?('TOPIC', '9-5', db_shard: 1)).to be true
+        # Compares milliseconds as numbers, then the sequence number
+        expect(Topic.trimmed_past?('TOPIC', '9-9', db_shard: 1)).to be true
+        expect(Topic.trimmed_past?('TOPIC', '10-0', db_shard: 1)).to be false
+        expect(Topic.trimmed_past?('TOPIC', '10-1', db_shard: 1)).to be false
+        expect(Topic.trimmed_past?('TOPIC', '11-0', db_shard: 1)).to be false
+        # Reading from the start never misses anything
+        expect(Topic.trimmed_past?('TOPIC', '0-0', db_shard: 1)).to be false
+        # The topic is empty on db_shard 0
+        expect(Topic.trimmed_past?('TOPIC', '9-5')).to be false
+      end
+
       it "clears, trims and deletes a topic on the given db_shard only" do
         3.times { |index| Topic.write_topic('TOPIC', { 'index' => index.to_s }, "#{index + 1}-0", db_shard: 1) }
         Topic.write_topic('TOPIC', { 'index' => '0' }, db_shard: 0)
