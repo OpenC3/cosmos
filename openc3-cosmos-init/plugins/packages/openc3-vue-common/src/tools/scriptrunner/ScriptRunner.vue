@@ -1549,8 +1549,9 @@ export default {
       }
       // Anyone can take a lock someone else holds (Force Unlock), like the
       // editing toast's Unlock button. Only users who edit take or release
-      // their own.
-      return this.lockState !== 'other' && !this.canLock()
+      // their own. != because SonarCloud takes this.lockState for the
+      // computed's function and calls !== always true.
+      return this.lockState != 'other' && !this.canLock()
     },
     // Users with only the script_run (runner) permission may only run
     // approved scripts when the lifecycle feature is enabled
@@ -4467,18 +4468,16 @@ export default {
     // editor follow them: a tab finds out when someone takes the lock from it
     // with Force Unlock, or when the person editing a script closes it.
     subscribeLocks: async function () {
-      const self = this
       try {
         this.lockSubscription = await this.cable.createSubscription(
           'AllScriptsChannel',
           window.openc3Scope,
           {
-            // Not an arrow function, like RunningScriptChannel's connected
-            connected(data) {
+            connected: (data) => {
               // Changes pushed while disconnected are lost, so check a lock
               // this tab holds is still its own
-              if (data?.reconnected && self.heldLock === self.filename) {
-                void self.claimLock()
+              if (data?.reconnected && this.heldLock === this.filename) {
+                void this.claimLock()
               }
             },
             received: (event) => this.lockReceived(event),
@@ -4579,13 +4578,17 @@ export default {
       if (this.claiming?.filename === filename) {
         return this.claiming.promise
       }
-      const promise = this.claimLockOnce(filename, { forRun, checkSaved })
-      this.claiming = { filename, promise }
-      promise.finally(() => {
+      // Return the promise finally makes, not the one it hangs off, so a
+      // rejection reaches the caller rather than going unhandled
+      const promise = this.claimLockOnce(filename, {
+        forRun,
+        checkSaved,
+      }).finally(() => {
         if (this.claiming?.promise === promise) {
           this.claiming = null
         }
       })
+      this.claiming = { filename, promise }
       return promise
     },
     claimLockOnce: async function (filename, { forRun, checkSaved }) {
