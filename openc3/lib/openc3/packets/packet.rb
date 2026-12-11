@@ -994,14 +994,37 @@ module OpenC3
       # Forget the previous values so change limits restart cleanly when re-enabled
       item.limits.last_value = nil
       item.limits.last_stored_value = nil
-      old_limits_state = item.limits.state
       # Only report an actual change. Disabling an item that is already disabled
       # (nil) must not fire the callback, because sync_system re-disables every
       # persisted-disabled item and each callback publishes a limits event.
-      unless old_limits_state.nil?
-        item.limits.state = nil
-        @limits_change_callback.call(self, item, old_limits_state, nil, false) if @limits_change_callback
+      clear_limits_state(item)
+    end
+
+    # Clear the limits state of items which have no limits in the given limits
+    # set. Items don't have to define every limits set (not even DEFAULT) so
+    # changing the limits set can leave an item without limits. Its state is
+    # cleared right away rather than on the next packet so it doesn't keep
+    # reporting an out of limits state from the previous limits set.
+    #
+    # @param limits_set [Symbol] The new current limits set
+    def clear_limits_states_without_set(limits_set)
+      # The limits change callback treats changes while a stored packet is being
+      # processed as historical (e.g. decom doesn't update the current limits) but
+      # this clear comes from the limits set change, not the last packet
+      stored = @stored
+      return unless @limits_items
+
+      limits_set = limits_set.to_s.upcase.intern
+      @stored = false
+      @limits_items.each do |item|
+        values = item.limits.values
+        next unless values
+        next if values[limits_set] || values[:DEFAULT]
+
+        clear_limits_state(item)
       end
+    ensure
+      @stored = stored
     end
 
     # Add an item to the limits items cache if necessary.
@@ -1488,6 +1511,13 @@ module OpenC3
       # particular limits set
       limits = item.limits.values[:DEFAULT] unless limits
 
+      # Items don't have to define the DEFAULT limits set. Without limits for
+      # this limits set the item has no limits state.
+      unless limits
+        clear_limits_state(item)
+        return
+      end
+
       # Extract limits from array
       red_low     = limits[0]
       yellow_low  = limits[1]
@@ -1585,6 +1615,17 @@ module OpenC3
         end
       end
       next_value
+    end
+
+    # Clear the limits state of an item and report the change. Clearing ignores
+    # persistence and isn't logged since the item isn't out of limits.
+    def clear_limits_state(item)
+      old_limits_state = item.limits.state
+      return if old_limits_state.nil?
+
+      item.limits.state = nil
+      item.limits.persistence_count = 0
+      @limits_change_callback.call(self, item, old_limits_state, nil, false) if @limits_change_callback
     end
 
     # Update the item limits state, applying persistence, and call the

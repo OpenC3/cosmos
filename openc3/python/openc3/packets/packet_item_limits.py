@@ -127,8 +127,6 @@ class PacketItemLimits:
         if values is not None:
             if not isinstance(values, dict):
                 raise TypeError(f"values must be a Hash but is a {values.__class__.__name__}")
-            if "DEFAULT" not in values:
-                raise ValueError("values must be a Hash with a 'DEFAULT' key")
             self.__values = values
         else:
             self.__values = None

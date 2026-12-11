@@ -149,6 +149,25 @@ module OpenC3
         System.limits_set = :DEFAULT
       end
 
+      it "reports an item without limits in the current limits set" do
+        packet = System.telemetry.packet('INST', 'HEALTH_STATUS')
+        packet.received_time = Time.now.sys
+        temp4 = packet.get_item("TEMP4")
+        original = temp4.limits.values
+        temp4.limits.values = { TVAC: [-80.0, -70.0, 60.0, 80.0] }
+        temp4.limits.enabled = true
+        temp4.limits.state = nil
+        System.limits_set = :DEFAULT
+        events = LimitsEventTopic.read(nil, scope: "DEFAULT")
+        @dm.limits_change_callback(packet, temp4, :RED_LOW, nil, false)
+        events = LimitsEventTopic.read(events[-1] ? events[-1][0] : '0-0', scope: "DEFAULT")
+        expect(events[-1][1]['old_limits_state']).to eql("RED_LOW")
+        expect(events[-1][1]['new_limits_state']).to eql("")
+        expect(events[-1][1]['message']).to eql("INST HEALTH_STATUS TEMP4 has no DEFAULT limits")
+      ensure
+        temp4&.limits&.values = original
+      end
+
       it "shows the GREEN range of undefined (nil) limits" do
         packet = System.telemetry.packet('INST', 'HEALTH_STATUS')
         packet.received_time = Time.now.sys

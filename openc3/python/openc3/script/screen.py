@@ -10,7 +10,7 @@
 # if purchased from OpenC3, Inc.
 
 import json
-import os
+import re
 import traceback
 
 import openc3.script
@@ -25,7 +25,9 @@ def get_screen_list(scope: str = OPENC3_SCOPE) -> dict[str, list[str]]:
         scope: COSMOS scope.
 
     Returns:
-        Upper case screen names keyed by target name.
+        Upper case screen names keyed by target name. A screen in a
+        subdirectory of the target's screens folder includes the subdirectory,
+        e.g. SUB/FOO for screens/sub/foo.txt.
 
     Raises:
         RuntimeError: If the request fails.
@@ -39,10 +41,11 @@ def get_screen_list(scope: str = OPENC3_SCOPE) -> dict[str, list[str]]:
         screen_list = {}
         filenames = json.loads(response.text)
         for filename in filenames:
-            # TARGET/screens/filename.txt
+            # TARGET/screens/filename.txt or TARGET/screens/sub/filename.txt
+            # (with a trailing '*' if modified) is screen FILENAME or SUB/FILENAME
             split_filename = filename.split("/")
             target_name = split_filename[0]
-            screen_name = os.path.splitext(os.path.basename(filename))[0].upper()
+            screen_name = re.sub(r"\.txt\*?$", "", "/".join(split_filename[2:])).upper()
             if not screen_list.get(target_name):
                 screen_list[target_name] = []
             screen_list[target_name].append(screen_name)

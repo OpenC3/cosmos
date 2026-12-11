@@ -119,11 +119,12 @@ LIMITS:
     in different environments. For example, you might want tighter or looser limits
     on telemetry if your environment changes such as during thermal vacuum testing.
 
-    A DEFAULT limits set is required for every telemetry item with limits. Additional
-    named sets (e.g. TVAC) can be defined before or after DEFAULT, but if DEFAULT
-    isn't defined for the item an error of the form
-    "DEFAULT limits set must be defined for TARGET PACKET ITEM when defining limits set NAME"
-    is raised.
+    Only the current limits set applies at any time, and an item without limits in the
+    current set uses its DEFAULT limits. The DEFAULT limits set is optional. An item
+    that only defines named sets (e.g. TVAC) has no limits (it isn't colored) until one
+    of its sets is made the current set, and it goes back to having no limits when the
+    current set changes to a set it doesn't define. Every limits set on an item shares the
+    item's persistence and enabled state, so a warning is given if they don't match.
 
     Any of the red and yellow limits can be NONE (or NIL or NULL) to leave that limit
     undefined, as long as at least one of them is defined. Leave out the red limits
@@ -159,6 +160,8 @@ LIMITS:
   example: |
     LIMITS DEFAULT 3 ENABLED -80.0 -70.0 60.0 80.0 -20.0 20.0
     LIMITS TVAC 3 ENABLED -80.0 -30.0 30.0 80.0
+    # An item with only TVAC limits isn't colored until TVAC is the current limits set
+    LIMITS TVAC 1 ENABLED -50.0 -40.0 40.0 50.0
     # Undefined (NONE) limits examples (use only one DEFAULT per item)
     # Yellow limits only so the item never goes red
     LIMITS DEFAULT 1 ENABLED NONE 10.0 90.0 NONE
@@ -172,9 +175,10 @@ LIMITS:
   parameters:
     - name: Limits Set
       required: true
-      description: Name of the limits set. A DEFAULT set is required for
-        every item with limits. Other named sets can be defined before or after
-        it. If you have no unique limits sets use the keyword DEFAULT.
+      description: Name of the limits set. The DEFAULT set is optional so an
+        item can have limits only in named sets, in which case it has no limits
+        state while another set is active. If you have no unique limits sets use
+        the keyword DEFAULT.
       values: .+
     - name: Persistence
       required: true

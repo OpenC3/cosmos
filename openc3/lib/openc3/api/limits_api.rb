@@ -148,7 +148,7 @@ module OpenC3
     end
 
     # Get a Hash of all the limits sets defined for an item. Hash keys are the limit
-    # set name in uppercase (note there is always a DEFAULT) and the value is an array
+    # set name in uppercase (DEFAULT is optional) and the value is an array
     # of limit values: red low, yellow low, yellow high, red high, <green low, green high>.
     # Green low and green high are optional. A red or yellow limit is nil if it isn't defined.
     #
@@ -179,7 +179,9 @@ module OpenC3
 
     # Change the limits settings for a given item. By default, a new limits set called 'CUSTOM'
     # is created to avoid overriding existing limits. A packet name of LATEST
-    # applies to every packet which contains the item.
+    # applies to every packet which contains the item. Each changed packet logs a message naming
+    # every limit (red_low: 0.0, yellow_low: 1.0, ...) and writes the same text as the message
+    # of a LIMITS_SETTINGS event.
     def set_limits(target_name, packet_name, item_name, red_low, yellow_low, yellow_high, red_high,
                    green_low = nil, green_high = nil, limits_set = 'CUSTOM', persistence = nil, enabled = true,
                    manual: false, scope: $openc3_scope, token: $openc3_token)
@@ -222,8 +224,9 @@ module OpenC3
         limits['green_high'] = green_high if green_low && green_high
         item['limits'][limits_set] = limits
 
-        message = "Setting '#{target_name} #{name} #{item_name}' limits to #{[red_low, yellow_low, yellow_high, red_high].map { |value| value.nil? ? 'nil' : value }.join(' ')}"
-        message << " #{green_low} #{green_high}" if green_low && green_high
+        message = "Setting '#{target_name} #{name} #{item_name}' limits to red_low: #{red_low.inspect}, " \
+                  "yellow_low: #{yellow_low.inspect}, yellow_high: #{yellow_high.inspect}, red_high: #{red_high.inspect}"
+        message << ", green_low: #{green_low}, green_high: #{green_high}" if green_low && green_high
         message << " in set #{limits_set} with persistence #{persistence} as enabled #{enabled}"
         Logger.info(message, scope: scope)
 

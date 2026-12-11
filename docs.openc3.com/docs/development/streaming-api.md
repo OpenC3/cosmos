@@ -676,6 +676,8 @@ The offset interpolation between TSDB packet timestamps and Valkey stream IDs is
 - Manages disk usage up to `MAX_DISK_USAGE` (default 20GB, configurable via `OPENC3_BUCKET_FILE_CACHE_SIZE`).
 - Periodically age-checks files (every 3600 seconds) and deletes unreserved files older than 4 hours.
 
+`StreamingObjectFileReader` and `MessageFileReader` merge log files in start time order and only open (reserve) a file once the merge reaches its start time, so a request keeps only the files that overlap the current read time open. Each reader queues only the next `OPENC3_STREAMING_PREFETCH_FILES` files (default 10, negative values are treated as 0) for background download rather than every file in the range. Once every listed file has been opened, the next read lists the bucket one more time to pick up files uploaded since the stream started, and queues those for download too.
+
 ### Thread Synchronization
 
 | Mutex                                | Scope                                     | Protects                                                                                                  |

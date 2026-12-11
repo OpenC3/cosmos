@@ -192,20 +192,18 @@ class TestLimits(unittest.TestCase):
             ["TVAC", 1, True, None, None, 3.0, 4.0, None, None],
         )
 
-    def test_enforces_setting_default_limits_first(self):
-        with self.assertRaisesRegex(
-            RuntimeError,
-            "DEFAULT limits must be defined for TGT1 PKT1 ITEM5 before setting limits set CUSTOM",
-        ):
-            self.limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4)
-        self.assertEqual(
-            self.limits.set("TGT1", "PKT1", "ITEM5", 5, 6, 7, 8, None, None, "DEFAULT"),
-            ["DEFAULT", 1, True, 5.0, 6.0, 7.0, 8.0, None, None],
-        )
+    def test_sets_a_limits_set_on_an_item_without_default_limits(self):
         self.assertEqual(
             self.limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4),
             ["CUSTOM", 1, True, 1.0, 2.0, 3.0, 4.0, None, None],
         )
+        item = self.tlm.packet("TGT1", "PKT1").get_item("ITEM5")
+        self.assertEqual(item.limits.values, {"CUSTOM": [1.0, 2.0, 3.0, 4.0, None, None]})
+        self.assertEqual(
+            self.limits.set("TGT1", "PKT1", "ITEM5", 5, 6, 7, 8, None, None, "DEFAULT"),
+            ["DEFAULT", 1, True, 5.0, 6.0, 7.0, 8.0, None, None],
+        )
+        self.assertIn(item, self.tlm.packet("TGT1", "PKT1").limits_items)
 
     def test_allows_setting_other_limits_sets(self):
         self.assertEqual(

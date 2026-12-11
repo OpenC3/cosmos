@@ -544,6 +544,33 @@ module OpenC3
         LimitsEventTopic.process_event({ 'type' => 'LIMITS_SET', 'set' => 'TVAC' }, scope: "DEFAULT")
         expect(System.limits_set).to eql :DEFAULT
       end
+
+      it "clears the limits state of items without limits in the new limits set" do
+        Store.hset("DEFAULT__limits_sets", "DEFAULT", "false")
+        Store.hset("DEFAULT__limits_sets", "TVAC", "true")
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        temp1 = packet.get_item("TEMP1")
+        temp2 = packet.get_item("TEMP2")
+        temp1.limits.values = { TVAC: [-80.0, -70.0, 60.0, 80.0] }
+        temp1.limits.state = :RED_HIGH
+        temp2.limits.state = :RED_HIGH # Falls back to DEFAULT
+        calls = []
+        packet.limits_change_callback = ->(_packet, item, old_state, _value, log_change) { calls << [item.name, old_state, log_change] }
+        System.limits_set = :TVAC
+        LimitsEventTopic.process_event({ 'type' => 'LIMITS_SET', 'set' => 'TVAC' }, scope: "DEFAULT")
+        expect(calls).to be_empty
+        expect(temp1.limits.state).to eql :RED_HIGH
+
+        Store.hset("DEFAULT__limits_sets", "DEFAULT", "true")
+        Store.hset("DEFAULT__limits_sets", "TVAC", "false")
+        LimitsEventTopic.process_event({ 'type' => 'LIMITS_SET', 'set' => 'DEFAULT' }, scope: "DEFAULT")
+        expect(System.limits_set).to eql :DEFAULT
+        expect(calls).to eql [["TEMP1", :RED_HIGH, false]]
+        expect(temp1.limits.state).to be_nil
+        expect(temp2.limits.state).to eql :RED_HIGH
+      ensure
+        packet&.limits_change_callback = nil
+      end
     end
 
     describe "limits group events" do

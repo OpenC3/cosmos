@@ -17,6 +17,7 @@ import threading
 import time
 import traceback
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
 
 from openc3.config.config_parser import ConfigParser
 from openc3.microservices.interface_decom_common import (
@@ -35,6 +36,11 @@ from openc3.topics.topic import Topic
 from openc3.utilities.store_queued import EphemeralStoreQueued, StoreQueued
 from openc3.utilities.thread_manager import ThreadManager
 from openc3.utilities.time import from_nsec_from_epoch, to_nsec_from_epoch
+
+
+if TYPE_CHECKING:
+    from openc3.packets.packet import Packet
+    from openc3.packets.packet_item import PacketItem
 
 
 class LimitsResponseThread:
@@ -360,26 +366,36 @@ class DecomMicroservice(Microservice):
         TargetModel.sync_tlm_packet_counts(subpacket, self.target_names, scope=self.scope)
         return subpacket
 
-    # Called when an item in any packet changes limits states.
-    #
-    # @param packet [Packet] Packet which has had an item change limits state
-    # @param item [PacketItem] The item which has changed limits state
-    # @param old_limits_state [Symbol] The previous state of the item. See
-    #   {PacketItemLimits#state}
-    # @param value [Object] The current value of the item
-    # @param log_change [Boolean] Whether to log this limits change event
-    def limits_change_callback(self, packet, item, old_limits_state, value, log_change):
+    def limits_change_callback(
+        self, packet: "Packet", item: "PacketItem", old_limits_state: str | None, value: Any, log_change: bool
+    ) -> None:
+        """Log and publish a limits state change of an item in any packet.
+
+        Args:
+            packet: Packet which has had an item change limits state
+            item: The item which has changed limits state (its new state is
+                item.limits.state, which is None when the state was cleared)
+            old_limits_state: The previous state of the item, e.g. "RED_HIGH", or
+                None if it had none. See PacketItemLimits.state.
+            value: The current value of the item, None when the state was cleared
+            log_change: Whether to log this limits change event
+        """
         if self.cancel_thread:
             return
         if packet.packet_time is not None:
             packet_time = packet.packet_time
         else:
             packet_time = datetime.now(timezone.utc)
-        if value is not None:
+        if item.limits.state is None and item.limits.enabled and item.limits.values:
+            # Items don't have to define DEFAULT so an enabled item can have no
+            # limits in the current limits set, which clears its state
+            message = f"{packet.target_name} {packet.packet_name} {item.name} has no {System.limits_set()} limits"
+        elif value is not None:
             message = f"{packet.target_name} {packet.packet_name} {item.name} = {value} is {item.limits.state}"
+            values = None
             if item.limits.values:
-                selected_limits_set = System.limits_set() if System.limits_set() in item.limits.values else "DEFAULT"
-                values = item.limits.values[selected_limits_set]
+                values = item.limits.values.get(System.limits_set()) or item.limits.values.get("DEFAULT")
+            if values:
                 # Check if the state is RED_LOW, YELLOW_LOW, YELLOW_HIGH, RED_HIGH, GREEN_LOW, GREEN_HIGH
                 if DecomMicroservice.LIMITS_STATE_INDEX.get(item.limits.state, None) is not None:
                     # Directly index into the values and return the value

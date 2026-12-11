@@ -475,6 +475,11 @@ test('creates new blank screen', async ({ page, utils }) => {
 })
 
 test('creates new screen based on packet', async ({ page, utils }) => {
+  // The dialog takes the selected target when it opens, so wait for the
+  // screen list to load and select the first target (INST)
+  await expect(page.locator('[data-test="select-target"]')).toContainText(
+    'INST',
+  )
   await page.locator('[data-test="new-screen"]').click()
   await expect(page.locator(`.v-toolbar:has-text("New Screen")`)).toBeVisible()
   await page.locator('[data-test="new-screen-packet"]').click()
@@ -487,6 +492,158 @@ test('creates new screen based on packet', async ({ page, utils }) => {
     page.locator(`.v-toolbar:has-text("INST HEALTH_STATUS")`),
   ).toBeVisible()
   await deleteScreen(page, utils, 'INST', 'HEALTH_STATUS')
+})
+
+// The demo INST target has screens/subsystems/thermal.txt which renders the
+// partial screens/subsystems/_temps.txt and the parent screens/_footer.txt
+test('displays a screen in a subdirectory', async ({ page, utils }) => {
+  await showScreen(
+    page,
+    utils,
+    'INST',
+    'SUBSYSTEMS/THERMAL',
+    true,
+    async function () {
+      await expect(page.getByText('INST Thermal Subsystem')).toBeVisible()
+      // From the partial in the same subdirectory
+      await expect(page.getByText('TEMP1:', { exact: true })).toBeVisible()
+      await expect(page.getByText('TEMP4:', { exact: true })).toBeVisible()
+      // From the partial in the parent screens directory
+      await expect(
+        page.getByText('PACKET_TIMEFORMATTED:', { exact: true }),
+      ).toBeVisible()
+    },
+  )
+  // Partials in subdirectories aren't screens
+  await page.locator('[data-test="select-screen"]').click()
+  await expect(
+    page.getByRole('option', { name: 'SUBSYSTEMS/THERMAL', exact: true }),
+  ).toBeVisible()
+  await expect(page.getByRole('option', { name: /_TEMPS/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+})
+
+test('opens a screen in a subdirectory from the URL', async ({
+  page,
+  utils,
+}) => {
+  await page.goto('/tools/tlmviewer/INST/SUBSYSTEMS/THERMAL')
+  await expect(
+    page.locator('.v-toolbar:has-text("INST SUBSYSTEMS/THERMAL")'),
+  ).toBeVisible()
+  await expect(page.getByText('INST Thermal Subsystem')).toBeVisible()
+})
+
+test('creates and deletes a screen in a subdirectory', async ({
+  page,
+  utils,
+}) => {
+  await page.locator('[data-test="new-screen"]').click()
+  await expect(page.locator(`.v-toolbar:has-text("New Screen")`)).toBeVisible()
+  await page.locator('[data-test="new-screen-target"]').click()
+  await page.getByRole('option', { name: 'INST2' }).click()
+  await expect(page.getByRole('listbox')).not.toBeVisible()
+  await expect(page.locator('[data-test="new-screen-target"]')).toContainText(
+    'INST2',
+  )
+  // A '/' is only allowed between subdirectory and screen names
+  for (const name of ['sub/', '/sub', 'sub//screen', '../screen', 'a/./b']) {
+    await page.locator('[data-test="new-screen-name"] input').fill(name)
+    await expect(page.locator('.v-dialog')).toContainText(
+      `${name} is not a valid filename. Use '/' only between subdirectory and screen names.`,
+    )
+    await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled()
+  }
+  // The subdirectories keep the case typed here (SubDir1234/Nested/screen.txt)
+  // while the screen name is shown in uppercase and found without regard to
+  // case when it's shown, reloaded, and deleted
+  const typed = `SubDir${Math.floor(Math.random() * 10000)}/Nested/Screen`
+  const screen = typed.toUpperCase()
+  await page.locator('[data-test="new-screen-name"] input').fill(typed)
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(
+    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+  ).toBeVisible()
+  await page.locator('[data-test=close-screen-icon]').click()
+  await expect(
+    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+  ).not.toBeVisible()
+
+  // Reload so the screen comes from the server's list rather than the one
+  // Telemetry Viewer added locally after saving
+  await page.reload()
+  await showScreen(page, utils, 'INST2', screen, false)
+  await page.locator('[data-test=edit-screen-icon]').click()
+  await page.locator('[data-test=delete-screen-icon]').click()
+  await page.locator('button:has-text("Delete")').click()
+  await expect(
+    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+  ).not.toBeVisible()
+
+  // Deleted on the server, not just closed
+  await page.reload()
+  await page.locator('[data-test="select-target"]').click()
+  await page.getByRole('option', { name: 'INST2', exact: true }).click()
+  await page.locator('[data-test="select-screen"]').click()
+  await expect(
+    page.getByRole('option', { name: 'ADCS', exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('option', { name: screen, exact: true }),
+  ).toHaveCount(0)
+})
+
+// Lowercase screen files are recommended but any case works. Screens created
+// in Telemetry Viewer are always lowercase, so upload a mixed case one.
+test('displays and deletes a mixed case screen', async ({ page, utils }) => {
+  const id = Math.floor(Math.random() * 10000)
+  const label = `MIXED CASE SCREEN ${id}`
+  await page.goto(
+    '/tools/bucketexplorer/config%2FDEFAULT%2Ftargets_modified%2F',
+  )
+  await expect(page.locator('.v-app-bar')).toContainText('Bucket Explorer')
+  await expect(page.getByLabel('prepended action')).toBeVisible()
+  const [fileChooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByLabel('prepended action').click(),
+  ])
+  await fileChooser.setFiles({
+    name: 'Screen.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(`SCREEN AUTO AUTO 1.0\nLABEL "${label}"\n`),
+  })
+  await page
+    .locator('[data-test="upload-file-path"] input')
+    .fill(`DEFAULT/targets_modified/INST2/screens/MyDir${id}/Screen.txt`)
+  await page.locator('[data-test="upload-file-submit-btn"]').click()
+  await expect(
+    page.locator('[data-test="upload-file-submit-btn"]'),
+  ).toHaveCount(0)
+
+  // Shown in uppercase and found without regard to case
+  await page.goto('/tools/tlmviewer')
+  await expect(page.locator('.v-app-bar')).toContainText('Telemetry Viewer')
+  const screen = `MYDIR${id}/SCREEN`
+  await showScreen(page, utils, 'INST2', screen, false)
+  await expect(page.getByText(label)).toBeVisible()
+  await page.locator('[data-test=edit-screen-icon]').click()
+  await page.locator('[data-test=delete-screen-icon]').click()
+  await page.locator('button:has-text("Delete")').click()
+  await expect(
+    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+  ).not.toBeVisible()
+
+  // Deleted the mixed case file on the server
+  await page.reload()
+  await page.locator('[data-test="select-target"]').click()
+  await page.getByRole('option', { name: 'INST2', exact: true }).click()
+  await page.locator('[data-test="select-screen"]').click()
+  await expect(
+    page.getByRole('option', { name: 'ADCS', exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('option', { name: screen, exact: true }),
+  ).toHaveCount(0)
 })
 
 test('opens SCREEN documentation from context menu', async ({

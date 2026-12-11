@@ -1432,6 +1432,79 @@ class PacketCheckLimits(unittest.TestCase):
         mock.assert_called_with(self.p, test2, "RED", 2, False)
 
 
+class PacketCheckLimitsWithoutDefault(unittest.TestCase):
+    def setUp(self):
+        self.p = Packet("tgt", "pkt")
+        self.p.append_item("test1", 8, "UINT")
+        self.test1 = self.p.get_item("TEST1")
+        self.test1.limits.values = {"TVAC": [1, 2, 4, 5]}
+        self.test1.limits.persistence_setting = 3
+        self.p.update_limits_items_cache(self.test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 10)
+
+    def test_has_no_limits_state_outside_the_limits_sets_it_defines(self):
+        mock = Mock()
+        self.p.limits_change_callback = mock
+        self.p.check_limits("DEFAULT")
+        self.assertIsNone(self.test1.limits.state)
+        self.p.check_limits("SAFE")
+        self.assertIsNone(self.test1.limits.state)
+        mock.assert_not_called()
+
+    def test_checks_the_limits_sets_it_defines(self):
+        self.p.check_limits("TVAC", True)
+        self.assertEqual(self.test1.limits.state, "RED_HIGH")
+
+    def test_clears_the_state_right_away_when_checked_against_a_set_it_doesnt_define(self):
+        self.p.check_limits("TVAC", True)
+        mock = Mock()
+        self.p.limits_change_callback = mock
+        # Clearing ignores persistence (3) and isn't logged
+        self.p.check_limits("DEFAULT")
+        mock.assert_called_once_with(self.p, self.test1, "RED_HIGH", None, False)
+        self.assertIsNone(self.test1.limits.state)
+        self.assertEqual(self.test1.limits.persistence_count, 0)
+
+    def test_clears_the_state_of_items_without_the_limits_set(self):
+        self.p.append_item("test4", 16, "INT")
+        test4 = self.p.get_item("TEST4")
+        test4.limits.values = {"DEFAULT": [1, 2, 4, 5], "TVAC": [1, 2, 4, 5]}
+        self.p.update_limits_items_cache(test4)
+        self.p.enable_limits("TEST4")
+        self.p.write("TEST4", 10)
+        self.p.check_limits("TVAC", True)
+        self.assertEqual(self.test1.limits.state, "RED_HIGH")
+        self.assertEqual(test4.limits.state, "RED_HIGH")
+
+        mock = Mock()
+        self.p.limits_change_callback = mock
+        self.p.clear_limits_states_without_set("SAFE")
+        mock.assert_called_once_with(self.p, self.test1, "RED_HIGH", None, False)
+        self.assertIsNone(self.test1.limits.state)
+        # TEST4 falls back to DEFAULT so it keeps its state until its next check
+        self.assertEqual(test4.limits.state, "RED_HIGH")
+
+        # Already cleared so the callback isn't called again
+        self.p.clear_limits_states_without_set("SAFE")
+        mock.assert_called_once()
+
+    def test_keeps_the_state_of_items_with_the_limits_set(self):
+        self.p.check_limits("TVAC", True)
+        self.p.clear_limits_states_without_set("tvac")
+        self.assertEqual(self.test1.limits.state, "RED_HIGH")
+
+    def test_doesnt_report_the_clear_as_stored_data_when_the_last_packet_was_stored(self):
+        self.p.check_limits("TVAC", True)
+        self.p.stored = True
+        stored_in_callback = []
+        self.p.limits_change_callback = lambda packet, *_: stored_in_callback.append(packet.stored)
+        self.p.clear_limits_states_without_set("SAFE")
+        # The decom callback suppresses current limits updates for stored packets
+        self.assertEqual(stored_in_callback, [False])
+        self.assertTrue(self.p.stored)
+
+
 class PacketCheckChangeLimits(unittest.TestCase):
     def setUp(self):
         self.p = Packet("tgt", "pkt")
