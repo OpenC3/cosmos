@@ -318,15 +318,21 @@ module OpenC3
       end
     end
 
-    # Execute a SQL query with automatic retry on connection errors.
+    # Errors where the connection to QuestDB failed rather than the query. Only these
+    # are retried since an error in the query itself, such as an unknown column, fails
+    # the same way every time.
+    CONNECTION_ERRORS = [IOError, PG::ConnectionBad, PG::UnableToSend].freeze
+
+    # Execute a SQL query, reconnecting and retrying on connection errors.
     # Handles PG connection management and retries up to max_retries times.
+    # An error in the query itself is raised without retrying.
     #
     # @param query [String] SQL query to execute
     # @param params [Array] Query parameters for parameterized queries (uses exec_params)
     # @param max_retries [Integer] Maximum number of retry attempts (default 5)
     # @param label [String, nil] Optional label for log messages
     # @return [PG::Result, nil] Query result
-    # @raise [RuntimeError] After exhausting retries
+    # @raise [QuestDBError] On a query error, or a connection error after exhausting retries
     def self.query_with_retry(query, params: [], max_retries: 5, label: nil, db_shard: 0)
       retry_count = 0
       begin
@@ -336,16 +342,21 @@ module OpenC3
         else
           return conn.exec_params(query, params)
         end
-      rescue IOError, PG::Error => e
+      rescue *CONNECTION_ERRORS => e
+        # Disconnect first so a broken connection isn't left behind when retries run out
+        disconnect(db_shard: db_shard)
         retry_count += 1
         if retry_count > (max_retries - 1)
           raise QuestDBError.new("Error querying TSDB#{label ? " (#{label})" : ""}: #{e.message}")
         end
         Logger.warn("TSDB#{label ? " #{label}" : ""}: Retrying due to error: #{e.message}")
         Logger.warn("TSDB#{label ? " #{label}" : ""}: Last query: #{query}")
-        disconnect(db_shard: db_shard)
         sleep 0.1
         retry
+      rescue PG::Error => e
+        # Disconnect to reset the connection after a query error, matching the Python client
+        disconnect(db_shard: db_shard)
+        raise QuestDBError.new("Error querying TSDB#{label ? " (#{label})" : ""}: #{e.message}")
       end
     end
 
@@ -1044,6 +1055,8 @@ module OpenC3
     # @param flatten [Boolean] Whether a single row result is returned as a flat array
     # @return [Array, Hash] Array of [value, limits_state] pairs per row, or {} if no results.
     #   Single-row results return a flat array (unless flatten is false); multi-row results return array of arrays.
+    # @raise [RuntimeError] If a packet or item doesn't exist
+    # @raise [QuestDBError] If the query fails
     def self.tsdb_lookup(items, start_time:, end_time: nil, scope: "DEFAULT", flatten: true)
       # Every item is a placeholder for an item which doesn't exist, so there's
       # nothing to query. Return a single row of nil values, one per item.
@@ -1179,6 +1192,17 @@ module OpenC3
           current_position += 1
           next
         end
+
+        cache_key = [target_name, packet_name]
+        unless packet_cache.key?(cache_key)
+          packet_cache[cache_key] = fetch_packet_def(target_name, packet_name, scope: scope)
+        end
+
+        packet_def = packet_cache[cache_key]
+        # Check the definitions since QuestDB rejects an unknown table or column with an SQL error.
+        # Check the packet before the timestamp items since they need its table too.
+        raise "Packet '#{target_name} #{packet_name}' does not exist" unless packet_def
+
         table_name = sanitize_table_name(target_name, packet_name, scope: scope)
         tables[table_name] = 1
         index = tables.find_index {|k,_v| k == table_name }
@@ -1203,14 +1227,8 @@ module OpenC3
         end
 
         safe_item_name = sanitize_column_name(orig_item_name)
-
-        cache_key = [target_name, packet_name]
-        unless packet_cache.key?(cache_key)
-          packet_cache[cache_key] = fetch_packet_def(target_name, packet_name, scope: scope)
-        end
-
-        packet_def = packet_cache[cache_key]
         item_def = find_item_def(packet_def, orig_item_name)
+        raise "Item '#{target_name} #{packet_name} #{orig_item_name}' does not exist" unless item_def
 
         suffix = column_suffix_for_value_type(value_type)
         col_name = "T#{index}.#{safe_item_name}#{suffix}"
