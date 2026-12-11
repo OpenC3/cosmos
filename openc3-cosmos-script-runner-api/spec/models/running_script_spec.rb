@@ -617,6 +617,9 @@ RSpec.describe RunningScript, type: :model do
       # Prevent actual message logging
       @message_log_double = double("message_log", write: nil, stop: "log_file_path")
       allow(OpenC3::MessageLog).to receive(:new).and_return(@message_log_double)
+      # message_log caches in a class variable, which would hand a later example
+      # an earlier example's (expired) double
+      RunningScript.class_variable_set(:@@message_log, nil)
 
       # Prevent actual IO redirection
       allow_any_instance_of(RunningScript).to receive(:redirect_io)
@@ -1016,7 +1019,8 @@ RSpec.describe RunningScript, type: :model do
 
         expect(STDOUT).to receive(:puts).with(/\(SCRIPTRUNNER\): Cannot start at line 4/)
         expect(running_script).to receive(:running_script_anycable_publish).once
-        expect(@message_log_double).to receive(:write).with(/\(SCRIPTRUNNER\): Cannot start at line 4\n/).once
+        # Flushed so the log on disk is current while the script is paused
+        expect(@message_log_double).to receive(:write).with(/\(SCRIPTRUNNER\): Cannot start at line 4\n/, true).once
         running_script.scriptrunner_puts("Cannot start at line 4", "RED")
 
         # Nothing left for handle_output_io to publish again
@@ -1028,6 +1032,20 @@ RSpec.describe RunningScript, type: :model do
         allow(STDOUT).to receive(:puts)
         expect(@message_log_double).not_to receive(:write)
         running_script.scriptrunner_puts("Cannot execute selection")
+      end
+    end
+
+    describe "handle_output_io" do
+      it "writes script output to the message log and flushes it" do
+        running_script = RunningScript.new(script_status)
+        output_io = running_script.instance_variable_get(:@output_io)
+        output_io.write("hello\nworld\n")
+        allow(running_script).to receive(:running_script_anycable_publish)
+        # Without the flush the output sits in the file buffer until the script
+        # completes, so a paused script's log on disk is missing its output
+        expect(@message_log_double).to receive(:write).with(/\(test\.rb:3\): hello\n.*\(test\.rb:3\): world\n/m, true).once
+        running_script.handle_output_io("test.rb", 3)
+        expect(output_io.string).to eql ""
       end
     end
 

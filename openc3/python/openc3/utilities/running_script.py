@@ -911,7 +911,7 @@ class RunningScript:
         # line a second time. Log it directly instead so the message log still has it.
         print(line_to_write, file=Stdout.STDOUT, flush=True)
         if getattr(self, "capturing_output", False):
-            self.message_log().write(line_to_write + "\n")
+            self.message_log().write(line_to_write + "\n", True)
         running_script_anycable_publish(
             f"running-script-channel:{self.script_status.id}",
             {"type": "output", "line": line_to_write, "color": color},
@@ -983,8 +983,9 @@ class RunningScript:
                 f"running-script-channel:{self.script_status.id}",
                 {"type": "output", "line": published_lines, "color": color},
             )
-            # Add to the message log
-            self.message_log().write(lines_to_write)
+            # Add to the message log. Flush so the file on disk stays current
+            # while the script is paused or waiting, not only when the log is stopped.
+            self.message_log().write(lines_to_write, True)
 
     def wait_for_go_or_stop(self, error=None, prompt=None):
         count = -1

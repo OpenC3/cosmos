@@ -1277,7 +1277,7 @@ class RunningScript
     # feeds @output_io, so handle_output_io would publish this line a second
     # time. Log it directly instead so the message log still has it.
     STDOUT.puts line_to_write
-    message_log.write(line_to_write + "\n") if @capturing_output
+    message_log.write(line_to_write + "\n", true) if @capturing_output
     running_script_anycable_publish("running-script-channel:#{@script_status.id}", { type: :output, line: line_to_write, color: color })
   end
 
@@ -1332,8 +1332,9 @@ class RunningScript
         published_lines = lines_to_write
       end
       running_script_anycable_publish("running-script-channel:#{@script_status.id}", { type: :output, line: published_lines.as_json(), color: color })
-      # Add to the message log
-      message_log.write(lines_to_write)
+      # Add to the message log. Flush so the file on disk stays current while
+      # the script is paused or waiting, not only when the log is stopped.
+      message_log.write(lines_to_write, true)
     end
   end
 
