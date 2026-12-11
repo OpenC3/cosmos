@@ -65,5 +65,26 @@ module OpenC3
         expect(status.success?).to be false
       end
     end
+
+    describe "validate" do
+      # A plugin.txt that requires a missing file raises a LoadError, which
+      # isn't a StandardError. The install needs Redis, so the install raises
+      # it here instead.
+      it "prints the error and exits non-zero when the plugin raises a LoadError" do
+        stub = <<~RUBY
+          require 'openc3/models/plugin_model'
+          OpenC3::PluginModel.define_singleton_method(:install_phase1) do |*_args, **_kwargs|
+            raise LoadError, 'cannot load such file -- missing_helper'
+          end
+          load #{File.join(OPENC3_DIR, 'bin', 'openc3cli').inspect}
+        RUBY
+        output, status = Open3.capture2e(RbConfig.ruby, "-I", File.join(OPENC3_DIR, "lib"),
+                                         "-e", stub, "validate", "plugin.gem", chdir: @dir)
+
+        expect(output).to include("cannot load such file -- missing_helper")
+        expect(output).not_to include("TypeError")
+        expect(status.exitstatus).to eql 1
+      end
+    end
   end
 end
