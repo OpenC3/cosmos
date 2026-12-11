@@ -837,6 +837,49 @@ module OpenC3
       it "has no matchers without discovery" do
         expect(PluginModel.discovery_matchers(phase1_variables("VARIABLE port 8080\n"))).to eq({ 'format' => 1, 'matchers' => [] })
       end
+
+      # Variables as install_phase1 parses them: a discovery using ${service} on
+      # host, and a state of choice setting service for each value
+      def cross_product_variables(state_count, discovery_count)
+        options = state_count.times.map { |i| { 'value' => "s#{i}", 'text' => "S#{i}", 'set' => { 'service' => "_s#{i}._tcp.local." } } }
+        discovery = discovery_count.times.map { |i| { 'discovery' => ['openc3/discovery/zeroconf_discovery.py', '${service}', "p#{i}"] } }
+        {
+          'service' => { 'value' => 'a' },
+          'choice' => { 'value' => 's0', 'options' => options },
+          'host' => { 'value' => '', 'discovery' => discovery },
+        }
+      end
+
+      def expect_too_many_matchers(variables, message)
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        expect { PluginModel.discovery_matchers(variables) }.to raise_error(PluginModel::TooManyDiscoveryMatchers, message)
+        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 5
+      end
+
+      it "caps the matchers a plugin.txt can give" do
+        # Each discovery gives a matcher for each of the 2000 states
+        expect_too_many_matchers(cross_product_variables(2000, 2000), /more than 1000 matchers/)
+
+        # Hidden states give no matchers but are still work
+        variables = cross_product_variables(2000, 2000)
+        variables['choice']['options'] << { 'value' => 'shown', 'text' => 'Shown', 'show' => ['host'] }
+        expect_too_many_matchers(variables, /candidate matchers/)
+
+        # Duplicates are work too
+        discovery = Array.new(20_000) { { 'discovery' => ['openc3/discovery/zeroconf_discovery.py', '_hue._tcp.local.'] } }
+        expect_too_many_matchers({ 'host' => { 'value' => '', 'discovery' => discovery } }, /candidate matchers/)
+
+        # ${name} values can make the parameters far larger than the plugin.txt
+        variables = {
+          'x' => { 'value' => 'a' * 100_000 },
+          'host' => { 'value' => '', 'discovery' => [{ 'discovery' => ['openc3/discovery/zeroconf_discovery.py', '${x}' * 20] }] },
+        }
+        expect_too_many_matchers(variables, /bytes of parameters/)
+      end
+
+      it "keeps the matchers up to the cap" do
+        expect(PluginModel.discovery_matchers(cross_product_variables(10, 100))['matchers'].length).to eq 1000
+      end
     end
 
     describe "self.install_phase2" do
