@@ -92,7 +92,7 @@ spec = Gem::Specification.new do |s|
   s.add_runtime_dependency 'argon2',    '~> 2.3'
   # faraday includes faraday-net_http as the default adapter
   s.add_runtime_dependency 'aws-sdk-s3', '< 2'
-  s.add_runtime_dependency 'cbor', '~> 0.5.10'
+  s.add_runtime_dependency 'cbor', '>= 0.5.10', '< 0.7.0'
   s.add_runtime_dependency 'childprocess', '~> 5.0'
   s.add_runtime_dependency 'connection_pool', '~> 3.0'
   s.add_runtime_dependency 'faraday',   '~> 2.7'
@@ -133,7 +133,7 @@ spec = Gem::Specification.new do |s|
   s.add_development_dependency 'rspec_junit_formatter', '~> 0.4'
   s.add_development_dependency 'ruby-prof', '~> 2.0' if RUBY_ENGINE == 'ruby' # MRI Only
   s.add_development_dependency 'simplecov', '~> 1.1'
-  s.add_development_dependency 'rexml', '3.4.4' # 3.4.2 throws an error. See https://github.com/ruby/rexml/issues/287
+  s.add_development_dependency 'rexml', '3.4.5' # 3.4.2 throws an error. See https://github.com/ruby/rexml/issues/287
   s.add_development_dependency 'simplecov-cobertura', '~> 4.0'
 
   s.post_install_message = "Thanks for installing OpenC3!\n"
