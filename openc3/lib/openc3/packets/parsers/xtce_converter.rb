@@ -315,8 +315,39 @@ module OpenC3
     def create_commands(xml, commands, target_name, unique_tlm_params = {})
       return unless commands[target_name]
 
+      # Match Python: unique argument names stay unprefixed; shared names get a
+      # command prefix, extended until it cannot collide with any other type name.
+      name_counts = commands[target_name].values.flat_map(&:sorted_items)
+                                         .reject { |item| item.data_type == :DERIVED }
+                                         .map { |item| item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) }.tally
+      # Generated ID parameter types share the argument type name key in XTCE.
+      unique_id_items = get_unique_id_items(commands[target_name])
+      parameter_type_names = {}
+      unique_id_items.each_key do |item_name|
+        prefix = unique_tlm_params.include?(item_name) ? "CMD_" : ""
+        parameter_type_names[prefix + item_name] = true
+      end
+      reserved_names = name_counts.merge(parameter_type_names)
+      argument_prefixes = {}
+      commands[target_name].each do |packet_name, packet|
+        packet.sorted_items.each do |item|
+          next if item.data_type == :DERIVED
+          if item.array_size && item.array_size <= 0
+            raise ArgumentError, "XTCE export does not support variable-size command array #{packet_name}/#{item.name}"
+          end
+
+          item_name = item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)
+          prefix = ""
+          if name_counts[item_name] > 1 || (item.id_value.nil? && parameter_type_names.key?(item_name))
+            prefix = packet_name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + "_"
+            prefix += "_" while reserved_names.key?(prefix + item_name)
+            reserved_names[prefix + item_name] = true
+          end
+          argument_prefixes[[packet_name, item.name]] = prefix
+        end
+      end
+
       xml['xtce'].CommandMetaData do
-        unique_id_items = get_unique_id_items(commands[target_name])
         # Create Parameters for any ID item so it can be used in a comparison.
         if unique_id_items.size > 0
           xml['xtce'].ParameterTypeSet do
@@ -337,7 +368,7 @@ module OpenC3
             packet.items.each do |arg_name, arg|
               next if arg.data_type == :DERIVED
               next if unique_id_items.key?(arg_name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
-              to_xtce_type(arg, 'Argument', xml, prefix: packet_name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + "_")
+              to_xtce_type(arg, 'Argument', xml, prefix: argument_prefixes.fetch([packet_name, arg.name]))
             end
           end
         end
@@ -358,7 +389,7 @@ module OpenC3
                 if argument_list_sorted_items.size > 0
                   xml['xtce'].ArgumentList do
                     argument_list_sorted_items.each do |item|
-                      to_xtce_item(item, 'Argument', xml, prefix: command_name + "_")
+                      to_xtce_item(item, 'Argument', xml, prefix: argument_prefixes.fetch([packet_name, item.name]))
                     end
                   end # ArgumentList
                 end
@@ -379,7 +410,7 @@ module OpenC3
               elsif argument_list_sorted_items.size > 0
                 xml['xtce'].ArgumentList do
                   argument_list_sorted_items.each do |item|
-                    to_xtce_item(item, 'Argument', xml, prefix: command_name + "_")
+                    to_xtce_item(item, 'Argument', xml, prefix: argument_prefixes.fetch([packet_name, item.name]))
                   end
                 end # ArgumentList
               end # If Arguments List is greater than 0
@@ -534,7 +565,9 @@ module OpenC3
           # are scoped to their MetaCommand and are declared unprefixed, so prefixing the
           # reference here would point at an Argument that doesn't exist.
           prefix = (temp_type == "Parameter" && cmd_vs_tlm == :COMMAND && unique_tlm_params.include?(item.name)) ? "CMD_" : ""
-          if item.array_size
+          # Whole fixed-size command arrays take their dimensions from their type.
+          # The array-specific entry is intended for a subset and some receivers skip it.
+          if item.array_size && temp_type == 'Parameter'
             # XTCE 1.2 defines dedicated argumentRef/parameterRef attributes for
             # Array{Argument,Parameter}RefEntry, so derive the reference from the type.
             reference_symbol = "#{temp_type.downcase}Ref".to_sym
@@ -839,7 +872,7 @@ module OpenC3
         when :DERIVED
           nil
         end
-        attrs[:initialValue] = initial_value
+        attrs[:initialValue] = initial_value unless initial_value.nil?
       end
       if item.data_type == :DERIVED
         if COSMOS_NATIVE_DERIVED_ITEMS.include?(item.name)
