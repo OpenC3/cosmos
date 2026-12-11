@@ -1009,6 +1009,10 @@ module OpenC3
     # cleared right away rather than on the next packet so it doesn't keep
     # reporting an out of limits state from the previous limits set.
     #
+    # Also resets the custom limits of every limits set which isn't active for
+    # the item, so custom limits which become active again start without
+    # history from before the change.
+    #
     # @param limits_set [Symbol] The new current limits set
     def clear_limits_states_without_set(limits_set)
       # The limits change callback treats changes while a stored packet is being
@@ -1022,6 +1026,7 @@ module OpenC3
       @limits_items.each do |item|
         values = item.limits.values
         custom = item.limits.custom
+        reset_custom_limits(item, except: item.limits.resolve_set(limits_set)) if custom
         next unless values || custom
         next if values && (values[limits_set] || values[:DEFAULT])
         next if custom && (custom[limits_set] || custom[:DEFAULT])
@@ -1584,6 +1589,8 @@ module OpenC3
     def handle_limits_custom(item, value, custom, limits_set, ignore_persistence)
       begin
         limits_state = custom.call(value, self, item, limits_set)
+        # Accept 'RED' or :red as well as :RED
+        limits_state = limits_state.to_s.upcase.intern if String === limits_state || Symbol === limits_state
         unless PacketItemLimits::CUSTOM_STATES.include?(limits_state)
           log_custom_limits_error(item, "#{PacketItemLimits.custom_name(custom)} returned invalid limits state #{limits_state.inspect}")
           limits_state = nil
@@ -1612,10 +1619,13 @@ module OpenC3
       Logger.error("#{@target_name} #{@packet_name} #{item.name} custom limits #{message}")
     end
 
-    def reset_custom_limits(item)
+    # Call reset on the custom limits objects of an item
+    # @param except [Symbol, nil] Limits set whose custom limits are left alone
+    def reset_custom_limits(item, except: nil)
       return unless item.limits.custom
 
-      item.limits.custom.each_value do |custom|
+      item.limits.custom.each do |limits_set, custom|
+        next if limits_set == except
         # Python custom limits only run in Python processes
         next if OpenC3::PythonProxy === custom
 

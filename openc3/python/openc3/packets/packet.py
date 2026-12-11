@@ -971,6 +971,10 @@ class Packet(Structure):
         away rather than on the next packet so it doesn't keep reporting an out of
         limits state from the previous limits set.
 
+        Also resets the custom limits of every limits set which isn't active for the
+        item, so custom limits which become active again start without history from
+        before the change.
+
         Args:
             limits_set: The new current limits set
         """
@@ -987,6 +991,8 @@ class Packet(Structure):
             for item in self.limits_items:
                 values = item.limits.values
                 custom = item.limits.custom
+                if custom:
+                    self._reset_custom_limits(item, except_set=item.limits.resolve_set(limits_set))
                 if values is None and custom is None:
                     continue
                 if values and (values.get(limits_set) is not None or values.get("DEFAULT") is not None):
@@ -1016,6 +1022,9 @@ class Packet(Structure):
         """
         try:
             limits_state = custom.call(value, self, item, limits_set)
+            # Accept "red" as well as "RED"
+            if isinstance(limits_state, str):
+                limits_state = limits_state.upper()
             if limits_state not in PacketItemLimits.CUSTOM_STATES:
                 self._log_custom_limits_error(
                     item, f"{PacketItemLimits.custom_name(custom)} returned invalid limits state {limits_state!r}"
@@ -1045,15 +1054,18 @@ class Packet(Structure):
         error_times[item.name] = now
         Logger.error(f"{self.target_name} {self.packet_name} {item.name} custom limits {message}")
 
-    def _reset_custom_limits(self, item: Any) -> None:
-        """Call reset on every custom limits object of an item.
+    def _reset_custom_limits(self, item: Any, except_set: str | None = None) -> None:
+        """Call reset on the custom limits objects of an item.
 
         Args:
-            item: The packet item whose limits are being disabled.
+            item: The packet item whose custom limits are reset.
+            except_set: Limits set whose custom limits are left alone.
         """
         if not item.limits.custom:
             return
-        for custom in item.limits.custom.values():
+        for limits_set, custom in item.limits.custom.items():
+            if limits_set == except_set:
+                continue
             try:
                 custom.reset()
             except Exception as error:

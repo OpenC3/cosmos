@@ -15,8 +15,8 @@ from unittest.mock import *
 
 from openc3.packets.custom_limits import CustomLimits
 from openc3.topics.limits_event_topic import LimitsEventTopic
-from openc3.utilities.logger import Logger
 from openc3.topics.topic import Topic
+from openc3.utilities.logger import Logger
 from test.test_helper import *
 
 

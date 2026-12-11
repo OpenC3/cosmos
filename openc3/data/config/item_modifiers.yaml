@@ -164,9 +164,12 @@ LIMITS:
     The class must subclass CustomLimits and implement `call(value, packet, item, limits_set)`,
     which returns RED, RED_HIGH, RED_LOW, YELLOW, YELLOW_HIGH, YELLOW_LOW, GREEN, GREEN_HIGH,
     GREEN_LOW, BLUE, or nil / None for no limits state. Persistence and the initial state work
-    the same as for numeric limits. The class can keep its own history, for example to go red
-    when a temperature rises 10 degrees in an hour, and can implement `reset()` to clear it when
-    limits are disabled. The history isn't kept when the decom microservice restarts. Custom limits
+    the same as for numeric limits. States can be returned in any case, and Ruby classes can return
+    a Symbol or a String. The class can keep its own history, for example to go red when a
+    temperature rises 10 degrees in an hour, and can implement `reset()` to clear it. `reset()` is
+    called when limits are disabled and when the current limits set changes to one the class isn't
+    used for, so the class starts fresh when its limits set becomes current again. The history
+    isn't kept when the decom microservice restarts. Custom limits
     apply only to their limits set, so an item can use numeric limits in DEFAULT and custom limits
     in TVAC. A limits set can't have both: if an item defines numeric and custom limits for the
     same limits set the custom limits are used and a warning is given. Custom limits can't be

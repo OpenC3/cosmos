@@ -22,8 +22,9 @@ module OpenC3
   # class and implement call. Do NOT use this class directly.
   #
   # Only the custom limits for the current limits set (or DEFAULT if the item
-  # doesn't define the current set) are called. A class which keeps a history
-  # of values gets no values while its limits set isn't the current set.
+  # doesn't define the current set) are called. When the current limits set
+  # changes, reset is called on the custom limits of every other limits set, so
+  # a class which keeps a history starts fresh when its set becomes current again.
   class CustomLimits
     # Subclasses which take parameters should call super() so the parameters
     # aren't passed to this class. The class defines no attributes so
@@ -45,7 +46,8 @@ module OpenC3
       raise "call method must be defined by subclass"
     end
 
-    # Called when limits are disabled for the item. Override to clear any
+    # Called when limits are disabled for the item and when the current limits
+    # set changes to one this class isn't used for. Override to clear any
     # history the class keeps.
     def reset
       nil

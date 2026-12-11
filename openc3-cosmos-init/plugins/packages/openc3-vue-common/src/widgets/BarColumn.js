@@ -15,6 +15,7 @@ import Widget from './Widget'
 import { OpenC3Api } from '@openc3/js-common/services'
 import {
   customLimitsSets,
+  numericLimitsSettings,
   fillLimitsForBar,
   LIMITS_COLORS,
 } from '../util/limitsDisplay'
@@ -105,15 +106,14 @@ export default {
     const parsed = this.parseItemName(this.parameters[2])
     this.parameters[2] = parsed.name
 
-    // If either request fails no limits are drawn. Falling back to no custom
-    // sets would draw the DEFAULT limits while a custom limits set is active.
-    void Promise.all([
-      this.api.get_limits(this.parameters[0], this.parameters[1], parsed.name),
-      this.api.get_item(this.parameters[0], this.parameters[1], parsed.name),
-    ]).then(([data, item]) => {
-      this.customSets = customLimitsSets(item?.limits)
-      this.limitsSettings = data
-    })
+    // get_item has both the numeric and the custom limits sets. If it fails
+    // no limits are drawn.
+    void this.api
+      .get_item(this.parameters[0], this.parameters[1], parsed.name)
+      .then((item) => {
+        this.customSets = customLimitsSets(item?.limits)
+        this.limitsSettings = numericLimitsSettings(item?.limits)
+      })
     this.limitsSet = useCurrentLimitsSet()
 
     this.appliedSettings.forEach((setting) => {

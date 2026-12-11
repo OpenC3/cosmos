@@ -82,3 +82,27 @@ export function customLimitsSets(limits) {
       limits[key].custom !== undefined,
   )
 }
+
+// Numeric limits by limits set, from the limits hash get_item returns, in the
+// same form get_limits returns: [red_low, yellow_low, yellow_high, red_high]
+// with green_low and green_high appended if defined
+export function numericLimitsSettings(limits) {
+  const settings = {}
+  if (!limits) return settings
+  for (const [key, vals] of Object.entries(limits)) {
+    // Skip settings like enabled, change limits, and custom limits
+    if (vals === null || typeof vals !== 'object' || !('red_low' in vals)) {
+      continue
+    }
+    settings[key] = [
+      vals.red_low,
+      vals.yellow_low,
+      vals.yellow_high,
+      vals.red_high,
+    ]
+    if (vals.green_low !== undefined && vals.green_low !== null) {
+      settings[key].push(vals.green_low, vals.green_high)
+    }
+  }
+  return settings
+}

@@ -24,8 +24,9 @@ class CustomLimits:
     class and implement call. Do NOT use this class directly.
 
     Only the custom limits for the current limits set (or DEFAULT if the item
-    doesn't define the current set) are called. A class which keeps a history
-    of values gets no values while its limits set isn't the current set.
+    doesn't define the current set) are called. When the current limits set
+    changes, reset is called on the custom limits of every other limits set, so
+    a class which keeps a history starts fresh when its set becomes current again.
     """
 
     def __init__(self, *args: Any) -> None:
@@ -60,7 +61,11 @@ class CustomLimits:
         raise RuntimeError("call method must be defined by subclass")
 
     def reset(self) -> None:
-        """Clear any history the class keeps. Called when limits are disabled for the item."""
+        """Clear any history the class keeps.
+
+        Called when limits are disabled for the item and when the current limits
+        set changes to one this class isn't used for.
+        """
         return None
 
     def __str__(self) -> str:

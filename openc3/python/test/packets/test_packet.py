@@ -2737,6 +2737,36 @@ class TestPacketCustomLimits(unittest.TestCase):
         self.assertEqual(self.test1.limits.state, "RED")
         self.assertEqual(self.changes, [(None, "RED")])
 
+    def test_accepts_limits_states_returned_in_any_case(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = ["red", "Yellow_Low", "GREEN"]
+        self.p.check_limits()
+        self.assertEqual(self.test1.limits.state, "RED")
+        self.p.check_limits()
+        self.assertEqual(self.test1.limits.state, "YELLOW_LOW")
+        self.p.check_limits()
+        self.assertEqual(self.test1.limits.state, "GREEN")
+
+    def test_resets_the_custom_limits_of_inactive_limits_sets_after_a_limits_set_change(self):
+        other = RecordingLimits()
+        self.set_custom_limits({"DEFAULT": self.custom, "TVAC": other})
+        self.p.clear_limits_states_without_set("TVAC")
+        self.assertEqual(self.custom.resets, 1)
+        self.assertEqual(other.resets, 0)
+        # Changing to the same set again keeps the active history
+        self.p.clear_limits_states_without_set("tvac")
+        self.assertEqual(other.resets, 0)
+        self.p.clear_limits_states_without_set("SAFE")
+        self.assertEqual(self.custom.resets, 2)  # SAFE falls back to DEFAULT
+        self.assertEqual(other.resets, 1)
+
+    def test_resets_the_custom_limits_when_changing_to_a_limits_set_with_numeric_limits(self):
+        self.set_custom_limits({"TVAC": self.custom}, {"DEFAULT": [1, 2, 4, 5]})
+        self.p.clear_limits_states_without_set("TVAC")
+        self.assertEqual(self.custom.resets, 0)
+        self.p.clear_limits_states_without_set("DEFAULT")
+        self.assertEqual(self.custom.resets, 1)
+
     def test_isnt_called_while_limits_are_disabled(self):
         self.set_custom_limits({"DEFAULT": self.custom})
         self.test1.limits.enabled = False
@@ -2763,7 +2793,7 @@ class TestPacketCustomLimits(unittest.TestCase):
 
     def test_clears_the_state_and_logs_once_a_minute_for_an_invalid_state(self):
         self.set_custom_limits({"DEFAULT": self.custom})
-        self.custom.states = ["RED", "PURPLE", "red"]
+        self.custom.states = ["RED", "PURPLE", "PINK"]
         with patch.object(Logger.instance(), "error") as error:
             self.p.check_limits()
             self.assertEqual(self.test1.limits.state, "RED")

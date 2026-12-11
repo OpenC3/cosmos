@@ -352,7 +352,7 @@ class PacketItemLimits:
     def as_json(self) -> dict[str, Any]:
         """Return the limits as a JSON-serializable dict.
 
-        Custom limits are listed under custom as {limits set: {"class",
+        Custom limits are listed under custom as {limits set: {"custom",
         "filename", "params"}}.
 
         Returns:
@@ -372,7 +372,7 @@ class PacketItemLimits:
             limits["custom"] = {}
             for limits_set, custom in self.__custom.items():
                 limits["custom"][limits_set] = {
-                    "class": PacketItemLimits.custom_name(custom),
+                    "custom": PacketItemLimits.custom_name(custom),
                     "filename": self.custom_filename(limits_set),
                     "params": self.custom_params(limits_set),
                 }

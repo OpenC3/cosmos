@@ -293,7 +293,7 @@ module OpenC3
 
       it "includes the custom limits in as_json" do
         @l.set_custom(:TVAC, @custom, 'my_limits.rb', ['1'])
-        expect(@l.as_json['custom']).to eql({ 'TVAC' => { 'class' => 'MyLimits', 'filename' => 'my_limits.rb', 'params' => ['1'] } })
+        expect(@l.as_json['custom']).to eql({ 'TVAC' => { 'custom' => 'MyLimits', 'filename' => 'my_limits.rb', 'params' => ['1'] } })
         expect(PacketItemLimits.new.as_json).not_to have_key('custom')
       end
 

@@ -1800,6 +1800,47 @@ module OpenC3
           expect(@changes).to eql [[nil, :RED]]
         end
 
+        it "accepts limits states returned as strings or symbols in any case" do
+          # custom_class raises Strings so return them from a plain class
+          returner = Class.new(CustomLimits) do
+            attr_accessor :states
+
+            def call(_value, _packet, _item, _limits_set)
+              @states.shift
+            end
+          end.new
+          returner.states = ['red', 'Yellow_Low', :green]
+          set_custom_limits({ DEFAULT: returner })
+          @p.check_limits
+          expect(@test1.limits.state).to eql :RED
+          @p.check_limits
+          expect(@test1.limits.state).to eql :YELLOW_LOW
+          @p.check_limits
+          expect(@test1.limits.state).to eql :GREEN
+        end
+
+        it "resets the custom limits of limits sets which aren't active after a limits set change" do
+          other = custom_class.new
+          set_custom_limits({ DEFAULT: @custom, TVAC: other })
+          @p.clear_limits_states_without_set(:TVAC)
+          expect(@custom.resets).to eql 1
+          expect(other.resets).to eql 0
+          # Changing to the same set again keeps the active history
+          @p.clear_limits_states_without_set('tvac')
+          expect(other.resets).to eql 0
+          @p.clear_limits_states_without_set(:SAFE)
+          expect(@custom.resets).to eql 2 # SAFE falls back to DEFAULT
+          expect(other.resets).to eql 1
+        end
+
+        it "resets the custom limits when changing to a limits set with numeric limits" do
+          set_custom_limits({ TVAC: @custom }, { DEFAULT: [1, 2, 4, 5] })
+          @p.clear_limits_states_without_set(:TVAC)
+          expect(@custom.resets).to eql 0
+          @p.clear_limits_states_without_set(:DEFAULT)
+          expect(@custom.resets).to eql 1
+        end
+
         it "isn't called while limits are disabled" do
           set_custom_limits({ DEFAULT: @custom })
           @test1.limits.enabled = false

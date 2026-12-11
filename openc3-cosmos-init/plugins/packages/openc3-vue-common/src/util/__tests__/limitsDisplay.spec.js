@@ -17,6 +17,7 @@ import {
   customLimitsSets,
   fillLimitsForBar,
   limitsDescription,
+  numericLimitsSettings,
 } from '../limitsDisplay'
 
 describe('fillLimitsForBar', () => {
@@ -106,5 +107,39 @@ describe('customLimitsSets', () => {
     ).toEqual(['TVAC'])
     expect(customLimitsSets(undefined)).toEqual([])
     expect(customLimitsSets(null)).toEqual([])
+  })
+})
+
+describe('numericLimitsSettings', () => {
+  it('returns the numeric limits sets like get_limits', () => {
+    expect(
+      numericLimitsSettings({
+        enabled: true,
+        persistence_setting: 1,
+        DEFAULT: {
+          red_low: -80,
+          yellow_low: -70,
+          yellow_high: 60,
+          red_high: 80,
+          green_low: -20,
+          green_high: 20,
+        },
+        TVAC: {
+          red_low: -80,
+          yellow_low: -30,
+          yellow_high: 30,
+          red_high: 80,
+        },
+        SAFE: { custom: 'TempRiseLimits', filename: 'x.rb', params: [] },
+      }),
+    ).toEqual({
+      DEFAULT: [-80, -70, 60, 80, -20, 20],
+      TVAC: [-80, -30, 30, 80],
+    })
+  })
+
+  it('returns an empty object without limits', () => {
+    expect(numericLimitsSettings(undefined)).toEqual({})
+    expect(numericLimitsSettings(null)).toEqual({})
   })
 })

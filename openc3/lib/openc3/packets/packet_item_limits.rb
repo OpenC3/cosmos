@@ -336,7 +336,7 @@ module OpenC3
       if self.custom
         hash['custom'] = {}
         self.custom.each do |limits_set, custom|
-          hash['custom'][limits_set.to_s] = { 'class' => PacketItemLimits.custom_name(custom), 'filename' => custom_filename(limits_set), 'params' => custom_params(limits_set) }
+          hash['custom'][limits_set.to_s] = { 'custom' => PacketItemLimits.custom_name(custom), 'filename' => custom_filename(limits_set), 'params' => custom_params(limits_set) }
         end
       end
       if self.change_type

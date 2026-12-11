@@ -162,6 +162,6 @@ class TestPacketItemLimitsCustom(unittest.TestCase):
         self.limits.set_custom("TVAC", self.custom, "my_limits.py", ["1"])
         self.assertEqual(
             self.limits.as_json()["custom"],
-            {"TVAC": {"class": "MyLimits", "filename": "my_limits.py", "params": ["1"]}},
+            {"TVAC": {"custom": "MyLimits", "filename": "my_limits.py", "params": ["1"]}},
         )
         self.assertNotIn("custom", PacketItemLimits().as_json())

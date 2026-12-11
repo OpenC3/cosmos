@@ -517,7 +517,7 @@ class PacketItem(StructureItem):
     def as_json(self) -> dict[str, Any]:
         """Return the item as a JSON-serializable dict.
 
-        Custom limits are listed under limits as {limits set: {"class",
+        Custom limits are listed under limits as {limits set: {"custom",
         "filename", "params"}}.
 
         Returns:

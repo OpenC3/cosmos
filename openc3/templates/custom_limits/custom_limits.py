@@ -29,6 +29,7 @@ class <%= custom_limits_class %>(CustomLimits):
             return "YELLOW"
         return "GREEN"
 
-    # Called when limits are disabled for the item. Clear any history here.
+    # Called when limits are disabled and when the limits set changes away
+    # from this one. Clear any history here.
     def reset(self):
         pass

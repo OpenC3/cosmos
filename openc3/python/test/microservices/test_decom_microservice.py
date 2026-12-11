@@ -20,10 +20,10 @@ from unittest.mock import Mock, patch
 
 from openc3.api.tlm_api import tlm
 from openc3.microservices.decom_microservice import DecomMicroservice
-from openc3.packets.custom_limits import CustomLimits
 from openc3.microservices.interface_decom_common import handle_inject_tlm_with_ack
 from openc3.models.microservice_model import MicroserviceModel
 from openc3.models.target_model import TargetModel
+from openc3.packets.custom_limits import CustomLimits
 from openc3.packets.limits_response import LimitsResponse
 from openc3.processors.processor import Processor
 from openc3.system.system import System

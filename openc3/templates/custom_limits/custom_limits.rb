@@ -34,7 +34,8 @@ module OpenC3
       :GREEN
     end
 
-    # Called when limits are disabled for the item. Clear any history here.
+    # Called when limits are disabled and when the limits set changes away
+    # from this one. Clear any history here.
     def reset
     end
   end
