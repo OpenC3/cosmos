@@ -201,6 +201,26 @@ test('gets details with right click', async ({ page, utils }) => {
   await page.keyboard.press('Escape')
   await expect(detailsDialog).not.toBeVisible()
   await page.unroute('**/openc3-api/api')
+
+  // TEMP4 has numeric DEFAULT limits and custom TVAC limits
+  await page.locator('[data-test="search"] input').fill('TEMP4')
+  await page
+    .getByRole('cell', { name: 'TEMP4', exact: true })
+    .locator('xpath=..') // parent row
+    .locator('[data-test="value"]')
+    .click({
+      button: 'right',
+    })
+  await page
+    .locator('.v-list-item-title')
+    .getByText('Details', { exact: true })
+    .click()
+  await expect(detailsDialog).toBeVisible()
+  await expect(detailsDialog).toContainText('RL/-80 YL/-70 YH/60 RH/80')
+  await expect(detailsDialog).toContainText('CUSTOM TempRiseLimits 1.5 2.0 60')
+  await page.keyboard.press('Escape')
+  await expect(detailsDialog).not.toBeVisible()
+
   await page.locator('[data-test="search"] input').clear()
   await page.locator('[data-test=packet-viewer-view]').click()
   await page.locator('text=Show Ignored').click()

@@ -28,6 +28,7 @@ from openc3.conversions.packet_time_seconds_conversion import (
 from openc3.conversions.received_time_seconds_conversion import (
     ReceivedTimeSecondsConversion,
 )
+from openc3.packets.custom_limits import CustomLimits
 from openc3.packets.packet import Packet
 from openc3.packets.packet_item import PacketItem
 from openc3.processors.processor import Processor
@@ -2637,3 +2638,210 @@ class TestPacketToConfig(unittest.TestCase):
         config = p.to_config("TELEMETRY")
         self.assertIn("  PROCESSOR PROCESSOR openc3/processors/processor.py CONVERTED\n", config)
         self.assertIn("  META TYPE SENSOR LIGHT\n", config)
+
+
+class RecordingLimits(CustomLimits):
+    def __init__(self):
+        super().__init__()
+        self.states = []
+        self.calls = []
+        self.resets = 0
+
+    def call(self, value, packet, item, limits_set):
+        self.calls.append((value, packet, item, limits_set))
+        state = self.states.pop(0)
+        if isinstance(state, Exception):
+            raise state
+        return state
+
+    def reset(self):
+        self.resets += 1
+
+
+class TestPacketCustomLimits(unittest.TestCase):
+    def setUp(self):
+        self.p = Packet("tgt", "pkt")
+        self.p.append_item("test1", 8, "UINT")
+        self.p.append_item("test2", 16, "UINT")
+        self.changes = []
+        self.p.limits_change_callback = lambda _packet, item, old_state, _value, _log_change: self.changes.append(
+            (old_state, item.limits.state)
+        )
+        self.test1 = self.p.get_item("TEST1")
+        self.custom = RecordingLimits()
+
+    def set_custom_limits(self, custom, numeric=None, persistence=1):
+        self.test1.limits.custom = custom
+        self.test1.limits.values = numeric
+        self.test1.limits.persistence_setting = persistence
+        self.test1.limits.enabled = True
+        self.p.update_limits_items_cache(self.test1)
+
+    def test_restarts_persistence_when_the_custom_limits_return_none(self):
+        self.set_custom_limits({"DEFAULT": self.custom}, None, 2)
+        self.custom.states = ["RED", None, "RED"]
+        for _ in range(3):
+            self.p.check_limits()
+        self.assertIsNone(self.test1.limits.state)
+
+    def test_gives_each_structure_item_its_own_custom_limits(self):
+        struct = Packet("tgt", "struct")
+        temp = struct.append_item("temp", 8, "UINT")
+        temp.limits.set_custom("TVAC", self.custom, "my_limits.py", [])
+        temp.limits.enabled = True
+        a = self.p.append_item("a", 8, "BLOCK")
+        self.p.structurize_item(a, struct)
+        b = self.p.append_item("b", 8, "BLOCK")
+        self.p.structurize_item(b, struct)
+        a_custom = (self.p.get_item("A.TEMP").limits.custom or {})["TVAC"]
+        b_custom = (self.p.get_item("B.TEMP").limits.custom or {})["TVAC"]
+        self.assertIsInstance(a_custom, RecordingLimits)
+        self.assertIsInstance(b_custom, RecordingLimits)
+        self.assertIsNot(a_custom, self.custom)
+        self.assertIsNot(a_custom, b_custom)
+        self.assertIs((temp.limits.custom or {})["TVAC"], self.custom)
+        self.assertEqual(self.p.get_item("A.TEMP").limits.custom_filename("TVAC"), "my_limits.py")
+
+    def test_doesnt_create_limits_for_items_without_limits(self):
+        item = self.p.append_item("no_limits", 8, "UINT")
+        self.assertIsNone(item._PacketItem__limits)
+
+    def test_uses_the_custom_limits_for_their_limits_set(self):
+        self.set_custom_limits({"TVAC": self.custom}, {"DEFAULT": [1, 2, 4, 5]})
+        self.custom.states = ["RED_HIGH"]
+        self.p.write("TEST1", 3)
+        self.p.check_limits("TVAC")
+        self.assertEqual(self.test1.limits.state, "RED_HIGH")
+        self.assertEqual(self.custom.calls, [(3, self.p, self.test1, "TVAC")])
+
+    def test_uses_the_numeric_limits_in_other_limits_sets(self):
+        self.set_custom_limits({"TVAC": self.custom}, {"DEFAULT": [1, 2, 4, 5]})
+        self.p.write("TEST1", 3)
+        self.p.check_limits("DEFAULT")
+        self.assertEqual(self.test1.limits.state, "GREEN")
+        self.assertEqual(self.custom.calls, [])
+
+    def test_falls_back_to_default_custom_limits(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = ["YELLOW"]
+        self.p.check_limits("TVAC")
+        self.assertEqual(self.test1.limits.state, "YELLOW")
+        self.assertEqual(self.custom.calls[0][3], "DEFAULT")
+
+    def test_applies_persistence(self):
+        self.set_custom_limits({"DEFAULT": self.custom}, None, 2)
+        self.custom.states = ["RED", "RED"]
+        self.p.check_limits()
+        self.assertIsNone(self.test1.limits.state)
+        self.p.check_limits()
+        self.assertEqual(self.test1.limits.state, "RED")
+        self.assertEqual(self.changes, [(None, "RED")])
+
+    def test_accepts_limits_states_returned_in_any_case(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = ["red", "Yellow_Low", "GREEN"]
+        self.p.check_limits()
+        self.assertEqual(self.test1.limits.state, "RED")
+        self.p.check_limits()
+        self.assertEqual(self.test1.limits.state, "YELLOW_LOW")
+        self.p.check_limits()
+        self.assertEqual(self.test1.limits.state, "GREEN")
+
+    def test_resets_the_custom_limits_of_inactive_limits_sets_after_a_limits_set_change(self):
+        other = RecordingLimits()
+        self.set_custom_limits({"DEFAULT": self.custom, "TVAC": other})
+        self.p.clear_limits_states_without_set("TVAC")
+        self.assertEqual(self.custom.resets, 1)
+        self.assertEqual(other.resets, 0)
+        # Changing to the same set again keeps the active history
+        self.p.clear_limits_states_without_set("tvac")
+        self.assertEqual(other.resets, 0)
+        self.p.clear_limits_states_without_set("SAFE")
+        self.assertEqual(self.custom.resets, 2)  # SAFE falls back to DEFAULT
+        self.assertEqual(other.resets, 1)
+
+    def test_resets_the_custom_limits_when_changing_to_a_limits_set_with_numeric_limits(self):
+        self.set_custom_limits({"TVAC": self.custom}, {"DEFAULT": [1, 2, 4, 5]})
+        self.p.clear_limits_states_without_set("TVAC")
+        self.assertEqual(self.custom.resets, 0)
+        self.p.clear_limits_states_without_set("DEFAULT")
+        self.assertEqual(self.custom.resets, 1)
+
+    def test_isnt_called_while_limits_are_disabled(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.test1.limits.enabled = False
+        self.p.check_limits()
+        self.assertEqual(self.custom.calls, [])
+
+    def test_resets_every_custom_limits_object_when_limits_are_disabled(self):
+        other = RecordingLimits()
+        self.set_custom_limits({"DEFAULT": self.custom, "TVAC": other})
+        self.custom.states = ["RED"]
+        self.p.check_limits()
+        self.p.disable_limits("TEST1")
+        self.assertEqual(self.custom.resets, 1)
+        self.assertEqual(other.resets, 1)
+        self.assertIsNone(self.test1.limits.state)
+
+    def test_logs_an_error_from_reset_and_still_disables_limits(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.reset = Mock(side_effect=RuntimeError("bad reset"))
+        with patch.object(Logger.instance(), "error") as error:
+            self.p.disable_limits("TEST1")
+        self.assertIn("TGT PKT TEST1 custom limits reset failed: bad reset", error.call_args[0][0])
+        self.assertFalse(self.test1.limits.enabled)
+
+    def test_clears_the_state_and_logs_once_a_minute_for_an_invalid_state(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = ["RED", "PURPLE", "PINK"]
+        with patch.object(Logger.instance(), "error") as error:
+            self.p.check_limits()
+            self.assertEqual(self.test1.limits.state, "RED")
+            self.p.check_limits()
+            self.assertIsNone(self.test1.limits.state)
+            self.p.check_limits()
+            self.assertIsNone(self.test1.limits.state)
+        self.assertEqual(error.call_count, 1)
+        self.assertIn(
+            "TGT PKT TEST1 custom limits RecordingLimits returned invalid limits state 'PURPLE'", error.call_args[0][0]
+        )
+
+    def test_clears_the_state_and_logs_when_the_custom_limits_raise(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = ["RED", RuntimeError("broken"), RuntimeError("broken")]
+        with patch.object(Logger.instance(), "error") as error:
+            self.p.check_limits()
+            self.p.check_limits()
+            self.assertIsNone(self.test1.limits.state)
+            self.p.check_limits()
+        self.assertEqual(error.call_count, 1)
+        self.assertIn("TGT PKT TEST1 custom limits RecordingLimits failed: broken", error.call_args[0][0])
+
+    def test_logs_again_after_a_minute(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = [RuntimeError("broken"), RuntimeError("broken")]
+        with (
+            patch.object(Logger.instance(), "error") as error,
+            patch("openc3.packets.packet.time.monotonic") as monotonic,
+        ):
+            monotonic.return_value = 1000.0
+            self.p.check_limits()
+            monotonic.return_value = 1061.0
+            self.p.check_limits()
+        self.assertEqual(error.call_count, 2)
+
+    def test_keeps_the_state_of_items_with_custom_limits_for_the_new_limits_set(self):
+        other = self.p.get_item("TEST2")
+        other_custom = RecordingLimits()
+        other.limits.custom = {"TVAC": other_custom}
+        other.limits.enabled = True
+        self.p.update_limits_items_cache(other)
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = ["RED"]
+        other_custom.states = ["RED"]
+        self.p.check_limits("TVAC")
+        self.assertEqual(self.test1.limits.state, "RED")
+        self.assertEqual(other.limits.state, "RED")
+        self.p.clear_limits_states_without_set("SAFE")
+        self.assertEqual(self.test1.limits.state, "RED")
+        self.assertIsNone(other.limits.state)

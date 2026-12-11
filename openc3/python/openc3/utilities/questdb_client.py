@@ -1404,8 +1404,8 @@ class QuestDBClient:
         """Return whether a telemetry item can have a limits state.
 
         Items have a limits state when they define LIMITS in any limits set (items
-        don't have to define DEFAULT), change limits (SEQUENCE, CHANGE, STATIC), or
-        states with a color.
+        don't have to define DEFAULT), change limits (SEQUENCE, CHANGE, STATIC),
+        custom limits, or states with a color.
 
         Args:
             item: The item definition from the packet JSON
@@ -1415,7 +1415,7 @@ class QuestDBClient:
         """
         limits = item.get("limits") or {}
         for values in limits.values():
-            if isinstance(values, dict) and ("red_low" in values or "change_type" in values):
+            if isinstance(values, dict) and ("red_low" in values or "change_type" in values or "custom" in values):
                 return True
         states = item.get("states") or {}
         return any(isinstance(state, dict) and state.get("color") for state in states.values())

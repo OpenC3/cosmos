@@ -744,7 +744,7 @@ module OpenC3
     end
 
     # --- Target-derived generators (conversion / processor / limits_response /
-    # command_validator) all share the same ruby/python/help/required-args shape.
+    # custom_limits / command_validator) all share the same ruby/python/help/required-args shape.
     # Per-generator extras are captured in :ruby_class and :ruby_class_methods
     # below; we only run those assertions when the test row provides them.
     [
@@ -766,6 +766,13 @@ module OpenC3
         file_basename:      'test_limits_response',
         ruby_class:         'TestLimitsResponse',
         ruby_class_methods: ['def call'],
+      },
+      {
+        generator: 'custom_limits',
+        suffix: 'CUSTOM_LIMITS',
+        file_basename: 'test_custom_limits',
+        ruby_class: 'TestCustomLimits < CustomLimits',
+        ruby_class_methods: ['def call(value, packet, item, limits_set)', 'def reset'],
       },
       {
         generator:          'command_validator',

@@ -157,6 +157,25 @@ LIMITS:
     and notifications, but they have no numeric values so LIMITSBAR style widgets don't
     display them. They can only be defined in the DEFAULT limits set, can't be combined
     with numeric limits on the same item, and can't be changed with set_limits.
+
+    Custom limits decide the limits state with Ruby or Python code. Pass CUSTOM and the
+    filename of the class, followed by any parameters for the class, in place of the limits values:
+    `LIMITS <Limits Set> <Persistence> <Initial State> CUSTOM <Filename> <Parameters...>`.
+    The class must subclass CustomLimits and implement `call(value, packet, item, limits_set)`,
+    which returns RED, RED_HIGH, RED_LOW, YELLOW, YELLOW_HIGH, YELLOW_LOW, GREEN, GREEN_HIGH,
+    GREEN_LOW, BLUE, or nil / None for no limits state. Persistence and the initial state work
+    the same as for numeric limits. States can be returned in any case, and Ruby classes can return
+    a Symbol or a String. The class can keep its own history, for example to go red when a
+    temperature rises 10 degrees in an hour, and can implement `reset()` to clear it. `reset()` is
+    called when limits are disabled and when the current limits set changes to one the class isn't
+    used for, so the class starts fresh when its limits set becomes current again. The history
+    isn't kept when the decom microservice restarts. Custom limits
+    apply only to their limits set, so an item can use numeric limits in DEFAULT and custom limits
+    in TVAC. A limits set can't have both: if an item defines numeric and custom limits for the
+    same limits set the custom limits are used and a warning is given. Custom limits can't be
+    combined with change limits. They have no values so LIMITSBAR style widgets draw an empty bar
+    while their limits set is active, get_limits leaves them out, and set_limits can't change them.
+    Use `openc3.sh cli generate custom_limits` to create a new custom limits class.
   example: |
     LIMITS DEFAULT 3 ENABLED -80.0 -70.0 60.0 80.0 -20.0 20.0
     LIMITS TVAC 3 ENABLED -80.0 -30.0 30.0 80.0
@@ -172,6 +191,9 @@ LIMITS:
     LIMITS DEFAULT 1 ENABLED SEQUENCE RED 2
     LIMITS DEFAULT 1 ENABLED CHANGE YELLOW
     LIMITS DEFAULT 1 ENABLED STATIC RED
+    # Custom limits example (numeric DEFAULT limits plus custom TVAC limits)
+    LIMITS DEFAULT 1 ENABLED -80.0 -70.0 60.0 80.0
+    LIMITS TVAC 1 ENABLED CUSTOM temp_rise_limits.rb 1.5 2.0 60
   parameters:
     - name: Limits Set
       required: true
@@ -198,6 +220,8 @@ LIMITS:
         For change limits this is instead
         SEQUENCE, CHANGE, or STATIC followed by RED or YELLOW. SEQUENCE can also
         take an optional integer step (default 1). No other parameters are allowed.
+        For custom limits this is instead CUSTOM followed by the Ruby or Python
+        filename of the custom limits class and any parameters to pass to the class.
       values: .+
     - name: Yellow Low Limit
       required: true

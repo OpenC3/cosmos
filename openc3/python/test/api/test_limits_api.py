@@ -102,6 +102,38 @@ class TestLimitsApi(unittest.TestCase):
         }
         TargetModel.set_packet("INST", "HEALTH_STATUS", packet, scope="DEFAULT")
 
+    def set_custom_limits(self, item_name, limits_set):
+        packet = TargetModel.packet("INST", "HEALTH_STATUS", scope="DEFAULT")
+        item = next(packet_item for packet_item in packet["items"] if packet_item["name"] == item_name)
+        item["limits"][limits_set] = {
+            "custom": "TempRiseLimits",
+            "filename": "temp_rise_limits.py",
+            "params": ["4.0"],
+        }
+        TargetModel.set_packet("INST", "HEALTH_STATUS", packet, scope="DEFAULT")
+
+    def test_skips_custom_limits_which_have_no_numeric_values(self):
+        self.set_custom_limits("TEMP1", "TVAC")
+        self.assertEqual(
+            get_limits("INST", "HEALTH_STATUS", "TEMP1"), {"DEFAULT": [-80.0, -70.0, 60.0, 80.0, -20.0, 20.0]}
+        )
+
+    def test_set_limits_complains_about_a_limits_set_with_custom_limits(self):
+        self.set_custom_limits("TEMP1", "TVAC")
+        with self.assertRaisesRegex(
+            RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with custom limits in TVAC"
+        ):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, None, None, "TVAC")
+        # Other limits sets can still be set
+        set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, None, None, "DEFAULT")
+
+    def test_set_limits_complains_about_a_lower_case_limits_set_with_custom_limits(self):
+        self.set_custom_limits("TEMP1", "TVAC")
+        with self.assertRaisesRegex(
+            RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with custom limits in tvac"
+        ):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, None, None, "tvac")
+
     def test_skips_change_limits_which_have_no_numeric_values(self):
         self.set_change_limits("TEMP1")
         self.assertEqual(get_limits("INST", "HEALTH_STATUS", "TEMP1"), {})

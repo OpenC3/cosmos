@@ -955,7 +955,7 @@ module OpenC3
 
       # Define a set of limits for the current telemetry item
       when 'LIMITS'
-        @limits_sets << LimitsParser.parse(parser, @current_packet, @current_cmd_or_tlm, @current_item, @warnings)
+        @limits_sets << LimitsParser.parse(parser, @current_packet, @current_cmd_or_tlm, @current_item, @warnings, @language)
         @limits_sets.uniq!
 
       # Define a response class that will be called when the limits state of the

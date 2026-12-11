@@ -27,7 +27,7 @@ Different generators handle the `--ruby` / `--python` language flag differently:
 | `widget` | Ignored. Widgets are JavaScript-only — passing a language flag prints a notice and is otherwise ignored. |
 | `panel` | Ignored. Panels are JavaScript-only — passing a language flag prints a notice and is otherwise ignored. |
 | `tool`, `tool_vue` | Ignored. Tools are JavaScript-only — the flag is accepted but ignored with a notice. |
-| `conversion`, `processor`, `limits_response`, `command_validator` | Ignored. Language is inherited from the target's `target.txt` (`LANGUAGE` keyword). Passing the flag prints a notice and is otherwise ignored. |
+| `conversion`, `processor`, `limits_response`, `custom_limits`, `command_validator` | Ignored. Language is inherited from the target's `target.txt` (`LANGUAGE` keyword). Passing the flag prints a notice and is otherwise ignored. |
 
 The language flag must appear **after** the NAME positional argument. `cli generate plugin --python` (with no name) is rejected — use `cli generate plugin MyPlugin --python` instead.
 
@@ -205,6 +205,22 @@ To use the limits response add the following to a telemetry item:
 ```
 
 For more information about creating limits responses and how to apply them, see the [Limits Response](/docs/configuration/limits-response) documentation.
+
+## Custom Limits Generator
+
+The custom_limits generator creates the scaffolding for new COSMOS custom limits, which decide the limits state of a telemetry item with Ruby or Python code instead of limits values. It must operate inside an existing COSMOS plugin and requires both a target name and custom limits name. The language is inherited from the target's `target.txt` (`LANGUAGE` keyword) — a `--ruby`/`--python` flag here is ignored. For example:
+
+```bash
+openc3-cosmos-gse % openc3.sh cli generate custom_limits
+Usage: cli generate custom_limits <TARGET> <NAME>
+
+openc3-cosmos-gse % openc3.sh cli generate custom_limits GSE temp_rise
+Custom limits targets/GSE/lib/temp_rise_custom_limits.py successfully generated!
+To use the custom limits add the following to a telemetry item:
+  LIMITS <LIMITS SET> 1 ENABLED CUSTOM temp_rise_custom_limits.py <PARAMS...>
+```
+
+For more information about custom limits and how to apply them, see the [LIMITS](/docs/configuration/telemetry#limits) keyword documentation.
 
 ## Command Validator Generator
 

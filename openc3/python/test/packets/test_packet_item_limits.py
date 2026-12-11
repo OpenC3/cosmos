@@ -11,6 +11,7 @@
 
 import unittest
 
+from openc3.packets.custom_limits import CustomLimits
 from openc3.packets.packet_item_limits import PacketItemLimits
 
 
@@ -72,3 +73,95 @@ class TestPacketItemLimits(unittest.TestCase):
         self.assertEqual(json["change_type"], "STATIC")
         self.assertEqual(json["change_color"], "YELLOW")
         self.assertNotIn("sequence_step", json)
+
+
+class MyLimits(CustomLimits):
+    pass
+
+
+class TestPacketItemLimitsCustom(unittest.TestCase):
+    def setUp(self):
+        self.limits = PacketItemLimits()
+        self.custom = MyLimits()
+
+    def test_sets_custom_limits_with_their_limits_definition(self):
+        self.limits.set_custom("TVAC", self.custom, "my_limits.py", ["1"])
+        self.assertEqual(self.limits.custom, {"TVAC": self.custom})
+        self.assertEqual(self.limits.custom_filename("TVAC"), "my_limits.py")
+        self.assertEqual(self.limits.custom_params("TVAC"), ["1"])
+        self.assertIsNone(self.limits.custom_filename("OTHER"))
+        self.assertEqual(self.limits.custom_params("OTHER"), [])
+
+    def test_replaces_the_custom_limits_of_a_limits_set(self):
+        other = MyLimits()
+        self.limits.set_custom("TVAC", self.custom, "my_limits.py", ["1"])
+        self.limits.set_custom("DEFAULT", self.custom, "my_limits.py", [])
+        self.limits.set_custom("TVAC", other, "other_limits.py", ["2"])
+        self.assertEqual(self.limits.custom, {"DEFAULT": self.custom, "TVAC": other})
+        self.assertEqual(self.limits.custom_filename("TVAC"), "other_limits.py")
+        self.assertEqual(self.limits.custom_params("TVAC"), ["2"])
+
+    def test_drops_the_definitions_of_limits_sets_removed_from_custom(self):
+        self.limits.set_custom("TVAC", self.custom, "my_limits.py", ["1"])
+        self.limits.set_custom("DEFAULT", self.custom, "default_limits.py", [])
+        self.limits.custom = {"TVAC": self.custom}
+        self.assertEqual(self.limits.custom_filename("TVAC"), "my_limits.py")
+        self.assertIsNone(self.limits.custom_filename("DEFAULT"))
+        self.limits.custom = None
+        self.assertIsNone(self.limits.custom_filename("TVAC"))
+        self.assertEqual(self.limits.custom_params("TVAC"), [])
+
+    def test_set_custom_complains_about_non_custom_limits(self):
+        with self.assertRaisesRegex(TypeError, "custom must be a dict of CustomLimits"):
+            self.limits.set_custom("TVAC", 5, "my_limits.py", [])  # ty: ignore[invalid-argument-type]
+        self.assertIsNone(self.limits.custom)
+
+    def test_sets_the_custom_dict(self):
+        self.limits.custom = {"TVAC": self.custom}
+        self.assertEqual(self.limits.custom, {"TVAC": self.custom})
+
+    def test_allows_none_custom(self):
+        self.limits.custom = None
+        self.assertIsNone(self.limits.custom)
+
+    def test_complains_about_non_custom_limits(self):
+        with self.assertRaisesRegex(TypeError, "custom must be a dict of CustomLimits"):
+            self.limits.custom = {"DEFAULT": 5}  # ty: ignore[invalid-assignment]
+        with self.assertRaisesRegex(TypeError, "custom must be a dict of CustomLimits"):
+            self.limits.custom = []  # ty: ignore[invalid-assignment]
+
+    def test_resolves_the_limits_set(self):
+        self.limits.custom = {"TVAC": self.custom}
+        self.assertEqual(self.limits.resolve_set("TVAC"), "TVAC")
+        self.assertEqual(self.limits.resolve_set("OTHER"), "DEFAULT")
+        self.limits.custom = None
+        self.limits.values = {"TVAC": [1, 2, 3, 4]}
+        self.assertEqual(self.limits.resolve_set("TVAC"), "TVAC")
+        self.assertEqual(self.limits.resolve_set("OTHER"), "DEFAULT")
+
+    def test_custom_for(self):
+        default = MyLimits()
+        self.limits.custom = {"TVAC": self.custom}
+        self.assertIs(self.limits.custom_for("TVAC"), self.custom)
+        self.assertIsNone(self.limits.custom_for("OTHER"))
+        self.limits.custom = {"TVAC": self.custom, "DEFAULT": default}
+        self.assertIs(self.limits.custom_for("OTHER"), default)
+        # A set with numeric values has no custom limits even if DEFAULT does
+        self.limits.values = {"NUMERIC": [1, 2, 3, 4]}
+        self.assertIsNone(self.limits.custom_for("NUMERIC"))
+
+    def test_custom_name(self):
+        self.assertEqual(PacketItemLimits.custom_name(self.custom), "MyLimits")
+
+    def test_custom_states(self):
+        for state in ["RED", "RED_LOW", "YELLOW_HIGH", "GREEN", "BLUE", None]:
+            self.assertIn(state, PacketItemLimits.CUSTOM_STATES)
+        self.assertNotIn("STALE", PacketItemLimits.CUSTOM_STATES)
+
+    def test_as_json_includes_custom(self):
+        self.limits.set_custom("TVAC", self.custom, "my_limits.py", ["1"])
+        self.assertEqual(
+            self.limits.as_json()["custom"],
+            {"TVAC": {"custom": "MyLimits", "filename": "my_limits.py", "params": ["1"]}},
+        )
+        self.assertNotIn("custom", PacketItemLimits().as_json())

@@ -486,6 +486,10 @@ module OpenC3
                 Logger.warn("Ignoring saved #{limits_set} limits settings for #{target_name} #{packet_name} #{item_name} which has #{change_type} limits")
                 next
               end
+              if packet_item&.limits_custom&.key?(limits_set.to_s.upcase.intern)
+                Logger.warn("Ignoring saved #{limits_set} limits settings for #{target_name} #{packet_name} #{item_name} which has custom limits")
+                next
+              end
               System.limits.set(target_name, packet_name, item_name, settings['red_low'], settings['yellow_low'], settings['yellow_high'], settings['red_high'], settings['green_low'], settings['green_high'], limits_set.to_s.intern, persistence, enabled)
             end
             if not enabled.nil?

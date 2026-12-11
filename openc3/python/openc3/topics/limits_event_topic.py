@@ -484,12 +484,22 @@ class LimitsEventTopic(Topic):
         System.set_limits_set(cls.current_set(scope), scope)
         cls.sync_system(scope, telemetry=telemetry)
 
-    # Update the local System based on overall state
-    # telemetry is the packets by target to update, default all in System.
-    # Decom microservices sharing a process pass just their own targets because
-    # disabling limits calls the target's limits change callback every time.
     @classmethod
-    def sync_system(cls, scope, telemetry=None):
+    def sync_system(cls, scope: str, telemetry: dict[str, dict[str, Any]] | None = None) -> None:
+        """Update the local System limits from the saved limits settings.
+
+        Restores the saved enabled, persistence, numeric limits, and state colors.
+        Saved numeric limits are skipped for items with change limits and for
+        limits sets where the item has custom limits, since they can be left over
+        from before the item definition changed.
+
+        Args:
+            scope: The scope.
+            telemetry: The packets by target name and packet name to update.
+                Defaults to all of System. Decom microservices sharing a process
+                pass just their own targets because disabling limits calls the
+                target's limits change callback every time.
+        """
         all_limits_settings = Store.hgetall(f"{scope}__current_limits_settings")
         # decode the binary string keys to strings
         all_limits_settings = {k.decode(): v for (k, v) in all_limits_settings.items()}
@@ -522,6 +532,15 @@ class LimitsEventTopic(Topic):
                         if change_type:
                             Logger.warn(
                                 f"Ignoring saved {limits_set} limits settings for {target_name} {packet_name} {item_name} which has {change_type} limits"
+                            )
+                            continue
+                        if (
+                            packet_item is not None
+                            and packet_item.limits_custom
+                            and limits_set.upper() in packet_item.limits_custom
+                        ):
+                            Logger.warn(
+                                f"Ignoring saved {limits_set} limits settings for {target_name} {packet_name} {item_name} which has custom limits"
                             )
                             continue
                         System.limits.set(
@@ -587,7 +606,7 @@ class LimitsEventTopic(Topic):
                 if target:
                     packet = target.get(packet_name)
                     if packet:
-                        enabled = event.get("enabled", None)
+                        enabled = event.get("enabled")
                         persistence = event.get("persistence", 1)
                         System.limits.set(
                             target_name,
@@ -597,8 +616,8 @@ class LimitsEventTopic(Topic):
                             event["yellow_low"],
                             event["yellow_high"],
                             event["red_high"],
-                            event.get("green_low", None),
-                            event.get("green_high", None),
+                            event.get("green_low"),
+                            event.get("green_high"),
                             event["limits_set"],
                             persistence,
                             enabled,

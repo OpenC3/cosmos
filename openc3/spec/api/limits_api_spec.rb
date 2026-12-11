@@ -69,6 +69,13 @@ module OpenC3
       TargetModel.set_packet("INST", "HEALTH_STATUS", packet, scope: "DEFAULT")
     end
 
+    def add_custom_limits(item_name, limits_set)
+      packet = TargetModel.packet("INST", "HEALTH_STATUS", scope: "DEFAULT")
+      item = packet['items'].find { |packet_item| packet_item['name'] == item_name }
+      item['limits'][limits_set] = { 'custom' => 'TempRiseLimits', 'filename' => 'temp_rise_limits.rb', 'params' => ['4.0'] }
+      TargetModel.set_packet("INST", "HEALTH_STATUS", packet, scope: "DEFAULT")
+    end
+
     describe "get_limits" do
       it "complains about non-existent targets" do
         expect { @api.get_limits("BLAH", "HEALTH_STATUS", "TEMP1") }.to raise_error(RuntimeError, "Packet definition 'BLAH HEALTH_STATUS' does not exist")
@@ -90,6 +97,11 @@ module OpenC3
       it "skips change limits which have no numeric values" do
         add_change_limits("TEMP1")
         expect(@api.get_limits("INST", "HEALTH_STATUS", "TEMP1")).to eql({})
+      end
+
+      it "skips custom limits which have no numeric values" do
+        add_custom_limits("TEMP1", 'TVAC')
+        expect(@api.get_limits("INST", "HEALTH_STATUS", "TEMP1")).to eql({ 'DEFAULT' => [-80.0, -70.0, 60.0, 80.0, -20.0, 20.0] })
       end
 
       it "gets limits for a LATEST item" do
@@ -175,6 +187,20 @@ module OpenC3
         add_change_limits("TEMP1")
         expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0) }.to \
           raise_error(RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with SEQUENCE limits")
+      end
+
+      it "complains about a limits set with custom limits" do
+        add_custom_limits("TEMP1", 'TVAC')
+        expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, nil, nil, 'TVAC') }.to \
+          raise_error(RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with custom limits in TVAC")
+        # Other limits sets can still be set
+        @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, nil, nil, 'DEFAULT')
+      end
+
+      it "complains about a lower case limits set with custom limits" do
+        add_custom_limits("TEMP1", 'TVAC')
+        expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, nil, nil, 'tvac') }.to \
+          raise_error(RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with custom limits in tvac")
       end
 
       it "complains about invalid limits" do

@@ -441,6 +441,18 @@ class TestCreateTableConvertedColumns(unittest.TestCase):
             item = {"name": "TEMP", "data_type": "FLOAT", "bit_size": 32, "limits": limits}
             self.assertIn('"TEMP__L" symbol', self._create(item, "TLM"))
 
+    def test_creates_the_limits_state_column_for_items_with_only_custom_limits(self):
+        item = {
+            "name": "RISE",
+            "data_type": "FLOAT",
+            "bit_size": 32,
+            "limits": {
+                "enabled": True,
+                "TVAC": {"custom": "TempRiseLimits", "filename": "temp_rise_limits.py", "params": []},
+            },
+        }
+        self.assertIn('"RISE__L" symbol', self._create(item, "TLM"))
+
     def test_creates_the_limits_state_column_for_items_with_change_limits(self):
         item = {
             "name": "COUNT",

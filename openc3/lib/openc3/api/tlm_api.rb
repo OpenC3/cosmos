@@ -695,7 +695,7 @@ module OpenC3
       limits = item['limits']
       return false unless limits
 
-      limits.any? { |_limits_set, values| values.is_a?(Hash) && (values.key?('red_low') || values.key?('change_type')) }
+      limits.any? { |_limits_set, values| values.is_a?(Hash) && (values.key?('red_low') || values.key?('change_type') || values.key?('custom')) }
     end
 
     def _tlm_available_value_type(item, item_name, value_type)
