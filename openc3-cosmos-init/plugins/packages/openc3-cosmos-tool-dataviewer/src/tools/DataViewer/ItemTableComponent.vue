@@ -263,7 +263,8 @@ currentConfig.hiddenItems = currentConfig.hiddenItems.filter((key) =>
   itemKeys.has(key),
 )
 // Configs saved while the History Buffer field was empty have a null history
-if (!(currentConfig.history >= 1)) currentConfig.history = DEFAULT_HISTORY
+if (!currentConfig.history || currentConfig.history < 1)
+  currentConfig.history = DEFAULT_HISTORY
 // :min="1" keeps the value at 1 or more but it's null while the field is
 // empty, so keep trimming to and saving the last valid size until it's filled
 let history = currentConfig.history

@@ -561,7 +561,7 @@ test('keeps the shown packets when editing a packet tab', async ({
   await page
     .locator('[data-test=history-component-settings-num-packets] input')
     .fill('1000')
-  await page.locator('#openc3-menu >> text=Data Viewer').click({ force: true })
+  await page.keyboard.press('Escape')
   await page.locator('[data-test=start-button]').click()
 
   const textarea = page.locator(
