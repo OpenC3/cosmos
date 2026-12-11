@@ -15,7 +15,7 @@
 import type { Page } from '@playwright/test'
 import { Utilities } from '../../utilities'
 import { test, expect } from './../fixture'
-import { openFile } from './helpers'
+import { expectMessage, openFile } from './helpers'
 import { ADMIN_STORAGE_STATE } from './../../playwright.config'
 
 test.use({
@@ -67,32 +67,19 @@ delete_target_file("INST/screens/web.txt") # Cleanup modified`)
   await expect(page.locator('[data-test=state] input')).toHaveValue('error', {
     timeout: 30000,
   })
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'Writing DEFAULT/targets_modified/INST/test.txt',
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'Reading DEFAULT/targets_modified/INST/test.txt',
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'file contents',
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'Deleting DEFAULT/targets_modified/INST/test.txt',
-  )
+  await expectMessage(page, 'Writing DEFAULT/targets_modified/INST/test.txt')
+  await expectMessage(page, 'Reading DEFAULT/targets_modified/INST/test.txt')
+  await expectMessage(page, 'file contents')
+  await expectMessage(page, 'Deleting DEFAULT/targets_modified/INST/test.txt')
   // Restart after the error
   await page.locator('[data-test=go-button]').click()
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
+  await expectMessage(
+    page,
     'Reading DEFAULT/targets_modified/INST/screens/web.txt',
   )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'Edited web',
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'Reading DEFAULT/targets/INST/screens/web.txt',
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'Original web',
-  )
+  await expectMessage(page, 'Edited web')
+  await expectMessage(page, 'Reading DEFAULT/targets/INST/screens/web.txt')
+  await expectMessage(page, 'Original web')
   await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
 })
 
@@ -310,18 +297,10 @@ test.describe('metadata apis', () => {
     { tag: '@admin' },
     async ({ page, utils }) => {
       await testMetadataApis(page, utils, 'metadata.rb')
-      await expect(page.locator('[data-test=output-messages]')).toContainText(
-        '"setkey" => 1',
-      )
-      await expect(page.locator('[data-test=output-messages]')).toContainText(
-        '"setkey" => 2',
-      )
-      await expect(page.locator('[data-test=output-messages]')).toContainText(
-        '"updatekey" => 3',
-      )
-      await expect(page.locator('[data-test=output-messages]')).toContainText(
-        '"inputkey_metadata.rb" => "inputvalue"',
-      )
+      await expectMessage(page, '"setkey" => 1')
+      await expectMessage(page, '"setkey" => 2')
+      await expectMessage(page, '"updatekey" => 3')
+      await expectMessage(page, '"inputkey_metadata.rb" => "inputvalue"')
     },
   )
 
@@ -330,18 +309,10 @@ test.describe('metadata apis', () => {
     { tag: '@admin' },
     async ({ page, utils }) => {
       await testMetadataApis(page, utils, 'metadata.py')
-      await expect(page.locator('[data-test=output-messages]')).toContainText(
-        "'setkey': 1",
-      )
-      await expect(page.locator('[data-test=output-messages]')).toContainText(
-        "'setkey': 2",
-      )
-      await expect(page.locator('[data-test=output-messages]')).toContainText(
-        "'updatekey': 3",
-      )
-      await expect(page.locator('[data-test=output-messages]')).toContainText(
-        "'inputkey_metadata.py': 'inputvalue'",
-      )
+      await expectMessage(page, "'setkey': 1")
+      await expectMessage(page, "'setkey': 2")
+      await expectMessage(page, "'updatekey': 3")
+      await expectMessage(page, "'inputkey_metadata.py': 'inputvalue'")
     },
   )
 })

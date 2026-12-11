@@ -18,6 +18,7 @@
 import type { Page } from '@playwright/test'
 import type { Utilities } from '../utilities'
 import { test, expect } from './fixture'
+import { expectMessage } from './script-runner/helpers'
 
 test.use({
   toolPath: '/tools/limitsmonitor',
@@ -115,9 +116,8 @@ for (const { language, filename, target, group } of [
     // messages below after the flood, when it resumes.
     await page.goto('about:blank')
     const scriptRunner = await runProcedure(page, filename)
-    const output = scriptRunner.locator('[data-test=output-messages]')
     // Proves the flood trimmed the group event before decom could read it
-    await expect(output).toContainText('trimmed from the limits event stream', {
+    await expectMessage(scriptRunner, 'trimmed from the limits event stream', {
       timeout: 2 * 60 * 1000,
     })
     const messages = await openCmdTlmServer(page, since)
@@ -126,7 +126,8 @@ for (const { language, filename, target, group } of [
       'completed',
       { timeout: 3 * 60 * 1000 },
     )
-    await expect(output).toContainText(
+    await expectMessage(
+      scriptRunner,
       `PASS: ${target} decom microservice resynced and stopped checking limits on TEMP2`,
     )
 

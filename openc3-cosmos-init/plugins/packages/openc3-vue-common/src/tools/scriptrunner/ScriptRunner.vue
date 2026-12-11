@@ -464,7 +464,11 @@
               </v-list>
             </v-menu>
           </pane>
-          <pane id="messages" class="mt-2" :size="100 - editorBoxSize">
+          <pane
+            id="messages"
+            class="mt-2 d-flex flex-column"
+            :size="100 - editorBoxSize"
+          >
             <div v-if="showDebug" id="debug" class="pa-0">
               <v-row no-gutters class="flex-nowrap align-center pt-3 pb-2">
                 <v-tooltip :open-delay="600" location="top">
@@ -531,6 +535,7 @@
             <script-log-messages
               id="log-messages"
               v-model="messages"
+              style="flex: 1 1 0; min-height: 0"
               @sort="messageSortOrder"
             />
           </pane>
@@ -772,6 +777,12 @@
     v-model="results.show"
     :text="results.text"
   />
+  <message-buffer-dialog
+    v-if="showMessageBuffer"
+    v-model="showMessageBuffer"
+    :buffer-size="maxArrayLength"
+    @update="setMessageBufferSize"
+  />
   <script-environment-dialog
     v-if="scriptEnvironment.show"
     v-model="scriptEnvironment.show"
@@ -898,6 +909,7 @@ import AskDialog from '@/tools/scriptrunner/Dialogs/AskDialog.vue'
 import BucketDialog from '@/tools/scriptrunner/Dialogs/BucketDialog.vue'
 import FileDialog from '@/tools/scriptrunner/Dialogs/FileDialog.vue'
 import InformationDialog from '@/tools/scriptrunner/Dialogs/InformationDialog.vue'
+import MessageBufferDialog from '@/tools/scriptrunner/Dialogs/MessageBufferDialog.vue'
 import OverridesDialog from '@/tools/scriptrunner/Dialogs/OverridesDialog.vue'
 import PromptDialog from '@/tools/scriptrunner/Dialogs/PromptDialog.vue'
 import ResultsDialog from '@/tools/scriptrunner/Dialogs/ResultsDialog.vue'
@@ -907,6 +919,10 @@ import ScriptRunnerHelpDialog from '@/tools/scriptrunner/Dialogs/ScriptRunnerHel
 import CommandEditor from '@/components/CommandEditor.vue'
 import SuiteRunner from '@/tools/scriptrunner/SuiteRunner.vue'
 import ScriptLogMessages from '@/tools/scriptrunner/ScriptLogMessages.vue'
+import {
+  loadMessageBufferSize,
+  saveMessageBufferSize,
+} from '@/tools/scriptrunner/messageBuffer.js'
 import ScriptFileExplorer from '@/tools/scriptrunner/ScriptFileExplorer.vue'
 import {
   CmdCompleter,
@@ -933,8 +949,8 @@ const GO = 'Go'
 const PAUSE = 'Pause'
 const RETRY = 'Retry'
 // State/control events remain responsive at the 100 ms receive interval, but
-// rebuilding a 200-row Vuetify table that often adds no visible value at that
-// rate is expensive during output-heavy scripts.
+// updating the messages table that often adds no visible value at that rate
+// and is expensive during output-heavy scripts.
 const OUTPUT_FLUSH_INTERVAL_MS = 500
 // Narrowest the explorer can get (px) and still fit its header buttons
 const EXPLORER_MIN_WIDTH = 220
@@ -1081,6 +1097,7 @@ export default {
     FileDialog,
     InformationDialog,
     EventListDialog,
+    MessageBufferDialog,
     OverridesDialog,
     PromptDialog,
     ResultsDialog,
@@ -1179,6 +1196,7 @@ export default {
       envDisabled: false,
       pauseOrRetryButton: PAUSE,
       showEnvironment: false,
+      showMessageBuffer: false,
       showDebug: false,
       gotoLineNumber: null,
       // Line Start runs from, set by Goto before a script starts
@@ -1214,7 +1232,8 @@ export default {
       messages: [],
       messagesNewestOnTop: true,
       inlineTab: 'script',
-      maxArrayLength: 200,
+      // Script Messages lines kept in the browser, see messageBuffer.js
+      maxArrayLength: loadMessageBufferSize(),
       Range: ace.require('ace/range').Range,
       ask: {
         show: false,
@@ -1635,6 +1654,13 @@ export default {
                   cancelText: null,
                   html: true,
                 })
+              },
+            },
+            {
+              label: 'Message Buffer Size',
+              icon: 'mdi-format-list-numbered',
+              command: () => {
+                this.showMessageBuffer = true
               },
             },
           ],
@@ -3352,6 +3378,25 @@ export default {
       }
       this.clearReceivedOutputEvents()
       this.queueOutputLines(this.collectRecentOutputLines(outputEvents))
+    },
+    setMessageBufferSize(value) {
+      const size = saveMessageBufferSize(value)
+      if (size === null || size === this.maxArrayLength) {
+        return
+      }
+      // Move output still in the ring buffer to the pending lines while it is
+      // indexed by the old size, then rebuild the ring at the new size
+      this.queueReceivedOutputLines()
+      this.maxArrayLength = size
+      this.receivedOutputEvents = new Array(size)
+      this.receivedOutputEventCount = 0
+      this.receivedOutputEventIndex = 0
+      this.pendingOutputLines = this.pendingOutputLines.slice(-size)
+      if (this.messages.length > size) {
+        this.messages = this.messagesNewestOnTop
+          ? this.messages.slice(0, size)
+          : this.messages.slice(-size)
+      }
     },
     clearReceivedOutputEvents() {
       this.receivedOutputEvents.fill(undefined)

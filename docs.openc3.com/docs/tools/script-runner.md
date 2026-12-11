@@ -44,6 +44,17 @@ The File Open Dialog displays a tree view of the installed targets. You can manu
 
 When saving a file for the first time, or using File Save As, the File Save As Dialog appears. It works similar to the File Open Dialog displaying the tree view of the installed targets. You must select a folder by clicking the folder name and then filling out the Filename field with a filename before clicking Ok. You will be prompted before over-writing an existing file.
 
+### Edit Menu Items
+
+- Find text in the script
+- Find and replace text in the script
+- Explains how to set the line delay
+- Sets the message buffer size
+
+The Script Messages pane keeps the newest 1,000 lines of output by default. Use Edit > Message Buffer Size to keep from 100 to 50,000 lines. The setting is saved in your browser. Lines older than the buffer drop out of the pane, but a script's full output is always in its message log. Download the log from the Execution Status popup.
+
+When you connect to a script that is already running, Script Runner shows only the script's recent output, not its full history, whatever the buffer size.
+
 ### Script Menu Items
 
 {/* Image sized to match up with bullets */}

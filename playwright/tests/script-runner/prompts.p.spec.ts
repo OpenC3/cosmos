@@ -15,7 +15,7 @@
 import type { Page } from '@playwright/test'
 import type { Utilities } from '../../utilities'
 import { expect, test } from '../fixture'
-import { openFile } from './helpers'
+import { expectMessage, openFile } from './helpers'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -201,8 +201,9 @@ const cancelCases = [
   },
 ]
 
-async function expectOutput(page: Page, expectedOutput: string | RegExp) {
-  await expect(page.locator('[data-test=output-messages]')).toContainText(expectedOutput)
+// search is the literal text to filter on when expectedOutput is a RegExp
+async function expectOutput(page: Page, expectedOutput: string | RegExp, search?: string) {
+  await expectMessage(page, expectedOutput, search === undefined ? {} : { search })
 }
 
 async function scriptWithDialogCompletes(page: Page, scriptText: string, actions: () => Promise<void>, expectedOutput: string) {
@@ -254,9 +255,7 @@ ${L.print('value')}`,
 
             await expect(page.locator('[data-test=state] input')).toHaveValue(/waiting \d+s/)
             // Verify we're not outputting the secret password on input
-            await expect(
-              page.locator('[data-test=output-messages]'),
-            ).not.toContainText('abc123!')
+            await expectMessage(page, 'abc123!', { not: true })
             // Once we continue we should see it since we print it
             await page.locator('[data-test=go-button]').click()
           },
@@ -484,10 +483,10 @@ async function runScript(page: Page, utils: Utilities, filename: string) {
   await page.locator('[data-test="bucket-ok"]').click()
 
   await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
-  await expectOutput(page, /File\(s\): \[['"].prettierrc.js['"]\]/,)
+  await expectOutput(page, /File\(s\): \[['"].prettierrc.js['"]\]/, '.prettierrc.js')
   // Verify something from .prettierrc.js
   await expectOutput(page, 'bracketSpacing: true')
-  await expectOutput(page, /File\(s\): \[['"]pnpm-workspace.yaml['"], ['"]reset_storage_state.sh['"]\]/)
+  await expectOutput(page, /File\(s\): \[['"]pnpm-workspace.yaml['"], ['"]reset_storage_state.sh['"]\]/, 'reset_storage_state.sh')
   // Verify something from reset_storage_state.sh
   await expectOutput(page, 'Initialize an empty storageState')
   await expectOutput(page, 'Reading DEFAULT/targets/INST2/target.txt')

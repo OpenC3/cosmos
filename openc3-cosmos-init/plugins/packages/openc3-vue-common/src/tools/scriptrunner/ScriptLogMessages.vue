@@ -63,21 +63,24 @@
         @click="clearLog"
       />
     </v-card-title>
-    <v-card-text class="overflow-auto">
-      <v-data-table
+    <!-- Virtual so only the visible rows render, however large the message
+         buffer (Edit > Message Buffer Size) is -->
+    <v-card-text class="flex-grow-1 position-relative" style="min-height: 0">
+      <v-data-table-virtual
         id="script-log-messages"
+        class="message-table"
         :headers="headers"
         :items="messages"
         :search="search"
-        :items-per-page="-1"
-        hide-default-footer
+        height="100%"
+        fixed-header
         density="compact"
         data-test="output-messages"
       >
         <template #item.message="{ item }">
           <div :class="messageClass(item.message)">{{ item.message }}</div>
         </template>
-      </v-data-table>
+      </v-data-table-virtual>
     </v-card-text>
   </v-card>
 </template>
@@ -143,3 +146,13 @@ async function clearLog() {
   }
 }
 </script>
+
+<style scoped>
+/* The virtual table only virtualizes with a fixed height: Vuetify applies
+   height to its inner wrapper, and 100% of an auto-height parent is auto, which
+   renders every row. Absolute positioning gives it the card body's height. */
+.message-table {
+  position: absolute;
+  inset: 0 16px;
+}
+</style>

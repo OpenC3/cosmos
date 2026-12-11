@@ -577,15 +577,14 @@ class TestScriptrunnerPuts(unittest.TestCase):
         self.running_script.output_io = StringIO("")
         self.console = StringIO("")
         self.message_log = MagicMock()
+        self.mock_publish = MagicMock()
         for patcher in (
-            patch.object(running_script, "running_script_anycable_publish"),
+            patch.object(running_script, "running_script_anycable_publish", self.mock_publish),
             patch.object(running_script.Stdout, "STDOUT", self.console),
             patch.object(RunningScript, "message_log", return_value=self.message_log),
         ):
-            mock = patcher.start()
+            patcher.start()
             self.addCleanup(patcher.stop)
-            if patcher.attribute == "running_script_anycable_publish":
-                self.mock_publish = mock
 
     def test_publishes_and_logs_once_while_capturing_stdout(self):
         # Like run_thread_body: sys.stdout feeds output_io for handle_output_io
@@ -600,6 +599,8 @@ class TestScriptrunnerPuts(unittest.TestCase):
         self.assertIn("(SCRIPTRUNNER): Cannot start at line 4", self.console.getvalue())
         self.message_log.write.assert_called_once()
         self.assertTrue(self.message_log.write.call_args[0][0].endswith("Cannot start at line 4\n"))
+        # Flushed so the log on disk is current while the script is paused
+        self.assertIs(self.message_log.write.call_args[0][1], True)
         # Nothing left for handle_output_io to publish again
         self.assertEqual(self.running_script.output_io.getvalue(), "")
 
@@ -608,6 +609,20 @@ class TestScriptrunnerPuts(unittest.TestCase):
         self.running_script.scriptrunner_puts("Cannot execute selection")
         self.mock_publish.assert_called_once()
         self.message_log.write.assert_not_called()
+
+    def test_handle_output_io_writes_and_flushes_message_log(self):
+        self.running_script.output_io.write("hello\nworld\n")
+        self.running_script.handle_output_io("test.py", 3)
+
+        self.mock_publish.assert_called_once()
+        # Without the flush the output sits in the file buffer until the script
+        # completes, so a paused script's log on disk is missing its output
+        self.message_log.write.assert_called_once()
+        lines, flush = self.message_log.write.call_args[0]
+        self.assertIn("(test.py:3): hello\n", lines)
+        self.assertIn("(test.py:3): world\n", lines)
+        self.assertIs(flush, True)
+        self.assertEqual(self.running_script.output_io.getvalue(), "")
 
 
 class TestMessageLogDir(unittest.TestCase):

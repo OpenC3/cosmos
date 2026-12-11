@@ -36,3 +36,37 @@ export async function openFile(page: Page, utils: Utilities, filename: string) {
     await page.locator('[data-test="confirm-dialog-force unlock"]').click()
   }
 }
+
+// Script Messages is a virtual table, so only the rows on screen are rendered.
+// A plain toContainText misses a line that has scrolled out of view, and a
+// not.toContainText passes whatever was printed. Filter the table with its
+// Search box first so every buffered line that matches is rendered. Search is
+// a case-insensitive substring match, so a RegExp needs a literal `search`.
+export async function expectMessage(
+  page: Page,
+  expected: string | RegExp,
+  options: {
+    not?: boolean
+    search?: string
+    ignoreCase?: boolean
+    timeout?: number
+  } = {},
+) {
+  const { not = false, search, ...matchOptions } = options
+  const filter = search ?? expected
+  if (typeof filter !== 'string') {
+    throw new Error('expectMessage needs a search string for a RegExp')
+  }
+  const searchInput = page.locator('[data-test=search-messages] input')
+  await searchInput.fill(filter)
+  const output = page.locator('[data-test=output-messages]')
+  try {
+    if (not) {
+      await expect(output).not.toContainText(expected, matchOptions)
+    } else {
+      await expect(output).toContainText(expected, matchOptions)
+    }
+  } finally {
+    await searchInput.fill('')
+  }
+}
