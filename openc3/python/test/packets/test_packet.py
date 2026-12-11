@@ -2677,6 +2677,31 @@ class TestPacketCustomLimits(unittest.TestCase):
         self.test1.limits.enabled = True
         self.p.update_limits_items_cache(self.test1)
 
+    def test_restarts_persistence_when_the_custom_limits_return_none(self):
+        self.set_custom_limits({"DEFAULT": self.custom}, None, 2)
+        self.custom.states = ["RED", None, "RED"]
+        for _ in range(3):
+            self.p.check_limits()
+        self.assertIsNone(self.test1.limits.state)
+
+    def test_gives_each_structure_item_its_own_custom_limits(self):
+        struct = Packet("tgt", "struct")
+        temp = struct.append_item("temp", 8, "UINT")
+        temp.limits.set_custom("TVAC", self.custom, "my_limits.py", [])
+        temp.limits.enabled = True
+        a = self.p.append_item("a", 8, "BLOCK")
+        self.p.structurize_item(a, struct)
+        b = self.p.append_item("b", 8, "BLOCK")
+        self.p.structurize_item(b, struct)
+        a_custom = (self.p.get_item("A.TEMP").limits.custom or {})["TVAC"]
+        b_custom = (self.p.get_item("B.TEMP").limits.custom or {})["TVAC"]
+        self.assertIsInstance(a_custom, RecordingLimits)
+        self.assertIsInstance(b_custom, RecordingLimits)
+        self.assertIsNot(a_custom, self.custom)
+        self.assertIsNot(a_custom, b_custom)
+        self.assertIs((temp.limits.custom or {})["TVAC"], self.custom)
+        self.assertEqual(self.p.get_item("A.TEMP").limits.custom_filename("TVAC"), "my_limits.py")
+
     def test_doesnt_create_limits_for_items_without_limits(self):
         item = self.p.append_item("no_limits", 8, "UINT")
         self.assertIsNone(item._PacketItem__limits)

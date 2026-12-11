@@ -9,6 +9,8 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+from typing import Any
+
 from openc3.packets.packet_item import PacketItem
 
 
@@ -96,36 +98,46 @@ class Limits:
         else:
             return [None, None, None, None, None, None, None, None, None]
 
-    # Set the limits for a telemetry item
-    #
-    # @param target_name [String] Target Name
-    # @param packet_name [String] Packet Name
-    # @param item_name [String] Item Name
-    # @param red_low [Float] Red Low Limit
-    # @param yellow_low [Float] Yellow Low Limit
-    # @param yellow_high [Float] Yellow High Limit
-    # @param red_high [Float] Red High Limit
-    # @param green_low [Float] Green Low Limit
-    # @param green_high [Float] Green High Limit
-    # @param limits_set [String or Symbol or nil] Desired Limits set.  nil = current limits set, recommend using :CUSTOM
-    # @param persistence [Integer] The number of samples the value must be out of limits before detecting a limits change. nil = Leave unchanged
-    # @param enabled [Boolean] If limits monitoring is enabled for this item
-    # @return [Array<limits_set, persistence, enabled, red_low, yellow_low, red_high, yellow_high, green_low (optional), green_high (optional)] Limits information
     def set(
         self,
-        target_name,
-        packet_name,
-        item_name,
-        red_low,
-        yellow_low,
-        yellow_high,
-        red_high,
-        green_low=None,
-        green_high=None,
-        limits_set="CUSTOM",
-        persistence=None,
-        enabled=True,
-    ):
+        target_name: str,
+        packet_name: str,
+        item_name: str,
+        red_low: float | None,
+        yellow_low: float | None,
+        yellow_high: float | None,
+        red_high: float | None,
+        green_low: float | None = None,
+        green_high: float | None = None,
+        limits_set: str | None = "CUSTOM",
+        persistence: int | None = None,
+        enabled: bool | None = True,
+    ) -> list[Any]:
+        """Set the numeric limits for a telemetry item.
+
+        Args:
+            target_name: Target name.
+            packet_name: Packet name.
+            item_name: Item name.
+            red_low: Red low limit, or None if not defined.
+            yellow_low: Yellow low limit, or None if not defined.
+            yellow_high: Yellow high limit, or None if not defined.
+            red_high: Red high limit, or None if not defined.
+            green_low: Green low limit. Only used if green_high is also given.
+            green_high: Green high limit. Only used if green_low is also given.
+            limits_set: Limits set to change. None means the current limits set.
+            persistence: Number of samples the value must be out of limits before
+                the state changes. None leaves it unchanged.
+            enabled: Whether limits monitoring is enabled. None leaves it unchanged.
+
+        Returns:
+            [limits_set, persistence, enabled, red_low, yellow_low, yellow_high,
+            red_high, green_low, green_high]
+
+        Raises:
+            RuntimeError: If the item has change limits (SEQUENCE, CHANGE, STATIC)
+                or custom limits in the limits set.
+        """
         packet = self._get_packet(target_name, packet_name)
         item = packet.get_item(item_name)
         limits = item.limits

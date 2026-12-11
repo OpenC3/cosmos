@@ -34,6 +34,8 @@ class TempRiseLimits < OpenC3::CustomLimits
     # Keep stored (historical) packets separate from realtime packets
     history = packet.stored ? @stored_history : @history
     time = (packet.packet_time || Time.now).to_f
+    # Start over if time went backwards (e.g. the target's clock was reset)
+    history.clear if !history.empty? && time < history[-1][0]
     history << [time, value]
     history.shift while history[0][0] < time - @window_sec
     rise = value - history.map { |_time, sample| sample }.min

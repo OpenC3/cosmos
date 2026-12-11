@@ -790,6 +790,15 @@ class TestLimitsParserCustomLimits(unittest.TestCase):
         with self.assertRaisesRegex(ConfigParser.Error, "Not enough parameters for LIMITS"):
             self.parse_limits(f"LIMITS TVAC 1 ENABLED {CUSTOM_FILE}")
 
+    def test_writes_parameters_which_start_with_hash_or_are_empty_so_they_parse_again(self):
+        item = self.parse_limits(f'LIMITS TVAC 1 ENABLED CUSTOM {CUSTOM_FILE} "#" "" 5')
+        self.assertEqual((item.limits.custom or {})["TVAC"].args, ["#", "", "5"])
+        config = item.to_config("TELEMETRY", "BIG_ENDIAN")
+        self.assertIn(f'LIMITS TVAC 1 ENABLED CUSTOM {CUSTOM_FILE} "#" "" 5\n', config)
+        self.pc = PacketConfig()
+        reparsed = self.parse_limits(*[line.strip() for line in config.splitlines() if "LIMITS" in line])
+        self.assertEqual((reparsed.limits.custom or {})["TVAC"].args, ["#", "", "5"])
+
     def test_complains_if_the_class_cant_be_loaded(self):
         with self.assertRaisesRegex(ConfigParser.Error, "does_not_exist_limits"):
             self.parse_limits("LIMITS DEFAULT 1 ENABLED CUSTOM does_not_exist_limits.py")

@@ -37,8 +37,15 @@ class LimitsParser:
     def __init__(self, parser):
         self.parser = parser
 
-    # self.param cmd_or_tlm [String] Whether this is a command or telemetry packet
-    def verify_parameters(self, cmd_or_tlm):
+    def verify_parameters(self, cmd_or_tlm: str) -> None:
+        """Verify the number of LIMITS parameters for the kind of limits defined.
+
+        Args:
+            cmd_or_tlm: Whether this is a Command or Telemetry packet.
+
+        Raises:
+            ConfigParser.Error: If this is a command or the number of parameters is wrong.
+        """
         if cmd_or_tlm == "Command":
             raise self.parser.error("LIMITS only applies to telemetry items")
 
@@ -52,8 +59,21 @@ class LimitsParser:
             self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <RED LOW LIMIT or NONE> <YELLOW LOW LIMIT or NONE> <YELLOW HIGH LIMIT or NONE> <RED HIGH LIMIT or NONE> <GREEN LOW LIMIT (Optional)> <GREEN HIGH LIMIT (Optional)>"
             self.parser.verify_num_parameters(7, 9, self.usage)
 
-    # self.param packet [Packet] The packet the item should be added to
-    def create_limits(self, packet, item, warnings):
+    def create_limits(self, packet: Any, item: Any, warnings: list[str]) -> str:
+        """Create custom, change, or numeric limits on the item from the LIMITS line.
+
+        Args:
+            packet: The packet the item belongs to.
+            item: The packet item to create limits on.
+            warnings: Appended with any warnings found while parsing.
+
+        Returns:
+            The name of the limits set the limits were defined in.
+
+        Raises:
+            ConfigParser.Error: If the limits are invalid or conflict with the
+                item's existing limits.
+        """
         if self._custom_limits():
             return self._create_custom_limits(packet, item, warnings)
         if self._change_limits():
@@ -182,7 +202,20 @@ class LimitsParser:
         params = self.parser.parameters
         return len(params) > 3 and params[3].upper() in PacketItemLimits.CHANGE_TYPES
 
-    def _create_change_limits(self, packet, item):
+    def _create_change_limits(self, packet: Any, item: Any) -> str:
+        """Create SEQUENCE, CHANGE, or STATIC limits on the item.
+
+        Args:
+            packet: The packet the item belongs to.
+            item: The packet item to create limits on.
+
+        Returns:
+            The limits set, which is always DEFAULT.
+
+        Raises:
+            ConfigParser.Error: If the limits aren't in DEFAULT, the item already
+                has limits, or the item or color isn't valid for the change type.
+        """
         limits_set = self._get_limits_set()
         change_type = self.parser.parameters[3].upper()
         if limits_set != "DEFAULT":

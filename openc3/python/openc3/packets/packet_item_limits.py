@@ -9,6 +9,7 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import copy
 from typing import Any
 
 from openc3.packets.custom_limits import CustomLimits
@@ -119,7 +120,8 @@ class PacketItemLimits:
         """
         return str(custom)
 
-    def __init__(self):
+    def __init__(self) -> None:
+        """Create limits with no values, change limits, or custom limits, disabled."""
         self.values = None
         # Filename and params from the LIMITS keyword of each custom limits set.
         # Kept here rather than on the custom limits object so the user's class
@@ -167,6 +169,17 @@ class PacketItemLimits:
 
     @custom.setter
     def custom(self, custom: dict[str, CustomLimits] | None) -> None:
+        """Set the custom limits by limits set.
+
+        Definitions (filename and params) of limits sets no longer present are
+        removed. None removes all custom limits and definitions.
+
+        Args:
+            custom: The custom limits objects by limits set, or None.
+
+        Raises:
+            TypeError: If custom isn't a dict of CustomLimits.
+        """
         if custom is not None:
             if not isinstance(custom, dict) or not all(isinstance(value, CustomLimits) for value in custom.values()):
                 raise TypeError(f"custom must be a dict of CustomLimits but is {custom!r}")
@@ -199,6 +212,39 @@ class PacketItemLimits:
         if self.__custom_definitions is None:
             self.__custom_definitions = {}
         self.__custom_definitions[limits_set] = {"filename": filename, "params": list(params)}
+
+    def clone(self) -> "PacketItemLimits":
+        """Return a copy of these limits with their own values and custom limits dicts.
+
+        The custom limits objects are shared. Use renew_custom to give the copy its own.
+
+        Returns:
+            The copy.
+        """
+        limits = copy.copy(self)
+        limits.values = dict(self.values) if self.values else None
+        limits.custom = dict(self.__custom) if self.__custom else None
+        if self.__custom_definitions:
+            limits.__custom_definitions = dict(self.__custom_definitions)
+        return limits
+
+    def renew_custom(self) -> None:
+        """Replace each custom limits object with a new one created from its LIMITS definition.
+
+        The new objects start without any history. Used when a structure item is
+        copied for APPEND_STRUCTURE since every copy needs its own history. Custom
+        limits without a definition are kept.
+        """
+        if not self.__custom:
+            return
+        self.__custom = {
+            limits_set: (
+                type(custom)(*self.custom_params(limits_set))
+                if self.__custom_definitions and limits_set in self.__custom_definitions
+                else custom
+            )
+            for limits_set, custom in self.__custom.items()
+        }
 
     def custom_filename(self, limits_set: str) -> str | None:
         """Return the filename from the LIMITS keyword of a custom limits set.
@@ -303,7 +349,15 @@ class PacketItemLimits:
             raise ValueError(f"sequence_step must be a non-zero integer but is {sequence_step}")
         self.__sequence_step = sequence_step
 
-    def as_json(self):
+    def as_json(self) -> dict[str, Any]:
+        """Return the limits as a JSON-serializable dict.
+
+        Custom limits are listed under custom as {limits set: {"class",
+        "filename", "params"}}.
+
+        Returns:
+            The limits attributes.
+        """
         limits = {}
         limits["values"] = self.__values
         limits["enabled"] = self.enabled

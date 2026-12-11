@@ -518,9 +518,16 @@ class Packet(Structure):
         item = super().append_item(name, bit_size, data_type, array_size, endianness, overflow)
         return self.packet_define_item(item, format_string, read_conversion, write_conversion, id_value)
 
-    # @param item [StructureItem] item to make a parent item for a structure
-    # @param structure [Structure] structure to associate with the parent item
-    def structurize_item(self, item, structure):
+    def structurize_item(self, item: Any, structure: Structure) -> None:
+        """Define a copy of each structure item in this packet under a parent item.
+
+        Each copy is named PARENT.ITEM. Copies of items with custom limits get
+        new custom limits objects so each copy has its own history.
+
+        Args:
+            item: The item to make the parent item for the structure.
+            structure: The structure to associate with the parent item.
+        """
         item.structure = structure
         item.hidden = True
         for sorted_item in structure.sorted_items:
@@ -531,6 +538,10 @@ class Packet(Structure):
             cloned_item.name = f"{item.name}.{cloned_item.name}"
             cloned_item.parent_item = item.name
             cloned_item.bit_offset = item.bit_offset
+            # Each copy of the structure gets its own limits and custom limits history
+            if sorted_item.limits_custom:
+                cloned_item.limits = sorted_item.limits.clone()
+                cloned_item.limits.renew_custom()
             if sorted_item.bit_size <= 0:
                 cloned_item.bit_size = item.bit_size
             self.define(cloned_item)
@@ -1057,19 +1068,26 @@ class Packet(Structure):
             item: The packet item to clear
         """
         old_limits_state = item.limits.state
+        # Restart persistence even if the state is already None so an interrupted
+        # run of out of limits values doesn't count toward persistence
+        item.limits.persistence_count = 0
         if old_limits_state is None:
             return
 
         item.limits.state = None
-        item.limits.persistence_count = 0
         if self.limits_change_callback is not None:
             self.limits_change_callback(self, item, old_limits_state, None, False)
 
-    # Add an item to the limits items cache if necessary.:
-    # You MUST call this after adding limits to an item
-    # This is an optimization so we don't have to iterate through all the items case
-    # checking for limits.
-    def update_limits_items_cache(self, item):
+    def update_limits_items_cache(self, item: PacketItem) -> None:
+        """Add an item to the limits items cache if it has any limits.
+
+        Call this after adding limits (values, change limits, custom limits, or
+        state colors) to an item. The cache means check_limits doesn't have to
+        iterate through every item.
+
+        Args:
+            item: The item which may have limits.
+        """
         if (
             item.limits_values or item.limits_change_type or item.limits_custom or item.state_colors
         ) and not self.limits_items_hash.get(item.name):
@@ -1099,15 +1117,20 @@ class Packet(Structure):
                 items.append([self.target_name, self.packet_name, item.name, item.limits.state])
         return items
 
-    # Check all the items in the packet against their defined limits. Update
-    # their internal limits state and persistence and call the
-    # limits_change_callback as necessary.
-    #
-    # self.param limits_set [Symbol] Which limits set to check the item values
-    #   against.
-    # self.param ignore_persistence [Boolean] Whether to ignore persistence case
-    #   checking for out of limits
-    def check_limits(self, limits_set="DEFAULT", ignore_persistence=False):
+    def check_limits(self, limits_set: str = "DEFAULT", ignore_persistence: bool = False) -> None:
+        """Check the items in the packet against their limits.
+
+        Updates each item's limits state and persistence and calls the
+        limits_change_callback as necessary. Items with state colors are checked
+        against their states, items with change limits against their previous
+        value, items with custom limits in the limits set (or DEFAULT) by calling
+        the custom limits, and other items against their numeric limits.
+
+        Args:
+            limits_set: Which limits set to check the item values against.
+            ignore_persistence: Whether to ignore persistence when checking for
+                out of limits.
+        """
         if not self.limits_items or len(self.limits_items) == 0:
             return
 

@@ -449,9 +449,9 @@ module OpenC3
         config << "\n"
       end
       if @limits && @limits.custom
-        @limits.custom.each do |limits_set, custom|
+        @limits.custom.each_key do |limits_set|
           config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} CUSTOM #{@limits.custom_filename(limits_set)}"
-          @limits.custom_params(limits_set).each { |param| config << " #{param.to_s.quote_if_necessary}" }
+          @limits.custom_params(limits_set).each { |param| config << " #{quote_custom_param(param.to_s)}" }
           config << "\n"
         end
       end
@@ -585,6 +585,16 @@ module OpenC3
       end
     rescue
       raise ArgumentError, "#{@name}: Invalid value: #{value} for data type: #{data_type}"
+    end
+
+    private
+
+    # Quote a custom limits parameter if the config parser would otherwise
+    # split it, drop it (empty), or read it as a comment (leading #)
+    def quote_custom_param(param)
+      return "\"#{param}\"" if param.empty? || param.start_with?('#')
+
+      param.quote_if_necessary
     end
   end
 end

@@ -31,6 +31,9 @@ class TempRiseLimits(CustomLimits):
         # Keep stored (historical) packets separate from realtime packets
         history = self.stored_history if packet.stored else self.history
         time = (packet.packet_time or datetime.now(timezone.utc)).timestamp()
+        # Start over if time went backwards (e.g. the target's clock was reset)
+        if history and time < history[-1][0]:
+            history.clear()
         history.append((time, value))
         while history[0][0] < time - self.window_sec:
             history.pop(0)

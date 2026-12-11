@@ -208,6 +208,22 @@ module OpenC3
       @custom_definitions[limits_set] = { filename: filename, params: params }
     end
 
+    # Replace each custom limits object with a new one created from its LIMITS
+    # definition so it starts without any history. Used when a structure item
+    # is copied for APPEND_STRUCTURE since every copy needs its own history.
+    # PythonProxy objects and custom limits without a definition are kept.
+    def renew_custom
+      return unless @custom
+
+      @custom = @custom.to_h do |limits_set, custom|
+        if OpenC3::CustomLimits === custom && @custom_definitions&.key?(limits_set)
+          [limits_set, custom.class.new(*custom_params(limits_set))]
+        else
+          [limits_set, custom]
+        end
+      end
+    end
+
     # @param limits_set [Symbol] Limits set
     # @return [String, nil] Filename from the LIMITS keyword of the custom limits
     def custom_filename(limits_set)

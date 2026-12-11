@@ -12,6 +12,7 @@
 import copy
 import re
 import sys
+from typing import Any
 
 from openc3.config.config_parser import ConfigParser
 from openc3.conversions.conversion import Conversion
@@ -19,6 +20,23 @@ from openc3.packets.custom_limits import CustomLimits
 from openc3.packets.packet_item_limits import PacketItemLimits
 from openc3.packets.structure_item import StructureItem
 from openc3.utilities.string import quote_if_necessary, simple_formatted
+
+
+def _quote_custom_param(param: str) -> str:
+    """Quote a custom limits parameter so it parses back the same.
+
+    The config parser would otherwise split it (whitespace), drop it (empty),
+    or read it as a comment (leading #).
+
+    Args:
+        param: The parameter from the LIMITS keyword.
+
+    Returns:
+        The parameter, quoted if necessary.
+    """
+    if param == "" or param.startswith("#"):
+        return f'"{param}"'
+    return quote_if_necessary(param)
 
 
 class PacketItem(StructureItem):
@@ -391,7 +409,20 @@ class PacketItem(StructureItem):
     #                 last = "MAX"
     #     return [first, last]
 
-    def to_config(self, cmd_or_tlm, default_endianness):
+    def to_config(self, cmd_or_tlm: str, default_endianness: str) -> str:
+        """Return the item definition in the configuration file format.
+
+        Custom limits are written as LIMITS <SET> <PERSISTENCE> <ENABLED/DISABLED>
+        CUSTOM <FILENAME> <PARAMS...>, one line per limits set.
+
+        Args:
+            cmd_or_tlm: COMMAND or TELEMETRY.
+            default_endianness: The packet's default endianness. The item's
+                endianness is only written if it differs.
+
+        Returns:
+            The item's configuration lines.
+        """
         config = ""
         if self.description:
             description = self.description.replace('"', "'")
@@ -468,10 +499,10 @@ class PacketItem(StructureItem):
                     config += f" {limits.sequence_step}"
                 config += "\n"
             if limits.custom:
-                for limits_set, custom in limits.custom.items():
+                for limits_set in limits.custom:
                     config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} CUSTOM {limits.custom_filename(limits_set)}"
                     for param in limits.custom_params(limits_set):
-                        config += f" {quote_if_necessary(str(param))}"
+                        config += f" {_quote_custom_param(str(param))}"
                     config += "\n"
             if limits.response:
                 config += limits.response.to_config()
@@ -483,7 +514,15 @@ class PacketItem(StructureItem):
 
         return config
 
-    def as_json(self):
+    def as_json(self) -> dict[str, Any]:
+        """Return the item as a JSON-serializable dict.
+
+        Custom limits are listed under limits as {limits set: {"class",
+        "filename", "params"}}.
+
+        Returns:
+            The item's attributes.
+        """
         config = super().as_json()
         config["description"] = self.description
         if self.id_value is not None:

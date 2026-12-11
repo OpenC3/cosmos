@@ -1856,6 +1856,32 @@ module OpenC3
           expect(@test1.limits.state).to be_nil
         end
 
+        it "restarts persistence when the custom limits return nil" do
+          set_custom_limits({ DEFAULT: @custom }, nil, 2)
+          @custom.states = [:RED, nil, :RED]
+          3.times { @p.check_limits }
+          expect(@test1.limits.state).to be_nil
+        end
+
+        it "gives each structure item its own custom limits" do
+          struct = Packet.new("TGT", "STRUCT")
+          temp = struct.append_item("TEMP", 8, :UINT)
+          temp.limits.set_custom(:TVAC, @custom, 'my_limits.rb', [])
+          temp.limits.enabled = true
+          a = @p.append_item("A", 8, :BLOCK)
+          @p.structurize_item(a, struct)
+          b = @p.append_item("B", 8, :BLOCK)
+          @p.structurize_item(b, struct)
+          a_custom = @p.get_item("A.TEMP").limits.custom[:TVAC]
+          b_custom = @p.get_item("B.TEMP").limits.custom[:TVAC]
+          expect(a_custom).to be_a custom_class
+          expect(b_custom).to be_a custom_class
+          expect(a_custom).not_to be @custom
+          expect(a_custom).not_to be b_custom
+          expect(temp.limits.custom[:TVAC]).to be @custom
+          expect(@p.get_item("A.TEMP").limits.custom_filename(:TVAC)).to eql 'my_limits.rb'
+        end
+
         it "doesn't create limits for items without limits" do
           item = @p.append_item("NO_LIMITS", 8, :UINT)
           expect(item.instance_variable_get(:@limits)).to be_nil

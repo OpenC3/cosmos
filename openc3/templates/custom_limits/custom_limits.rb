@@ -4,7 +4,7 @@ require 'openc3/packets/custom_limits'
 module OpenC3
   # Custom limits decide the limits state of a telemetry item with code.
   # Use them in a telemetry item definition in place of the limits values:
-  #   LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> CUSTOM <%= custom_limits_class.class_name_to_filename %> <PARAMS...>
+  #   LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> CUSTOM <%= basename %> <PARAMS...>
   # Only the custom limits for the current limits set (or DEFAULT if the item
   # doesn't define the current set) are called.
   class <%= custom_limits_class %> < CustomLimits

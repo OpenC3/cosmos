@@ -605,6 +605,8 @@ module OpenC3
         cloned_item.name = "#{item.name}.#{cloned_item.name}"
         cloned_item.parent_item = item.name
         cloned_item.bit_offset = item.bit_offset
+        # Each copy of the structure gets its own custom limits history
+        cloned_item.limits.renew_custom if cloned_item.limits_custom
         if sorted_item.bit_size <= 0
           cloned_item.bit_size = item.bit_size
         end
@@ -1677,10 +1679,12 @@ module OpenC3
     # persistence and isn't logged since the item isn't out of limits.
     def clear_limits_state(item)
       old_limits_state = item.limits.state
+      # Restart persistence even if the state is already nil so an interrupted
+      # run of out of limits values doesn't count toward persistence
+      item.limits.persistence_count = 0
       return if old_limits_state.nil?
 
       item.limits.state = nil
-      item.limits.persistence_count = 0
       @limits_change_callback.call(self, item, old_limits_state, nil, false) if @limits_change_callback
     end
 
