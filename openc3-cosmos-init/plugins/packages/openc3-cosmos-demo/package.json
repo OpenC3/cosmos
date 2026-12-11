@@ -13,8 +13,8 @@
   },
   "devDependencies": {
     "@rushstack/eslint-patch": "1.16.1",
-    "@vitejs/plugin-vue": "6.0.11",
-    "prettier": "3.10.1",
+    "@vitejs/plugin-vue": "6.1.1",
+    "prettier": "3.10.2",
     "sass": "1.108.2",
     "vite": "7.3.8",
     "vite-plugin-style-inject": "0.0.1",
