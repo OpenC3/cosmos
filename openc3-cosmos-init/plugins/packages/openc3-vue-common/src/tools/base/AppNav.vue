@@ -345,7 +345,7 @@ export default {
     )
   },
   beforeUnmount() {
-    clearInterval(this.itemClockInterval)
+    this.stopItemClock()
     globalThis.removeEventListener(
       'single-spa:routing-event',
       this.updateActiveItem,
@@ -458,7 +458,7 @@ export default {
       }
     },
     navigateToUrl,
-    startItemClock() {
+    async startItemClock() {
       const item = this.astro.itemClock
       if (
         this.chromeless ||
@@ -472,6 +472,12 @@ export default {
       const api = new OpenC3Api()
       const key = `${item.targetName}__${item.packetName}__${item.itemName}__CONVERTED`
       this.itemClockRunning = true
+      // Every get_tlm_values request for an item that no longer exists
+      // (e.g. its plugin was deleted) logs an error on the server so
+      // don't start polling it at all
+      if (!(await this.itemClockExists(api, key))) {
+        return
+      }
       // Skip ticks while a request is outstanding so a slow API doesn't
       // pile up concurrent requests
       let inFlight = false
@@ -497,6 +503,13 @@ export default {
             }
             // Keep the last good value but grey it out and show why
             this.itemClockError = error?.message || String(error)
+            // The server responded with an error (e.g. the item's plugin was
+            // deleted so its packet is no longer in the CVT). Every request
+            // would log the same error on the server so stop polling.
+            // Errors with no response (API restarting) keep polling.
+            if (error?.object) {
+              this.stopItemClock()
+            }
           })
           .finally(() => {
             inFlight = false
@@ -504,6 +517,33 @@ export default {
       }
       poll()
       this.itemClockInterval = setInterval(poll, 1000)
+    },
+    stopItemClock() {
+      clearInterval(this.itemClockInterval)
+      this.itemClockInterval = null
+    },
+    // Returns false and sets itemClockError if the item clock's item doesn't
+    // exist. get_tlm_available returns null for a missing item rather than
+    // raising so this check doesn't log an error on the server.
+    async itemClockExists(api, key) {
+      try {
+        const available = await api.get_tlm_available(
+          [key],
+          {},
+          {
+            'Ignore-Errors': '404 500',
+          },
+        )
+        if (available?.[0]) {
+          return true
+        }
+        this.itemClockError = `${this.itemClockFullName} does not exist`
+        return false
+      } catch (error) {
+        // We couldn't tell (API unavailable, etc.) so assume it still
+        // exists and let polling keep trying
+        return true
+      }
     },
     // Convert the TIMESECONDS (float seconds since epoch) or
     // TIMEFORMATTED (UTC 'YYYY/MM/DD HH:MM:SS.sss') value to an ISO string.
