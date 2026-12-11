@@ -29,11 +29,8 @@ class TestCustomLimits(unittest.TestCase):
     def test_str_is_the_class_name(self):
         self.assertEqual(str(MyLimits()), "MyLimits")
 
-    def test_filename_and_params(self):
+    def test_leaves_filename_and_params_to_subclasses(self):
         limits = MyLimits()
-        self.assertIsNone(limits.filename)
-        self.assertEqual(limits.params, [])
-        limits.filename = "my_limits.py"
-        limits.params = ["1"]
-        self.assertEqual(limits.filename, "my_limits.py")
-        self.assertEqual(limits.params, ["1"])
+        self.assertFalse(hasattr(limits, "filename"))
+        self.assertFalse(hasattr(limits, "params"))
+        self.assertEqual(vars(limits), {})

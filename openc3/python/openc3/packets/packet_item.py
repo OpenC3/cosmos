@@ -469,8 +469,8 @@ class PacketItem(StructureItem):
                 config += "\n"
             if limits.custom:
                 for limits_set, custom in limits.custom.items():
-                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} CUSTOM {custom.filename}"
-                    for param in custom.params:
+                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} CUSTOM {limits.custom_filename(limits_set)}"
+                    for param in limits.custom_params(limits_set):
                         config += f" {quote_if_necessary(str(param))}"
                     config += "\n"
             if limits.response:
@@ -551,8 +551,8 @@ class PacketItem(StructureItem):
                 for limits_set, custom in item_limits.custom.items():
                     config["limits"][limits_set] = {
                         "custom": PacketItemLimits.custom_name(custom),
-                        "filename": custom.filename,
-                        "params": custom.params,
+                        "filename": item_limits.custom_filename(limits_set),
+                        "params": item_limits.custom_params(limits_set),
                     }
             if item_limits.response:
                 config["limits_response"] = item_limits.response.as_json()

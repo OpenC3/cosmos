@@ -153,6 +153,10 @@ module OpenC3
     def initialize
       @values = nil
       @custom = nil
+      # Filename and params from the LIMITS keyword of each custom limits set.
+      # Kept here rather than on the custom limits object so the user's class
+      # owns all of its own attributes.
+      @custom_definitions = nil
       @enabled = false
       @state = nil
       @response = nil
@@ -182,9 +186,38 @@ module OpenC3
         end
 
         @custom = custom.clone
+        @custom_definitions = @custom_definitions&.slice(*@custom.keys)
       else
         @custom = nil
+        @custom_definitions = nil
       end
+    end
+
+    # Set the custom limits of a limits set along with the filename and
+    # parameters given in its LIMITS keyword
+    #
+    # @param limits_set [Symbol] Limits set
+    # @param custom [CustomLimits, PythonProxy] Custom limits object
+    # @param filename [String] Filename from the LIMITS keyword
+    # @param params [Array<String>] Parameters after the filename
+    def set_custom(limits_set, custom, filename, params)
+      custom_hash = @custom ? @custom.reject { |set, _| set == limits_set } : {}
+      custom_hash[limits_set] = custom
+      self.custom = custom_hash
+      @custom_definitions ||= {}
+      @custom_definitions[limits_set] = { filename: filename, params: params }
+    end
+
+    # @param limits_set [Symbol] Limits set
+    # @return [String, nil] Filename from the LIMITS keyword of the custom limits
+    def custom_filename(limits_set)
+      @custom_definitions&.dig(limits_set, :filename)
+    end
+
+    # @param limits_set [Symbol] Limits set
+    # @return [Array<String>] Parameters from the LIMITS keyword of the custom limits
+    def custom_params(limits_set)
+      @custom_definitions&.dig(limits_set, :params) || []
     end
 
     # @param limits_set [Symbol] The current limits set
@@ -287,7 +320,7 @@ module OpenC3
       if self.custom
         hash['custom'] = {}
         self.custom.each do |limits_set, custom|
-          hash['custom'][limits_set.to_s] = { 'class' => PacketItemLimits.custom_name(custom), 'filename' => custom.filename, 'params' => custom.params }
+          hash['custom'][limits_set.to_s] = { 'class' => PacketItemLimits.custom_name(custom), 'filename' => custom_filename(limits_set), 'params' => custom_params(limits_set) }
         end
       end
       if self.change_type

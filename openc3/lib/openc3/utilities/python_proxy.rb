@@ -18,7 +18,6 @@ module OpenC3
     attr_accessor :converted_type
     attr_accessor :converted_bit_size
     attr_accessor :converted_array_size
-    attr_reader :params
 
     def initialize(type, class_name, *params)
       @type = type
@@ -52,8 +51,6 @@ module OpenC3
         return result
       when "LimitsResponse"
         return { "class" => @class_name, 'params' => @params }
-      when "CustomLimits"
-        return { 'class' => @class_name.filename_to_class_name, 'filename' => @class_name, 'params' => @params }
       else
         raise "Unknown PythonProxy type: #{@type}"
       end

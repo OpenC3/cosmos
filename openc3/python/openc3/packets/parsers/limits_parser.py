@@ -146,10 +146,7 @@ class LimitsParser:
             values = {name: value for name, value in item.limits.values.items() if name != limits_set}
             item.limits.values = values or None
 
-        custom_dict = dict(item.limits.custom or {})
-        custom_dict.pop(limits_set, None)
-        custom_dict[limits_set] = custom
-        item.limits.custom = custom_dict
+        item.limits.set_custom(limits_set, custom, self.parser.parameters[4], list(self.parser.parameters[5:]))
         item.limits.enabled = enabled
         item.limits.persistence_setting = persistence
         item.limits.persistence_count = 0
@@ -177,8 +174,6 @@ class LimitsParser:
             raise self.parser.error(
                 f"Custom limits {filename} must be a CustomLimits but is a {custom.__class__.__name__}", self.usage
             )
-        custom.filename = filename
-        custom.params = list(params)
         return custom
 
     # Whether the LIMITS keyword defines change limits (SEQUENCE, CHANGE, or STATIC)

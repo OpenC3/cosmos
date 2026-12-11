@@ -36,15 +36,12 @@ module OpenC3
       end
     end
 
-    describe "filename and params" do
-      it "are set by the parser" do
+    describe "attributes" do
+      it "leaves filename and params to subclasses" do
         limits = CustomLimits.new
-        expect(limits.filename).to be_nil
-        expect(limits.params).to eql []
-        limits.filename = 'my_limits.rb'
-        limits.params = ['1']
-        expect(limits.filename).to eql 'my_limits.rb'
-        expect(limits.params).to eql ['1']
+        expect(limits).not_to respond_to(:filename)
+        expect(limits).not_to respond_to(:params)
+        expect(limits.instance_variables).to be_empty
       end
     end
   end

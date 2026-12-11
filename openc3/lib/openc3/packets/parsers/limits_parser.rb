@@ -124,10 +124,7 @@ module OpenC3
         item.limits.values = values.empty? ? nil : values
       end
 
-      custom_hash = item.limits.custom || {}
-      custom_hash.delete(limits_set)
-      custom_hash[limits_set] = custom
-      item.limits.custom = custom_hash
+      item.limits.set_custom(limits_set, custom, @parser.parameters[4], @parser.parameters[5..-1])
       item.limits.enabled = enabled
       item.limits.persistence_setting = persistence
       item.limits.persistence_count = 0
@@ -152,8 +149,6 @@ module OpenC3
       else
         custom = PythonProxy.new('CustomLimits', filename, *params)
       end
-      custom.filename = filename unless OpenC3::PythonProxy === custom
-      custom.params = params unless OpenC3::PythonProxy === custom
       custom
     end
 

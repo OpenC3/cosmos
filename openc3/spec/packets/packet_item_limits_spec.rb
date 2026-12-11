@@ -190,8 +190,41 @@ module OpenC3
       before(:each) do
         stub_const("OpenC3::MyLimits", Class.new(CustomLimits))
         @custom = MyLimits.new
-        @custom.filename = 'my_limits.rb'
-        @custom.params = ['1']
+      end
+
+      it "sets custom limits with their LIMITS definition" do
+        @l.set_custom(:TVAC, @custom, 'my_limits.rb', ['1'])
+        expect(@l.custom[:TVAC]).to be @custom
+        expect(@l.custom_filename(:TVAC)).to eql 'my_limits.rb'
+        expect(@l.custom_params(:TVAC)).to eql ['1']
+        expect(@l.custom_filename(:OTHER)).to be_nil
+        expect(@l.custom_params(:OTHER)).to eql []
+      end
+
+      it "replaces the custom limits of a limits set" do
+        other = MyLimits.new
+        @l.set_custom(:TVAC, @custom, 'my_limits.rb', ['1'])
+        @l.set_custom(:DEFAULT, @custom, 'my_limits.rb', [])
+        @l.set_custom(:TVAC, other, 'other_limits.rb', ['2'])
+        expect(@l.custom).to eql({ DEFAULT: @custom, TVAC: other })
+        expect(@l.custom_filename(:TVAC)).to eql 'other_limits.rb'
+        expect(@l.custom_params(:TVAC)).to eql ['2']
+      end
+
+      it "drops the definitions of limits sets removed from custom" do
+        @l.set_custom(:TVAC, @custom, 'my_limits.rb', ['1'])
+        @l.set_custom(:DEFAULT, @custom, 'default_limits.rb', [])
+        @l.custom = { TVAC: @custom }
+        expect(@l.custom_filename(:TVAC)).to eql 'my_limits.rb'
+        expect(@l.custom_filename(:DEFAULT)).to be_nil
+        @l.custom = nil
+        expect(@l.custom_filename(:TVAC)).to be_nil
+        expect(@l.custom_params(:TVAC)).to eql []
+      end
+
+      it "complains about non CustomLimits in set_custom" do
+        expect { @l.set_custom(:TVAC, 5, 'my_limits.rb', []) }.to raise_error(ArgumentError, /custom must be a Hash of OpenC3::CustomLimits/)
+        expect(@l.custom).to be_nil
       end
 
       it "sets the custom Hash" do
@@ -248,15 +281,18 @@ module OpenC3
       end
 
       it "keeps the same custom objects in a clone" do
-        @l.custom = { TVAC: @custom }
+        @l.set_custom(:TVAC, @custom, 'my_limits.rb', ['1'])
         l2 = @l.clone
         expect(l2.custom[:TVAC]).to be @custom
-        l2.custom[:OTHER] = MyLimits.new
+        expect(l2.custom_filename(:TVAC)).to eql 'my_limits.rb'
+        expect(l2.custom_params(:TVAC)).to eql ['1']
+        l2.set_custom(:OTHER, MyLimits.new, 'other_limits.rb', [])
         expect(@l.custom.keys).to eql [:TVAC]
+        expect(@l.custom_filename(:OTHER)).to be_nil
       end
 
       it "includes the custom limits in as_json" do
-        @l.custom = { TVAC: @custom }
+        @l.set_custom(:TVAC, @custom, 'my_limits.rb', ['1'])
         expect(@l.as_json['custom']).to eql({ 'TVAC' => { 'class' => 'MyLimits', 'filename' => 'my_limits.rb', 'params' => ['1'] } })
         expect(PacketItemLimits.new.as_json).not_to have_key('custom')
       end

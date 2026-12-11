@@ -29,13 +29,13 @@ class CustomLimits:
     """
 
     def __init__(self, *args: Any) -> None:
-        """Initialize the filename and params, which the parser sets.
+        """Accept the parameters so subclasses can call super().__init__().
+
+        The class defines no attributes so subclasses are free to use any names.
 
         Args:
             *args: Parameters given in the LIMITS keyword after the filename.
         """
-        self.filename: str | None = None
-        self.params: list[str] = []
 
     def call(self, value: Any, packet: Any, item: Any, limits_set: str) -> str | None:
         """Determine the limits state of an item.

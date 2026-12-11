@@ -678,8 +678,8 @@ class TestLimitsParserCustomLimits(unittest.TestCase):
         custom = item.limits.custom["TVAC"]
         self.assertEqual(custom.__class__.__name__, "MyCustomLimits")
         self.assertEqual(custom.args, ["1", "2"])
-        self.assertEqual(custom.filename, CUSTOM_FILE)
-        self.assertEqual(custom.params, ["1", "2"])
+        self.assertEqual(item.limits.custom_filename("TVAC"), CUSTOM_FILE)
+        self.assertEqual(item.limits.custom_params("TVAC"), ["1", "2"])
         self.assertIsNone(item.limits.values)
         self.assertEqual(item.limits.persistence_setting, 2)
         self.assertFalse(item.limits.enabled)
@@ -688,8 +688,18 @@ class TestLimitsParserCustomLimits(unittest.TestCase):
 
     def test_creates_custom_limits_without_parameters(self):
         item = self.parse_limits(f"LIMITS DEFAULT 1 ENABLED CUSTOM {CUSTOM_FILE}")
-        self.assertEqual(item.limits.custom["DEFAULT"].params, [])
+        self.assertEqual(item.limits.custom_params("DEFAULT"), [])
         self.assertTrue(item.limits.enabled)
+
+    def test_leaves_the_custom_limits_class_own_filename_and_params_alone(self):
+        own_file = "test/packets/parsers/own_params_custom_limits.py"
+        item = self.parse_limits(f"LIMITS TVAC 1 ENABLED CUSTOM {own_file} 1 2")
+        custom = item.limits.custom["TVAC"]
+        self.assertEqual(custom.filename, "mine")
+        self.assertEqual(custom.params, [1.0, 2.0])
+        self.assertEqual(item.limits.custom_filename("TVAC"), own_file)
+        self.assertEqual(item.limits.custom_params("TVAC"), ["1", "2"])
+        self.assertIn(f"LIMITS TVAC 1 ENABLED CUSTOM {own_file} 1 2\n", item.to_config("TELEMETRY", "BIG_ENDIAN"))
 
     def test_keeps_numeric_and_custom_limits_in_different_limits_sets(self):
         item = self.parse_limits("LIMITS DEFAULT 1 ENABLED 1 2 6 7", f"LIMITS TVAC 1 ENABLED CUSTOM {CUSTOM_FILE}")
@@ -755,7 +765,8 @@ class TestLimitsParserCustomLimits(unittest.TestCase):
         lines = [line.strip() for line in config.splitlines() if "LIMITS" in line]
         reparsed = self.parse_limits(*lines)
         self.assertEqual(reparsed.limits.values, item.limits.values)
-        self.assertEqual(reparsed.limits.custom["TVAC"].params, ["1", "a b"])
+        self.assertEqual(reparsed.limits.custom_filename("TVAC"), CUSTOM_FILE)
+        self.assertEqual(reparsed.limits.custom_params("TVAC"), ["1", "a b"])
         self.assertEqual(reparsed.limits.persistence_setting, 2)
         self.assertTrue(reparsed.limits.enabled)
 

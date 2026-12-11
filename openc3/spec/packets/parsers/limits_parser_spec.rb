@@ -34,6 +34,21 @@ class MyCustomLimits < OpenC3::CustomLimits
   end
 end
 
+# Custom limits which keep their own filename and params attributes
+class OwnParamsCustomLimits < OpenC3::CustomLimits
+  attr_reader :filename, :params
+
+  def initialize(*args)
+    super()
+    @filename = 'mine'
+    @params = args.map(&:to_f)
+  end
+
+  def call(_value, _packet, _item, _limits_set)
+    :GREEN
+  end
+end
+
 module OpenC3
   describe LimitsParser do
     describe "parse" do
@@ -638,8 +653,8 @@ module OpenC3
           custom = item.limits.custom[:TVAC]
           expect(custom).to be_a MyCustomLimits
           expect(custom.args).to eql ['1', '2']
-          expect(custom.filename).to eql 'my_custom_limits.rb'
-          expect(custom.params).to eql ['1', '2']
+          expect(item.limits.custom_filename(:TVAC)).to eql 'my_custom_limits.rb'
+          expect(item.limits.custom_params(:TVAC)).to eql ['1', '2']
           expect(item.limits.values).to be_nil
           expect(item.limits.persistence_setting).to eql 2
           expect(item.limits.enabled).to be false
@@ -649,7 +664,7 @@ module OpenC3
 
         it "creates custom limits without parameters" do
           item = parse_limits('LIMITS DEFAULT 1 ENABLED CUSTOM MY_CUSTOM_LIMITS.RB')
-          expect(item.limits.custom[:DEFAULT].params).to eql []
+          expect(item.limits.custom_params(:DEFAULT)).to eql []
           expect(item.limits.enabled).to be true
         end
 
@@ -657,8 +672,18 @@ module OpenC3
           item = parse_limits('LIMITS DEFAULT 1 ENABLED CUSTOM my_custom_limits.py 5', language: 'python')
           custom = item.limits.custom[:DEFAULT]
           expect(custom).to be_a PythonProxy
-          expect(custom.filename).to eql 'my_custom_limits.py'
-          expect(custom.params).to eql ['5']
+          expect(item.limits.custom_filename(:DEFAULT)).to eql 'my_custom_limits.py'
+          expect(item.limits.custom_params(:DEFAULT)).to eql ['5']
+        end
+
+        it "leaves the custom limits class's own filename and params alone" do
+          item = parse_limits('LIMITS TVAC 1 ENABLED CUSTOM own_params_custom_limits.rb 1 2')
+          custom = item.limits.custom[:TVAC]
+          expect(custom.filename).to eql 'mine'
+          expect(custom.params).to eql [1.0, 2.0]
+          expect(item.limits.custom_filename(:TVAC)).to eql 'own_params_custom_limits.rb'
+          expect(item.limits.custom_params(:TVAC)).to eql ['1', '2']
+          expect(item.to_config(:TELEMETRY, :BIG_ENDIAN)).to include("LIMITS TVAC 1 ENABLED CUSTOM own_params_custom_limits.rb 1 2\n")
         end
 
         it "keeps numeric and custom limits in different limits sets" do
@@ -715,7 +740,8 @@ module OpenC3
           @pc = PacketConfig.new
           reparsed = parse_limits(*config.lines.grep(/LIMITS/).map(&:strip))
           expect(reparsed.limits.values).to eql item.limits.values
-          expect(reparsed.limits.custom[:TVAC].params).to eql ['1', 'a b']
+          expect(reparsed.limits.custom_filename(:TVAC)).to eql 'my_custom_limits.rb'
+          expect(reparsed.limits.custom_params(:TVAC)).to eql ['1', 'a b']
           expect(reparsed.limits.persistence_setting).to eql 2
           expect(reparsed.limits.enabled).to be true
         end

@@ -25,18 +25,10 @@ module OpenC3
   # doesn't define the current set) are called. A class which keeps a history
   # of values gets no values while its limits set isn't the current set.
   class CustomLimits
-    # @return [String, nil] Filename given in the LIMITS keyword. Set by the parser.
-    attr_accessor :filename
-    # @return [Array<String>] Parameters given in the LIMITS keyword after the
-    #   filename. Set by the parser.
-    attr_accessor :params
-
-    # Subclasses which take parameters should call super() to initialize
-    # filename and params
-    def initialize(*_args)
-      @filename = nil
-      @params = []
-    end
+    # Subclasses which take parameters should call super() so the parameters
+    # aren't passed to this class. The class defines no attributes so
+    # subclasses are free to use any names.
+    def initialize(*_args); end
 
     # Determine the limits state of an item. Called each time the packet is
     # received while limits are enabled for the item.
