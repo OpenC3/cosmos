@@ -768,13 +768,19 @@ module OpenC3
         # generated files aren't in the diff. POST_INSTALL_SCRIPTs run after
         # everything is installed, and not in dry runs.
         erb_variables = self.erb_variables(plugin_hash, scope: scope)
-        scripts = Tempfile.create(PLUGIN_TXT) do |scripts_tf|
-          scripts_tf.write(plugin_hash['plugin_txt_lines'].join("\n"))
-          scripts_tf.close
-          install_scripts(scripts_tf.path, erb_variables)
+        gem_lib_dirs = -> { Dir.glob("#{gem_path}/**/lib").select { |dir| File.directory?(dir) } }
+        script_load_dirs = gem_lib_dirs.call - $LOAD_PATH
+        $LOAD_PATH.concat(script_load_dirs)
+        begin
+          scripts = Tempfile.create(PLUGIN_TXT) do |scripts_tf|
+            scripts_tf.write(plugin_hash['plugin_txt_lines'].join("\n"))
+            scripts_tf.close
+            install_scripts(scripts_tf.path, erb_variables)
+          end
+        ensure
+          script_load_dirs.each { |load_dir| $LOAD_PATH.delete(load_dir) }
         end
         script_options = { gem_path: gem_path, plugin_name: plugin_model.name, erb_variables: erb_variables, dry_run: dry_run, scope: scope }
-        gem_lib_dirs = -> { Dir.glob("#{gem_path}/**/lib").select { |dir| File.directory?(dir) } }
         unless diff_only
           scripts['PRE_INSTALL_SCRIPT'].each do |script, args|
             run_install_script('PRE_INSTALL_SCRIPT', script, args, load_dirs: gem_lib_dirs.call, **script_options)

@@ -1266,6 +1266,21 @@ module OpenC3
         end
       end
 
+      # Finding the scripts runs the plugin.txt ERB before the install puts
+      # the plugin's lib folders on the load path for the rest of plugin.txt
+      it "lets the plugin.txt ERB require files from the plugin's lib folders" do
+        lines = ["<% require 'erb_require_helper' %>", "TARGET <%= ErbRequireHelper.target %> <%= ErbRequireHelper.target %>"]
+        scripts = { 'targets/INST/lib/erb_require_helper.rb' => "module ErbRequireHelper; def self.target = 'INST'; end" }
+        deployed = []
+        allow_any_instance_of(TargetModel).to receive(:deploy) { |target, *_args, **_options| deployed << target.name }
+        install(lines, scripts, validate_only: true)
+        expect(deployed).to eql ['INST']
+        expect($LOAD_PATH.grep(%r{targets/INST/lib})).to be_empty
+      ensure
+        $LOADED_FEATURES.reject! { |feature| feature.end_with?('erb_require_helper.rb') }
+        Object.send(:remove_const, :ErbRequireHelper) if defined?(ErbRequireHelper)
+      end
+
       it "runs Python scripts" do
         python = `which python3`.strip
         skip "python3 not found" if python.empty?
