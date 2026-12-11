@@ -106,7 +106,7 @@ class TestLimitsParser(unittest.TestCase):
         tf.write("    STATE ONE 1\n")
         tf.write("    LIMITS TVAC 3 ENABLED 1 2 6 7 3 5\n")
         tf.seek(0)
-        with self.assertRaisesRegex(ConfigParser.Error, "Items with STATE can't define LIMITS"):
+        with self.assertRaisesRegex(ConfigParser.Error, "Items with STATE can't define LIMITS values"):
             self.pc.process_file(tf.name, "TGT1")
         tf.close()
 
@@ -648,3 +648,222 @@ class TestLimitsParserChangeLimits(unittest.TestCase):
         self.assertTrue(json["limits"]["enabled"])
         self.assertEqual(json["limits"]["persistence_setting"], 3)
         self.assertEqual(json["limits"]["DEFAULT"], {"change_type": "CHANGE", "change_color": "RED"})
+
+
+GNC_MODE = [
+    'APPEND_ITEM GNC_MODE 8 UINT "GNC System Internal Mode"',
+    "  STATE STANDBY 1 BLUE",
+    "  STATE IDLE 2 GREEN",
+    "  STATE ATTITUDE_HOLD 3 YELLOW",
+    "  STATE MVT_BURN 4 RED",
+    "  STATE RCS_OPS 5 RED",
+    "  STATE RESERVED ANY",
+]
+
+
+class TestStateLimitsParser(unittest.TestCase):
+    def setUp(self):
+        self.pc = PacketConfig()
+
+    def parse_item(self, *lines, cmd_or_tlm="TELEMETRY"):
+        with tempfile.NamedTemporaryFile(mode="w") as tf:
+            tf.write(f'{cmd_or_tlm} tgt1 pkt1 LITTLE_ENDIAN "Packet"\n')
+            for line in lines:
+                tf.write(f"  {line}\n")
+            tf.seek(0)
+            self.pc.process_file(tf.name, "TGT1")
+        packets = self.pc.telemetry if cmd_or_tlm == "TELEMETRY" else self.pc.commands
+        return list(packets["TGT1"]["PKT1"].items.values())[-1]
+
+    def test_defines_state_colors_in_limits_sets(self):
+        item = self.parse_item(
+            *GNC_MODE,
+            "  LIMITS STATION_KEEPING 1 ENABLED",
+            "    LIMITS_STATE STANDBY RED",
+            "    LIMITS_STATE idle RED",
+            "  LIMITS THRUSTER_MANEUVER 1 ENABLED",
+            "    LIMITS_STATE STANDBY YELLOW",
+            "    LIMITS_STATE IDLE YELLOW",
+            "    LIMITS_STATE MVT_BURN GREEN",
+            "    LIMITS_STATE RCS_OPS yellow",
+        )
+        self.assertEqual(
+            item.state_colors,
+            {"STANDBY": "BLUE", "IDLE": "GREEN", "ATTITUDE_HOLD": "YELLOW", "MVT_BURN": "RED", "RCS_OPS": "RED"},
+        )
+        self.assertEqual(
+            item.limits.state_colors,
+            {
+                "STATION_KEEPING": {"STANDBY": "RED", "IDLE": "RED"},
+                "THRUSTER_MANEUVER": {"STANDBY": "YELLOW", "IDLE": "YELLOW", "MVT_BURN": "GREEN", "RCS_OPS": "YELLOW"},
+            },
+        )
+        self.assertTrue(item.limits.enabled)
+        self.assertEqual(item.limits.persistence_setting, 1)
+        self.assertIn("STATION_KEEPING", self.pc.limits_sets)
+        self.assertIn("THRUSTER_MANEUVER", self.pc.limits_sets)
+        self.assertEqual([warning for warning in self.pc.warnings if "conflict" in warning], [])
+        self.assertIn(item, self.pc.telemetry["TGT1"]["PKT1"].limits_items or [])
+
+    def test_overrides_the_state_colors_with_limits_state_in_the_default_set(self):
+        item = self.parse_item(
+            *GNC_MODE, "  LIMITS DEFAULT 1 DISABLED", "    LIMITS_STATE IDLE YELLOW", "    LIMITS_STATE RESERVED RED"
+        )
+        self.assertEqual(item.state_colors["IDLE"], "YELLOW")
+        self.assertEqual(item.state_colors["RESERVED"], "RED")
+        self.assertEqual(item.limits.state_colors, {"DEFAULT": {}})
+        self.assertFalse(item.limits.enabled)
+
+    def test_keeps_limits_disabled_when_a_state_color_follows_limits_disabled(self):
+        item = self.parse_item(
+            'APPEND_ITEM ITEM1 8 UINT "Item"', "  STATE ON 1", "  LIMITS DEFAULT 1 DISABLED", "  STATE OFF 0 RED"
+        )
+        self.assertEqual(item.state_colors, {"OFF": "RED"})
+        self.assertFalse(item.limits.enabled)
+
+    def test_checks_items_whose_only_state_colors_are_in_a_limits_set(self):
+        item = self.parse_item(
+            'APPEND_ITEM ITEM1 8 UINT "Item"',
+            "  STATE ON 1",
+            "  STATE OFF 0",
+            "  LIMITS TVAC 1 ENABLED",
+            "    LIMITS_STATE ON RED",
+        )
+        self.assertIsNone(item.state_colors)
+        self.assertTrue(item.limits.enabled)
+        self.assertIn(item, self.pc.telemetry["TGT1"]["PKT1"].limits_items or [])
+
+    def test_warns_if_the_limits_sets_have_different_persistence_or_enabled_settings(self):
+        self.parse_item(*GNC_MODE, "  LIMITS STATION_KEEPING 1 ENABLED", "  LIMITS THRUSTER_MANEUVER 3 DISABLED")
+        self.assertIn(
+            "TELEMETRY Item TGT1 PKT1 GNC_MODE THRUSTER_MANEUVER limits enable setting conflict with STATION_KEEPING",
+            self.pc.warnings,
+        )
+        self.assertIn(
+            "TELEMETRY Item TGT1 PKT1 GNC_MODE THRUSTER_MANEUVER limits persistence setting conflict with STATION_KEEPING",
+            self.pc.warnings,
+        )
+
+    def test_names_the_most_recently_defined_limits_set_in_setting_conflict_warnings(self):
+        self.parse_item(
+            *GNC_MODE,
+            "  LIMITS TVAC 3 ENABLED",
+            "  LIMITS SAFE 1 ENABLED",
+            "  LIMITS SURVIVAL 1 ENABLED",
+            "  LIMITS TVAC 3 ENABLED",
+            "  LIMITS SAFE 1 ENABLED",
+        )
+        self.assertEqual(
+            [w for w in self.pc.warnings if "conflict" in w],
+            [
+                "TELEMETRY Item TGT1 PKT1 GNC_MODE TVAC limits persistence setting conflict with DEFAULT",
+                "TELEMETRY Item TGT1 PKT1 GNC_MODE SAFE limits persistence setting conflict with TVAC",
+                "TELEMETRY Item TGT1 PKT1 GNC_MODE TVAC limits persistence setting conflict with SURVIVAL",
+                # TVAC was redefined after SURVIVAL so it's the previous set
+                "TELEMETRY Item TGT1 PKT1 GNC_MODE SAFE limits persistence setting conflict with TVAC",
+            ],
+        )
+
+    # Colors on the STATE keywords make the DEFAULT set, with persistence 1 and limits enabled
+    def test_warns_if_a_limits_set_doesnt_match_the_default_set_from_the_state_colors(self):
+        self.parse_item(*GNC_MODE, "  LIMITS TVAC 3 ENABLED")
+        self.assertEqual(
+            [w for w in self.pc.warnings if "conflict" in w],
+            ["TELEMETRY Item TGT1 PKT1 GNC_MODE TVAC limits persistence setting conflict with DEFAULT"],
+        )
+        self.pc = PacketConfig()
+        self.parse_item(*GNC_MODE, "  LIMITS TVAC 1 DISABLED")
+        self.assertEqual(
+            [w for w in self.pc.warnings if "conflict" in w],
+            ["TELEMETRY Item TGT1 PKT1 GNC_MODE TVAC limits enable setting conflict with DEFAULT"],
+        )
+
+    def test_doesnt_warn_about_a_default_set_when_the_state_keywords_have_no_colors(self):
+        self.parse_item(
+            'APPEND_ITEM ITEM1 8 UINT "Item"',
+            "  STATE ON 1",
+            "  STATE OFF 0",
+            "  LIMITS TVAC 3 ENABLED",
+            "    LIMITS_STATE ON RED",
+        )
+        self.assertEqual([w for w in self.pc.warnings if "conflict" in w], [])
+
+    def test_complains_about_limits_values(self):
+        with self.assertRaisesRegex(ConfigParser.Error, "Items with STATE can't define LIMITS values"):
+            self.parse_item(*GNC_MODE, "  LIMITS DEFAULT 1 ENABLED 1 2 3 4")
+
+    def test_complains_about_bad_parameters(self):
+        with self.assertRaisesRegex(ConfigParser.Error, "Not enough parameters for LIMITS"):
+            self.parse_item(*GNC_MODE, "  LIMITS DEFAULT 1")
+        with self.assertRaisesRegex(ConfigParser.Error, "Persistence must be an integer"):
+            self.parse_item(*GNC_MODE, "  LIMITS DEFAULT X ENABLED")
+        with self.assertRaisesRegex(ConfigParser.Error, "Initial LIMITS state must be ENABLED or DISABLED"):
+            self.parse_item(*GNC_MODE, "  LIMITS DEFAULT 1 MAYBE")
+
+    def test_complains_about_limits_without_values_on_an_item_without_state(self):
+        with self.assertRaisesRegex(
+            ConfigParser.Error, "LIMITS without limits values is only allowed on items with STATE"
+        ):
+            self.parse_item('APPEND_ITEM ITEM1 8 UINT "Item"', "  LIMITS DEFAULT 1 ENABLED")
+
+    def test_complains_about_limits_state_without_a_limits_before_it(self):
+        message = "LIMITS_STATE must follow a LIMITS keyword on an item with STATE"
+        with self.assertRaisesRegex(ConfigParser.Error, message):
+            self.parse_item(*GNC_MODE, "  LIMITS_STATE IDLE RED")
+        # The LIMITS on the previous item doesn't apply
+        with self.assertRaisesRegex(ConfigParser.Error, message):
+            self.parse_item(
+                *GNC_MODE,
+                "  LIMITS TVAC 1 ENABLED",
+                'APPEND_ITEM ITEM2 8 UINT "Item"',
+                "  STATE ON 1",
+                "  LIMITS_STATE ON RED",
+            )
+        with self.assertRaisesRegex(ConfigParser.Error, message):
+            self.parse_item(
+                'APPEND_ITEM ITEM1 8 UINT "Item"', "  LIMITS DEFAULT 1 ENABLED 1 2 3 4", "  LIMITS_STATE ON RED"
+            )
+
+    def test_complains_about_bad_limits_state_parameters(self):
+        with self.assertRaisesRegex(ConfigParser.Error, "Not enough parameters for LIMITS_STATE"):
+            self.parse_item(*GNC_MODE, "  LIMITS TVAC 1 ENABLED", "    LIMITS_STATE IDLE")
+        with self.assertRaisesRegex(ConfigParser.Error, "State 'NOPE' does not exist for item GNC_MODE"):
+            self.parse_item(*GNC_MODE, "  LIMITS TVAC 1 ENABLED", "    LIMITS_STATE NOPE RED")
+        with self.assertRaisesRegex(
+            ConfigParser.Error, "Invalid state color 'PURPLE'. Must be one of GREEN, YELLOW, RED, BLUE"
+        ):
+            self.parse_item(*GNC_MODE, "  LIMITS TVAC 1 ENABLED", "    LIMITS_STATE IDLE PURPLE")
+        with self.assertRaisesRegex(ConfigParser.Error, "LIMITS_STATE only applies to telemetry items"):
+            self.parse_item(
+                'APPEND_PARAMETER ITEM1 8 UINT 0 2 0 "Item"',
+                "  STATE ON 1",
+                "  LIMITS_STATE ON RED",
+                cmd_or_tlm="COMMAND",
+            )
+
+    def test_round_trips_through_to_config_and_as_json(self):
+        item = self.parse_item(
+            *GNC_MODE,
+            "  LIMITS DEFAULT 2 ENABLED",
+            "  LIMITS STATION_KEEPING 2 ENABLED",
+            "    LIMITS_STATE STANDBY RED",
+            '    LIMITS_STATE "IDLE" RED',
+        )
+        config = item.to_config("TELEMETRY", "LITTLE_ENDIAN")
+        self.assertIn("    STATE STANDBY 1 BLUE\n", config)
+        self.assertIn(
+            "    LIMITS DEFAULT 2 ENABLED\n    LIMITS STATION_KEEPING 2 ENABLED\n      LIMITS_STATE STANDBY RED\n      LIMITS_STATE IDLE RED\n",
+            config,
+        )
+
+        json = item.as_json()
+        self.assertEqual(json["states"]["STANDBY"]["color"], "BLUE")
+        self.assertEqual(json["limits"]["persistence_setting"], 2)
+        self.assertEqual(json["limits"]["STATION_KEEPING"], {"state_colors": {"STANDBY": "RED", "IDLE": "RED"}})
+        self.assertNotIn("DEFAULT", json["limits"])
+
+        self.pc = PacketConfig()
+        reparsed = self.parse_item(*[line.strip() for line in config.splitlines()])
+        self.assertEqual(reparsed.state_colors, item.state_colors)
+        self.assertEqual(reparsed.limits.state_colors, item.limits.state_colors)
+        self.assertEqual(reparsed.limits.persistence_setting, 2)

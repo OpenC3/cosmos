@@ -572,6 +572,17 @@ class TestCreateTableConvertedColumns(unittest.TestCase):
         }
         self.assertIn('"MODE__L" symbol', self._create(item, "TLM"))
 
+    def test_creates_the_limits_state_column_for_items_with_state_colors_only_in_a_limits_set(self):
+        # LIMITS TVAC with LIMITS_STATE and no STATE colors or DEFAULT set
+        item = {
+            "name": "MODE",
+            "data_type": "UINT",
+            "bit_size": 8,
+            "states": {"SAFE": {"value": 0}, "BAD": {"value": 1}},
+            "limits": {"enabled": True, "persistence_setting": 1, "TVAC": {"state_colors": {"BAD": "RED"}}},
+        }
+        self.assertIn('"MODE__L" symbol', self._create(item, "TLM"))
+
     def test_doesnt_create_the_limits_state_column_without_limits(self):
         items = [
             {"name": "PLAIN", "data_type": "UINT", "bit_size": 8, "limits": {"enabled": False}},

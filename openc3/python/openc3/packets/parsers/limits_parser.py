@@ -11,31 +11,100 @@
 
 from typing import Any
 
+from openc3.packets.packet_item import PacketItem
 from openc3.packets.packet_item_limits import PacketItemLimits
 from openc3.utilities.logger import Logger
 
 
 class LimitsParser:
-    # self.param parser [ConfigParser] Configuration parser
-    # self.param packet [Packet] The current packet
-    # self.param cmd_or_tlm [String] Whether this is a command or telemetry packet
-    # self.param item [PacketItem] The packet item to create limits on
-    # self.param warnings [Array<String>] Array of string warnings which will be
-    #   appended with any warnings found case parsing the limits:
     @classmethod
-    def parse(cls, parser, packet, cmd_or_tlm, item, warnings):
-        if item.states:
-            raise parser.error("Items with STATE can't define LIMITS")
+    def parse(cls, parser: Any, packet: Any, cmd_or_tlm: str | None, item: PacketItem, warnings: list[str]) -> str:
+        """Parse a LIMITS keyword and create the limits set on the item.
 
+        Items with STATE take only the limits set, persistence and enabled
+        setting, and their state colors come from the LIMITS_STATE keywords that
+        follow. Other items take limits values or change limits.
+
+        Args:
+            parser: Configuration parser
+            packet: The current packet
+            cmd_or_tlm: Whether this is a command or telemetry packet
+            item: The packet item to create limits on
+            warnings: Warnings found while parsing, appended to if the limits
+                sets have different persistence or enabled settings
+
+        Returns:
+            The limits set
+
+        Raises:
+            ConfigParser.Error: If the item is a command parameter or the
+                parameters are invalid
+        """
         parser = LimitsParser(parser)
+        if item.states is not None:
+            parser.verify_state_parameters(cmd_or_tlm)
+            return parser.create_state_limits(packet, item, warnings)
         parser.verify_parameters(cmd_or_tlm)
         return parser.create_limits(packet, item, warnings)
+
+    @classmethod
+    def parse_state(cls, parser: Any, cmd_or_tlm: str | None, item: PacketItem, limits_set: str | None) -> None:
+        """Parse a LIMITS_STATE keyword which sets the color of a state in the limits set of the LIMITS keyword before it.
+
+        Args:
+            parser: Configuration parser
+            cmd_or_tlm: Whether this is a command or telemetry packet
+            item: The packet item with STATE
+            limits_set: Limits set of the LIMITS keyword before this one on the
+                item. None if there isn't one.
+
+        Raises:
+            ConfigParser.Error: If the keyword or its parameters are invalid
+        """
+        usage = f"LIMITS_STATE <STATE NAME> <COLOR: {'/'.join(PacketItem.VALID_STATE_COLORS)}>"
+        if cmd_or_tlm == "Command":
+            raise parser.error("LIMITS_STATE only applies to telemetry items", usage)
+
+        parser.verify_num_parameters(2, 2, usage)
+        if limits_set is None:
+            raise parser.error("LIMITS_STATE must follow a LIMITS keyword on an item with STATE", usage)
+
+        state_name = parser.parameters[0].upper()
+        if state_name not in item.states:
+            raise parser.error(f"State '{state_name}' does not exist for item {item.name}", usage)
+
+        color = parser.parameters[1].upper()
+        if color not in PacketItem.VALID_STATE_COLORS:
+            raise parser.error(
+                f"Invalid state color '{color}'. Must be one of {', '.join(PacketItem.VALID_STATE_COLORS)}.",
+                usage,
+            )
+
+        if limits_set == "DEFAULT":
+            # The DEFAULT colors are the item's state colors so this overrides the STATE color
+            if item.state_colors is None:
+                item.state_colors = {}
+            item.state_colors[state_name] = color
+        else:
+            item.limits.state_colors[limits_set][state_name] = color
 
     def __init__(self, parser):
         self.parser = parser
 
     # self.param cmd_or_tlm [String] Whether this is a command or telemetry packet
-    def verify_parameters(self, cmd_or_tlm):
+    def verify_parameters(self, cmd_or_tlm: str | None) -> None:
+        """Verify the parameters of a LIMITS keyword on an item without STATE.
+
+        Change limits (SEQUENCE, CHANGE, STATIC) take 5 or 6 parameters and
+        limits values take 7 or 9.
+
+        Args:
+            cmd_or_tlm: Whether this is a command or telemetry packet
+
+        Raises:
+            ConfigParser.Error: If the item is a command parameter, the limits
+                have no values, or the number of parameters is wrong
+        """
         if cmd_or_tlm == "Command":
             raise self.parser.error("LIMITS only applies to telemetry items")
 
@@ -43,8 +112,96 @@ class LimitsParser:
             self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <SEQUENCE/CHANGE/STATIC> <RED/YELLOW> <SEQUENCE STEP (Optional)>"
             self.parser.verify_num_parameters(5, 6, self.usage)
         else:
+            if len(self.parser.parameters) == 3:
+                raise self.parser.error(
+                    "LIMITS without limits values is only allowed on items with STATE. Define the STATE keywords before LIMITS."
+                )
             self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <RED LOW LIMIT or NONE> <YELLOW LOW LIMIT or NONE> <YELLOW HIGH LIMIT or NONE> <RED HIGH LIMIT or NONE> <GREEN LOW LIMIT (Optional)> <GREEN HIGH LIMIT (Optional)>"
             self.parser.verify_num_parameters(7, 9, self.usage)
+
+    def verify_state_parameters(self, cmd_or_tlm: str | None) -> None:
+        """Verify the parameters of a LIMITS keyword on an item with STATE.
+
+        Args:
+            cmd_or_tlm: Whether this is a command or telemetry packet
+
+        Raises:
+            ConfigParser.Error: If the parameters are invalid
+        """
+        if cmd_or_tlm == "Command":
+            raise self.parser.error("LIMITS only applies to telemetry items")
+
+        self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED>"
+        if len(self.parser.parameters) > 3:
+            raise self.parser.error(
+                "Items with STATE can't define LIMITS values. Give the state colors for the limits set with LIMITS_STATE.",
+                self.usage,
+            )
+        self.parser.verify_num_parameters(3, 3, self.usage)
+
+    def create_state_limits(self, packet: Any, item: PacketItem, warnings: list[str]) -> str:
+        """Create a limits set on an item with STATE. Its state colors are given by the LIMITS_STATE keywords that follow.
+
+        Args:
+            packet: The packet the item belongs to
+            item: The packet item with STATE
+            warnings: Warnings found while parsing, appended to if the limits
+                sets have different persistence or enabled settings
+
+        Returns:
+            The limits set
+
+        Raises:
+            ConfigParser.Error: If the persistence or enabled setting is invalid
+        """
+        # Parse everything before changing the item so an error doesn't leave it partially updated
+        limits_set = self._get_limits_set()
+        enabled = self._get_enabled()
+        persistence = self._get_persistence()
+
+        self._ensure_state_consistency(packet, item, warnings, limits_set)
+        if item.limits.state_colors is None:
+            item.limits.state_colors = {}
+        # Pop first so a redefined set moves to the end, keeping the sets in
+        # the order they were last defined (see _ensure_state_consistency)
+        item.limits.state_colors[limits_set] = item.limits.state_colors.pop(limits_set, {})
+        item.limits.enabled = enabled
+        item.limits.persistence_setting = persistence
+        item.limits.persistence_count = 0
+
+        packet.update_limits_items_cache(item)
+        return limits_set
+
+    def _ensure_state_consistency(self, packet: Any, item: PacketItem, warnings: list[str], limits_set: str) -> None:
+        """Warn if a limits set on an item with STATE would change the persistence or enabled setting.
+
+        Every LIMITS line sets the item's single enabled and persistence
+        setting, so the current settings came from the most recently defined
+        limits set, which the warning names. Colors on the STATE keywords make
+        the DEFAULT set, with persistence 1 and limits enabled, so it counts
+        as a set before the LIMITS lines.
+
+        Args:
+            packet: The packet the item belongs to
+            item: The packet item with STATE
+            warnings: Warnings found while parsing, appended to on a mismatch
+            limits_set: The limits set being defined
+        """
+        sets = list(item.limits.state_colors) if item.limits.state_colors is not None else []
+        if item.state_colors and "DEFAULT" not in sets:
+            sets.insert(0, "DEFAULT")
+        other_sets = [name for name in sets if name != limits_set]
+        if not other_sets:
+            return
+        previous_set = other_sets[-1]
+
+        msg = f"TELEMETRY Item {packet.target_name} {packet.packet_name} {item.name} {limits_set} limits _TYPE_ setting conflict with {previous_set}"
+        if self._get_enabled() ^ item.limits.enabled:
+            warnings.append(msg.replace("_TYPE_", "enable"))
+            Logger.warn(warnings[-1])
+        if item.limits.persistence_setting != self._get_persistence():
+            warnings.append(msg.replace("_TYPE_", "persistence"))
+            Logger.warn(warnings[-1])
 
     # self.param packet [Packet] The packet the item should be added to
     def create_limits(self, packet, item, warnings):

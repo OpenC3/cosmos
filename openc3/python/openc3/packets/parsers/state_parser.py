@@ -41,14 +41,24 @@ class StateParser:
     def __init__(self, parser):
         self.parser = parser
 
-    # self.param cmd_or_tlm [String] Whether this is a command or telemetry packet
-    def verify_parameters(self, cmd_or_tlm):
+    def verify_parameters(self, cmd_or_tlm: str | None) -> None:
+        """Verify the number of parameters of a STATE keyword.
+
+        Command STATE takes optional HAZARDOUS or DISABLE_MESSAGES settings and
+        telemetry STATE takes an optional color.
+
+        Args:
+            cmd_or_tlm: Whether this is a command or telemetry packet
+
+        Raises:
+            ConfigParser.Error: If the number of parameters is wrong
+        """
         self.usage = "STATE <STATE NAME> <STATE VALUE> "
         if cmd_or_tlm == StateParser.COMMAND:
             self.usage += "<HAZARDOUS / DISABLE_MESSAGES (Optional)> <Hazardous Description (Optional)>"
             self.parser.verify_num_parameters(2, 4, self.usage)
         else:
-            self.usage += "<COLOR: GREEN/YELLOW/RED (Optional)>"
+            self.usage += f"<COLOR: {'/'.join(PacketItem.VALID_STATE_COLORS)} (Optional)>"
             self.parser.verify_num_parameters(2, 3, self.usage)
 
     # self.param packet [Packet] The current packet
@@ -129,7 +139,18 @@ class StateParser:
                     self.usage,
                 )
 
-    def _get_state_colors(self, item):
+    def _get_state_colors(self, item: PacketItem) -> None:
+        """Set the DEFAULT color of the current state from the STATE keyword.
+
+        A state color enables limits on the item unless a LIMITS keyword has
+        already set whether they are enabled.
+
+        Args:
+            item: The packet item with the state
+
+        Raises:
+            ConfigParser.Error: If the color is invalid
+        """
         color = self.parser.parameters[2].upper()
         if color not in PacketItem.VALID_STATE_COLORS:
             raise self.parser.error(
@@ -137,7 +158,9 @@ class StateParser:
                 self.usage,
             )
 
-        item.limits.enabled = True
+        # A LIMITS keyword sets whether limits are enabled
+        if item.limits.state_colors is None:
+            item.limits.enabled = True
         if item.state_colors is None:
             item.state_colors = {}
         item.state_colors[self._get_state_name()] = color

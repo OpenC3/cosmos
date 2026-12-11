@@ -23,12 +23,52 @@ module OpenC3
     # @param item [PacketItem] The packet item to create limits on
     # @param warnings [Array<String>] Array of string warnings which will be
     #   appended with any warnings found when parsing the limits
+    # @return [Symbol] The limits set
     def self.parse(parser, packet, cmd_or_tlm, item, warnings)
-      raise parser.error("Items with STATE can't define LIMITS") if item.states
-
       parser = LimitsParser.new(parser)
-      parser.verify_parameters(cmd_or_tlm)
-      parser.create_limits(packet, item, warnings)
+      if item.states
+        parser.verify_state_parameters(cmd_or_tlm)
+        parser.create_state_limits(packet, item, warnings)
+      else
+        parser.verify_parameters(cmd_or_tlm)
+        parser.create_limits(packet, item, warnings)
+      end
+    end
+
+    # Parse a LIMITS_STATE keyword which sets the color of a state in the
+    # limits set of the LIMITS keyword before it
+    #
+    # @param parser [ConfigParser] Configuration parser
+    # @param cmd_or_tlm [String] Whether this is a command or telemetry packet
+    # @param item [PacketItem] The packet item with STATE
+    # @param limits_set [Symbol, nil] Limits set of the LIMITS keyword before
+    #   this one on the item. nil if there isn't one.
+    def self.parse_state(parser, cmd_or_tlm, item, limits_set)
+      usage = "LIMITS_STATE <STATE NAME> <COLOR: #{PacketItem::STATE_COLORS.join('/')}>"
+      raise parser.error("LIMITS_STATE only applies to telemetry items", usage) if cmd_or_tlm == PacketConfig::COMMAND
+
+      parser.verify_num_parameters(2, 2, usage)
+      unless limits_set
+        raise parser.error("LIMITS_STATE must follow a LIMITS keyword on an item with STATE", usage)
+      end
+
+      state_name = parser.parameters[0].upcase
+      unless item.states.key?(state_name)
+        raise parser.error("State '#{state_name}' does not exist for item #{item.name}", usage)
+      end
+
+      color = parser.parameters[1].upcase.to_sym
+      unless PacketItem::STATE_COLORS.include?(color)
+        raise parser.error("Invalid state color '#{color}'. Must be one of #{PacketItem::STATE_COLORS.join(', ')}.", usage)
+      end
+
+      if limits_set == :DEFAULT
+        # The DEFAULT colors are the item's state colors so this overrides the STATE color
+        item.state_colors ||= {}
+        item.state_colors[state_name] = color
+      else
+        item.limits.state_colors[limits_set][state_name] = color
+      end
     end
 
     def initialize(parser)
@@ -45,9 +85,52 @@ module OpenC3
         @usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <SEQUENCE/CHANGE/STATIC> <RED/YELLOW> <SEQUENCE STEP (Optional)>"
         @parser.verify_num_parameters(5, 6, @usage)
       else
+        if @parser.parameters.length == 3
+          raise @parser.error("LIMITS without limits values is only allowed on items with STATE. Define the STATE keywords before LIMITS.")
+        end
+
         @usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <RED LOW LIMIT or NONE> <YELLOW LOW LIMIT or NONE> <YELLOW HIGH LIMIT or NONE> <RED HIGH LIMIT or NONE> <GREEN LOW LIMIT (Optional)> <GREEN HIGH LIMIT (Optional)>"
         @parser.verify_num_parameters(7, 9, @usage)
       end
+    end
+
+    # @param cmd_or_tlm [String] Whether this is a command or telemetry packet
+    def verify_state_parameters(cmd_or_tlm)
+      if cmd_or_tlm == PacketConfig::COMMAND
+        raise @parser.error("LIMITS only applies to telemetry items")
+      end
+
+      @usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED>"
+      if @parser.parameters.length > 3
+        raise @parser.error("Items with STATE can't define LIMITS values. Give the state colors for the limits set with LIMITS_STATE.", @usage)
+      end
+
+      @parser.verify_num_parameters(3, 3, @usage)
+    end
+
+    # Create a limits set on an item with STATE. Its state colors are given
+    # by the LIMITS_STATE keywords that follow.
+    #
+    # @param packet [Packet] The packet the item should be added to
+    # @return [Symbol] The limits set
+    def create_state_limits(packet, item, warnings)
+      # Parse everything before changing the item so an error doesn't leave it partially updated
+      limits_set = get_limits_set()
+      enabled = get_enabled()
+      persistence = get_persistence()
+
+      ensure_state_consistency(packet, item, warnings, limits_set)
+      item.limits.state_colors ||= {}
+      # Delete first so a redefined set moves to the end, keeping the sets in
+      # the order they were last defined (see ensure_state_consistency)
+      colors = item.limits.state_colors.delete(limits_set) || {}
+      item.limits.state_colors[limits_set] = colors
+      item.limits.enabled = enabled
+      item.limits.persistence_setting = persistence
+      item.limits.persistence_count = 0
+
+      packet.update_limits_items_cache(item)
+      limits_set
     end
 
     # @param packet [Packet] The packet the item should be added to
@@ -155,6 +238,27 @@ module OpenC3
       msg = "TELEMETRY Item #{packet.target_name} #{packet.packet_name} #{item.name} #{limits_set} limits _TYPE_ setting conflict with #{previous_set}"
       # XOR our setting with the items current setting
       # If it returns true then we have a mismatch and log the error
+      if get_enabled() ^ item.limits.enabled
+        warnings << msg.sub('_TYPE_', 'enable')
+        Logger.instance.warn warnings[-1]
+      end
+      if item.limits.persistence_setting != get_persistence()
+        warnings << msg.sub('_TYPE_', 'persistence')
+        Logger.instance.warn warnings[-1]
+      end
+    end
+
+    # Every LIMITS line sets the item's single enabled and persistence setting,
+    # so the current settings came from the most recently defined limits set.
+    # Warn if this limits set on an item with STATE would change them.
+    def ensure_state_consistency(packet, item, warnings, limits_set)
+      sets = item.limits.state_colors ? item.limits.state_colors.keys : []
+      # Colors on the STATE keywords make the DEFAULT set, with persistence 1 and limits enabled
+      sets.unshift(:DEFAULT) if item.state_colors && !item.state_colors.empty? && !sets.include?(:DEFAULT)
+      previous_set = (sets - [limits_set]).last
+      return unless previous_set
+
+      msg = "TELEMETRY Item #{packet.target_name} #{packet.packet_name} #{item.name} #{limits_set} limits _TYPE_ setting conflict with #{previous_set}"
       if get_enabled() ^ item.limits.enabled
         warnings << msg.sub('_TYPE_', 'enable')
         Logger.instance.warn warnings[-1]

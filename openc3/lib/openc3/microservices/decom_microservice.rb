@@ -286,6 +286,10 @@ module OpenC3
         # Items don't have to define DEFAULT so an enabled item can have no
         # limits in the current limits set, which clears its state
         message = "#{packet.target_name} #{packet.packet_name} #{item.name} has no #{System.limits_set} limits"
+      elsif item.limits.state.nil? && item.limits.enabled && item.states && value.nil?
+        # Changing the limits set cleared an item with STATE whose current state
+        # has no color in the new limits set (or DEFAULT)
+        message = "#{packet.target_name} #{packet.packet_name} #{item.name} has no #{System.limits_set} color for its state"
       elsif !value.nil?
         message = "#{packet.target_name} #{packet.packet_name} #{item.name} = #{value} is #{item.limits.state}"
         values = nil

@@ -9,6 +9,8 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+from typing import Any
+
 
 class PacketItemLimits:
     """Maintains knowledge of limits for a PacketItem"""
@@ -101,7 +103,8 @@ class PacketItemLimits:
         ):
             raise ValueError("Invalid limits specified. Ensure green limits are within yellow limits.")
 
-    def __init__(self):
+    def __init__(self) -> None:
+        """Create limits with no limits values, change limits or state colors, disabled, and a persistence of 1."""
         self.values = None
         self.enabled = False
         self.state = None
@@ -112,6 +115,13 @@ class PacketItemLimits:
         self.change_color = None
         # Amount a SEQUENCE value must change by each sample. Negative values count down.
         self.sequence_step = 1
+        # State colors for each limits set of an item with STATE, given as
+        # {LIMITS_SET: {STATE_NAME: COLOR}}. A set only holds the states whose
+        # color differs from the item's state_colors (the DEFAULT colors), so a
+        # state it doesn't list falls back to its DEFAULT color. The DEFAULT set is
+        # always empty because its colors are the item's state_colors. None if the
+        # item has no LIMITS keyword.
+        self.state_colors = None
         # Previous value used to evaluate change limits
         self.last_value = None
         # Previous stored (non-realtime) value used to evaluate change limits. Kept separate
@@ -184,7 +194,41 @@ class PacketItemLimits:
             raise ValueError(f"sequence_step must be a non-zero integer but is {sequence_step}")
         self.__sequence_step = sequence_step
 
-    def as_json(self):
+    @property
+    def state_colors(self) -> dict[str, dict[str, str]] | None:
+        """The state colors by limits set of an item with STATE.
+
+        Returns:
+            The state colors given as {LIMITS_SET: {STATE_NAME: COLOR}} or None
+            if the item has no LIMITS keyword.
+        """
+        return self.__state_colors
+
+    @state_colors.setter
+    def state_colors(self, state_colors: dict[str, dict[str, str]] | None) -> None:
+        """Set the state colors by limits set, copying each set's colors.
+
+        Args:
+            state_colors: The state colors given as {LIMITS_SET: {STATE_NAME: COLOR}}
+                or None to remove them.
+
+        Raises:
+            TypeError: If state_colors isn't a dict or None.
+        """
+        if state_colors is not None:
+            if not isinstance(state_colors, dict):
+                raise TypeError(f"state_colors must be a Hash but is a {state_colors.__class__.__name__}")
+            self.__state_colors = {limits_set: dict(colors) for limits_set, colors in state_colors.items()}
+        else:
+            self.__state_colors = None
+
+    def as_json(self) -> dict[str, Any]:
+        """Get the limits settings and current state as a dict.
+
+        Returns:
+            The limits values, enabled setting, state, response, persistence,
+            change limits (if any) and state colors by limits set (if any)
+        """
         limits = {}
         limits["values"] = self.__values
         limits["enabled"] = self.enabled
@@ -200,4 +244,6 @@ class PacketItemLimits:
             limits["change_color"] = self.__change_color
             if self.__change_type == "SEQUENCE":
                 limits["sequence_step"] = self.__sequence_step
+        if self.__state_colors is not None:
+            limits["state_colors"] = {limits_set: dict(colors) for limits_set, colors in self.__state_colors.items()}
         return limits

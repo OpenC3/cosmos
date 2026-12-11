@@ -27,8 +27,10 @@ STATE:
       values: .*
     - name: Color
       required: false
-      description: The color the state should be displayed as
-      values: ['GREEN', 'YELLOW', 'RED']
+      description: The color the state should be displayed as. This is the state's
+        color in the DEFAULT limits set. Use LIMITS and LIMITS_STATE to give it a
+        different color in other limits sets.
+      values: ['GREEN', 'YELLOW', 'RED', 'BLUE']
 READ_CONVERSION:
   summary: Applies a conversion to the current telemetry item
   description: Conversions are implemented in a custom Ruby or Python file which should be
@@ -157,6 +159,17 @@ LIMITS:
     and notifications, but they have no numeric values so LIMITSBAR style widgets don't
     display them. They can only be defined in the DEFAULT limits set, can't be combined
     with numeric limits on the same item, and can't be changed with set_limits.
+
+    Items with STATE take only the first three parameters:
+    `LIMITS <Limits Set> <Persistence> <Initial State>`. The STATE keywords must come
+    first. The state colors for the limits set are given by the LIMITS_STATE keywords
+    that follow. A limits set only lists the states whose color differs from the
+    DEFAULT colors (the colors given on the STATE keywords), so any other state keeps
+    its DEFAULT color. A LIMITS DEFAULT line sets the persistence and initial state
+    without a named set, and LIMITS_STATE keywords after it change the DEFAULT colors.
+    If the STATE keywords have no colors and there is no LIMITS DEFAULT line, the
+    item only has state colors in the named limits sets and has no limits state
+    while another set is active.
   example: |
     LIMITS DEFAULT 3 ENABLED -80.0 -70.0 60.0 80.0 -20.0 20.0
     LIMITS TVAC 3 ENABLED -80.0 -30.0 30.0 80.0
@@ -172,12 +185,36 @@ LIMITS:
     LIMITS DEFAULT 1 ENABLED SEQUENCE RED 2
     LIMITS DEFAULT 1 ENABLED CHANGE YELLOW
     LIMITS DEFAULT 1 ENABLED STATIC RED
+    # STATE limits example
+    APPEND_ITEM GNC_MODE 8 UINT "GNC System Internal Mode"
+      STATE STANDBY 1 BLUE
+      STATE IDLE 2 GREEN
+      STATE ATTITUDE_HOLD 3 YELLOW
+      STATE MVT_BURN 4 RED
+      STATE RCS_OPS 5 RED
+      STATE RESERVED ANY # No color
+      LIMITS STATION_KEEPING 2 ENABLED
+        LIMITS_STATE STANDBY RED
+        LIMITS_STATE IDLE RED
+      LIMITS THRUSTER_MANEUVER 2 ENABLED
+        LIMITS_STATE STANDBY YELLOW
+        LIMITS_STATE IDLE YELLOW
+        LIMITS_STATE MVT_BURN GREEN
+        LIMITS_STATE RCS_OPS YELLOW
+    # STATE item which is only colored when TVAC is the current limits set
+    APPEND_ITEM HEATER 8 UINT "Heater state"
+      STATE OFF 0
+      STATE ON 1
+      LIMITS TVAC 1 ENABLED
+        LIMITS_STATE OFF RED
+        LIMITS_STATE ON GREEN
   parameters:
     - name: Limits Set
       required: true
       description: Name of the limits set. The DEFAULT set is optional so an
         item can have limits only in named sets, in which case it has no limits
-        state while another set is active. If you have no unique limits sets use
+        state while another set is active. Limits set names are uppercased, and a
+        name with spaces must be quoted. If you have no unique limits sets use
         the keyword DEFAULT.
       values: .+
     - name: Persistence
@@ -195,6 +232,7 @@ LIMITS:
       required: true
       description: If the telemetry value is less than or equal to this value a
         Red Low condition will be detected. NONE if there is no Red Low limit.
+        Items with STATE don't take this or any of the parameters after it.
         For change limits this is instead
         SEQUENCE, CHANGE, or STATIC followed by RED or YELLOW. SEQUENCE can also
         take an optional integer step (default 1). No other parameters are allowed.
@@ -236,6 +274,30 @@ LIMITS:
         telemetry value is greater than or equal to this value, but less than the
         Yellow High Limit, a Green High condition will be detected.
       values: .+
+LIMITS_STATE:
+  summary: Sets the color of a state in a limits set
+  description: Sets the color of a state in the limits set of the LIMITS keyword
+    before it. It only applies to items with STATE. A state not given a color with
+    LIMITS_STATE keeps its DEFAULT color (the color on its STATE keyword) in the
+    limits set. In the DEFAULT limits set it replaces the color on the STATE keyword.
+  example: |
+    APPEND_ITEM GNC_MODE 8 UINT "GNC System Internal Mode"
+      STATE STANDBY 1 BLUE
+      STATE IDLE 2 GREEN
+      STATE MVT_BURN 4 RED
+      LIMITS THRUSTER_MANEUVER 1 ENABLED
+        LIMITS_STATE STANDBY YELLOW
+        LIMITS_STATE MVT_BURN GREEN
+  since: _Coming Soon_
+  parameters:
+    - name: State Name
+      required: true
+      description: The name of a state defined with STATE
+      values: .+
+    - name: Color
+      required: true
+      description: The color of the state in the limits set
+      values: ['GREEN', 'YELLOW', 'RED', 'BLUE']
 LIMITS_RESPONSE:
   summary: Defines a response class that is called when the limits state of the current item changes
   description: See the [Limits Response](/docs/configuration/limits-response) documentation for more information.

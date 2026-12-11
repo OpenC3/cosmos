@@ -105,7 +105,7 @@ module OpenC3
         tf.puts '    STATE ONE 1'
         tf.puts '    LIMITS TVAC 3 ENABLED 1 2 6 7 3 5'
         tf.close
-        expect { @pc.process_file(tf.path, "TGT1") }.to raise_error(ConfigParser::Error, /Items with STATE can't define LIMITS/)
+        expect { @pc.process_file(tf.path, "TGT1") }.to raise_error(ConfigParser::Error, /Items with STATE can't define LIMITS values/)
         tf.unlink
       end
 
@@ -599,6 +599,181 @@ module OpenC3
           expect(json['limits']['enabled']).to be true
           expect(json['limits']['persistence_setting']).to eql 3
           expect(json['limits']['DEFAULT']).to eql({ 'change_type' => 'CHANGE', 'change_color' => 'RED' })
+        end
+      end
+
+      context "with STATE" do
+        GNC_MODE = [
+          'APPEND_ITEM GNC_MODE 8 UINT "GNC System Internal Mode"',
+          '  STATE STANDBY 1 BLUE',
+          '  STATE IDLE 2 GREEN',
+          '  STATE ATTITUDE_HOLD 3 YELLOW',
+          '  STATE MVT_BURN 4 RED',
+          '  STATE RCS_OPS 5 RED',
+          '  STATE RESERVED ANY',
+        ]
+
+        def parse_item(*lines, cmd_or_tlm: 'TELEMETRY')
+          tf = Tempfile.new('unittest')
+          tf.puts "#{cmd_or_tlm} tgt1 pkt1 LITTLE_ENDIAN \"Packet\""
+          lines.each { |line| tf.puts "  #{line}" }
+          tf.close
+          @pc.process_file(tf.path, "TGT1")
+          packets = cmd_or_tlm == 'TELEMETRY' ? @pc.telemetry : @pc.commands
+          packets["TGT1"]["PKT1"].items.values.last
+        ensure
+          tf&.unlink
+        end
+
+        it "defines state colors in limits sets" do
+          item = parse_item(*GNC_MODE,
+                            '  LIMITS STATION_KEEPING 1 ENABLED',
+                            '    LIMITS_STATE STANDBY RED',
+                            '    LIMITS_STATE idle RED',
+                            '  LIMITS THRUSTER_MANEUVER 1 ENABLED',
+                            '    LIMITS_STATE STANDBY YELLOW',
+                            '    LIMITS_STATE IDLE YELLOW',
+                            '    LIMITS_STATE MVT_BURN GREEN',
+                            '    LIMITS_STATE RCS_OPS yellow')
+          expect(item.state_colors).to eql({ "STANDBY" => :BLUE, "IDLE" => :GREEN, "ATTITUDE_HOLD" => :YELLOW, "MVT_BURN" => :RED, "RCS_OPS" => :RED })
+          expected = {
+            STATION_KEEPING: { "STANDBY" => :RED, "IDLE" => :RED },
+            THRUSTER_MANEUVER: { "STANDBY" => :YELLOW, "IDLE" => :YELLOW, "MVT_BURN" => :GREEN, "RCS_OPS" => :YELLOW },
+          }
+          expect(item.limits.state_colors).to eql expected
+          expect(item.limits.enabled).to be true
+          expect(item.limits.persistence_setting).to eql 1
+          expect(@pc.limits_sets).to include(:STATION_KEEPING, :THRUSTER_MANEUVER)
+          expect(@pc.warnings.grep(/conflict/)).to be_empty
+          expect(@pc.telemetry["TGT1"]["PKT1"].limits_items).to include(item)
+        end
+
+        it "overrides the STATE colors with LIMITS_STATE in the DEFAULT set" do
+          item = parse_item(*GNC_MODE,
+                            '  LIMITS DEFAULT 1 DISABLED',
+                            '    LIMITS_STATE IDLE YELLOW',
+                            '    LIMITS_STATE RESERVED RED')
+          expect(item.state_colors["IDLE"]).to eql :YELLOW
+          expect(item.state_colors["RESERVED"]).to eql :RED
+          expect(item.limits.state_colors).to eql({ DEFAULT: {} })
+          expect(item.limits.enabled).to be false
+        end
+
+        it "keeps limits disabled when a STATE color follows LIMITS DISABLED" do
+          item = parse_item('APPEND_ITEM ITEM1 8 UINT "Item"',
+                            '  STATE ON 1',
+                            '  LIMITS DEFAULT 1 DISABLED',
+                            '  STATE OFF 0 RED')
+          expect(item.state_colors).to eql({ "OFF" => :RED })
+          expect(item.limits.enabled).to be false
+        end
+
+        it "checks items whose only state colors are in a limits set" do
+          item = parse_item('APPEND_ITEM ITEM1 8 UINT "Item"',
+                            '  STATE ON 1',
+                            '  STATE OFF 0',
+                            '  LIMITS TVAC 1 ENABLED',
+                            '    LIMITS_STATE ON RED')
+          expect(item.state_colors).to be_nil
+          expect(item.limits.enabled).to be true
+          expect(@pc.telemetry["TGT1"]["PKT1"].limits_items).to include(item)
+        end
+
+        it "warns if the limits sets have different persistence or enabled settings" do
+          parse_item(*GNC_MODE, '  LIMITS STATION_KEEPING 1 ENABLED', '  LIMITS THRUSTER_MANEUVER 3 DISABLED')
+          expect(@pc.warnings).to include(
+            "TELEMETRY Item TGT1 PKT1 GNC_MODE THRUSTER_MANEUVER limits enable setting conflict with STATION_KEEPING",
+            "TELEMETRY Item TGT1 PKT1 GNC_MODE THRUSTER_MANEUVER limits persistence setting conflict with STATION_KEEPING"
+          )
+        end
+
+        it "names the most recently defined limits set in setting conflict warnings" do
+          parse_item(*GNC_MODE, '  LIMITS TVAC 3 ENABLED', '  LIMITS SAFE 1 ENABLED', '  LIMITS SURVIVAL 1 ENABLED',
+                     '  LIMITS TVAC 3 ENABLED', '  LIMITS SAFE 1 ENABLED')
+          expect(@pc.warnings.grep(/conflict/)).to eql [
+            "TELEMETRY Item TGT1 PKT1 GNC_MODE TVAC limits persistence setting conflict with DEFAULT",
+            "TELEMETRY Item TGT1 PKT1 GNC_MODE SAFE limits persistence setting conflict with TVAC",
+            "TELEMETRY Item TGT1 PKT1 GNC_MODE TVAC limits persistence setting conflict with SURVIVAL",
+            # TVAC was redefined after SURVIVAL so it's the previous set
+            "TELEMETRY Item TGT1 PKT1 GNC_MODE SAFE limits persistence setting conflict with TVAC",
+          ]
+        end
+
+        # Colors on the STATE keywords make the DEFAULT set, with persistence 1 and limits enabled
+        it "warns if a limits set doesn't match the DEFAULT set from the STATE colors" do
+          parse_item(*GNC_MODE, '  LIMITS TVAC 3 ENABLED')
+          expect(@pc.warnings.grep(/conflict/)).to eql ["TELEMETRY Item TGT1 PKT1 GNC_MODE TVAC limits persistence setting conflict with DEFAULT"]
+          @pc = PacketConfig.new
+          parse_item(*GNC_MODE, '  LIMITS TVAC 1 DISABLED')
+          expect(@pc.warnings.grep(/conflict/)).to eql ["TELEMETRY Item TGT1 PKT1 GNC_MODE TVAC limits enable setting conflict with DEFAULT"]
+        end
+
+        it "doesn't warn about a DEFAULT set when the STATE keywords have no colors" do
+          parse_item('APPEND_ITEM ITEM1 8 UINT "Item"', '  STATE ON 1', '  STATE OFF 0', '  LIMITS TVAC 3 ENABLED', '    LIMITS_STATE ON RED')
+          expect(@pc.warnings.grep(/conflict/)).to be_empty
+        end
+
+        it "complains about limits values" do
+          expect { parse_item(*GNC_MODE, '  LIMITS DEFAULT 1 ENABLED 1 2 3 4') }.to \
+            raise_error(ConfigParser::Error, /Items with STATE can't define LIMITS values/)
+        end
+
+        it "complains about bad parameters" do
+          expect { parse_item(*GNC_MODE, '  LIMITS DEFAULT 1') }.to raise_error(ConfigParser::Error, /Not enough parameters for LIMITS/)
+          expect { parse_item(*GNC_MODE, '  LIMITS DEFAULT X ENABLED') }.to raise_error(ConfigParser::Error, /Persistence must be an integer/)
+          expect { parse_item(*GNC_MODE, '  LIMITS DEFAULT 1 MAYBE') }.to raise_error(ConfigParser::Error, /Initial LIMITS state must be ENABLED or DISABLED/)
+        end
+
+        it "complains about LIMITS without values on an item without STATE" do
+          expect { parse_item('APPEND_ITEM ITEM1 8 UINT "Item"', '  LIMITS DEFAULT 1 ENABLED') }.to \
+            raise_error(ConfigParser::Error, /LIMITS without limits values is only allowed on items with STATE/)
+        end
+
+        it "complains about LIMITS_STATE without a LIMITS before it" do
+          expect { parse_item(*GNC_MODE, '  LIMITS_STATE IDLE RED') }.to \
+            raise_error(ConfigParser::Error, /LIMITS_STATE must follow a LIMITS keyword on an item with STATE/)
+          # The LIMITS on the previous item doesn't apply
+          expect { parse_item(*GNC_MODE, '  LIMITS TVAC 1 ENABLED', 'APPEND_ITEM ITEM2 8 UINT "Item"', '  STATE ON 1', '  LIMITS_STATE ON RED') }.to \
+            raise_error(ConfigParser::Error, /LIMITS_STATE must follow a LIMITS keyword on an item with STATE/)
+          expect { parse_item('APPEND_ITEM ITEM1 8 UINT "Item"', '  LIMITS DEFAULT 1 ENABLED 1 2 3 4', '  LIMITS_STATE ON RED') }.to \
+            raise_error(ConfigParser::Error, /LIMITS_STATE must follow a LIMITS keyword on an item with STATE/)
+        end
+
+        it "complains about bad LIMITS_STATE parameters" do
+          expect { parse_item(*GNC_MODE, '  LIMITS TVAC 1 ENABLED', '    LIMITS_STATE IDLE') }.to \
+            raise_error(ConfigParser::Error, /Not enough parameters for LIMITS_STATE/)
+          expect { parse_item(*GNC_MODE, '  LIMITS TVAC 1 ENABLED', '    LIMITS_STATE NOPE RED') }.to \
+            raise_error(ConfigParser::Error, /State 'NOPE' does not exist for item GNC_MODE/)
+          expect { parse_item(*GNC_MODE, '  LIMITS TVAC 1 ENABLED', '    LIMITS_STATE IDLE PURPLE') }.to \
+            raise_error(ConfigParser::Error, /Invalid state color 'PURPLE'. Must be one of GREEN, YELLOW, RED, BLUE/)
+          expect { parse_item('APPEND_PARAMETER ITEM1 8 UINT 0 2 0 "Item"', '  STATE ON 1', '  LIMITS_STATE ON RED', cmd_or_tlm: 'COMMAND') }.to \
+            raise_error(ConfigParser::Error, /LIMITS_STATE only applies to telemetry items/)
+        end
+
+        it "round trips through to_config and as_json" do
+          item = parse_item(*GNC_MODE,
+                            '  LIMITS DEFAULT 2 ENABLED',
+                            '  LIMITS STATION_KEEPING 2 ENABLED',
+                            '    LIMITS_STATE STANDBY RED',
+                            '    LIMITS_STATE "IDLE" RED')
+          config = item.to_config(:TELEMETRY, :LITTLE_ENDIAN)
+          expect(config).to include("    STATE STANDBY 1 BLUE\n")
+          expect(config).to include("    LIMITS DEFAULT 2 ENABLED\n    LIMITS STATION_KEEPING 2 ENABLED\n      LIMITS_STATE STANDBY RED\n      LIMITS_STATE IDLE RED\n")
+
+          json = item.as_json
+          expect(json['states']['STANDBY']['color']).to eql 'BLUE'
+          expected = {
+            'enabled' => true,
+            'persistence_setting' => 2,
+            STATION_KEEPING: { 'state_colors' => { 'STANDBY' => 'RED', 'IDLE' => 'RED' } },
+          }
+          expect(json['limits']).to eql expected
+
+          @pc = PacketConfig.new
+          reparsed = parse_item(*config.lines.map(&:strip))
+          expect(reparsed.state_colors).to eql item.state_colors
+          expect(reparsed.limits.state_colors).to eql item.limits.state_colors
+          expect(reparsed.limits.persistence_setting).to eql 2
         end
       end
     end

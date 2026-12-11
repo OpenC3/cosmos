@@ -2045,6 +2045,34 @@ class TestPacketConfig(unittest.TestCase):
 
         os.unlink(tf.name)
 
+    def test_to_config_quotes_limits_set_names_with_spaces(self):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as tf:
+            tf.write('TELEMETRY TGT1 PKT1 BIG_ENDIAN "Telemetry"\n')
+            tf.write('  APPEND_ITEM TEMP 16 INT "Temp"\n')
+            tf.write("    LIMITS DEFAULT 1 ENABLED -80 -70 60 80\n")
+            tf.write('    LIMITS "Thermal vac" 1 ENABLED -50 -40 40 50\n')
+            tf.write('  APPEND_ITEM MODE 8 UINT "Mode"\n')
+            tf.write("    STATE ON 1 GREEN\n")
+            tf.write("    STATE OFF 0 YELLOW\n")
+            tf.write('    LIMITS "Thermal vac" 1 ENABLED\n')
+            tf.write("      LIMITS_STATE ON RED\n")
+            tf.seek(0)
+            self.pc.process_file(tf.name, "TGT1")
+
+        with tempfile.TemporaryDirectory() as output_dir:
+            self.pc.to_config(output_dir)
+            pc = PacketConfig()
+            pc.process_file(os.path.join(output_dir, "TGT1", "cmd_tlm", "tgt1_tlm.txt"), "TGT1")
+
+        packet = pc.telemetry["TGT1"]["PKT1"]
+        self.assertEqual(
+            packet.get_item("TEMP").limits.values,
+            {"DEFAULT": [-80.0, -70.0, 60.0, 80.0], "THERMAL VAC": [-50.0, -40.0, 40.0, 50.0]},
+        )
+        self.assertEqual(packet.get_item("MODE").limits.state_colors, {"THERMAL VAC": {"ON": "RED"}})
+
+        os.unlink(tf.name)
+
     def test_to_config_replaces_existing_files(self):
         """Test that to_config replaces existing files"""
         with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as tf:

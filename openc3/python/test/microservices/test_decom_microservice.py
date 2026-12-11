@@ -288,6 +288,22 @@ class TestDecomMicroservice(unittest.TestCase):
         finally:
             temp4.limits.values = original
 
+    def test_reports_an_item_with_state_without_a_color_in_the_current_limits_set(self):
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        packet.received_time = datetime.now(timezone.utc)
+        item = packet.get_item("GROUND1STATUS")
+        item.limits.enabled = True
+        item.limits.state = None
+        events = LimitsEventTopic.read(scope="DEFAULT")
+        offset = events[-1][0] if events else "0-0"
+        self.dm.limits_change_callback(packet, item, "BLUE", None, False)
+        events = LimitsEventTopic.read(offset, scope="DEFAULT")
+        self.assertEqual(events[-1][1]["old_limits_state"], "BLUE")
+        self.assertEqual(events[-1][1]["new_limits_state"], "")
+        self.assertEqual(
+            events[-1][1]["message"], "INST HEALTH_STATUS GROUND1STATUS has no DEFAULT color for its state"
+        )
+
     def test_shows_the_green_range_of_undefined_none_limits(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
         packet.received_time = datetime.now(timezone.utc)

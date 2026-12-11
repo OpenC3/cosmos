@@ -258,6 +258,51 @@ async function expectEmptyLimitsBars(viewer: Page) {
   }
 }
 
+// GROUND1STATUS and GROUND2STATUS are STATE items whose colors change with the
+// limits set (LIMITS_STATE in TVAC). INST is decommutated in Ruby and INST2 in
+// Python, so check both.
+const GROUND_ITEMS = ['INST', 'INST2'].flatMap((target) =>
+  ['GROUND1STATUS', 'GROUND2STATUS'].map(
+    (item) => `${target}__HEALTH_STATUS__${item}__CONVERTED`,
+  ),
+)
+const GROUND_COLORS: Record<'DEFAULT' | 'TVAC', Record<string, string>> = {
+  DEFAULT: { CONNECTED: 'GREEN', UNAVAILABLE: 'YELLOW' },
+  TVAC: { CONNECTED: 'BLUE', UNAVAILABLE: 'RED' },
+}
+
+// The ground items whose limits color isn't the one the limits set gives
+// their current state, as 'ITEM VALUE COLOR'. Empty when they all match.
+async function groundColorMismatches(
+  page: Page,
+  limitsSet: 'DEFAULT' | 'TVAC',
+): Promise<string[]> {
+  const values: [string, string][] = await page.evaluate(async (items) => {
+    const response = await fetch('/openc3-api/api', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json-rpc',
+        Authorization: localStorage.openc3Token,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'get_tlm_values',
+        params: [items],
+        id: 1,
+        keyword_params: { scope: 'DEFAULT' },
+      }),
+    })
+    return (await response.json()).result
+  }, GROUND_ITEMS)
+  return values
+    .map(([value, color], index) =>
+      GROUND_COLORS[limitsSet][value] === color
+        ? null
+        : `${GROUND_ITEMS[index]} ${value} ${color}`,
+    )
+    .filter((mismatch) => mismatch !== null)
+}
+
 test('changes the limits set', async ({ page, utils }) => {
   const limitsSet = page.locator('[data-test=limits-set]').locator('input')
   await expect(limitsSet).not.toHaveValue('')
@@ -312,6 +357,11 @@ test('changes the limits set', async ({ page, utils }) => {
       /INST2? HEALTH_STATUS TVAC_ONLY = /,
     )
     await searchLimitsEvents(page, '')
+    // The ground STATE colors change with the next HEALTH_STATUS packet (1 Hz).
+    // Allow longer in case the limits group specs have them disabled right now.
+    await expect
+      .poll(() => groundColorMismatches(page, 'TVAC'), { timeout: 60000 })
+      .toEqual([])
 
     await changeLimitsSet(page, 'DEFAULT')
     await expectEmptyLimitsBars(screen)
@@ -343,6 +393,9 @@ test('changes the limits set', async ({ page, utils }) => {
         message,
       )
     }
+    await expect
+      .poll(() => groundColorMismatches(page, 'DEFAULT'), { timeout: 60000 })
+      .toEqual([])
   } finally {
     // Other tests expect DEFAULT so restore it even if this test fails
     if ((await limitsSet.inputValue()) !== 'DEFAULT') {

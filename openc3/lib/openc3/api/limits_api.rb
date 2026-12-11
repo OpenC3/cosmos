@@ -241,15 +241,17 @@ module OpenC3
     end
 
     # Change the color associated with a telemetry item state in realtime.
-    # Items with states use the state color (GREEN, YELLOW, RED) to determine
-    # their limits state rather than numeric red/yellow/green limits.
+    # Items with states use the state color (GREEN, YELLOW, RED, BLUE) to determine
+    # their limits state rather than numeric red/yellow/green limits. This sets
+    # the DEFAULT color, which also applies in limits sets that don't give the
+    # state a color with LIMITS_STATE.
     #
     # @param target_name [String] Target name
     # @param packet_name [String] Packet name
     # @param item_name [String] Item name
     # @param state_name [String] Name of the state to change (e.g. 'CONNECTED')
     # @param color [String, nil] New color for the state. Must be GREEN, YELLOW,
-    #   or RED. Pass nil to clear (remove) the state color. Setting a color also
+    #   RED, or BLUE. Pass nil to clear (remove) the state color. Setting a color also
     #   enables limits for the item, but clearing the color (nil) does not change
     #   whether limits are enabled.
     # A packet name of LATEST applies to every packet which contains the item.

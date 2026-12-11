@@ -121,13 +121,21 @@ class PacketConfig:
     # The following methods process a command or telemetry packet config file
     #########################################################################
 
-    # Processes a OpenC3 configuration file and uses the keywords to build up
-    # knowledge of the commands, telemetry, and limits groups.
-    #
-    # self.param filename [String] The name of the configuration file
-    # self.param process_target_name [String] The target name. Pass None when parsing
-    #   an xtce file to automatically determine the target name.
-    def process_file(self, filename, process_target_name):
+    def process_file(self, filename: str, process_target_name: str | None) -> None:
+        """Process a COSMOS configuration file to build up the commands, telemetry, and limits groups.
+
+        Partial files (whose names start with an underscore) are skipped since
+        they are included into another file.
+
+        Args:
+            filename: The name of the configuration file
+            process_target_name: The target name
+
+        Raises:
+            NotImplementedError: If the file is an XTCE file
+            ValueError: If process_target_name is None
+            ConfigParser.Error: If the configuration is invalid
+        """
         # Handle .xtce files
         file_ext = os.path.splitext(filename)[1].lower()
         if file_ext == ".xtce":
@@ -349,6 +357,7 @@ class PacketConfig:
                         | "CONVERTED_DATA"
                         | "REQUIRED"
                         | "LIMITS"
+                        | "LIMITS_STATE"
                         | "LIMITS_RESPONSE"
                         | "UNITS"
                         | "FORMAT_STRING"
@@ -652,11 +661,13 @@ class PacketConfig:
             pc.process_file(tf.name, process_target_name)
         return pc
 
-    def reset_processing_variables(self):
+    def reset_processing_variables(self) -> None:
+        """Clear the current packet, item, limits group, and limits set being processed."""
         self.current_cmd_or_tlm = None
         self.current_packet = None
         self.current_item = None
         self.current_limits_group = None
+        self.current_state_limits_set = None
 
     def process_current_packet(self, parser, keyword, params):
         if not self.current_packet:
@@ -860,7 +871,7 @@ class PacketConfig:
                 try:
                     self.current_packet.template = parser.read_file(params[0])
                 except OSError as error:
-                    raise parser.error(error) from error
+                    raise parser.error(str(error)) from error
 
             case "RESPONSE":
                 usage = f"{keyword} <Target Name> <Packet Name>"
@@ -900,7 +911,21 @@ class PacketConfig:
                 parser.verify_num_parameters(0, 0, usage)
                 self.current_packet.ignore_overlap = True
 
-    def process_current_item(self, parser, keyword, params):
+    def process_current_item(self, parser: ConfigParser, keyword: str, params: list[str]) -> None:
+        """Process a keyword which modifies the current item.
+
+        A LIMITS keyword on an item with STATE starts the limits set which the
+        LIMITS_STATE keywords after it give colors in.
+
+        Args:
+            parser: Configuration parser
+            keyword: The item modifier keyword, e.g. LIMITS or LIMITS_STATE
+            params: The keyword's parameters
+
+        Raises:
+            RuntimeError: If there is no current item or packet
+            ConfigParser.Error: If the keyword or its parameters are invalid
+        """
         if not self.current_item:
             raise RuntimeError(f"process_current_item() called for {keyword} without a current item")
         if not self.current_packet:
@@ -933,7 +958,7 @@ class PacketConfig:
                     else:
                         self.current_item.write_conversion = conversion
                 except Exception as error:
-                    raise parser.error(error) from error
+                    raise parser.error(str(error)) from error
 
             # Apply a polynomial conversion to the current item
             case "POLY_READ_CONVERSION" | "POLY_WRITE_CONVERSION":
@@ -1012,16 +1037,23 @@ class PacketConfig:
 
             # Define a set of limits for the current telemetry item
             case "LIMITS":
-                self.limits_sets.append(
-                    LimitsParser.parse(
-                        parser,
-                        self.current_packet,
-                        self.current_cmd_or_tlm,
-                        self.current_item,
-                        self.warnings,
-                    )
+                limits_set = LimitsParser.parse(
+                    parser,
+                    self.current_packet,
+                    self.current_cmd_or_tlm,
+                    self.current_item,
+                    self.warnings,
                 )
+                self.limits_sets.append(limits_set)
                 self.limits_sets = list(set(self.limits_sets))
+                # LIMITS_STATE keywords that follow set the state colors in this limits set
+                self.current_state_limits_set = limits_set if self.current_item.states is not None else None
+
+            # Set the color of a state in the limits set of the previous LIMITS keyword
+            case "LIMITS_STATE":
+                LimitsParser.parse_state(
+                    parser, self.current_cmd_or_tlm, self.current_item, self.current_state_limits_set
+                )
 
             # Define a response class that will be called case the limits state of the:
             # current item changes.
@@ -1218,7 +1250,12 @@ class PacketConfig:
         self.warnings.append(message)
         Logger.warn(message)
 
-    def finish_item(self):
+    def finish_item(self) -> None:
+        """Add the current item to the current packet and clear the current item and its limits set.
+
+        Raises:
+            RuntimeError: If there is a current item but no current packet
+        """
         if self.current_item:
             if not self.current_packet:
                 raise RuntimeError("Cannot finish item without a current packet")
@@ -1233,3 +1270,4 @@ class PacketConfig:
                 if self.current_packet not in latest_data_packets:
                     latest_data_packets.append(self.current_packet)
             self.current_item = None
+        self.current_state_limits_set = None
