@@ -43,14 +43,13 @@ openc3inc/openc3-ruby                       latest   aa158bbb9539   8 days ago  
 
 :::info[Offline Building]
 
-If you're building in a offline environment or want to use a private Rubygems, PyPI, NPM or APK server (e.g. Nexus), you can update the following environment variables: RUBYGEMS_URL, PYPI_URL, NPM_URL, APK_URL, and more in the [.env](https://github.com/openc3/cosmos/blob/main/.env) file. Example values:
+If you're building in a offline environment or want to use a private Rubygems, PyPI, NPM or Debian apt server (e.g. Nexus), you can update the following environment variables: RUBYGEMS_URL, PYPI_URL, NPM_URL, APT_URL, and more in the [.env](https://github.com/openc3/cosmos/blob/main/.env) file. Example values:
 
-    ALPINE_VERSION=3.23<br/>
-    ALPINE_BUILD=5<br/>
+    DEBIAN_RELEASE=trixie<br/>
     RUBYGEMS_URL=https://rubygems.org<br/>
     PYPI_URL=https://pypi.org<br/>
     NPM_URL=https://registry.npmjs.org<br/>
-    APK_URL=http://dl-cdn.alpinelinux.org<br/>
+    APT_URL=http://deb.debian.org<br/>
 
 If your PyPI mirror is plain HTTP or uses a self-signed certificate, also set `OPENC3_PYPI_ALLOW_INSECURE=1` so the build trusts the PYPI_URL host.
 
