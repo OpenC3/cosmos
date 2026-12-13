@@ -14,10 +14,11 @@
 import { ref } from 'vue'
 import { Api } from '@openc3/js-common/services'
 
-// A random id for this tab's lock. crypto.randomUUID only exists in secure
-// contexts (HTTPS or localhost), and COSMOS is often reached over plain HTTP
-// by hostname, so fall back to getRandomValues, which works anywhere.
-export function newLockId() {
+// A random hex id, such as this tab's lock id. crypto.randomUUID only exists
+// in secure contexts (HTTPS or localhost), and COSMOS is often reached over
+// plain HTTP by hostname, so fall back to getRandomValues, which works
+// anywhere.
+export function randomId() {
   if (typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
   }
@@ -34,7 +35,7 @@ export function newLockId() {
 // several tabs, so the server uses the lock id to tell which tab holds the
 // lock, and only that tab can release it.
 export function useScriptLock() {
-  const lockId = newLockId()
+  const lockId = randomId()
   // Who holds the lock on the open script, when it isn't this tab
   const lockedBy = ref(null)
   // The script this tab holds the lock on

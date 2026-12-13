@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@openc3/js-common/services', () => ({ Api: { post: vi.fn() } }))
 
 import { Api } from '@openc3/js-common/services'
-import { newLockId, useScriptLock } from '../useScriptLock'
+import { randomId, useScriptLock } from '../useScriptLock'
 
 const SCRIPT = 'INST/procedures/collect.rb'
 const OTHER = 'INST/procedures/other.rb'
@@ -78,10 +78,10 @@ describe('useScriptLock', () => {
     vi.stubGlobal('crypto', {
       getRandomValues: (bytes) => realCrypto.getRandomValues(bytes),
     })
-    const id = newLockId()
+    const id = randomId()
     // The script runner API's LOCK_ID_REGEX
     expect(id).toMatch(/^[A-Za-z0-9-]{1,64}$/)
-    expect(newLockId()).not.toBe(id)
+    expect(randomId()).not.toBe(id)
     expect(() => useScriptLock()).not.toThrow()
   })
 

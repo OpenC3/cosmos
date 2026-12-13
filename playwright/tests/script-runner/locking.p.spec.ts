@@ -352,6 +352,27 @@ test('keeps a temp script when Save As fails', async ({ page, utils }) => {
   await deleteScript(page, file)
 })
 
+test('runs a new script without crypto.randomUUID', async ({ page }) => {
+  // crypto.randomUUID only exists over HTTPS or localhost, and COSMOS is
+  // often reached over plain HTTP by hostname. Script Runner makes its lock
+  // id and the temp file name of a new script without it.
+  await page.addInitScript(() => {
+    try {
+      delete (Crypto.prototype as { randomUUID?: unknown }).randomUUID
+    } catch {
+      // Keep the page loading if the browser won't allow it
+    }
+  })
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  expect(await page.evaluate(() => typeof crypto.randomUUID)).toBe('undefined')
+  await page.locator('textarea').fill('puts "no randomUUID"')
+  await page.locator('[data-test=start-button]').click()
+  await expect(scriptState(page)).toHaveValue('completed', { timeout: 20000 })
+  await expect(page.locator('[data-test=filename] input')).toHaveValue(
+    /__TEMP__/,
+  )
+})
+
 test('explains a start blocked by someone editing the script', async ({
   page,
   utils,

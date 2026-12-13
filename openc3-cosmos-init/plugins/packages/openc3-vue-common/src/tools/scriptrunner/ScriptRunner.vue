@@ -940,7 +940,7 @@ import {
 import { SleepAnnotator } from '@/tools/scriptrunner/annotations'
 import RunningScripts from '@/tools/scriptrunner/RunningScripts.vue'
 import { useScriptLifecycle } from '@/tools/scriptrunner/useScriptLifecycle'
-import { useScriptLock } from '@/tools/scriptrunner/useScriptLock'
+import { randomId, useScriptLock } from '@/tools/scriptrunner/useScriptLock'
 // Lazy-load the Enterprise-only Version History dialog so Monaco (~3 MB
 // minified) lives in its own chunk that only downloads when the user
 // opens version history. Core builds never reach this code path because
@@ -4089,7 +4089,7 @@ export default {
               // No autosave for unknown language
               return
             }
-            const uuid = crypto.randomUUID().split('-')[0]
+            const uuid = randomId().slice(0, 8)
             const timestamp = format(Date.now(), 'yyyy_MM_dd_HH_mm_ss_SSS')
             this.tempFilename = `${TEMP_FOLDER}/${timestamp}_${uuid}_temp.${ext}`
             this.filename = this.tempFilename
