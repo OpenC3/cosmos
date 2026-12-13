@@ -141,6 +141,60 @@ class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
             loop_task.cancel()
             await asyncio.gather(loop_task, return_exceptions=True)
 
+    async def test_a_disconnect_and_connect_in_one_read_is_a_new_request(self):
+        service, _endpoint, _interface, _close_started, _release_close = self._failing_session()
+        service._last_error = "OSError: no such port"
+        chunks = [b'{"cmd": "disconnect"}\n{"cmd": "connect"}\n', b""]
+
+        class Recv:
+            async def read(self, _size):
+                return chunks.pop(0)
+
+        await service._read_commands(Recv())
+        # Still desired=True and not interrupted, but counted as a new request
+        # with the old error cleared
+        self.assertTrue(service._desired_connected)
+        self.assertFalse(service._disconnect_event.is_set())
+        self.assertEqual(service._connect_requests, 2)
+        self.assertNotIn("error", service._status_snapshot())
+
+    async def test_an_old_sessions_failure_is_not_reported_for_a_newer_request(self):
+        service, endpoint, interface, _close_started, release_close = self._failing_session()
+        release_close.set()
+        open_started = threading.Event()
+        release_open = threading.Event()
+        hold_newer_open = threading.Event()
+        opens = []
+
+        def slow_failing_open():
+            opens.append(1)
+            if len(opens) > 1:
+                hold_newer_open.wait(5)  # the newer session's open is still going
+                return
+            open_started.set()
+            release_open.wait(5)
+            raise OSError("no such port")
+
+        interface.connect.side_effect = slow_failing_open
+        loop_task = asyncio.create_task(service._data_loop(endpoint, "addr"))
+        try:
+            self.assertTrue(await self._wait_for(open_started.is_set))
+            # COSMOS gave up waiting, disconnected and asked again while the old
+            # open was still running
+            service._set_desired(False)
+            service._set_desired(True)
+            service._status_ping.clear()
+            release_open.set()
+            self.assertTrue(await self._wait_for(lambda: service.build_interface.call_count >= 2))
+            # The old failure was only logged: the newer request's status doesn't
+            # carry it
+            self.assertNotIn("error", service._status_snapshot())
+        finally:
+            release_open.set()
+            hold_newer_open.set()
+            loop_task.cancel()
+            await asyncio.gather(loop_task, return_exceptions=True)
+
     def _control_service(self):
         service = HostInterfaceMicroservice.__new__(HostInterfaceMicroservice)
         service.name = "HOST"

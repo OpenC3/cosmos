@@ -345,6 +345,11 @@ class HostInterfaceMicroservice:
         backstop.start()
         on_eof()
 
+    def _new_connect_request(self) -> None:
+        """Start a new connect request: count it and clear the last one's error."""
+        self._last_error = None
+        self._connect_requests += 1
+
     def _set_desired(self, connected: bool) -> None:
         """Set the state the host drives toward and report it to COSMOS.
 
@@ -358,8 +363,7 @@ class HostInterfaceMicroservice:
             return
         self._desired_connected = connected
         if connected:
-            self._last_error = None
-            self._connect_requests += 1
+            self._new_connect_request()
             self._connect_event.set()
             self._disconnect_event.clear()
         else:
@@ -430,6 +434,7 @@ class HostInterfaceMicroservice:
                 break
             buffer += bytes(data)
             desired = None
+            restart = False  # a connect that follows a disconnect in this batch
             while b"\n" in buffer:
                 line, buffer = buffer.split(b"\n", 1)
                 line = line.strip()
@@ -441,12 +446,18 @@ class HostInterfaceMicroservice:
                     continue
                 cmd = msg.get("cmd")
                 if cmd == "connect":
+                    restart = restart or desired is False
                     desired = True
                 elif cmd == "disconnect":
                     desired = False
             if desired is not None and desired != self._desired_connected:
                 Logger.info(f"{self.name}: COSMOS requested {'connect' if desired else 'disconnect'}")
                 self._set_desired(desired)
+            elif desired and restart:
+                # Already desired=True, but COSMOS disconnected and asked again
+                # (e.g. retrying a failed open while the device is still closing).
+                # Count it as a new request without interrupting the session.
+                self._new_connect_request()
 
     async def _send_status(self, send):
         """Push the interface's live status up to COSMOS: immediately on a state
@@ -552,10 +563,10 @@ class HostInterfaceMicroservice:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done & pumps:
                     if not task.cancelled() and task.exception() is not None and not self.shutdown:
-                        self._record_error(task.exception())
+                        self._record_error(task.exception(), session_request)
             except Exception as error:
                 if not self.shutdown:
-                    self._record_error(error)
+                    self._record_error(error, session_request)
             finally:
                 # Collect the tasks so none leaves an unretrieved exception
                 for task in tasks:
@@ -583,17 +594,23 @@ class HostInterfaceMicroservice:
             if self._connect_requests == session_request:
                 self._set_desired(False)
 
-    def _record_error(self, error: BaseException | None) -> None:
+    def _record_error(self, error: BaseException | None, session_request: int) -> None:
         """Log why a session ended and report it to COSMOS right away.
 
         The status goes out before the device is closed, so COSMOS sees a failed
-        open even when closing the device takes longer than it waits.
+        open even when closing the device takes longer than it waits. A session
+        that COSMOS has already replaced with a newer connect request is only
+        logged, so its failure isn't reported as the newer request's result.
 
         Args:
             error: The exception that ended the session.
+            session_request: The connect request the session was started for.
         """
-        self._last_error = _iroh_error_detail(error)
-        Logger.error(f"{self.name}: bridge error: {self._last_error}")
+        detail = _iroh_error_detail(error)
+        Logger.error(f"{self.name}: bridge error: {detail}")
+        if session_request != self._connect_requests:
+            return
+        self._last_error = detail
         if self._status_ping is not None:
             self._status_ping.set()
 
