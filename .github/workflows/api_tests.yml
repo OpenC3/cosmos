@@ -67,6 +67,10 @@ jobs:
       - name: Build OpenC3
         run: bundle install; bundle exec rake build
         working-directory: openc3
+        env:
+          # Install exactly what openc3/Gemfile.lock pins and fail if it is
+          # stale; the env var replaces the deprecated --frozen flag
+          BUNDLE_FROZEN: "true"
       - name: Run cmd-tlm-api tests
         run: bundle exec rspec
         working-directory: openc3-cosmos-cmd-tlm-api
@@ -111,6 +115,10 @@ jobs:
       - name: Build OpenC3
         run: bundle install; bundle exec rake build
         working-directory: openc3
+        env:
+          # Install exactly what openc3/Gemfile.lock pins and fail if it is
+          # stale; the env var replaces the deprecated --frozen flag
+          BUNDLE_FROZEN: "true"
       - name: Run script-runner-api tests
         run: bundle exec rspec
         working-directory: openc3-cosmos-script-runner-api
