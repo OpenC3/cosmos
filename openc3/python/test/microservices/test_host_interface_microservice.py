@@ -5,9 +5,9 @@ import asyncio
 import io
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
-from openc3.microservices.host_interface_microservice import HostInterfaceMicroservice, _PipeSafeStream
+from openc3.microservices.host_interface_microservice import BRIDGE_GO, HostInterfaceMicroservice, _PipeSafeStream
 
 
 class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
@@ -56,20 +56,57 @@ class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
         service._set_desired(True)
         self.assertNotIn("error", service._status_snapshot())
 
-    async def test_reports_a_failed_open_before_closing_the_device(self):
+    async def test_reports_a_failed_open_before_a_slow_device_close_finishes(self):
         service = HostInterfaceMicroservice.__new__(HostInterfaceMicroservice)
         service.name = "HOST"
+        service.channel = "HOST"
+        service.shutdown = False
         service._interface = None
         service._desired_connected = True
         service._last_error = None
+        service._connect_event = asyncio.Event()
+        service._connect_event.set()
+        service._disconnect_event = asyncio.Event()
         service._status_ping = asyncio.Event()
 
-        service._record_error(OSError("no such port"))
-        # Sent right away, while still desired=True and before the device closes
-        self.assertTrue(service._status_ping.is_set())
-        status = service._status_snapshot()
-        self.assertTrue(status["desired"])
-        self.assertEqual(status["error"], "OSError: no such port")
+        # The device fails to open, then takes a while to close
+        close_started = threading.Event()
+        release_close = threading.Event()
+
+        def slow_disconnect():
+            close_started.set()
+            release_close.wait(5)
+
+        interface = Mock()
+        interface.connect.side_effect = OSError("no such port")
+        interface.disconnect.side_effect = slow_disconnect
+        service.build_interface = Mock(return_value=interface)
+        service._read_exact = AsyncMock(return_value=BRIDGE_GO)
+
+        bi = Mock()
+        bi.send.return_value = Mock(write_all=AsyncMock())
+        bi.recv.return_value = Mock(read=AsyncMock(return_value=b"\x00"))
+        connection = Mock(accept_bi=AsyncMock(return_value=bi), close=Mock(return_value=None))
+        endpoint = Mock(connect=AsyncMock(return_value=connection))
+
+        loop_task = asyncio.create_task(service._data_loop(endpoint, "addr"))
+        try:
+            for _ in range(200):
+                if close_started.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(close_started.is_set())
+            # The device is still closing, yet COSMOS has already been sent the
+            # failure while the host is still desired=True
+            self.assertTrue(service._status_ping.is_set())
+            status = service._status_snapshot()
+            self.assertTrue(status["desired"])
+            self.assertEqual(status["state"], "DISCONNECTED")
+            self.assertEqual(status["error"], "OSError: no such port")
+        finally:
+            release_close.set()
+            loop_task.cancel()
+            await asyncio.gather(loop_task, return_exceptions=True)
 
     def _control_service(self):
         service = HostInterfaceMicroservice.__new__(HostInterfaceMicroservice)
