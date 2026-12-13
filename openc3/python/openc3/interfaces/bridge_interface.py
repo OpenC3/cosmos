@@ -206,7 +206,10 @@ class BridgeInterface(Interface):
         # as the host receives it and must not be erased by _establish_data().
         self._host_attempt_seen = False
         self._send_command("connect")
-        asyncio.run_coroutine_threadsafe(self._establish_data(), self._loop).result(
+        loop = self._loop
+        if loop is None:
+            raise RuntimeError(f"{self.name}: bridge event loop is not running")
+        asyncio.run_coroutine_threadsafe(self._establish_data(), loop).result(
             self.connect_timeout + self.device_open_timeout + 5
         )
 
@@ -322,7 +325,8 @@ class BridgeInterface(Interface):
         previous attempt is not mistaken for a failure."""
         if self.device_open_timeout <= 0 or self._host_status_event is None:
             return
-        deadline = self._loop.time() + self.device_open_timeout
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.device_open_timeout
         while True:
             with self._host_status_lock:
                 status = self._host_status
@@ -332,7 +336,7 @@ class BridgeInterface(Interface):
                 if status.get("desired") is False:
                     reason = status.get("error") or "host disconnected"
                     raise RuntimeError(f"{self.name}: host failed to open device: {reason}")
-            remaining = deadline - self._loop.time()
+            remaining = deadline - loop.time()
             if remaining <= 0:
                 return
             self._host_status_event.clear()
