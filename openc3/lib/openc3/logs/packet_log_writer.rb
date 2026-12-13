@@ -242,10 +242,12 @@ module OpenC3
         end
 
         flags |= OPENC3_TARGET_DECLARATION_ENTRY_TYPE_MASK
-        length += OPENC3_TARGET_DECLARATION_SECONDARY_FIXED_SIZE + target_name.length
+        # Names can be non-ASCII UTF-8, so frame and write their bytes
+        name_bytes = binary(target_name)
+        length += OPENC3_TARGET_DECLARATION_SECONDARY_FIXED_SIZE + name_bytes.bytesize
         length += OPENC3_ID_FIXED_SIZE if id
         @entry.clear
-        @entry << [length, flags].pack(OPENC3_TARGET_DECLARATION_PACK_DIRECTIVE) << target_name
+        @entry << [length, flags].pack(OPENC3_TARGET_DECLARATION_PACK_DIRECTIVE) << name_bytes
         @entry << [id].pack('H*') if id
         @target_dec_entries << @entry.dup
       when :PACKET_DECLARATION
@@ -254,22 +256,26 @@ module OpenC3
         if cmd_or_tlm == :CMD
           flags |= OPENC3_CMD_FLAG_MASK
         end
-        length += OPENC3_PACKET_DECLARATION_SECONDARY_FIXED_SIZE + packet_name.length
+        name_bytes = binary(packet_name)
+        length += OPENC3_PACKET_DECLARATION_SECONDARY_FIXED_SIZE + name_bytes.bytesize
         length += OPENC3_ID_FIXED_SIZE if id
         @entry.clear
-        @entry << [length, flags, target_index].pack(OPENC3_PACKET_DECLARATION_PACK_DIRECTIVE) << packet_name
+        @entry << [length, flags, target_index].pack(OPENC3_PACKET_DECLARATION_PACK_DIRECTIVE) << name_bytes
         @entry << [id].pack('H*') if id
         @packet_dec_entries << @entry.dup
       when :KEY_MAP
         flags |= OPENC3_KEY_MAP_ENTRY_TYPE_MASK
         flags |= OPENC3_CBOR_FLAG_MASK if @data_format == :CBOR
-        length += OPENC3_KEY_MAP_SECONDARY_FIXED_SIZE + data.length
+        # A JSON key map is UTF-8 and holds non-ASCII item names as multibyte characters
+        data = binary(data)
+        length += OPENC3_KEY_MAP_SECONDARY_FIXED_SIZE + data.bytesize
         packet_index = get_packet_index(cmd_or_tlm, target_name, packet_name, entry_type, data)
         @entry.clear
         @entry << [length, flags, packet_index].pack(OPENC3_KEY_MAP_PACK_DIRECTIVE) << data
       when :OFFSET_MARKER
         flags |= OPENC3_OFFSET_MARKER_ENTRY_TYPE_MASK
-        length += OPENC3_OFFSET_MARKER_SECONDARY_FIXED_SIZE + data.length
+        data = binary(data)
+        length += OPENC3_OFFSET_MARKER_SECONDARY_FIXED_SIZE + data.bytesize
         @entry.clear
         @entry << [length, flags].pack(OPENC3_OFFSET_MARKER_PACK_DIRECTIVE) << data
       when :RAW_PACKET, :JSON_PACKET
@@ -327,19 +333,24 @@ module OpenC3
           # a short entry length
           length += extra_encoded.bytesize
         end
-        length += OPENC3_PACKET_SECONDARY_FIXED_SIZE + data.length
+        # Packet buffers read back from Redis are tagged UTF-8 whenever their bytes happen
+        # to be valid UTF-8 (redis-client only falls back to binary for invalid UTF-8).
+        # Measuring such a buffer in characters made the entry length short by one byte
+        # per multibyte sequence, so the reader lost its place for the rest of the file.
+        data = binary(data)
+        length += OPENC3_PACKET_SECONDARY_FIXED_SIZE + data.bytesize
         @entry.clear
         @entry << [length, flags, packet_index, time_nsec_since_epoch].pack(OPENC3_PACKET_PACK_DIRECTIVE)
         @entry << [received_time_nsec_since_epoch].pack(OPENC3_RECEIVED_TIME_PACK_DIRECTIVE) if received_time_nsec_since_epoch
         @entry << [extra_encoded.bytesize].pack(OPENC3_EXTRA_LENGTH_PACK_DIRECTIVE) << extra_encoded if extra_encoded
-        @entry << data.force_encoding('ASCII-8BIT')
+        @entry << data
         @first_time = time_nsec_since_epoch if !@first_time or time_nsec_since_epoch < @first_time
         @last_time = time_nsec_since_epoch if !@last_time or time_nsec_since_epoch > @last_time
       else
         raise "Unknown entry_type: #{entry_type}"
       end
       @file.write(@entry)
-      @file_size += @entry.length
+      @file_size += @entry.bytesize
     end
 
     def bucket_filename
@@ -348,6 +359,14 @@ module OpenC3
 
     def extension
       '.bin'.freeze
+    end
+
+    private
+
+    # Entry lengths count bytes, so every string written into an entry must be
+    # binary. Copies only when needed, and never changes the caller's string.
+    def binary(string)
+      string.encoding == Encoding::ASCII_8BIT ? string : string.b
     end
   end
 end
