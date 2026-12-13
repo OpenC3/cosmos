@@ -4073,7 +4073,6 @@ export default {
         return
       }
       if (this.saveAllowed) {
-        const breakpoints = this.getBreakpointRows()
         if (this.filename === NEW_FILENAME) {
           if (type === 'menu') {
             // Menu driven saves on a new file should prompt SaveAs
@@ -4102,6 +4101,10 @@ export default {
         if (!(await this.claimLock({ forRun: type === 'start', checkSaved }))) {
           return false
         }
+        // After the lock check, which may have loaded someone else's saved
+        // version of the script along with its breakpoints
+        const breakpoints = this.getBreakpointRows()
+        let saved = false
         this.showSave = true
         // The undo revision of the text being saved, marked clean once the
         // save succeeds. startNewGroup ends the current undo group, so edits
@@ -4149,6 +4152,7 @@ export default {
                 this.fileModified = undoManager.isClean() ? '' : '*'
                 this.loadedContents = data.text
               }
+              saved = true
               this.$refs.explorer?.refreshFile(this.filename)
               setTimeout(() => {
                 this.showSave = false
@@ -4178,6 +4182,7 @@ export default {
             }
             this.showAlert = true
           })
+        return saved
       } else {
         this.setError('Attempt to save file when not allowed')
       }
@@ -4222,15 +4227,17 @@ export default {
     },
     async saveAsFilename(filename) {
       filename = filename.replace(/\*$/, '')
-      if (this.saveAsSource) {
-        const source = this.saveAsSource
-        this.saveAsSource = null
-        await this.copyScript(source, filename)
+      const source = this.saveAsSource
+      this.saveAsSource = null
+      if (!source && !this.saveAllowed) {
+        // e.g. the script is still reloading
+        this.setError('Attempt to save file when not allowed')
         return
       }
       // Take the lock on the destination first, so if someone else is editing
       // it the open script stays as it was, along with its temp file
-      if (this.lockingEnabled && !this.readOnlyUser && !this.inline) {
+      const locking = this.lockingEnabled && !this.readOnlyUser && !this.inline
+      if (locking) {
         const holder = await this.tryLock(filename)
         if (holder !== true) {
           this.setError(
@@ -4239,6 +4246,22 @@ export default {
           return
         }
       }
+      if (source) {
+        await this.copyScript(source, filename)
+      } else {
+        await this.saveOpenScriptAs(filename)
+      }
+      if (locking) {
+        // Unless the open script is now saved there, no one is editing it
+        this.releaseTryLock(filename)
+      }
+    },
+    // Save As for the open script. Its temp file, if any, is deleted once the
+    // save succeeds. Until then the script stays as it was, so a failed save
+    // can be tried again.
+    async saveOpenScriptAs(filename) {
+      const previousFilename = this.filename
+      const tempFilename = this.tempFilename
       // The filename watcher releases the old file's lock
       this.filename = filename
       this.currentFilename = null
@@ -4246,16 +4269,21 @@ export default {
       // so clear it before saving under the new name. The server still
       // rejects overwriting a different approved script.
       this.resetLifecycle()
-      if (this.tempFilename) {
-        Api.post(`/script-api/scripts/${this.tempFilename}/delete`).catch(
-          console.error,
-        )
-        this.tempFilename = null
-      }
       // The Save As dialog already asked before overwriting a script
-      await this.saveFile('menu', { checkSaved: false })
-      // Pick up the actual lifecycle state of the file we saved over
-      this.fetchLifecycle(this.filename)
+      if ((await this.saveFile('menu', { checkSaved: false })) === true) {
+        if (tempFilename && tempFilename === this.tempFilename) {
+          Api.post(`/script-api/scripts/${tempFilename}/delete`).catch(
+            console.error,
+          )
+          this.tempFilename = null
+        }
+      } else if (this.filename === filename) {
+        this.filename = previousFilename
+      }
+      // Pick up the actual lifecycle state of the file we're on
+      if (this.filename !== NEW_FILENAME) {
+        this.fetchLifecycle(this.filename)
+      }
     },
     delete() {
       let filename = this.filename
@@ -4474,10 +4502,8 @@ export default {
           window.openc3Scope,
           {
             connected: (data) => {
-              // Changes pushed while disconnected are lost, so check a lock
-              // this tab holds is still its own
-              if (data?.reconnected && this.heldLock === this.filename) {
-                void this.claimLock()
+              if (data?.reconnected) {
+                void this.lockReconnected()
               }
             },
             received: (event) => this.lockReceived(event),
@@ -4487,6 +4513,21 @@ export default {
         // The tab still finds out about a lock when it edits, saves or
         // reloads, so carry on without the pushed changes
         console.error('Failed to subscribe to script lock changes', error)
+      }
+    },
+    // Changes pushed while disconnected are lost. Check a lock this tab holds
+    // is still its own, and that someone else's lock is still held.
+    lockReconnected: async function () {
+      if (this.heldLock === this.filename) {
+        await this.claimLock()
+      } else if (
+        this.isLocked &&
+        this.fileModified !== '*' &&
+        !this.scriptActive
+      ) {
+        // Reloading shows who holds the lock now, and what they saved.
+        // With unsaved changes, the lock button checks instead.
+        await this.reloadFile()
       }
     },
     lockReceived: function (event) {
@@ -4565,9 +4606,10 @@ export default {
     },
     // Takes the lock on the open script when the user edits or runs it.
     // Resolves false when someone else holds it, which makes the editor
-    // read-only. When this tab didn't already hold the lock, also checks
-    // whether someone saved the script since it was opened here (see
-    // useSavedContents). checkSaved: false skips that.
+    // read-only. Also checks whether someone saved the script since it was
+    // opened here (see useSavedContents), even if this tab thinks it holds
+    // the lock: it may have missed someone taking it, saving and releasing
+    // it. checkSaved: false skips that.
     claimLock: function ({ forRun = false, checkSaved = true } = {}) {
       if (!this.canLock()) {
         return Promise.resolve(true)
@@ -4592,23 +4634,28 @@ export default {
       return promise
     },
     claimLockOnce: async function (filename, { forRun, checkSaved }) {
-      const contents =
-        checkSaved && this.heldLock !== filename
-          ? this.loadedContents
-          : undefined
+      const contents = checkSaved ? this.loadedContents : undefined
       const claimed = await this.acquireLock(filename, { forRun, contents })
+      // A running script's editor shows the script as it runs, so don't swap
+      // its contents. scriptComplete reloads it. (Start claims the lock for
+      // the run before the run begins, so it still loads newer contents.)
+      const running = this.scriptActive && !forRun
       if (!claimed) {
         // Show the toast again, even if it was dismissed for the same user
         this.showEditingToast = true
         // The holder may have saved since we opened the script. Without
         // changes of our own, show what's saved now rather than our old copy.
-        if (this.fileModified !== '*' && filename === this.filename) {
+        if (
+          this.fileModified !== '*' &&
+          filename === this.filename &&
+          !running
+        ) {
           await this.reloadFile()
         }
         return false
       }
       const saved = this.takeSavedContents(filename)
-      if (saved !== null && filename === this.filename) {
+      if (saved !== null && filename === this.filename && !running) {
         await this.useSavedContents(saved)
       }
       return true
@@ -4616,7 +4663,8 @@ export default {
     // Someone saved the open script after this tab opened it, and this tab
     // just took the lock. Without changes of our own, show theirs so we don't
     // save or run our old copy over them. With changes, let the user choose.
-    useSavedContents: async function (saved) {
+    // saved is { contents, breakpoints } from takeSavedContents.
+    useSavedContents: async function ({ contents: saved, breakpoints }) {
       if (this.fileModified === '*') {
         const keep = await this.$dialog
           .confirm(
@@ -4635,6 +4683,8 @@ export default {
       // setValue also clears the undo history, like opening the script
       this.editor.session.setValue(saved)
       this.loadedContents = saved
+      this.breakpoints[this.filename] = breakpoints
+      this.restoreBreakpoints(this.filename)
       this.fileModified = ''
     },
     onPageHide: function () {

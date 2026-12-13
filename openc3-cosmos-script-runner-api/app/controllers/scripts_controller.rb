@@ -302,14 +302,15 @@ class ScriptsController < ApplicationController
     broadcast_lock(scope, name, 'lock', locked_by: username(), lock_id: lock_id)
     # Script Runner opens a script without locking it, so someone else may have
     # saved it since. It sends the contents it has open when it takes the lock,
-    # and gets back the saved contents if they differ, so it doesn't save or
-    # run its old copy over them.
+    # and gets back the saved contents and their breakpoints if they differ,
+    # so it doesn't save or run its old copy over them.
     contents = params[:contents]
     if contents.is_a?(String)
       saved = Script.body(scope, name)
       if saved and saved.b != contents.b
+        breakpoints = Script.get_breakpoints(scope, name)
         # See #body for why this isn't render json:
-        render plain: JSON.generate({ contents: saved }, allow_nan: true)
+        render plain: JSON.generate({ contents: saved, breakpoints: breakpoints }, allow_nan: true)
         return
       end
     end

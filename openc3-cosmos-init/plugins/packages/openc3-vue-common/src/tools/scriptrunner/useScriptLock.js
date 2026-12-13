@@ -14,6 +14,19 @@
 import { ref } from 'vue'
 import { Api } from '@openc3/js-common/services'
 
+// A random id for this tab's lock. crypto.randomUUID only exists in secure
+// contexts (HTTPS or localhost), and COSMOS is often reached over plain HTTP
+// by hostname, so fall back to getRandomValues, which works anywhere.
+export function newLockId() {
+  if (typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+    '',
+  )
+}
+
 // Script Runner takes a script's lock when the user edits or runs it, not when
 // they open it, so anyone can read a script without locking out the people
 // editing it. Each Script Runner (browser tab) has its own lock id. COSMOS
@@ -21,7 +34,7 @@ import { Api } from '@openc3/js-common/services'
 // several tabs, so the server uses the lock id to tell which tab holds the
 // lock, and only that tab can release it.
 export function useScriptLock() {
-  const lockId = crypto.randomUUID()
+  const lockId = newLockId()
   // Who holds the lock on the open script, when it isn't this tab
   const lockedBy = ref(null)
   // The script this tab holds the lock on
@@ -34,8 +47,8 @@ export function useScriptLock() {
   // Bumped on every release, so a lock request that finishes afterwards knows
   // its script was closed while it waited
   let generation = 0
-  // Saved contents that differ from what this tab had open when it took the
-  // lock, until takeSavedContents returns them
+  // Saved contents (and their breakpoints) that differ from what this tab had
+  // open when it took the lock, until takeSavedContents returns them
   let savedContents = null
 
   function postUnlock(filename, keepalive = false) {
@@ -93,7 +106,8 @@ export function useScriptLock() {
 
   // Asks the server for the lock on filename. Resolves { holder } naming
   // who holds it when someone else does, otherwise { saved } with the saved
-  // contents when they differ from the contents sent, or null. A request
+  // contents and breakpoints when the contents differ from those sent, or
+  // null. A request
   // that fails for any other reason counts as taking the lock: the lock is
   // advisory and shouldn't stop anyone saving or running when the API errors.
   function requestLock(filename, data) {
@@ -107,8 +121,17 @@ export function useScriptLock() {
       },
     })
       .then((response) => {
-        const saved = response?.data?.contents
-        return { saved: typeof saved === 'string' ? saved : null }
+        const contents = response?.data?.contents
+        if (typeof contents !== 'string') {
+          return { saved: null }
+        }
+        const breakpoints = response.data.breakpoints
+        return {
+          saved: {
+            contents,
+            breakpoints: Array.isArray(breakpoints) ? breakpoints : [],
+          },
+        }
       })
       .catch((error) => {
         if (error?.response?.status === 409) {
@@ -161,7 +184,7 @@ export function useScriptLock() {
         }
         heldLock.value = filename
         lockedBy.value = null
-        savedContents = saved === null ? null : { filename, contents: saved }
+        savedContents = saved === null ? null : { filename, ...saved }
         return true
       }
       // Someone else holds it, maybe after a Force Unlock took it from us
@@ -176,21 +199,35 @@ export function useScriptLock() {
     return promise
   }
 
-  // Returns the saved contents of filename that the last acquireLock found
-  // differ from the contents this tab has open, or null. Returns them once.
+  // Returns { contents, breakpoints } saved for filename that the last
+  // acquireLock found differ from the contents this tab has open, or null.
+  // Returns them once.
   function takeSavedContents(filename) {
     const saved = savedContents
     savedContents = null
-    return saved?.filename === filename ? saved.contents : null
+    if (saved?.filename !== filename) {
+      return null
+    }
+    return { contents: saved.contents, breakpoints: saved.breakpoints }
   }
 
   // Takes the lock on filename for Save As without touching the lock state of
   // the script that's open, so a destination someone else is editing leaves
   // the open script as it was. Resolves true, or the name of whoever holds the
   // lock. Once the open script changes to filename, acquireLock takes the
-  // same lock again and this tab holds it.
+  // same lock again and this tab holds it. Otherwise give it back with
+  // releaseTryLock.
   function tryLock(filename) {
     return requestLock(filename, {}).then(({ holder }) => holder || true)
+  }
+
+  // Gives back a lock tryLock took, unless this tab has since taken it with
+  // acquireLock. The server only releases it if this tab holds it, so this
+  // is safe to call even if tryLock didn't get it.
+  function releaseTryLock(filename) {
+    if (heldLock.value !== filename && pending?.filename !== filename) {
+      postUnlock(filename)
+    }
   }
 
   // Applies a lock change the server pushed (a 'lock' or 'unlock' message on
@@ -233,6 +270,7 @@ export function useScriptLock() {
     acquireLock,
     takeSavedContents,
     tryLock,
+    releaseTryLock,
     releaseLock,
     releaseRunLock,
     lockFileChanged,

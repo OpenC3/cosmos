@@ -123,6 +123,16 @@ async function saveAndClose(
   await closeSavedScript(page, file)
 }
 
+function saveKeys(page: Page) {
+  return page
+    .locator('textarea')
+    .press(process.platform === 'darwin' ? 'Meta+S' : 'Control+S')
+}
+
+function scriptState(page: Page) {
+  return page.locator('[data-test=state] input')
+}
+
 async function deleteScript(page: Page, file: string) {
   await page.locator('[data-test=script-runner-file]').click()
   await page.locator('text=Delete File').click()
@@ -280,6 +290,66 @@ test('keeps the open script when Save As targets a script someone is editing', a
 
   await deleteScript(page, file)
   await other.close()
+})
+
+test('keeps a temp script when Save As fails', async ({ page, utils }) => {
+  const file = `INST/procedures/lock_save_as_fail_${Date.now()}.rb`
+  // Running a new script saves it as a temp file
+  await page.locator('textarea').fill('puts "temp"')
+  await page.locator('[data-test=start-button]').click()
+  await expect(scriptState(page)).toHaveValue('completed', { timeout: 20000 })
+  const filename = page.locator('[data-test=filename] input')
+  await expect(filename).toHaveValue(/__TEMP__/)
+  const temp = await filename.inputValue()
+
+  const deletes: string[] = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname.endsWith('/delete')) {
+      deletes.push(request.url())
+    }
+  })
+  const destination = (url: URL) =>
+    url.pathname === `/script-api/scripts/${file}`
+  await page.route(destination, async (route) => {
+    if (route.request().method() === 'POST') {
+      await route.fulfill({
+        status: 403,
+        contentType: 'application/json',
+        body: JSON.stringify({ status: 'error', message: 'Save refused' }),
+      })
+    } else {
+      await route.continue()
+    }
+  })
+  const saveAs = async () => {
+    await page.locator('[data-test=script-runner-file]').click()
+    await page.locator('text=Save As...').click()
+    await expect(
+      page.locator('[data-test=file-open-save-submit-btn]'),
+    ).toBeEnabled()
+    await page.locator('[data-test=file-open-save-filename] input').fill(file)
+    await page.locator('[data-test=file-open-save-submit-btn]').click()
+  }
+
+  // The failed save leaves the temp script open and its file in place
+  await saveAs()
+  await expect(page.getByText('Save refused')).toBeVisible()
+  await expect(filename).toHaveValue(temp)
+  expect(deletes).toEqual([])
+
+  // Trying again saves it and deletes the temp file
+  await page.unroute(destination)
+  const deleted = page.waitForRequest(
+    (request) =>
+      new URL(request.url()).pathname === `/script-api/scripts/${temp}/delete`,
+  )
+  const saved = utils.saveComplete(file)
+  await saveAs()
+  expect((await saved).status()).toBe(200)
+  await deleted
+  await expect(filename).toHaveValue(file)
+
+  await deleteScript(page, file)
 })
 
 test('explains a start blocked by someone editing the script', async ({
@@ -440,6 +510,89 @@ test('checks its lock on reload after missing that it was forced', async ({
   expect((await lock).status()).toBe(409)
   await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'other')
   await expect(editingToast(page)).toBeVisible()
+
+  await deleteScript(other, file)
+  await other.close()
+})
+
+test('runs what was saved after it missed losing its lock', async ({
+  page,
+  utils,
+  context,
+}) => {
+  const file = `INST/procedures/lock_missed_run_${Date.now()}.rb`
+  await createScript(page, utils, file, 'puts "version 1"')
+  await missLockChanges(page)
+  await openByUrl(page, file, 'version 1')
+  await lockButton(page).click()
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'mine')
+
+  // Someone forces the lock, saves a new version and closes the script
+  const other = await context.newPage()
+  await openByUrl(other, file, 'version 1')
+  await lockButton(other).click()
+  await other.locator('button:has-text("Force Unlock")').click()
+  await expect(lockButton(other)).toHaveAttribute('data-lock-state', 'mine')
+  await other.locator('textarea').fill('puts "version 2"\n')
+  const saved = scriptResponse(other, file, 'POST')
+  await saveKeys(other)
+  expect((await saved).status()).toBe(200)
+  await closeSavedScript(other, file)
+
+  // The first page wasn't told, so it still thinks it holds the lock. Start
+  // finds the new version and runs it rather than saving its old copy over it.
+  await expect(lockButton(page)).toHaveAttribute('data-lock-state', 'mine')
+  await page.locator('[data-test=start-button]').click()
+  await expect(scriptState(page)).toHaveValue('completed', { timeout: 20000 })
+  await expect(page.locator('.ace_content')).toContainText('version 2')
+  await openByUrl(other, file, 'version 2')
+
+  await deleteScript(page, file)
+  await other.close()
+})
+
+test('leaves a running script alone when its lock is forced', async ({
+  page,
+  utils,
+  context,
+}) => {
+  const file = `INST/procedures/lock_forced_run_${Date.now()}.rb`
+  await createScript(page, utils, file, 'wait(30)\nputs "done"')
+  await openByUrl(page, file, 'wait(30)')
+  await page.locator('[data-test=start-button]').click()
+  await expect(scriptState(page)).toHaveValue(/running|waiting/, {
+    timeout: 20000,
+  })
+
+  // Reloading the script mid-run would re-enable controls the run disabled
+  let stopping = false
+  const reloads: string[] = []
+  page.on('request', (request) => {
+    if (
+      !stopping &&
+      request.method() === 'GET' &&
+      new URL(request.url()).pathname === `/script-api/scripts/${file}`
+    ) {
+      reloads.push(request.url())
+    }
+  })
+
+  const other = await context.newPage()
+  await openByUrl(other, file, 'wait(30)')
+  const conflict = scriptResponse(page, `${file}/lock`, 'POST')
+  await lockButton(other).click()
+  await other.locator('button:has-text("Force Unlock")').click()
+  await expect(lockButton(other)).toHaveAttribute('data-lock-state', 'mine')
+
+  // The running page is told, checks its lock and shows who has it now, but
+  // keeps running the script as it was
+  expect((await conflict).status()).toBe(409)
+  await expect(editingToast(page)).toBeVisible()
+  await expect(page.locator('[data-test=env-button]')).toBeDisabled()
+  stopping = true
+  await page.locator('[data-test=stop-button]').click()
+  await expect(scriptState(page)).toHaveValue('stopped')
+  expect(reloads).toEqual([])
 
   await deleteScript(other, file)
   await other.close()

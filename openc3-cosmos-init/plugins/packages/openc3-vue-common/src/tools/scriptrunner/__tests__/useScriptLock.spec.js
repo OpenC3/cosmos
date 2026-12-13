@@ -16,7 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@openc3/js-common/services', () => ({ Api: { post: vi.fn() } }))
 
 import { Api } from '@openc3/js-common/services'
-import { useScriptLock } from '../useScriptLock'
+import { newLockId, useScriptLock } from '../useScriptLock'
 
 const SCRIPT = 'INST/procedures/collect.rb'
 const OTHER = 'INST/procedures/other.rb'
@@ -70,6 +70,19 @@ describe('useScriptLock', () => {
 
   it('gives each tab its own lock id', () => {
     expect(useScriptLock().lockId).not.toBe(lock.lockId)
+  })
+
+  it('makes a lock id without a secure context', () => {
+    // crypto.randomUUID is missing over plain HTTP to a hostname
+    const realCrypto = globalThis.crypto
+    vi.stubGlobal('crypto', {
+      getRandomValues: (bytes) => realCrypto.getRandomValues(bytes),
+    })
+    const id = newLockId()
+    // The script runner API's LOCK_ID_REGEX
+    expect(id).toMatch(/^[A-Za-z0-9-]{1,64}$/)
+    expect(newLockId()).not.toBe(id)
+    expect(() => useScriptLock()).not.toThrow()
   })
 
   it('reports who holds the lock when someone else has it', async () => {
@@ -227,9 +240,15 @@ describe('useScriptLock', () => {
   })
 
   it('returns contents someone saved after the script was opened', async () => {
-    Api.post.mockResolvedValueOnce({ status: 200, data: { contents: 'v2' } })
+    Api.post.mockResolvedValueOnce({
+      status: 200,
+      data: { contents: 'v2', breakpoints: [3] },
+    })
     expect(await lock.acquireLock(SCRIPT, { contents: 'v1' })).toBe(true)
-    expect(lock.takeSavedContents(SCRIPT)).toBe('v2')
+    expect(lock.takeSavedContents(SCRIPT)).toEqual({
+      contents: 'v2',
+      breakpoints: [3],
+    })
     // Only once, so the user isn't asked again
     expect(lock.takeSavedContents(SCRIPT)).toBe(null)
   })
@@ -266,6 +285,25 @@ describe('useScriptLock', () => {
     // A conflict on the destination doesn't make the open script read-only
     expect(lock.lockedBy.value).toBe(null)
     expect(lock.heldLock.value).toBe(SCRIPT)
+    expect(unlockCalls()).toHaveLength(0)
+  })
+
+  it('gives back a Save As destination lock it did not keep', async () => {
+    await lock.tryLock(OTHER)
+    lock.releaseTryLock(OTHER)
+    expect(unlockCalls()).toEqual([
+      [
+        `/script-api/scripts/${OTHER}/unlock`,
+        { data: { lock_id: lock.lockId } },
+      ],
+    ])
+  })
+
+  it('keeps a Save As destination lock once the script is saved there', async () => {
+    await lock.tryLock(OTHER)
+    await lock.acquireLock(OTHER)
+    lock.releaseTryLock(OTHER)
+    expect(lock.heldLock.value).toBe(OTHER)
     expect(unlockCalls()).toHaveLength(0)
   })
 

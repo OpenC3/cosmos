@@ -725,15 +725,18 @@ RSpec.describe ScriptsController, type: :controller do
       expect(response).to have_http_status(:conflict)
     end
 
-    it "returns the saved contents when they differ from the contents the tab has open" do
-      # Someone saved the script after this tab opened it
+    it "returns the saved contents and breakpoints when they differ from the contents the tab has open" do
+      # Someone saved the script, with a breakpoint, after this tab opened it
       allow(Script).to receive(:try_lock).and_return(true)
       expect(Script).to receive(:body).with("DEFAULT", name).and_return("puts 'saved'\n")
+      expect(Script).to receive(:get_breakpoints).with("DEFAULT", name).and_return([1])
 
       post :lock, params: { scope: "DEFAULT", name: name, lock_id: "tab-1", contents: "puts 'opened'\n" }
 
       expect(response).to have_http_status(:ok)
-      expect(JSON.parse(response.body)["contents"]).to eq("puts 'saved'\n")
+      json = JSON.parse(response.body)
+      expect(json["contents"]).to eq("puts 'saved'\n")
+      expect(json["breakpoints"]).to eq([1])
     end
 
     it "returns no contents when the tab has the saved contents open" do

@@ -456,13 +456,16 @@ test('keeps edits made while a save is in progress', async ({
   )
   await utils.ctrlS()
   await saving
+  // Saving shows "Saving..." until 2 seconds after the save is handled
+  const saveShown = page.getByText('Saving...')
+  await expect(saveShown).toBeVisible()
   await page.keyboard.type(' # not saved')
   release()
   expect((await saved).status()).toBe(200)
   await page.unroute((url) => url.pathname === `/script-api/scripts/${file}`)
 
   // The save ended, but the edit made during it isn't saved
-  await utils.sleep(500)
+  await expect(saveShown).not.toBeVisible()
   await expect(page.locator('[data-test=filename] input')).toHaveValue(
     `${file} *`,
   )
