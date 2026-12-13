@@ -418,7 +418,7 @@ class HostInterfaceMicroservice:
             if not self.shutdown:
                 await asyncio.sleep(RECONNECT_DELAY)
 
-    async def _read_commands(self, recv):
+    async def _read_commands(self, recv: Any) -> None:
         """Read newline-delimited JSON commands (connect/disconnect) from COSMOS.
 
         Each read is coalesced to its NET final desired state: on reconnect after
@@ -426,7 +426,14 @@ class HostInterfaceMicroservice:
         stale connect/disconnect commands buffered on the (parked) control channel
         that all flush at once. Acting on each would thrash the device and spam the
         log, so we apply only the last command in the batch, and only when it
-        actually changes our desired state."""
+        actually changes our desired state. One exception: a batch that ends with
+        a connect after a disconnect, while we already want to be connected, counts
+        as a new connect request without interrupting the current session, so a
+        session that is still closing doesn't park that retry.
+
+        Args:
+            recv: The control channel's Iroh recv stream.
+        """
         buffer = b""
         while not self.shutdown:
             data = await recv.read(PUMP_CHUNK_BYTES)
@@ -458,6 +465,8 @@ class HostInterfaceMicroservice:
                 # (e.g. retrying a failed open while the device is still closing).
                 # Count it as a new request without interrupting the session.
                 self._new_connect_request()
+                if self._status_ping is not None:
+                    self._status_ping.set()  # report the cleared error promptly
 
     async def _send_status(self, send):
         """Push the interface's live status up to COSMOS: immediately on a state

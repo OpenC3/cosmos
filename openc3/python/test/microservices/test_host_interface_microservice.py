@@ -105,6 +105,19 @@ class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         return False
 
+    @staticmethod
+    async def _stop(loop_task, *blocked):
+        """Cancel the data loop, then release the device calls it left blocked.
+
+        The loop is stopped first: on Python 3.11 a cancel that arrives as a
+        device call finishes can be lost, and the loop would then wait forever
+        for the next connect request.
+        """
+        loop_task.cancel()
+        await asyncio.gather(loop_task, return_exceptions=True)
+        for event in blocked:
+            event.set()
+
     async def test_reports_a_failed_open_before_a_slow_device_close_finishes(self):
         service, endpoint, _interface, close_started, release_close = self._failing_session()
         loop_task = asyncio.create_task(service._data_loop(endpoint, "addr"))
@@ -118,9 +131,7 @@ class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status["state"], "DISCONNECTED")
             self.assertEqual(status["error"], "OSError: no such port")
         finally:
-            release_close.set()
-            loop_task.cancel()
-            await asyncio.gather(loop_task, return_exceptions=True)
+            await self._stop(loop_task, release_close)
 
     async def test_a_connect_requested_during_a_slow_close_still_starts(self):
         service, endpoint, _interface, close_started, release_close = self._failing_session()
@@ -137,9 +148,7 @@ class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
             # starts it, opening the device a second time
             self.assertTrue(await self._wait_for(lambda: service.build_interface.call_count >= 2))
         finally:
-            release_close.set()
-            loop_task.cancel()
-            await asyncio.gather(loop_task, return_exceptions=True)
+            await self._stop(loop_task, release_close)
 
     async def test_a_disconnect_and_connect_in_one_read_is_a_new_request(self):
         service, _endpoint, _interface, _close_started, _release_close = self._failing_session()
@@ -190,10 +199,7 @@ class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
             # carry it
             self.assertNotIn("error", service._status_snapshot())
         finally:
-            release_open.set()
-            hold_newer_open.set()
-            loop_task.cancel()
-            await asyncio.gather(loop_task, return_exceptions=True)
+            await self._stop(loop_task, release_open, hold_newer_open)
 
     def _control_service(self):
         service = HostInterfaceMicroservice.__new__(HostInterfaceMicroservice)
