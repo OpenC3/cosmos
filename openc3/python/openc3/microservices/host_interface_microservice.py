@@ -202,6 +202,9 @@ class HostInterfaceMicroservice:
         # in the status so COSMOS can surface the real cause. Cleared when COSMOS
         # starts a new attempt.
         self._last_error = None
+        # Counts the connect requests COSMOS has made. A session that ends only
+        # parks the host if no newer request arrived while it was cleaning up.
+        self._connect_requests = 0
         # Use the real COSMOS Logger, but only to stdout (openc3-cosmos-app forwards it
         # up to COSMOS). Never write to a (nonexistent) host Redis.
         Logger.no_store = True
@@ -346,7 +349,7 @@ class HostInterfaceMicroservice:
         """Set the state the host drives toward and report it to COSMOS.
 
         Accepting a new attempt (connected=True) clears the last error, so COSMOS
-        only sees errors from the current attempt.
+        only sees errors from the current attempt, and counts the request.
 
         Args:
             connected: True when COSMOS wants the device connected.
@@ -356,6 +359,7 @@ class HostInterfaceMicroservice:
         self._desired_connected = connected
         if connected:
             self._last_error = None
+            self._connect_requests += 1
             self._connect_event.set()
             self._disconnect_event.clear()
         else:
@@ -506,6 +510,7 @@ class HostInterfaceMicroservice:
             await self._connect_event.wait()  # wait until COSMOS requests connect
             if self.shutdown:
                 break
+            session_request = self._connect_requests
             interface = None
             connection = None
             tasks = set()
@@ -572,7 +577,11 @@ class HostInterfaceMicroservice:
             # COSMOS issues a fresh connect over the control channel. This holds
             # whether the session ended from a requested disconnect, a dropped
             # tunnel, or a device error — COSMOS drives every (re)connection.
-            self._set_desired(False)
+            # COSMOS hears of a failure before the device finishes closing, so it
+            # may already have asked again. Leave that newer request in place; the
+            # loop starts it next.
+            if self._connect_requests == session_request:
+                self._set_desired(False)
 
     def _record_error(self, error: BaseException | None) -> None:
         """Log why a session ended and report it to COSMOS right away.
