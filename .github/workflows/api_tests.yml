@@ -151,8 +151,8 @@ jobs:
           cache-suffix: ${{ matrix.python-version }}
       - name: Run unit tests
         run: |
-          uv run --frozen coverage run -m pytest ../../openc3-cosmos-script-runner-api/test/
-          uv run --frozen coverage xml -i
+          uv run --no-sync --no-build coverage run -m pytest ../../openc3-cosmos-script-runner-api/test/
+          uv run --no-sync --no-build coverage xml -i
         working-directory: openc3/python
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
