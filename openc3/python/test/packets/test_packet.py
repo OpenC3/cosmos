@@ -2760,6 +2760,17 @@ class TestPacketCustomLimits(unittest.TestCase):
         self.assertEqual(self.custom.resets, 2)  # SAFE falls back to DEFAULT
         self.assertEqual(other.resets, 1)
 
+    def test_resets_the_custom_limits_based_on_the_set_a_queued_limits_set_change_switched_to(self):
+        other = RecordingLimits()
+        self.set_custom_limits({"DEFAULT": self.custom, "TVAC": other})
+        # Changes to DEFAULT and then TVAC handled after TVAC is already current
+        self.p.clear_limits_states_without_set("TVAC", changed_to="DEFAULT")
+        self.assertEqual(self.custom.resets, 0)
+        self.assertEqual(other.resets, 1)
+        self.p.clear_limits_states_without_set("TVAC", changed_to="tvac")
+        self.assertEqual(self.custom.resets, 1)
+        self.assertEqual(other.resets, 1)
+
     def test_resets_the_custom_limits_when_changing_to_a_limits_set_with_numeric_limits(self):
         self.set_custom_limits({"TVAC": self.custom}, {"DEFAULT": [1, 2, 4, 5]})
         self.p.clear_limits_states_without_set("TVAC")

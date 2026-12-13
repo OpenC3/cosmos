@@ -1014,7 +1014,12 @@ module OpenC3
     # history from before the change.
     #
     # @param limits_set [Symbol] The new current limits set
-    def clear_limits_states_without_set(limits_set)
+    # @param changed_to [Symbol] The limits set the change being handled switched
+    #   to. When several changes are queued, an older change can be handled after
+    #   the current limits set has moved on. Its custom limits are reset based on
+    #   the set it switched to, so a set that was left and became current again
+    #   still loses its history. Defaults to limits_set.
+    def clear_limits_states_without_set(limits_set, changed_to: limits_set)
       # The limits change callback treats changes while a stored packet is being
       # processed as historical (e.g. decom doesn't update the current limits) but
       # this clear comes from the limits set change, not the last packet
@@ -1022,11 +1027,12 @@ module OpenC3
       return unless @limits_items
 
       limits_set = limits_set.to_s.upcase.intern
+      changed_to = changed_to.to_s.upcase.intern
       @stored = false
       @limits_items.each do |item|
         values = item.limits.values
         custom = item.limits.custom
-        reset_custom_limits(item, except: item.limits.resolve_set(limits_set)) if custom
+        reset_custom_limits(item, except: item.limits.resolve_set(changed_to)) if custom
         next unless values || custom
         next if values && (values[limits_set] || values[:DEFAULT])
         next if custom && (custom[limits_set] || custom[:DEFAULT])

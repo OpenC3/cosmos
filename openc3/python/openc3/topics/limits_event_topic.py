@@ -542,6 +542,10 @@ class LimitsEventTopic(Topic):
                             Logger.warn(
                                 f"Ignoring saved {limits_set} limits settings for {target_name} {packet_name} {item_name} which has custom limits"
                             )
+                            # Persistence belongs to the item rather than the limits set so it still applies
+                            saved_persistence = limits_settings.get("persistence_setting")
+                            if saved_persistence is not None:
+                                packet_item.limits.persistence_setting = int(saved_persistence)
                             continue
                         System.limits.set(
                             target_name,
@@ -686,11 +690,16 @@ class LimitsEventTopic(Topic):
                 # not switch the others back to an obsolete set.
                 System.set_limits_set(cls.current_set(scope), scope)
                 # Items don't have to define every limits set (not even DEFAULT) so clear
-                # the state of items left without limits rather than wait for their next packet
+                # the state of items left without limits rather than wait for their next packet.
+                # Custom limits history is reset based on this event's set. These packets
+                # belong only to this decom, which handles the events in order, so a set
+                # that was left and became current again before this decom caught up
+                # still loses its history.
                 limits_set = System.limits_set(scope)
+                changed_to = event.get("set") or limits_set
                 for packets in telemetry.values():
                     for packet in packets.values():
-                        packet.clear_limits_states_without_set(limits_set)
+                        packet.clear_limits_states_without_set(limits_set, changed_to=changed_to)
 
     # Update the local system based on limits events (standalone read loop).
     # Still available for non-decom consumers that need to sync limits.

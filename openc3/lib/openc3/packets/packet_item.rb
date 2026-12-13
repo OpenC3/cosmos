@@ -450,8 +450,8 @@ module OpenC3
       end
       if @limits && @limits.custom
         @limits.custom.each_key do |limits_set|
-          config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} CUSTOM #{@limits.custom_filename(limits_set)}"
-          @limits.custom_params(limits_set).each { |param| config << " #{quote_custom_param(param.to_s)}" }
+          config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} CUSTOM #{quote_custom_value(@limits.custom_filename(limits_set).to_s)}"
+          @limits.custom_params(limits_set).each { |param| config << " #{quote_custom_value(param.to_s)}" }
           config << "\n"
         end
       end
@@ -589,12 +589,14 @@ module OpenC3
 
     private
 
-    # Quote a custom limits parameter if the config parser would otherwise
-    # split it, drop it (empty), or read it as a comment (leading #)
-    def quote_custom_param(param)
-      return "\"#{param}\"" if param.empty? || param.start_with?('#')
+    # Quote a custom limits filename or parameter if the config parser would
+    # otherwise split it (whitespace), drop it (empty), read it as a comment
+    # (leading #), or strip its own quotes (leading quote). The parser doesn't
+    # unescape, so a value containing double quotes is put in single quotes.
+    def quote_custom_value(value)
+      return value unless value.empty? || value.match?(/\s/) || value.start_with?('#', '"', "'")
 
-      param.quote_if_necessary
+      value.include?('"') ? "'#{value}'" : "\"#{value}\""
     end
   end
 end

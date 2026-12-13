@@ -1833,6 +1833,18 @@ module OpenC3
           expect(other.resets).to eql 1
         end
 
+        it "resets the custom limits based on the set a queued limits set change switched to" do
+          other = custom_class.new
+          set_custom_limits({ DEFAULT: @custom, TVAC: other })
+          # Changes to DEFAULT and then TVAC handled after TVAC is already current
+          @p.clear_limits_states_without_set(:TVAC, changed_to: :DEFAULT)
+          expect(@custom.resets).to eql 0
+          expect(other.resets).to eql 1
+          @p.clear_limits_states_without_set(:TVAC, changed_to: 'tvac')
+          expect(@custom.resets).to eql 1
+          expect(other.resets).to eql 1
+        end
+
         it "resets the custom limits when changing to a limits set with numeric limits" do
           set_custom_limits({ TVAC: @custom }, { DEFAULT: [1, 2, 4, 5] })
           @p.clear_limits_states_without_set(:TVAC)

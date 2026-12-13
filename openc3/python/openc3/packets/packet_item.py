@@ -22,21 +22,25 @@ from openc3.packets.structure_item import StructureItem
 from openc3.utilities.string import quote_if_necessary, simple_formatted
 
 
-def _quote_custom_param(param: str) -> str:
-    """Quote a custom limits parameter so it parses back the same.
+def _quote_custom_value(value: str) -> str:
+    """Quote a custom limits filename or parameter so it parses back the same.
 
     The config parser would otherwise split it (whitespace), drop it (empty),
-    or read it as a comment (leading #).
+    read it as a comment (leading #), or strip its own quotes (leading quote).
+    The parser doesn't unescape, so a value containing double quotes is put in
+    single quotes.
 
     Args:
-        param: The parameter from the LIMITS keyword.
+        value: The filename or parameter from the LIMITS keyword.
 
     Returns:
-        The parameter, quoted if necessary.
+        The value, quoted if necessary.
     """
-    if param == "" or param.startswith("#"):
-        return f'"{param}"'
-    return quote_if_necessary(param)
+    if value and not re.search(r"\s", value) and not value.startswith(("#", '"', "'")):
+        return value
+    if '"' in value:
+        return f"'{value}'"
+    return f'"{value}"'
 
 
 class PacketItem(StructureItem):
@@ -500,9 +504,9 @@ class PacketItem(StructureItem):
                 config += "\n"
             if limits.custom:
                 for limits_set in limits.custom:
-                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} CUSTOM {limits.custom_filename(limits_set)}"
+                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} CUSTOM {_quote_custom_value(str(limits.custom_filename(limits_set)))}"
                     for param in limits.custom_params(limits_set):
-                        config += f" {_quote_custom_param(str(param))}"
+                        config += f" {_quote_custom_value(str(param))}"
                     config += "\n"
             if limits.response:
                 config += limits.response.to_config()

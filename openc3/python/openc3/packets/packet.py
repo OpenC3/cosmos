@@ -963,7 +963,7 @@ class Packet(Structure):
         # persisted-disabled item and each callback publishes a limits event.
         self._clear_limits_state(item)
 
-    def clear_limits_states_without_set(self, limits_set: str) -> None:
+    def clear_limits_states_without_set(self, limits_set: str, changed_to: str | None = None) -> None:
         """Clear the limits state of items which have no limits in the given limits set.
 
         Items don't have to define every limits set (not even DEFAULT) so changing
@@ -977,11 +977,17 @@ class Packet(Structure):
 
         Args:
             limits_set: The new current limits set
+            changed_to: The limits set the change being handled switched to. When
+                several changes are queued, an older change can be handled after the
+                current limits set has moved on. Its custom limits are reset based on
+                the set it switched to, so a set that was left and became current
+                again still loses its history. Defaults to limits_set.
         """
         if not self.limits_items:
             return
 
         limits_set = str(limits_set).upper()
+        changed_to = str(changed_to).upper() if changed_to is not None else limits_set
         # The limits change callback treats changes while a stored packet is being
         # processed as historical (e.g. decom doesn't update the current limits) but
         # this clear comes from the limits set change, not the last packet
@@ -992,7 +998,7 @@ class Packet(Structure):
                 values = item.limits.values
                 custom = item.limits.custom
                 if custom:
-                    self._reset_custom_limits(item, except_set=item.limits.resolve_set(limits_set))
+                    self._reset_custom_limits(item, except_set=item.limits.resolve_set(changed_to))
                 if values is None and custom is None:
                     continue
                 if values and (values.get(limits_set) is not None or values.get("DEFAULT") is not None):

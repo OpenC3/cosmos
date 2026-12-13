@@ -780,6 +780,28 @@ module OpenC3
           expect(reparsed.limits.custom[:TVAC].args).to eql ['#', '', '5']
         end
 
+        it "writes parameters with tabs or quotes so they parse again" do
+          item = parse_limits("LIMITS TVAC 1 ENABLED CUSTOM my_custom_limits.rb \"a\tb\" '\"sensor\"' \"'x' y\" it's")
+          args = ["a\tb", '"sensor"', "'x' y", "it's"]
+          expect(item.limits.custom[:TVAC].args).to eql args
+          config = item.to_config(:TELEMETRY, :BIG_ENDIAN)
+          expect(config).to include("CUSTOM my_custom_limits.rb \"a\tb\" '\"sensor\"' \"'x' y\" it's\n")
+          @pc = PacketConfig.new
+          reparsed = parse_limits(*config.lines.grep(/LIMITS/).map(&:strip))
+          expect(reparsed.limits.custom[:TVAC].args).to eql args
+        end
+
+        it "writes a filename with spaces so it parses again" do
+          item = parse_limits('LIMITS TVAC 1 ENABLED CUSTOM "limits helpers/my_custom_limits.rb" 5')
+          expect(item.limits.custom_filename(:TVAC)).to eql 'limits helpers/my_custom_limits.rb'
+          config = item.to_config(:TELEMETRY, :BIG_ENDIAN)
+          expect(config).to include("CUSTOM \"limits helpers/my_custom_limits.rb\" 5\n")
+          @pc = PacketConfig.new
+          reparsed = parse_limits(*config.lines.grep(/LIMITS/).map(&:strip))
+          expect(reparsed.limits.custom_filename(:TVAC)).to eql 'limits helpers/my_custom_limits.rb'
+          expect(reparsed.limits.custom_params(:TVAC)).to eql ['5']
+        end
+
         it "complains if the class can't be loaded" do
           expect { parse_limits('LIMITS DEFAULT 1 ENABLED CUSTOM does_not_exist_limits.rb') }.to \
             raise_error(ConfigParser::Error, /does_not_exist_limits/)

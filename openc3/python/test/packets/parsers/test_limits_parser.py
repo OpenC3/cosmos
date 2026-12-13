@@ -9,12 +9,15 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import sys
 import tempfile
 import unittest
 from unittest.mock import *
 
 from openc3.config.config_parser import ConfigParser
 from openc3.packets.packet_config import PacketConfig
+from openc3.top_level import get_class_from_module
+from openc3.utilities.string import filename_to_module
 from test.test_helper import *
 
 
@@ -798,6 +801,30 @@ class TestLimitsParserCustomLimits(unittest.TestCase):
         self.pc = PacketConfig()
         reparsed = self.parse_limits(*[line.strip() for line in config.splitlines() if "LIMITS" in line])
         self.assertEqual((reparsed.limits.custom or {})["TVAC"].args, ["#", "", "5"])
+
+    def test_writes_parameters_with_tabs_or_quotes_so_they_parse_again(self):
+        item = self.parse_limits(f'LIMITS TVAC 1 ENABLED CUSTOM {CUSTOM_FILE} "a\tb" \'"sensor"\' "\'x\' y" it\'s')
+        args = ["a\tb", '"sensor"', "'x' y", "it's"]
+        self.assertEqual((item.limits.custom or {})["TVAC"].args, args)
+        config = item.to_config("TELEMETRY", "BIG_ENDIAN")
+        self.assertIn(f'CUSTOM {CUSTOM_FILE} "a\tb" \'"sensor"\' "\'x\' y" it\'s\n', config)
+        self.pc = PacketConfig()
+        reparsed = self.parse_limits(*[line.strip() for line in config.splitlines() if "LIMITS" in line])
+        self.assertEqual((reparsed.limits.custom or {})["TVAC"].args, args)
+
+    def test_writes_a_filename_with_spaces_so_it_parses_again(self):
+        spaced_file = "limits helpers/my_custom_limits.py"
+        # Register the test class under the spaced module name rather than create the directory
+        module = sys.modules[get_class_from_module(filename_to_module(CUSTOM_FILE), "MyCustomLimits").__module__]
+        with patch.dict(sys.modules, {filename_to_module(spaced_file): module}):
+            item = self.parse_limits(f'LIMITS TVAC 1 ENABLED CUSTOM "{spaced_file}" 5')
+            self.assertEqual(item.limits.custom_filename("TVAC"), spaced_file)
+            config = item.to_config("TELEMETRY", "BIG_ENDIAN")
+            self.assertIn(f'CUSTOM "{spaced_file}" 5\n', config)
+            self.pc = PacketConfig()
+            reparsed = self.parse_limits(*[line.strip() for line in config.splitlines() if "LIMITS" in line])
+            self.assertEqual(reparsed.limits.custom_filename("TVAC"), spaced_file)
+            self.assertEqual(reparsed.limits.custom_params("TVAC"), ["5"])
 
     def test_complains_if_the_class_cant_be_loaded(self):
         with self.assertRaisesRegex(ConfigParser.Error, "does_not_exist_limits"):
