@@ -56,6 +56,21 @@ class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
         service._set_desired(True)
         self.assertNotIn("error", service._status_snapshot())
 
+    async def test_reports_a_failed_open_before_closing_the_device(self):
+        service = HostInterfaceMicroservice.__new__(HostInterfaceMicroservice)
+        service.name = "HOST"
+        service._interface = None
+        service._desired_connected = True
+        service._last_error = None
+        service._status_ping = asyncio.Event()
+
+        service._record_error(OSError("no such port"))
+        # Sent right away, while still desired=True and before the device closes
+        self.assertTrue(service._status_ping.is_set())
+        status = service._status_snapshot()
+        self.assertTrue(status["desired"])
+        self.assertEqual(status["error"], "OSError: no such port")
+
     def _control_service(self):
         service = HostInterfaceMicroservice.__new__(HostInterfaceMicroservice)
         service.name = "HOST"

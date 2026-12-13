@@ -118,10 +118,6 @@ class TestBridgeInterface(unittest.TestCase):
         self.assertIs(interface._endpoint, endpoint)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestBridgeInterfaceDeviceOpen(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         mock_redis(self)
@@ -162,6 +158,16 @@ class TestBridgeInterfaceDeviceOpen(unittest.IsolatedAsyncioTestCase):
         # Not connected yet, so the control reader must not treat this as a drop
         self.assertFalse(self.interface._connected)
 
+    async def test_raises_when_the_host_reports_an_error_before_it_parks(self):
+        # The host reports the open failure before closing the device, so a slow
+        # close (desired still True) must not leave connect() reporting CONNECTED
+        self.interface.device_open_timeout = 5.0
+        wait = asyncio.create_task(self.interface._await_device_open())
+        await self.host_status(True)
+        await self.host_status(True, error="OSError: no such port")
+        with self.assertRaisesRegex(RuntimeError, "host failed to open device: OSError: no such port"):
+            await asyncio.wait_for(wait, 1)
+
     async def test_stale_parked_status_is_not_a_failure_and_slow_opens_fall_back(self):
         self.interface.device_open_timeout = 0.05
         # Parked status from before the host accepted this attempt
@@ -179,3 +185,7 @@ class TestBridgeInterfaceDeviceOpen(unittest.IsolatedAsyncioTestCase):
     def test_device_open_timeout_option(self):
         self.interface.set_option("device_open_timeout", ["4.5"])
         self.assertEqual(self.interface.device_open_timeout, 4.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

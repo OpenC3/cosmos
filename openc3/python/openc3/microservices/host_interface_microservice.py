@@ -53,6 +53,7 @@ import signal
 import sys
 import threading
 import traceback
+from typing import Any
 
 from openc3.packets.packet import Packet
 from openc3.top_level import get_class_from_module
@@ -168,7 +169,8 @@ def _iroh_error_detail(error):
 
 
 class HostInterfaceMicroservice:
-    def __init__(self):
+    def __init__(self) -> None:
+        """Read the host microservice's configuration from the environment."""
         self.name = os.environ.get("OPENC3_MICROSERVICE_NAME", "host_interface")
         self.ticket = os.environ.get("OPENC3_BRIDGE_TICKET")
         self.channel = os.environ.get("OPENC3_BRIDGE_CHANNEL")
@@ -340,7 +342,15 @@ class HostInterfaceMicroservice:
         backstop.start()
         on_eof()
 
-    def _set_desired(self, connected):
+    def _set_desired(self, connected: bool) -> None:
+        """Set the state the host drives toward and report it to COSMOS.
+
+        Accepting a new attempt (connected=True) clears the last error, so COSMOS
+        only sees errors from the current attempt.
+
+        Args:
+            connected: True when COSMOS wants the device connected.
+        """
         if connected == self._desired_connected:
             return
         self._desired_connected = connected
@@ -445,11 +455,18 @@ class HostInterfaceMicroservice:
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._status_ping.wait(), timeout=STATUS_INTERVAL)
 
-    def _status_snapshot(self):
-        """A JSON-able snapshot of the host interface's status. `desired` is the
-        state the host is driving toward (True once it accepts COSMOS's connect,
-        False once it parks) — COSMOS uses the True->False transition to detect a
-        host self-disconnect even when the device never opened."""
+    def _status_snapshot(self) -> dict[str, Any]:
+        """Return a JSON-able snapshot of the host interface's status.
+
+        `desired` is the state the host is driving toward (True once it accepts
+        COSMOS's connect, False once it parks). COSMOS uses the True->False
+        transition to detect a host self-disconnect even when the device never
+        opened. While no device is connected, `error` holds why the current
+        attempt's session ended, until COSMOS starts the next attempt.
+
+        Returns:
+            The status, with `name`, `state` and `desired`, plus `error` when set.
+        """
         interface = self._interface
         if interface is not None:
             try:
@@ -469,7 +486,7 @@ class HostInterfaceMicroservice:
         return status
 
     # --------------------------------------------------------------------- data
-    async def _data_loop(self, endpoint, addr):
+    async def _data_loop(self, endpoint: Any, addr: Any) -> None:
         """Bridge the device to COSMOS while COSMOS wants us connected.
 
         Ordering matters: we pair the data tunnel and complete the READY/GO
@@ -478,7 +495,12 @@ class HostInterfaceMicroservice:
         NOT auto-reconnect: whatever ends a session (a requested disconnect, the
         tunnel dropping, or a device error) parks us until COSMOS issues a fresh
         connect. COSMOS is authoritative — it detects the bridge_interface
-        disconnect and re-commands us if it wants us back (req 5)."""
+        disconnect and re-commands us if it wants us back (req 5).
+
+        Args:
+            endpoint: This host's Iroh endpoint.
+            addr: The COSMOS bridge's Iroh endpoint address.
+        """
         alpn = f"{HOST_ALPN_PREFIX}{self.channel}".encode()
         while not self.shutdown:
             await self._connect_event.wait()  # wait until COSMOS requests connect
@@ -525,12 +547,10 @@ class HostInterfaceMicroservice:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done & pumps:
                     if not task.cancelled() and task.exception() is not None and not self.shutdown:
-                        self._last_error = _iroh_error_detail(task.exception())
-                        Logger.error(f"{self.name}: bridge error: {self._last_error}")
+                        self._record_error(task.exception())
             except Exception as error:
                 if not self.shutdown:
-                    self._last_error = _iroh_error_detail(error)
-                    Logger.error(f"{self.name}: bridge error: {self._last_error}")
+                    self._record_error(error)
             finally:
                 # Collect the tasks so none leaves an unretrieved exception
                 for task in tasks:
@@ -553,6 +573,20 @@ class HostInterfaceMicroservice:
             # whether the session ended from a requested disconnect, a dropped
             # tunnel, or a device error — COSMOS drives every (re)connection.
             self._set_desired(False)
+
+    def _record_error(self, error: BaseException | None) -> None:
+        """Log why a session ended and report it to COSMOS right away.
+
+        The status goes out before the device is closed, so COSMOS sees a failed
+        open even when closing the device takes longer than it waits.
+
+        Args:
+            error: The exception that ended the session.
+        """
+        self._last_error = _iroh_error_detail(error)
+        Logger.error(f"{self.name}: bridge error: {self._last_error}")
+        if self._status_ping is not None:
+            self._status_ping.set()
 
     async def _run_device_operation(self, operation, name):
         """Run blocking device/plugin lifecycle code away from the event loop."""
