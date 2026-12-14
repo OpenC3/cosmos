@@ -184,9 +184,13 @@ module OpenC3
 
     def create(update: false, force: false, queued: false)
       # Ensure there are no "." in the scope name - prevents gems accidentally becoming scope names
-      raise "Invalid scope name: #{@name}" if !/^[a-zA-Z0-9_-]+$/.match?(@name)
+      raise "Invalid scope name: #{@name}" if !/\A[a-zA-Z0-9_-]+\z/.match?(@name)
       # Double underscore is the COSMOS separator used to build microservice and topic names
       raise "Invalid scope name: #{@name} (double underscore not allowed)" if @name.include?("__")
+      # Microservice names start with the scope and Kubernetes names must start
+      # with a letter. Scopes created before this was required can still be updated.
+      raise "Invalid scope name: #{@name} (must start with a letter)" if !update and !/\A[a-zA-Z]/.match?(@name)
+
       @name = @name.upcase
       @scope = @name # Ensure @scope matches @name
       # DEFAULT runs the cluster wide microservices (NOSCOPE logging, periodic, etc)
@@ -372,6 +376,27 @@ module OpenC3
       Logger.info "Configured microservice #{microservice_name}"
     end
 
+    def deploy_limits_group_microservice(gem_path, variables, parent)
+      microservice_name = "#{@scope}__LIMITSGROUP__#{@scope}"
+      microservice = MicroserviceModel.new(**self.class.limits_group_microservice_options(@scope, @shard, parent))
+      microservice.create
+      microservice.deploy(gem_path, variables)
+      @children << microservice_name if parent
+      Logger.info "Configured microservice #{microservice_name}"
+    end
+
+    # Shared with the migration which adds the limits group microservice to existing scopes
+    def self.limits_group_microservice_options(scope, shard, parent)
+      {
+        name: "#{scope}__LIMITSGROUP__#{scope}",
+        cmd: ["ruby", "limits_group_microservice.rb", "#{scope}__LIMITSGROUP__#{scope}"],
+        work_dir: "/openc3/lib/openc3/microservices",
+        parent: parent,
+        shard: shard,
+        scope: scope
+      }
+    end
+
     def deploy_critical_cmd_microservice(gem_path, variables, parent)
       microservice_name = "#{@scope}__CRITICALCMD__#{@scope}"
       microservice = MicroserviceModel.new(
@@ -458,6 +483,9 @@ module OpenC3
 
       # Scope Cleanup Microservice
       deploy_scopecleanup_microservice(gem_path, variables, @parent)
+
+      # Limits Group Microservice publishes each target's LIMITS_GROUP packet
+      deploy_limits_group_microservice(gem_path, variables, @parent)
 
       if ENTERPRISE
         # Critical Cmd Microservice

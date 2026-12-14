@@ -65,6 +65,31 @@ module OpenC3
       expect(ThreadManager.instance).to have_received(:register).exactly(3).times
     end
 
+    it "starts no children once shutdown has started" do
+      stub_const('ARGV', [])
+      allow(ThreadManager.instance).to receive(:monitor)
+      @mm.shutdown
+      expect(Thread).not_to receive(:new)
+      expect(ThreadManager.instance).not_to receive(:register)
+      @mm.run
+      expect(ThreadManager.instance).not_to have_received(:monitor)
+    end
+
+    it "doesn't create a child whose thread starts after shutdown" do
+      # The operator can stop the process while the child threads are starting
+      stub_const('ARGV', [])
+      blocks = []
+      allow(Thread).to receive(:new) { |&block| blocks << block; double('thread') }
+      allow(ThreadManager.instance).to receive(:register)
+      allow(ThreadManager.instance).to receive(:monitor)
+      allow(ThreadManager.instance).to receive(:shutdown)
+      @mm.run
+      expect(blocks.length).to eql 3
+      @mm.shutdown
+      expect(OpenC3).not_to receive(:set_working_dir)
+      blocks.each(&:call)
+    end
+
     it "sizes the Redis connection pools for its children" do
       models = [MicroserviceModel.new(name: 'DEFAULT__DECOM__X', db_shard: 1, scope: 'DEFAULT')] * 150
       MultiMicroservice.ensure_pool_sizes(models)

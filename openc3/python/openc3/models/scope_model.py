@@ -172,8 +172,19 @@ class ScopeModel(Model):
             queued: Write through the queued store.
 
         Raises:
-            RuntimeError: If the DEFAULT scope is being disabled.
+            RuntimeError: If the scope name is invalid or the DEFAULT scope is being disabled.
         """
+        name = str(self.name)
+        # Ensure there are no "." in the scope name - prevents gems accidentally becoming scope names
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", name):
+            raise RuntimeError(f"Invalid scope name: {name}")
+        # Double underscore is the COSMOS separator used to build microservice and topic names
+        if "__" in name:
+            raise RuntimeError(f"Invalid scope name: {name} (double underscore not allowed)")
+        # Microservice names start with the scope and Kubernetes names must start
+        # with a letter. Scopes created before this was required can still be updated.
+        if not update and not re.match(r"[a-zA-Z]", name):
+            raise RuntimeError(f"Invalid scope name: {name} (must start with a letter)")
         # DEFAULT runs the cluster wide microservices (NOSCOPE logging, periodic, etc)
         if str(self.name).upper() == "DEFAULT" and not self.enabled:
             raise RuntimeError("DEFAULT scope cannot be disabled")

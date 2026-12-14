@@ -8,7 +8,7 @@ sidebar_custom_props:
 
 OpenC3 COSMOS is a container based service which does not use SSL/TLS out of the box. This guide will help you configure SSL and TLS. Learn more at the Traefik [docs](https://doc.traefik.io/traefik/routing/entrypoints/#tls).
 
-![Docker Security Diagram](/img/docker-security.png)
+![Docker Security Diagram](/img/docker-security.svg)
 
 ## Understanding SSL, TLS, and Public Key Infrastructure (PKI)
 

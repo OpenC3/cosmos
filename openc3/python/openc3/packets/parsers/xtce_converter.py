@@ -11,8 +11,6 @@
 
 import math
 import os
-from copy import deepcopy
-from typing import Any
 
 from lxml import etree  # type: ignore[import]
 
@@ -50,22 +48,13 @@ class XtceConverter:
         """
         return cls(commands, telemetry, output_dir)
 
-    def __init__(
-        self,
-        commands: dict[str, Any],
-        telemetry: dict[str, Any],
-        output_dir: str | os.PathLike[str],
-    ) -> None:
-        """Export definitions after checking for incompatible shared names.
+    def __init__(self, commands, telemetry, output_dir):
+        """Initialize and perform the XTCE conversion
 
         Args:
-            commands: Command packets keyed by target name.
-            telemetry: Telemetry packets keyed by target name.
-            output_dir: Directory in which to write XTCE files.
-
-        Raises:
-            ValueError: If a shared name would combine conflicting definitions.
-            OSError: If the output directory or files cannot be written.
+            commands (dict): Hash of all command packets keyed by target name
+            telemetry (dict): Hash of all telemetry packets keyed by target name
+            output_dir (str): Directory to write XTCE files to
         """
         os.makedirs(output_dir, exist_ok=True)
 
@@ -80,10 +69,6 @@ class XtceConverter:
             if target_name == "UNKNOWN":
                 continue
 
-            # Reject ambiguous definitions before replacing an existing export.
-            if target_name in telemetry:
-                self._get_unique(telemetry[target_name])
-
             # Reverse order of packets for the target so things are in expected order for XTCE
             self._reverse_packet_order(target_name, commands)
             self._reverse_packet_order(target_name, telemetry)
@@ -92,6 +77,10 @@ class XtceConverter:
             target_dir = os.path.join(output_dir, target_name, "cmd_tlm")
             os.makedirs(target_dir, exist_ok=True)
             filename = os.path.join(target_dir, f"{target_name.lower()}.xtce")
+
+            # Remove existing file if it exists
+            if os.path.exists(filename):
+                os.remove(filename)
 
             # Create the XTCE file for this target
             self._create_xtce_file(filename, target_name, commands, telemetry)
@@ -219,13 +208,15 @@ class XtceConverter:
                 )
                 comparison_list = etree.SubElement(restriction, f"{{{self.XTCE_NAMESPACE}}}ComparisonList")
                 for item in packet.id_items:
+                    comparison_attrs = {"parameterRef": item.name, "value": str(item.id_value)}
+                    # The value is the raw ID value. useCalibratedValue defaults to true, which
+                    # makes the value a state name for an enumerated parameter.
+                    if item.states:
+                        comparison_attrs["useCalibratedValue"] = "false"
                     etree.SubElement(
                         comparison_list,
                         f"{{{self.XTCE_NAMESPACE}}}Comparison",
-                        attrib={
-                            "parameterRef": item.name,
-                            "value": str(item.id_value),
-                        },
+                        attrib=comparison_attrs,
                     )
             else:
                 container = etree.SubElement(
@@ -235,16 +226,13 @@ class XtceConverter:
                 )
                 self._process_entry_list(container, packet, "TELEMETRY")
 
-    def _create_commands(self, root: Any, commands: dict[str, Any], target_name: str) -> None:
-        """Create command metadata with argument types scoped to each command.
+    def _create_commands(self, root, commands, target_name):
+        """Create command metadata in XTCE format
 
         Args:
-            root: XML root element.
-            commands: Command packets keyed by target.
-            target_name: Target being exported.
-
-        Raises:
-            ValueError: If generated type names have conflicting definitions or wire byte orders.
+            root: XML root element
+            commands (dict): Command packets hash
+            target_name (str): Name of the target
         """
         if target_name not in commands:
             return
@@ -253,31 +241,9 @@ class XtceConverter:
 
         # ArgumentTypeSet
         arg_type_set = etree.SubElement(cmd_meta, f"{{{self.XTCE_NAMESPACE}}}ArgumentTypeSet")
-        type_definitions = {}
-        type_items = {}
-        for packet_name, packet in commands[target_name].items():
-            prefix = f"{packet_name}_"
-            for arg in packet.sorted_items:
-                if arg.data_type == "DERIVED":
-                    continue
-                temporary = etree.Element("types")
-                self._to_xtce_type(arg, "Argument", temporary)
-                for definition in temporary[:]:
-                    definition.set("name", prefix + definition.get("name"))
-                    if definition.get("arrayTypeRef"):
-                        definition.set("arrayTypeRef", prefix + definition.get("arrayTypeRef"))
-                    name = definition.get("name")
-                    signature = self._definition_signature(definition)
-                    type_items.setdefault(name, []).append(arg)
-                    if name in type_definitions:
-                        if (
-                            self._has_unaligned_byte_order_conflict(type_items[name])
-                            or type_definitions[name] != signature
-                        ):
-                            raise ValueError(f"Command argument type '{name}' has conflicting XTCE definitions")
-                    else:
-                        type_definitions[name] = signature
-                        arg_type_set.append(definition)
+        unique_items = self._get_unique(commands[target_name])
+        for _arg_name, arg in unique_items.items():
+            self._to_xtce_type(arg, "Argument", arg_type_set)
 
         # MetaCommandSet
         meta_cmd_set = etree.SubElement(cmd_meta, f"{{{self.XTCE_NAMESPACE}}}MetaCommandSet")
@@ -308,7 +274,7 @@ class XtceConverter:
             if arg_items:
                 arg_list = etree.SubElement(arg_and_container_parent, f"{{{self.XTCE_NAMESPACE}}}ArgumentList")
                 for item in arg_items:
-                    self._to_xtce_item(item, "Argument", arg_list, prefix=f"{packet_name}_")
+                    self._to_xtce_item(item, "Argument", arg_list)
 
             # CommandContainer
             cmd_container = etree.SubElement(
@@ -342,71 +308,16 @@ class XtceConverter:
                     },
                 )
 
-    def _parameter_signature(self, item: Any) -> bytes:
-        """Describe the emitted parameter type without cosmetic descriptions.
-
-        Args:
-            item: The telemetry item whose XTCE definition will be emitted.
-
-        Returns:
-            Canonical XML containing the item's exported type semantics.
-        """
-        root = etree.Element("types")
-        self._to_xtce_type(item, "Parameter", root)
-        return self._definition_signature(root)
-
-    def _definition_signature(self, definition: Any) -> bytes:
-        """Compare emitted types with equivalent double alarm bounds normalized.
-
-        Args:
-            definition: XML containing the emitted type definition.
-
-        Returns:
-            Canonical XML with cosmetic descriptions excluded and equal numeric
-            alarm bounds shared. The exported XML remains unchanged.
-        """
-        root = deepcopy(definition)
-        for node in root.iter():
-            node.attrib.pop("shortDescription", None)
-        # Collect descriptions before removing nodes from the tree.
-        for description in root.findall(f".//{{{self.XTCE_NAMESPACE}}}LongDescription"):
-            description.getparent().remove(description)
-        # Type construction validates exact integer representability first.
-        for alarm_range in root.findall(f".//{{{self.XTCE_NAMESPACE}}}StaticAlarmRanges/*"):
-            for name, lexical in alarm_range.attrib.items():
-                value = float(lexical)
-                alarm_range.set(name, str(0.0 if value == 0 else value))
-        return etree.tostring(root, method="c14n")
-
-    def _has_unaligned_byte_order_conflict(self, items: list[Any]) -> bool:
-        """Check byte order omitted from one-byte integer XML definitions.
-
-        Args:
-            items: All occurrences sharing a generated type name.
-
-        Returns:
-            Whether an unaligned occurrence makes differing byte orders incompatible.
-        """
-        return (
-            all(item.data_type in ("INT", "UINT") and item.bit_size == 8 for item in items)
-            and any(item.bit_offset % 8 for item in items)
-            and len({item.endianness for item in items}) > 1
-        )
-
-    def _get_unique(self, packets: dict[str, Any]) -> dict[str, Any]:
-        """Share names only when emitted types and significant byte orders agree.
+    def _get_unique(self, packets):
+        """Get unique items from packets
 
         Args:
             packets (dict): Hash of packets
 
         Returns:
-            A dictionary containing one item for each equivalent definition.
-
-        Raises:
-            ValueError: If a name would merge different XTCE definitions or wire byte orders.
+            dict: Hash of unique items
         """
         unique = {}
-        origins = {}
         for _packet_name, packet in packets.items():
             for item in packet.sorted_items:
                 if item.data_type == "DERIVED":
@@ -414,23 +325,14 @@ class XtceConverter:
 
                 if item.name not in unique:
                     unique[item.name] = []
-                    origins[item.name] = []
                 unique[item.name].append(item)
-                origins[item.name].append(_packet_name)
 
         # Flatten arrays with single items, keep first for duplicates
         for item_name, unique_items in unique.items():
             if len(unique_items) <= 1:
                 unique[item_name] = unique_items[0] if unique_items else None
             else:
-                signature = self._parameter_signature(unique_items[0])
-                if self._has_unaligned_byte_order_conflict(unique_items) or any(
-                    self._parameter_signature(item) != signature for item in unique_items[1:]
-                ):
-                    raise ValueError(
-                        f"Item '{item_name}' has conflicting XTCE definitions in packets "
-                        f"{', '.join(origins[item_name])}. Give these items distinct names before exporting."
-                    )
+                # TODO: Verify all items in the array are exactly the same
                 unique[item_name] = unique_items[0]
 
         return unique
@@ -748,17 +650,15 @@ class XtceConverter:
             size_in_bits = etree.SubElement(encoding_elem, f"{{{self.XTCE_NAMESPACE}}}SizeInBits")
             etree.SubElement(size_in_bits, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = str(item.bit_size)
 
-    def _to_xtce_item(self, item: Any, param_or_arg: str, parent: Any, prefix: str = "") -> None:
-        """Create an item reference while retaining its original item name.
+    def _to_xtce_item(self, item, param_or_arg, parent):
+        """Create XTCE item reference
 
         Args:
-            item: Packet item.
-            param_or_arg: Parameter or Argument.
-            parent: Parent XML element.
-            prefix: Scope prefix for the referenced type name.
+            item: Packet item
+            param_or_arg (str): "Parameter" or "Argument"
+            parent: Parent XML element
         """
         type_ref = f"{item.name}_ArrayType" if item.array_size else f"{item.name}_Type"
-        type_ref = prefix + type_ref
         etree.SubElement(
             parent,
             f"{{{self.XTCE_NAMESPACE}}}{param_or_arg}",
@@ -840,15 +740,12 @@ class XtceConverter:
             range_set = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}ValidRangeSet")
             etree.SubElement(range_set, f"{{{self.XTCE_NAMESPACE}}}ValidRange", attrib=attrs)
 
-    def _to_xtce_limits(self, item: Any, parent: Any) -> None:
-        """Export CCSDS outside alarm ranges with equality in the alarm band.
+    def _to_xtce_limits(self, item, parent):
+        """Add limits to XTCE type
 
         Args:
             item: Packet item
             parent: Parent XML element
-
-        Raises:
-            ValueError: If an alarm threshold cannot be represented exactly.
         """
         if not item.limits or not item.limits.values:
             return
@@ -857,43 +754,15 @@ class XtceConverter:
             if limits_set == "DEFAULT":
                 alarm = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}DefaultAlarm")
                 ranges = etree.SubElement(alarm, f"{{{self.XTCE_NAMESPACE}}}StaticAlarmRanges")
-                etree.SubElement(
-                    ranges,
-                    f"{{{self.XTCE_NAMESPACE}}}WarningRange",
-                    attrib=self._alarm_range_attributes(limits_values, 1, 2),
-                )
-                etree.SubElement(
-                    ranges,
-                    f"{{{self.XTCE_NAMESPACE}}}CriticalRange",
-                    attrib=self._alarm_range_attributes(limits_values, 0, 3),
-                )
-
-    def _alarm_range_attributes(self, values: list[int | float], lower: int, upper: int) -> dict[str, str]:
-        """Represent finite thresholds exactly and leave open sides absent.
-
-        Args:
-            values: Native numeric limits.
-            lower: Lower boundary index.
-            upper: Upper boundary index.
-
-        Returns:
-            Inclusive XTCE outside-alarm attributes.
-
-        Raises:
-            ValueError: If a threshold cannot be represented without changing it.
-        """
-        attributes = {}
-        for name, index in [("minInclusive", lower), ("maxInclusive", upper)]:
-            value = values[index]
-            if (name == "minInclusive" and value == -math.inf) or (name == "maxInclusive" and value == math.inf):
-                continue
-            try:
-                represented = float(value)
-            except OverflowError as error:
-                raise ValueError(f"Alarm threshold {value} cannot be represented as an XTCE xs:double") from error
-            if isinstance(value, int) and represented != value:
-                raise ValueError(f"Integer alarm threshold {value} cannot be represented exactly as an XTCE xs:double")
-            if not math.isfinite(represented):
-                raise ValueError("Non-finite XTCE alarm threshold is not supported")
-            attributes[name] = str(value)
-        return attributes
+                # Undefined (None) limits are left out to create one sided ranges
+                for range_name, low, high in [
+                    ("WarningRange", limits_values[1], limits_values[2]),
+                    ("CriticalRange", limits_values[0], limits_values[3]),
+                ]:
+                    attrib = {}
+                    if low is not None:
+                        attrib["minInclusive"] = str(low)
+                    if high is not None:
+                        attrib["maxInclusive"] = str(high)
+                    if attrib:
+                        etree.SubElement(ranges, f"{{{self.XTCE_NAMESPACE}}}{range_name}", attrib=attrib)

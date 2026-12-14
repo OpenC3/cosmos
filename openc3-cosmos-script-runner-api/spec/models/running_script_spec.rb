@@ -10,6 +10,7 @@
 
 require "rails_helper"
 require "tempfile"
+require "openc3/script_engines/script_engine"
 
 RSpec.describe RunningScript, type: :model do
   let(:script_status) {
@@ -155,6 +156,26 @@ RSpec.describe RunningScript, type: :model do
 
       # Verify the orphaned script status was cleaned up
       expect(OpenC3::ScriptStatusModel.count(scope: "DEFAULT", type: "running")).to eq(0)
+    end
+
+    [
+      ["has never stored an offline access token", nil],
+      ["has an offline access model without a token", :empty_model],
+    ].each do |description, model_kind|
+      it "explains how to get an offline access token if the user #{description}" do
+        # Enterprise doesn't give script runner a service password, so the user's
+        # offline access token is the only way a script can authenticate
+        allow(ENV).to receive(:[]).and_call_original
+        allow(ENV).to receive(:[]).with('OPENC3_SERVICE_PASSWORD').and_return(nil)
+        model = model_kind == :empty_model ? double("model", offline_access_token: nil) : nil
+        allow(OpenC3::OfflineAccessModel).to receive(:get_model).with(name: "testuser", scope: "DEFAULT").and_return(model)
+
+        expect {
+          RunningScript.spawn("DEFAULT", "script.rb", nil, false, nil, "Test User", "testuser")
+        }.to raise_error(RuntimeError, /No offline access token for user 'testuser'.*'offline_access' realm role/)
+
+        expect(OpenC3::ScriptStatusModel.count(scope: "DEFAULT", type: "running")).to eq(0)
+      end
     end
 
     it "propagates the error cleanly if failure occurs before script status is created" do
@@ -350,6 +371,8 @@ RSpec.describe RunningScript, type: :model do
         venv_dir = "/gems/plugin_venvs/#{sanitized_name}/.venv"
         allow(File).to receive(:directory?).and_call_original
         allow(File).to receive(:directory?).with(venv_dir).and_return(true)
+        allow(File).to receive(:exist?).and_call_original
+        allow(File).to receive(:exist?).with(File.join(File.dirname(venv_dir), ".uv_managed")).and_return(true)
 
         RunningScript.spawn("DEFAULT", "INST/script.py")
 
@@ -400,6 +423,8 @@ RSpec.describe RunningScript, type: :model do
         venv_dir = "/gems/plugin_venvs/#{plugin_name}/.venv"
         allow(File).to receive(:directory?).and_call_original
         allow(File).to receive(:directory?).with(venv_dir).and_return(true)
+        allow(File).to receive(:exist?).and_call_original
+        allow(File).to receive(:exist?).with(File.join(File.dirname(venv_dir), ".uv_managed")).and_return(true)
 
         RunningScript.spawn("DEFAULT", "__TEMP__/temp_script.py", nil, false, nil, nil, nil, nil, nil, plugin_name)
 
@@ -883,6 +908,92 @@ RSpec.describe RunningScript, type: :model do
 
         expect(script_api).to receive(:start).with("other.rb", line_no: 3, bind_variables: true, complete: true)
         script_api.send(:goto, "other.rb", 3)
+      end
+
+      # A goto in a file called by start() finishes that file and returns to its
+      # caller rather than stopping the whole script
+      describe "in a file called by start" do
+        # Minimal script engine: PRINT records a line, START and GOTO call the
+        # script API, RAISE raises
+        let(:engine_class) {
+          Class.new(OpenC3::ScriptEngine) do
+            include OpenC3::Script
+
+            def lines
+              @lines ||= []
+            end
+
+            def run_line(line, _lines, _filename, line_no)
+              keyword, arg = line.strip.split(" ", 2)
+              case keyword
+              when "PRINT"
+                lines << arg
+              when "START"
+                start(arg)
+              when "GOTO"
+                # GOTO <line> or GOTO <file> <line>
+                args = arg.split(" ")
+                (args.length == 1) ? goto(args[0].to_i) : goto(args[0], args[1].to_i)
+              when "RAISE"
+                raise arg
+              else
+                raise ArgumentError, "Unknown keyword #{keyword}"
+              end
+              line_no + 1
+            end
+          end
+        }
+        let(:files) {
+          {
+            "parent.txt" => "PRINT P1\nSTART child.txt\nPRINT P3\n",
+            "child.txt" => "PRINT C1\nGOTO 4\nPRINT C3\nPRINT C4\n",
+            "marked_parent.txt" => "PRINT P1\nSTART marked_child.txt*\nPRINT P3\n",
+            "marked_child.txt" => "PRINT C1\nGOTO marked_child.txt 4\nPRINT C3\nPRINT C4\n",
+            "error_parent.txt" => "PRINT P1\nSTART error_child.txt\nPRINT P3\n",
+            "error_child.txt" => "RAISE boom\n"
+          }
+        }
+
+        before do
+          @running_script = RunningScript.new(script_status)
+          # Skip the pause, line delay, and store updates of full instrumentation
+          @running_script.use_instrumentation = false
+          @engine = engine_class.new(@running_script)
+          @running_script.script_engine = @engine
+          RunningScript.class_variable_set(:@@run_thread, Thread.current)
+          # Like the real body, ignore the '*' modified marker
+          allow(::Script).to receive(:body) { |_scope, name| files[name.chomp("*")] }
+          allow(OpenC3::ScriptStatusModel).to receive(:all).and_return([])
+          allow(@engine).to receive(:running_script_anycable_publish)
+        end
+
+        it "returns to the caller after the started file finishes" do
+          @engine.send(:start, "parent.txt")
+          expect(@engine.lines).to eq(%w[P1 C1 C4 P3])
+          expect(@running_script.start_stack).to eq([])
+          expect(script_status.state).not_to eq("completed")
+        end
+
+        it "matches a file started with the modified marker" do
+          # start("x*") runs the modified x, so goto("x", 4) must still return to the caller
+          @engine.send(:start, "marked_parent.txt")
+          expect(@engine.lines).to eq(%w[P1 C1 C4 P3])
+          expect(@running_script.start_stack).to eq([])
+        end
+
+        it "pops the start stack when the started file raises" do
+          expect { @engine.send(:start, "error_parent.txt") }.to raise_error(RuntimeError, "boom")
+          expect(@running_script.start_stack).to eq([])
+        end
+
+        it "completes the script for a goto in the top level script" do
+          # The top level script is not run by start(), so the goto ends the script
+          expect { @engine.run_text(files["child.txt"], filename: "child.txt") }.to raise_error(OpenC3::StopScript) { |error|
+            expect(error).not_to be_a(RunningScript::GotoReturnError)
+          }
+          expect(@engine.lines).to eq(%w[C1 C4])
+          expect(script_status.state).to eq("completed")
+        end
       end
     end
 

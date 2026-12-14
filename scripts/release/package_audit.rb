@@ -114,9 +114,11 @@ puts "\n*** If you update a container version re-run to ensure there aren't addi
 
 # Per-language outdated dependency prompts. Each helper enumerates outdated
 # packages and asks the user yes/no before updating that single package.
-# Gems approved in one directory are auto-approved in the following ones.
+# Gems approved or declined in one directory get the same answer in the
+# following ones. The enterprise audit reads the resulting Gemfile.locks
+# (core_gem_versions) to reuse these answers, so run this one first.
 approved_gems = {}
-%w(openc3 openc3-cosmos-cmd-tlm-api openc3-cosmos-script-runner-api).each do |dir|
+CORE_GEM_DIRS.each do |dir|
   update_outdated_gems(File.join(__dir__, '..', '..', dir), approved: approved_gems)
 end
 
@@ -140,12 +142,11 @@ base_pkgs = %w(@astrouxds/astro-web-components import-map-overrides pinia single
 # package.json (and downloads fresh when the existing file was deleted).
 check_tool_base('openc3-cosmos-init/plugins/packages/openc3-tool-base', base_pkgs, force: ENV['FORCE'] == '1')
 
+# The generator templates follow core's versions rather than being audited on
+# their own, so this has to run after update_outdated_pnpm / check_tool_base.
+sync_template_pnpm_versions
+
 File.open("openc3_package_report.txt", "w") do |file|
   file.write(summary_report)
   file.write(report)
 end
-
-# Commenting this out since the templates don't really need to be updated, and updates broke them over time
-# puts "\n\nYou can run the following, but check that the templates still work if you do:"
-# puts "cd openc3/templates/widget; pnpm install; pnpm update --interactive --latest; cd ../../.."
-# puts "cd openc3/templates/tool_vue; pnpm install; pnpm update --interactive --latest; cd ../../.."

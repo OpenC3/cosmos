@@ -52,10 +52,19 @@ export function isBinary(path) {
   return BINARY_EXTENSIONS.has(extension(path))
 }
 
-// Only procedures (and unsaved __TEMP__ scripts) are navigable
+// Target folders that hold scripts, e.g. INST/procedures/test.rb
+export const SCRIPT_FOLDERS = new Set(['procedures', 'scripts'])
+
+// Files in a target's script folders and unsaved __TEMP__ scripts
 export function isProcedure(path) {
   const [target, folder] = path.split('/')
-  return target === TEMP_FOLDER || folder === 'procedures'
+  return target === TEMP_FOLDER || SCRIPT_FOLDERS.has(folder)
+}
+
+// Files the explorer shows. By default only procedures, showAll shows
+// every file so scripts kept in other folders can be opened.
+export function isShown(path, showAll = false) {
+  return showAll || isProcedure(path)
 }
 
 // Targets to list scripts for, with __TEMP__ last
@@ -64,18 +73,16 @@ export async function loadTargets() {
   return [...response.data, TEMP_FOLDER]
 }
 
-// Procedures in a target as { path, modified }. The API marks files
-// modified on the server with a trailing '*'.
-export async function loadProcedures(target) {
+// Every file in a target as { path, modified }. The API marks files
+// modified on the server with a trailing '*'. Callers filter with isShown.
+export async function loadFiles(target) {
   const response = await Api.get('/script-api/scripts', {
     params: { target },
   })
-  return response.data
-    .map((file) => {
-      const modified = file.endsWith('*')
-      return { path: modified ? file.slice(0, -1) : file, modified }
-    })
-    .filter((file) => isProcedure(file.path))
+  return response.data.map((file) => {
+    const modified = file.endsWith('*')
+    return { path: modified ? file.slice(0, -1) : file, modified }
+  })
 }
 
 // Human friendly name for a script, e.g. my_test_suite.rb -> My Test Suite
@@ -93,18 +100,20 @@ export function displayName(path) {
 
 const LANGUAGES = { rb: 'Ruby', py: 'Python' }
 
-// Procedures shown by name in the library
-export function isListed(path) {
-  return isProcedure(path) && !isBinary(path)
+// Files shown by name in the library
+export function isListed(path, showAll = false) {
+  return isShown(path, showAll) && !isBinary(path)
 }
 
 // Describe a procedure by name and target rather than by file path
 export function toProcedure(path) {
   const [target, ...rest] = path.split('/')
   const temp = target === TEMP_FOLDER
-  // Drop the 'procedures' folder and filename, keep any subfolders.
-  // Temp scripts have no 'procedures' folder.
-  const folders = temp ? rest.slice(0, -1) : rest.slice(1, -1)
+  // Drop the script folder (e.g. 'procedures') and filename, keep any
+  // subfolders. Temp scripts and files shown by showAll from other
+  // folders have no script folder to drop.
+  const start = !temp && SCRIPT_FOLDERS.has(rest[0]) ? 1 : 0
+  const folders = rest.slice(start, -1)
   return {
     path,
     target,

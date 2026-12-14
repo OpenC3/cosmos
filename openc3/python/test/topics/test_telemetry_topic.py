@@ -22,7 +22,7 @@ from test.test_helper import mock_redis, setup_system, shard_redis
 class TestTelemetryTopic(unittest.TestCase):
     def setUp(self):
         mock_redis(self)
-        shard_patch = patch("openc3.topics.telemetry_topic.Store.db_shard_for_target", return_value=3)
+        shard_patch = patch("openc3.utilities.db_shard_resolver.DbShardResolver.for_target", return_value=3)
         shard_patch.start()
         self.addCleanup(shard_patch.stop)
 
@@ -42,22 +42,22 @@ class TestTelemetryTopic(unittest.TestCase):
         TelemetryTopic.write_packet(self.packet, scope="DEFAULT")
         self.assertEqual(write_topic.call_args.args[1]["stored"], "false")
 
-    @patch("openc3.topics.telemetry_topic.EphemeralStoreQueued.instance")
+    @patch("openc3.topics.topic.EphemeralStoreQueued.instance")
     def test_writes_to_queued_store_for_target_shard(self, instance):
         instance.return_value = MagicMock()
         TelemetryTopic.write_packet(self.packet, queued=True, scope="DEFAULT")
         instance.assert_called_once_with(db_shard=3)
-        topic, msg_hash = instance.return_value.write_topic.call_args.args
+        topic, msg_hash = instance.return_value.write_topic.call_args.args[0:2]
         self.assertEqual(topic, "DEFAULT__TELEMETRY__{TARGET}__PACKET")
         self.assertEqual(msg_hash["target_name"], "TARGET")
 
-    @patch("openc3.topics.telemetry_topic.Topic.write_topic")
-    @patch("openc3.topics.telemetry_topic.EphemeralStoreQueued.instance")
-    def test_writes_directly_to_target_shard_when_not_queued(self, instance, write_topic):
+    @patch("openc3.topics.topic.EphemeralStore.instance")
+    @patch("openc3.topics.topic.EphemeralStoreQueued.instance")
+    def test_writes_directly_to_target_shard_when_not_queued(self, queued_instance, instance):
         TelemetryTopic.write_packet(self.packet, scope="DEFAULT")
-        instance.assert_not_called()
-        self.assertEqual(write_topic.call_args.args[0], "DEFAULT__TELEMETRY__{TARGET}__PACKET")
-        self.assertEqual(write_topic.call_args.kwargs["db_shard"], 3)
+        queued_instance.assert_not_called()
+        instance.assert_called_once_with(db_shard=3)
+        self.assertEqual(instance.return_value.write_topic.call_args.args[0], "DEFAULT__TELEMETRY__{TARGET}__PACKET")
 
 
 # INST is installed on db_shard 1 while SYSTEM stays on db_shard 0

@@ -47,6 +47,31 @@ module OpenC3
         expect(AuthModel.verify_no_service('newpassword', mode: :any)).to eq(true)
       end
 
+      describe "service password" do
+        around(:each) do |example|
+          original = ENV['OPENC3_SERVICE_PASSWORD']
+          ENV['OPENC3_SERVICE_PASSWORD'] = 'servicepassword'
+          example.run
+        ensure
+          ENV['OPENC3_SERVICE_PASSWORD'] = original
+        end
+
+        it "accepts only the exact service password" do
+          expect(AuthModel.verify('servicepassword', service_only: true)).to eq(true)
+          expect(AuthModel.verify('servicepasswore', service_only: true)).to eq(false)
+          expect(AuthModel.verify('servicepassword2', service_only: true)).to eq(false)
+          expect(AuthModel.verify('', service_only: true)).to eq(false)
+          expect(AuthModel.verify(nil, service_only: true)).to eq(false)
+        end
+
+        it "compares the service password in constant time" do
+          # A plain == stops at the first differing byte, which leaks how much
+          # of a guess was right through the response time
+          expect(OpenSSL).to receive(:fixed_length_secure_compare).and_call_original
+          expect(AuthModel.verify('servicepassword', service_only: true)).to eq(true)
+        end
+      end
+
       it "self.verify" do
         expect(AuthModel.verify('badpassword')).to eq(false)
         expect(AuthModel.verify(AUTH_INITIAL_PASSWORD, no_password: false)).to eq(true)

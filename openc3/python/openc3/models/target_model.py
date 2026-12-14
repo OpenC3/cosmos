@@ -36,7 +36,7 @@ from openc3.utilities.store import Store
 # in the target are stored under the <SCOPE>__openc3cmd__<TARGET NAME> key and the
 # telemetry under the <SCOPE>__openc3tlm__<TARGET NAME> key. Any new limits sets
 # are merged into the <SCOPE>__limits_sets key as fields. Any new limits groups are
-# created under <SCOPE>__limits_groups with field name. These Redis key/fields are
+# created under <SCOPE>__limits_groups with field <TARGET NAME>__<GROUP NAME>. These Redis key/fields are
 # all removed when the undeploy method is called.
 class TargetModel(Model):
     PRIMARY_KEY = "openc3_targets"
@@ -46,6 +46,7 @@ class TargetModel(Model):
     item_map_cache = {}
     packet_cache = {}
     packet_cache_lock = threading.Lock()
+    packet_cache_pruned_at = 0.0
     sync_packet_count_data = {}
     sync_packet_count_time = None
     # Decom microservices sharing a process (a MULTI or MULTIGROUP) share these counts
@@ -83,8 +84,21 @@ class TargetModel(Model):
         packet_name: str,
         type: str = "TLM",
         scope: str = OPENC3_SCOPE,
-    ):
-        """@return [Hash] Packet hash or raises an exception"""
+    ) -> dict[str, Any]:
+        """Return a packet definition, cached for PACKET_CACHE_TIMEOUT seconds.
+
+        Args:
+            target_name: Target name.
+            packet_name: Packet name.
+            type: "TLM" or "CMD".
+            scope: Scope the target is in.
+
+        Returns:
+            The packet definition hash.
+
+        Raises:
+            RuntimeError: If the type is unknown or the packet doesn't exist.
+        """
         if type not in cls.VALID_TYPES:
             raise RuntimeError(f"Unknown type {type} for {target_name} {packet_name}")
 
@@ -105,7 +119,19 @@ class TargetModel(Model):
 
         # Store in cache
         with cls.packet_cache_lock:
-            cls.packet_cache[cache_key] = {"packet": packet, "time": time.time()}
+            now = time.time()
+            # A lookup only replaces its own entry, so without this every packet ever
+            # requested stays in memory (hundreds of MB per process on a large target)
+            if (now - cls.packet_cache_pruned_at) >= cls.PACKET_CACHE_TIMEOUT:
+                expired = [
+                    key
+                    for key, cached in cls.packet_cache.items()
+                    if (now - cached["time"]) >= cls.PACKET_CACHE_TIMEOUT
+                ]
+                for key in expired:
+                    del cls.packet_cache[key]
+                cls.packet_cache_pruned_at = now
+            cls.packet_cache[cache_key] = {"packet": packet, "time": now}
 
         return packet
 
@@ -236,9 +262,20 @@ class TargetModel(Model):
             raise RuntimeError(f"Item(s) {', '.join(not_found)} does not exist")
         return found
 
-    # @return [List<String>] All the item names for every packet in a target
     @classmethod
     def all_item_names(cls, target_name: str, type: str = "TLM", scope: str = OPENC3_SCOPE) -> list[str]:
+        """Get the item names of every packet in a target which LATEST can resolve.
+
+        The generated LIMITS_GROUP packet is left out like in build_item_to_packet_map.
+
+        Args:
+            target_name: Name of the target.
+            type: Packet type, TLM or CMD.
+            scope: Scope of the target.
+
+        Returns:
+            The sorted item names.
+        """
         items = cls._store_for_target(target_name, scope).zrange(f"{scope}__openc3tlm__{target_name}__allitems", 0, -1)
         if not items:
             return cls.rebuild_target_allitems_list(target_name, type=type, scope=scope)
@@ -246,7 +283,19 @@ class TargetModel(Model):
 
     @classmethod
     def rebuild_target_allitems_list(cls, target_name: str, type: str = "TLM", scope: str = OPENC3_SCOPE) -> list[str]:
+        """Rebuild the sorted set of item names returned by all_item_names.
+
+        Args:
+            target_name: Name of the target.
+            type: Packet type, TLM or CMD.
+            scope: Scope of the target.
+
+        Returns:
+            The sorted item names.
+        """
         for packet in cls.packets(target_name, scope=scope):
+            if type.upper() == "TLM" and packet["packet_name"] == "LIMITS_GROUP":
+                continue
             for item in packet["items"]:
                 cls.add_to_target_allitems_list(target_name, item["name"], scope=scope)
         # return the new sorted set to let redis do the sorting
@@ -291,7 +340,11 @@ class TargetModel(Model):
     @classmethod
     def build_item_to_packet_map(cls, target_name: str, scope: str = OPENC3_SCOPE):
         item_map = {}
+        # LATEST never resolves to the generated LIMITS_GROUP packet. Its items are
+        # limits groups which can share a name with an item in another packet.
         for packet in cls.packets(target_name, scope=scope):
+            if packet["packet_name"] == "LIMITS_GROUP":
+                continue
             items = packet["items"]
             for item in items:
                 item_name = item["name"]
@@ -682,9 +735,15 @@ class TargetModel(Model):
                     Logger.error(f"Invalid text present in {target_name} {packet_name} tlm packet")
                     raise e
                 json_hash = {}
+                # LATEST never resolves to the generated LIMITS_GROUP packet so its items
+                # (the limits group names) don't belong in the LATEST item list
+                add_to_allitems = packet_name != "LIMITS_GROUP"
                 for item in packet.sorted_items:
                     json_hash[item.name] = None
-                    TargetModel.add_to_target_allitems_list(target_name, item.name, scope=self.scope)
+                    if add_to_allitems:
+                        TargetModel.add_to_target_allitems_list(
+                            target_name, item.name, scope=self.scope or OPENC3_SCOPE
+                        )
                 # Use Store.hset directly instead of CvtModel.set to avoid circular dependency
                 db_shard_store.hset(
                     f"{self.scope}__tlm__{packet.target_name}",

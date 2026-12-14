@@ -40,8 +40,9 @@ module OpenC3
         expect { @l.values = [] }.to raise_error(ArgumentError, "values must be a Hash but is a Array")
       end
 
-      it "complains about Hash values without a :DEFAULT key" do
-        expect { @l.values = {} }.to raise_error(ArgumentError, "values must be a Hash with a :DEFAULT key")
+      it "allows Hash values without a :DEFAULT key" do
+        @l.values = { TVAC: [1, 2, 3, 4] }
+        expect(@l.values).to eql({ TVAC: [1, 2, 3, 4] })
       end
     end
 

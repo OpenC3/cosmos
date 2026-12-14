@@ -17,6 +17,7 @@
 
 require 'openc3/models/model'
 require 'openc3/models/db_sharded_model'
+require 'openc3/utilities/db_shard_resolver'
 
 module OpenC3
   # Stores the status about an interface. This class also implements logic
@@ -39,21 +40,12 @@ module OpenC3
 
     # Look up db_shard from the corresponding InterfaceModel or RouterModel.
     def self._lookup_db_shard(name, scope:)
-      type = _get_type
-      key = type == 'INTERFACESTATUS' ? "#{scope}__openc3_interfaces" : "#{scope}__openc3_routers"
-      json = Store.hget(key, name)
-      json ? (JSON.parse(json, allow_nan: true, create_additions: true)['db_shard'] || 0).to_i : 0
+      DbShardResolver.lookup(_get_type == 'INTERFACESTATUS' ? :interface : :router, name, scope: scope) || 0
     end
 
     # Collect all unique db_shard values from InterfaceModels or RouterModels.
     def self._collect_db_shards(scope:)
-      db_shards = Set.new([0])
-      type = _get_type
-      key = type == 'INTERFACESTATUS' ? "#{scope}__openc3_interfaces" : "#{scope}__openc3_routers"
-      Store.hgetall(key).each do |_name, json|
-        db_shards << (JSON.parse(json, allow_nan: true, create_additions: true)['db_shard'] || 0).to_i
-      end
-      db_shards
+      DbShardResolver.active_db_shards([DbShardResolver.model_key(_get_type == 'INTERFACESTATUS' ? :interface : :router, scope)])
     end
 
     # NOTE: The following three class methods are used by the ModelController

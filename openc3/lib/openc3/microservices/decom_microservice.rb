@@ -282,22 +282,27 @@ module OpenC3
       else
         packet_time = Time.now.utc
       end
-      unless value.nil?
+      if item.limits.state.nil? && item.limits.enabled && item.limits.values
+        # Items don't have to define DEFAULT so an enabled item can have no
+        # limits in the current limits set, which clears its state
+        message = "#{packet.target_name} #{packet.packet_name} #{item.name} has no #{System.limits_set} limits"
+      elsif !value.nil?
         message = "#{packet.target_name} #{packet.packet_name} #{item.name} = #{value} is #{item.limits.state}"
+        values = nil
         if item.limits.values
-          selected_limits_set = if item.limits.values.has_key?(System.limits_set)
-            System.limits_set
-          else
-            :DEFAULT
-          end
-          values = item.limits.values[selected_limits_set]
+          values = item.limits.values[System.limits_set] || item.limits.values[:DEFAULT]
+        end
+        if values
           # Check if the state is RED_LOW, YELLOW_LOW, YELLOW_HIGH, RED_HIGH, GREEN_LOW, GREEN_HIGH
           if LIMITS_STATE_INDEX[item.limits.state]
             # Directly index into the values and return the value
             message += " (#{values[LIMITS_STATE_INDEX[item.limits.state]]})"
           elsif item.limits.state == :GREEN
             # If we're green we display the green range (YELLOW_LOW - YELLOW_HIGH)
-            message += " (#{values[1]} to #{values[2]})"
+            # falling back to red when yellow is undefined and infinity when both are
+            low = values[1] || values[0] || '-Infinity'
+            high = values[2] || values[3] || 'Infinity'
+            message += " (#{low} to #{high})"
           elsif item.limits.state == :BLUE
             # If we're blue we display the blue range (GREEN_LOW - GREEN_HIGH)
             message += " (#{values[4]} to #{values[5]})"

@@ -18,6 +18,7 @@
 import contextlib
 import json
 import warnings
+from collections.abc import Sequence
 from typing import Any
 
 from openc3.api import WHITELIST
@@ -36,7 +37,7 @@ from openc3.utilities.extract import (
     extract_fields_from_tlm_text,
 )
 from openc3.utilities.questdb_client import TlmItem
-from openc3.utilities.store import Store
+from openc3.utilities.store import Store  # noqa: F401 - kept for star imports
 
 
 WHITELIST.extend(
@@ -203,6 +204,7 @@ def inject_tlm(
         RuntimeError: If the type is unknown or a CONVERTED value is not a valid state.
     """
     _tlm_reject_latest(str(packet_name).upper(), "inject_tlm")
+    _tlm_reject_read_only(str(target_name).upper(), str(packet_name).upper(), "inject_tlm")
     authorize(
         permission="tlm_set",
         target_name=target_name,
@@ -344,12 +346,11 @@ def get_tlm_buffer(*args: str, scope: str = OPENC3_SCOPE, timeout: float = 5) ->
     authorize(permission="tlm", target_name=target_name, packet_name=packet_name, scope=scope)
     model = TargetModel.packet(target_name, packet_name, scope=scope)
     if model.get("subpacket"):
-        msg_hash = DecomInterfaceTopic.get_tlm_buffer(target_name, packet_name, timeout=timeout, scope=scope)
-        return {k.decode(): v for (k, v) in msg_hash.items()}
+        # DecomInterfaceTopic.get_tlm_buffer already decodes the keys
+        return DecomInterfaceTopic.get_tlm_buffer(target_name, packet_name, timeout=timeout, scope=scope)
     else:
         topic = f"{scope}__TELEMETRY__{{{target_name}}}__{packet_name}"
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
-        msg_id, msg_hash = Topic.get_newest_message(topic, db_shard=db_shard)
+        msg_id, msg_hash = Topic.get_newest_message(topic)
         if msg_id:
             # Decode the keys for user convenience
             return {k.decode(): v for (k, v) in msg_hash.items()}
@@ -416,38 +417,46 @@ def get_tlm_available(items: list[str], manual: bool = False, scope: str = OPENC
     Raises:
         ValueError: If an item is not formatted as TGT__PKT__ITEM__TYPE.
     """
-    results = []
+    parsed = []
     for item in items:
-        item_upcase = str(item).upper()
         try:
-            target_name, orig_packet_name, item_name, value_type = item_upcase.split("__")
+            target_name, packet_name, item_name, value_type = str(item).upper().split("__")
         except ValueError:
             raise ValueError("items must be formatted as TGT__PKT__ITEM__TYPE") from None
-
+        parsed.append((target_name, packet_name, item_name, value_type))
+    # We can have a large cache_timeout of 1 because all we're trying to do is lookup a packet
+    latest_packets = _tlm_latest_packets(parsed, 1, scope)
+    # LATEST items share their candidate packets, so authorize and index each packet once
+    authorized = set()
+    packet_items_by_name = {}
+    results = []
+    for target_name, orig_packet_name, item_name, value_type in parsed:
         packet_name = orig_packet_name
         if orig_packet_name == "LATEST":
             # A LATEST item can come from any packet containing it. Report the best value
             # type and limits of any of them since the CVT falls back to the available
             # type and historical lookups check the type available in each packet.
-            # We can have a large cache_timeout of 1 because all we're trying to do is lookup a packet
-            packet_name = CvtModel.determine_latest_packet_for_item(
-                target_name, item_name, cache_timeout=1, scope=scope
-            )
+            packet_name = latest_packets[target_name][item_name]
             packet_names = _tlm_packet_names(target_name, orig_packet_name, item_name, scope)
         else:
             packet_names = [packet_name]
 
         # Authorize every packet whose definition is read below, not just the latest one
         for name in dict.fromkeys([*packet_names, packet_name]):
+            if (target_name, name) in authorized:
+                continue
             authorize(
                 permission="tlm",
                 target_name=target_name,
                 packet_name=name,
                 scope=scope,
             )
+            authorized.add((target_name, name))
 
         try:
-            item_configs = [TargetModel.packet_item(target_name, name, item_name, scope=scope) for name in packet_names]
+            item_configs = [
+                _tlm_packet_item(packet_items_by_name, target_name, name, item_name, scope) for name in packet_names
+            ]
             available_type = max(
                 (_tlm_available_value_type(item_config, item_name, value_type) for item_config in item_configs),
                 key=VALUE_TYPE_ORDER.index,
@@ -455,7 +464,7 @@ def get_tlm_available(items: list[str], manual: bool = False, scope: str = OPENC
             result_item = "__".join([target_name, orig_packet_name, item_name, available_type])
 
             # Tack on __LIMITS to notify that we have an available limits value
-            if any(item_config.get("limits", {}).get("DEFAULT") for item_config in item_configs):
+            if any(_tlm_limits_values(item_config) for item_config in item_configs):
                 result_item += "__LIMITS"
 
             results.append(result_item)
@@ -497,18 +506,17 @@ def get_tlm_values(
     Raises:
         TypeError: If items is not a non-empty list of strings.
         ValueError: If an item is not formatted as TGT__PKT__ITEM__TYPE.
+        RuntimeError: If a packet or item doesn't exist, or with start_time if the time
+            series database query fails.
     """
     if not isinstance(items, list) or len(items) == 0:
         raise TypeError("items must be array of strings: ['TGT__PKT__ITEM__TYPE', ...]")
-    packets = set()
-    cvt_items = []
-    # Index of each historical LATEST item in cvt_items => every packet containing the item
-    latest_candidates = {}
+    parsed: list[list[str] | None] = []
     for item in items:
         # get_tlm_available returns None for items which don't exist and its result is
         # passed directly here, so None is a placeholder which returns a None value
         if item is None:
-            cvt_items.append(TlmItem(None, None, None, None, None))
+            parsed.append(None)
             continue
         if not isinstance(item, str):
             raise TypeError("items must be array of strings: ['TGT__PKT__ITEM__TYPE', ...]")
@@ -517,6 +525,24 @@ def get_tlm_values(
         parts = item.upper().split("__")
         if len(parts) < 4 or len(parts) > 5:
             raise ValueError("items must be formatted as TGT__PKT__ITEM__TYPE")
+        parsed.append(parts)
+    # The packet dicts read to resolve LATEST, so the CVT lookup doesn't read them again
+    cvt_packets: dict[str, dict[str, dict[str, Any]]] = {}
+    # Historical lookups resolve LATEST per candidate packet below
+    latest_packets = (
+        {}
+        if start_time is not None
+        else _tlm_latest_packets([parts for parts in parsed if parts], cache_timeout, scope, cvt_packets)
+    )
+    packet_items_by_name = {}
+    packets = set()
+    cvt_items = []
+    # Index of each historical LATEST item in cvt_items => every packet containing the item
+    latest_candidates = {}
+    for parts in parsed:
+        if parts is None:
+            cvt_items.append(TlmItem(None, None, None, None, None))
+            continue
         target_name, packet_name, item_name, value_type = parts[0:4]
         limits = parts[4] if len(parts) == 5 else None
         if packet_name == "LATEST":
@@ -527,14 +553,14 @@ def get_tlm_values(
                 candidates = []
                 for candidate in _tlm_packet_names(target_name, packet_name, item_name, scope):
                     packets.add((target_name, candidate))
-                    candidate_item = TargetModel.packet_item(target_name, candidate, item_name, scope=scope)
-                    candidate_limits = limits if limits and candidate_item.get("limits", {}).get("DEFAULT") else None
+                    candidate_item = _tlm_packet_item(packet_items_by_name, target_name, candidate, item_name, scope)
+                    candidate_limits = limits if limits and _tlm_limits_values(candidate_item) else None
                     candidate_type = _tlm_available_value_type(candidate_item, item_name, value_type)
                     candidates.append(TlmItem(target_name, candidate, item_name, candidate_type, candidate_limits))
                 latest_candidates[len(cvt_items)] = candidates
                 cvt_items.append(TlmItem(target_name, packet_name, item_name, value_type, limits))
                 continue
-            packet_name = CvtModel.determine_latest_packet_for_item(target_name, item_name, cache_timeout, scope)
+            packet_name = latest_packets[target_name][item_name]
         # NOTE: limits is required by the historical (start_time) QuestDB lookup
         cvt_items.append(TlmItem(target_name, packet_name, item_name, value_type, limits))
         packets.add((target_name, packet_name))
@@ -547,7 +573,9 @@ def get_tlm_values(
         )
     if latest_candidates and start_time is not None:
         return _tlm_latest_history(cvt_items, latest_candidates, start_time, end_time, cache_timeout, scope)
-    return CvtModel.get_tlm_values(cvt_items, stale_time, cache_timeout, start_time, end_time, scope)
+    return CvtModel.get_tlm_values(
+        cvt_items, stale_time, cache_timeout, start_time, end_time, scope, packets=cvt_packets
+    )
 
 
 def get_all_tlm(target_name: str, scope: str = OPENC3_SCOPE) -> list[dict[str, Any]]:
@@ -719,8 +747,7 @@ def subscribe_packets(packets: list[list[str]], scope: str = OPENC3_SCOPE) -> st
             scope=scope,
         )
         topic = f"{scope}__DECOM__{{{target_name}}}__{packet_name}"
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
-        id_, _ = Topic.get_newest_message(topic, db_shard=db_shard)
+        id_, _ = Topic.get_newest_message(topic)
         result[topic] = id_ if id_ else "0-0"
 
     mylist = []
@@ -753,25 +780,14 @@ def get_packets(id: str, count: int = 1000, scope: str = OPENC3_SCOPE) -> tuple[
     # Convert it back into a dict to create a lookup
     lookup = dict(zip(items[::2], items[1::2], strict=False))
     packets = []
-    # Group topics by db_shard for multi-db_shard support
-    db_shard_groups = {}
-    for topic, offset in lookup.items():
-        target_name = Topic.target_name_from_topic(topic)
-        db_shard = Store.db_shard_for_target(target_name, scope=scope)
-        if db_shard not in db_shard_groups:
-            db_shard_groups[db_shard] = {"topics": [], "offsets": []}
-        db_shard_groups[db_shard]["topics"].append(topic)
-        db_shard_groups[db_shard]["offsets"].append(offset)
-    for db_shard, group in db_shard_groups.items():
-        for topic, topic_id, msg_hash, _ in Topic.read_topics(
-            group["topics"], group["offsets"], None, count, db_shard=db_shard
-        ):
-            lookup[topic] = topic_id  # save the new ID
-            # decode the binary string keys and values to strings
-            msg_hash = {k.decode(): v.decode() for (k, v) in msg_hash.items()}
-            json_hash = json.loads(msg_hash["json_data"])
-            msg_hash.pop("json_data")
-            packets.append(msg_hash | json_hash)
+    # Topic reads each topic from its target's db_shard. Always don't block.
+    for topic, topic_id, msg_hash, _ in Topic.read_topics(list(lookup.keys()), list(lookup.values()), None, count):
+        lookup[topic] = topic_id  # save the new ID
+        # decode the binary string keys and values to strings
+        msg_hash = {k.decode(): v.decode() for (k, v) in msg_hash.items()}
+        json_hash = json.loads(msg_hash["json_data"])
+        msg_hash.pop("json_data")
+        packets.append(msg_hash | json_hash)
     mylist = []
     for k, v in lookup.items():
         mylist += [k, v]
@@ -868,6 +884,21 @@ def _tlm_reject_latest(packet_name: str, method_name: str):
         raise RuntimeError(f"ERROR: LATEST is not supported by {method_name}(), specify a packet name")
 
 
+def _tlm_reject_read_only(target_name: str, packet_name: str, method_name: str) -> None:
+    """Reject writes to <TARGET> LIMITS_GROUP, which the limits group microservice computes.
+
+    Args:
+        target_name: Upper case target name.
+        packet_name: Upper case packet name.
+        method_name: Name of the API method, for the error message.
+
+    Raises:
+        RuntimeError: If the packet is LIMITS_GROUP.
+    """
+    if packet_name == "LIMITS_GROUP":
+        raise RuntimeError(f"ERROR: {target_name} {packet_name} is read-only and is not supported by {method_name}()")
+
+
 def _extract_target_packet_item_names(method_name: str, *args: str):
     target_name = None
     packet_name = None
@@ -912,6 +943,7 @@ def _set_tlm_process_args(
     args: tuple[Any, ...], method_name: str, cache_timeout: float = 0.1, scope: str = OPENC3_SCOPE
 ):
     target_name, packet_name, item_name, value = _set_tlm_extract_args(args, method_name)
+    _tlm_reject_read_only(target_name, packet_name, method_name)
     packet_name = _tlm_resolve_packet_name(target_name, packet_name, item_name, cache_timeout, scope)
     return target_name, packet_name, item_name, value
 
@@ -926,6 +958,7 @@ def _tlm_process_args_all_packets(args: tuple[str, ...], method_name: str, scope
 
 def _set_tlm_process_args_all_packets(args: tuple[Any, ...], method_name: str, scope: str = OPENC3_SCOPE):
     target_name, packet_name, item_name, value = _set_tlm_extract_args(args, method_name)
+    _tlm_reject_read_only(target_name, packet_name, method_name)
     return target_name, _tlm_packet_names(target_name, packet_name, item_name, scope), item_name, value
 
 
@@ -972,6 +1005,24 @@ def _tlm_resolve_packet_name(
 VALUE_TYPE_ORDER = ["RAW", "CONVERTED", "FORMATTED"]
 
 
+def _tlm_limits_values(item_config: dict[str, Any]) -> bool:
+    """Return whether an item defines limits values or change limits.
+
+    Items don't have to define the DEFAULT limits set so any limits set with
+    values (or SEQUENCE, CHANGE, STATIC change limits) counts.
+
+    Args:
+        item_config: The item definition from the packet JSON
+
+    Returns:
+        Whether the item defines limits values in any limits set or change limits
+    """
+    limits = item_config.get("limits") or {}
+    return any(
+        isinstance(values, dict) and ("red_low" in values or "change_type" in values) for values in limits.values()
+    )
+
+
 # Returns the value type available for an item given the requested value type
 def _tlm_available_value_type(item_config: dict[str, Any], item_name: str, value_type: str):
     # Must request the raw value when dealing with the reserved items
@@ -1009,12 +1060,16 @@ def _tlm_latest_history(
     # a range needs a regular item first to drive the rows. Without one keep
     # the realtime behavior of using the packet received most recently now.
     if end_time is not None and all(cvt_items[index].item_name is None for index in regular):
+        latest_packets = _tlm_latest_packets(
+            [(cvt_item.target_name, cvt_item.packet_name, cvt_item.item_name) for cvt_item in cvt_items],
+            cache_timeout,
+            scope,
+        )
         resolved = []
         for index, cvt_item in enumerate(cvt_items):
-            if cvt_item.packet_name == "LATEST":
-                packet_name = CvtModel.determine_latest_packet_for_item(
-                    cvt_item.target_name, cvt_item.item_name, cache_timeout, scope
-                )
+            # A LATEST item always has its target and item names
+            if cvt_item.packet_name == "LATEST" and cvt_item.target_name and cvt_item.item_name:
+                packet_name = latest_packets[cvt_item.target_name][cvt_item.item_name]
                 # Use the candidate so the query asks for the value type and limits that packet has
                 cvt_item = next(
                     (candidate for candidate in latest_candidates[index] if candidate.packet_name == packet_name),
@@ -1124,6 +1179,77 @@ def _tlm_newest(candidates: list[tuple[Any, Any]]):
     if not candidates:
         return None
     return max(candidates, key=lambda candidate: candidate[0])[1]
+
+
+def _tlm_latest_packets(
+    parsed: Sequence[Sequence[str | None]],
+    cache_timeout: float | None,
+    scope: str,
+    packets: dict[str, dict[str, dict[str, Any]]] | None = None,
+) -> dict[str, dict[str, str]]:
+    """Resolve the packet of every LATEST item, reading each target's candidate packets once.
+
+    Args:
+        parsed: (target_name, packet_name, item_name, ...) per item.
+        cache_timeout: Seconds a cached current value table read stays valid.
+        scope: COSMOS scope.
+        packets: Filled with the packet dicts read, keyed by target then packet name.
+
+    Returns:
+        The latest packet name keyed by target name then item name.
+
+    Raises:
+        RuntimeError: If an item doesn't exist or a packet has no current values.
+    """
+    if packets is None:
+        packets = {}
+    latest_items: dict[str, list[str]] = {}
+    for target_name, packet_name, item_name, *_ in parsed:
+        if packet_name == "LATEST" and target_name is not None and item_name is not None:
+            latest_items.setdefault(target_name, []).append(item_name)
+    return {
+        target_name: CvtModel.determine_latest_packets_for_items(
+            target_name, item_names, cache_timeout, scope, packets.setdefault(target_name, {})
+        )
+        for target_name, item_names in latest_items.items()
+    }
+
+
+def _tlm_packet_item(
+    packet_items_by_name: dict[tuple[str, str], dict[str, dict[str, Any]]],
+    target_name: str,
+    packet_name: str,
+    item_name: str,
+    scope: str,
+) -> dict[str, Any]:
+    """Return an item definition like TargetModel.packet_item, indexing each packet once.
+
+    LATEST looks up many items in the same packets, so each packet's items are
+    indexed by name in packet_items_by_name for the rest of the request.
+
+    Args:
+        packet_items_by_name: Index of the packets read so far in this request.
+        target_name: Target name.
+        packet_name: Packet name.
+        item_name: Item name.
+        scope: COSMOS scope.
+
+    Returns:
+        The item definition.
+
+    Raises:
+        RuntimeError: If the packet or item doesn't exist.
+    """
+    key = (target_name, packet_name)
+    items = packet_items_by_name.get(key)
+    if items is None:
+        packet = TargetModel.packet(target_name, packet_name, scope=scope)
+        items = {item["name"]: item for item in packet["items"]}
+        packet_items_by_name[key] = items
+    item = items.get(str(item_name))
+    if item is None:
+        raise RuntimeError(f"Item '{target_name} {packet_name} {item_name}' does not exist (TargetModel)")
+    return item
 
 
 # Expand LATEST to every packet containing the item

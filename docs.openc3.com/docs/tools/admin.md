@@ -57,12 +57,14 @@ The Packages tab shows all the Ruby gems and Python packages installed in the sy
 
 The Python packages section is organized into the following subsections:
 
-- **Cached** — Python wheels available in the UV download cache. This includes system packages (copied from the COSMOS Docker image every time the init container starts, which adds only wheels the cache does not already have) plus any packages downloaded during plugin installs. This section shows what's available for installation without network access, which is useful for planning plugin installs in airgapped environments. Uploaded `.whl` files are listed here too, but plugin installs do not use them: an upload installs right away into the plugin venv you select in the upload dialog, or into the shared folder when the dialog does not appear. To install a plugin's dependencies without network access, set `pypi_url` to a reachable PyPI mirror.
+- **Cached** — Python wheels available in the UV download cache. This includes system packages (copied from the COSMOS Docker image every time the init container starts, which adds only wheels the cache does not already have) plus any packages downloaded during plugin installs. This section shows what's available for installation without network access, which is useful for planning plugin installs in airgapped environments. Uploaded `.whl` files are listed here too, but plugin installs do not use them: an upload installs right away into the plugin venv you select in the upload dialog, or into the shared folder when the dialog does not appear. To install a plugin's dependencies without network access, build the plugin with [`offline_install`](/docs/configuration/plugins#offline-installs-with-bundled-wheels) or set `pypi_url` to a reachable PyPI mirror.
 - **Plugin venvs** — Lists each installed plugin's isolated virtual environment and the packages installed in it. Each plugin gets its own venv at `/gems/plugin_venvs/<SCOPE>__<plugin name>/.venv` (see [how the folder is named](/docs/configuration/plugins#phase-2-deploy)), so different plugins can use different versions of the same package without conflicts.
 - **Shared** — Packages in the shared `/gems/python_packages` folder, which is on the `PYTHONPATH` of scripts and plugin microservices. This section appears only when that folder has packages. They come from:
   - plugins installed before the UV per-plugin virtual environment feature was added;
   - plugins whose uv install failed and fell back to the shared folder (see [plugin Python dependencies](/docs/configuration/plugins#phase-2-deploy));
   - wheels installed with [`cli pkginstall`](/docs/getting-started/cli#pkginstall-and-pkguninstall) or the `package_install` script method, which always install here.
+
+  The shared folder can't upgrade or replace a package that is already in the system environment (`/openc3/python/.venv`). The system environment comes first on `PYTHONPATH`, so scripts and microservices keep importing the system version. The upload dialog warns when a wheel you install into the shared folder is one of these, and opens to show the warning even when there is no plugin venv to choose. To use a different version, install the wheel into a plugin venv, which comes before the system environment.
 
   Use the **Migrate to UV** button on the Plugins tab to move a plugin's dependencies into its own virtual environment.
 
@@ -91,7 +93,8 @@ When multiple plugins install different versions of the same package, the Cached
 #### Python Venv Lifecycle
 
 - A plugin's venv folder, `/gems/plugin_venvs/<SCOPE>__<plugin name>`, holds the `.venv`. For a plugin that ships a `uv.lock`, it also holds a copy of the plugin's `pyproject.toml` and `uv.lock`.
-- COSMOS writes a `.uv_managed` marker file into that folder when the uv install succeeds. Script Runner's [Python Venv selector](/docs/tools/script-runner#temp-scripts-and-the-python-venv-selector) lists only venvs that have the marker, and the **Migrate to UV** button appears for plugins that lack it.
+- COSMOS writes a `.uv_managed` marker file into that folder when the uv install succeeds. A reinstall deletes the marker before it changes the venv, so a failed reinstall leaves the venv without it. COSMOS also deletes it when it can't remove a reserved package such as `openc3` from the venv.
+- Scripts and microservices use a plugin venv only when it has the marker. The **Plugin venvs** section, the upload dialog, and Script Runner's [Python Venv selector](/docs/tools/script-runner#temp-scripts-and-the-python-venv-selector) list only venvs that have it, and the **Migrate to UV** button appears for plugins that lack it.
 - Uninstalling a plugin deletes its whole venv folder, including any packages you added to it on this tab.
 - Nothing removes wheels from the UV cache (`/gems/uv`). The **Cached** section keeps listing a wheel after the plugin that downloaded it is uninstalled.
 
@@ -142,13 +145,13 @@ COSMOS includes several built-in color themes that change the look and feel of t
 
 The available themes are:
 
-| Theme | Description |
-|-------|-------------|
+| Theme           | Description                                 |
+| --------------- | ------------------------------------------- |
 | Astro (Default) | Standard Astro dark theme with blue accents |
-| Dark Cobalt | Neutral grey with cobalt blue accent |
-| Dark Indigo | Cool grey with indigo/purple accent |
-| Dark Slate | Blue-grey with teal/cyan accent |
-| Dark Emerald | Neutral grey with emerald green accent |
+| Dark Cobalt     | Neutral grey with cobalt blue accent        |
+| Dark Indigo     | Cool grey with indigo/purple accent         |
+| Dark Slate      | Blue-grey with teal/cyan accent             |
+| Dark Emerald    | Neutral grey with emerald green accent      |
 
 The selected theme is a system-wide setting that applies to all users. After saving, each user must refresh their browser to see the updated theme.
 

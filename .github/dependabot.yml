@@ -111,13 +111,14 @@ updates:
           - minor
           - patch
 
-  # Ignore all npm updates as we have a process for uding them with package_audit.rb
+  # npm. openc3/templates is deliberately not listed: package_audit.rb syncs
+  # the generator templates to the versions openc3-cosmos-init/plugins uses,
+  # so Dependabot bumping them on their own would pull them out of step.
   - package-ecosystem: npm
     directories: # Location of package manifests
       - /openc3-cosmos-init/plugins/*
       - /playwright/*
       - /docs.openc3.com/*
-      - /openc3/templates/*
     schedule:
       interval: weekly
     ignore: # because we do extra stuff with these. See index.html in tool-base or `base_pkgs` in package_audit.rb

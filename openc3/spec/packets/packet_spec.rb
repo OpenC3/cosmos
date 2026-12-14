@@ -1300,6 +1300,114 @@ module OpenC3
         expect(callback).to_not receive(:call)
       end
 
+      context "without DEFAULT limits" do
+        before(:each) do
+          @test1 = @p.get_item("TEST1")
+          @test1.limits.values = { TVAC: [1, 2, 4, 5] }
+          @test1.limits.persistence_setting = 3
+          @p.update_limits_items_cache(@test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 10)
+        end
+
+        it "has no limits state outside the limits sets it defines" do
+          callback = double("callback")
+          expect(callback).not_to receive(:call)
+          @p.limits_change_callback = callback
+          @p.check_limits(:DEFAULT)
+          expect(@test1.limits.state).to be_nil
+          @p.check_limits(:SAFE)
+          expect(@test1.limits.state).to be_nil
+        end
+
+        it "checks the limits sets it defines" do
+          @p.check_limits(:TVAC, true)
+          expect(@test1.limits.state).to eql :RED_HIGH
+        end
+
+        it "clears the state right away when checked against a set it doesn't define" do
+          @p.check_limits(:TVAC, true)
+          callback = double("callback")
+          # Clearing ignores persistence (3) and isn't logged
+          expect(callback).to receive(:call).with(@p, @test1, :RED_HIGH, nil, false).once
+          @p.limits_change_callback = callback
+          @p.check_limits(:DEFAULT)
+          expect(@test1.limits.state).to be_nil
+          expect(@test1.limits.persistence_count).to eql 0
+        end
+
+        it "clears the state of items without the limits set" do
+          @p.append_item("test4", 16, :INT)
+          test4 = @p.get_item("TEST4")
+          test4.limits.values = { DEFAULT: [1, 2, 4, 5], TVAC: [1, 2, 4, 5] }
+          @p.update_limits_items_cache(test4)
+          @p.enable_limits("TEST4")
+          @p.write("TEST4", 10)
+          @p.check_limits(:TVAC, true)
+          expect(@test1.limits.state).to eql :RED_HIGH
+          expect(test4.limits.state).to eql :RED_HIGH
+
+          callback = double("callback")
+          expect(callback).to receive(:call).with(@p, @test1, :RED_HIGH, nil, false).once
+          @p.limits_change_callback = callback
+          @p.clear_limits_states_without_set(:SAFE)
+          expect(@test1.limits.state).to be_nil
+          # TEST4 falls back to DEFAULT so it keeps its state until its next check
+          expect(test4.limits.state).to eql :RED_HIGH
+
+          # Already cleared so the callback isn't called again
+          @p.clear_limits_states_without_set(:SAFE)
+        end
+
+        it "keeps the state of items with the limits set" do
+          @p.check_limits(:TVAC, true)
+          @p.clear_limits_states_without_set('tvac')
+          expect(@test1.limits.state).to eql :RED_HIGH
+        end
+
+        it "doesn't report the clear as stored data when the last packet was stored" do
+          @p.check_limits(:TVAC, true)
+          @p.stored = true
+          stored_in_callback = nil
+          @p.limits_change_callback = ->(packet, _item, _old, _value, _log) { stored_in_callback = packet.stored }
+          @p.clear_limits_states_without_set(:SAFE)
+          # The decom callback suppresses current limits updates for stored packets
+          expect(stored_in_callback).to be false
+          expect(@p.stored).to be true
+        end
+      end
+
+      context "with undefined (nil) limits" do
+        # A value equal to a limit is in the outer (more severe) state
+        {
+          "yellow only" => [[nil, -2, 4, nil],
+                            { -100 => :YELLOW_LOW, -2 => :YELLOW_LOW, -1 => :GREEN, 3 => :GREEN, 4 => :YELLOW_HIGH, 100 => :YELLOW_HIGH }],
+          "high only" => [[nil, nil, 4, 6],
+                          { -100 => :GREEN, 3 => :GREEN, 4 => :YELLOW_HIGH, 5 => :YELLOW_HIGH, 6 => :RED_HIGH, 100 => :RED_HIGH }],
+          "low only" => [[-4, -2, nil, nil],
+                         { -100 => :RED_LOW, -4 => :RED_LOW, -3 => :YELLOW_LOW, -2 => :YELLOW_LOW, -1 => :GREEN, 100 => :GREEN }],
+          "red only" => [[-4, nil, nil, 6],
+                         { -5 => :RED_LOW, -4 => :RED_LOW, -3 => :GREEN, 5 => :GREEN, 6 => :RED_HIGH, 7 => :RED_HIGH }],
+          "red high only" => [[nil, nil, nil, 6],
+                              { -100 => :GREEN, 5 => :GREEN, 6 => :RED_HIGH }],
+          "yellow only with green" => [[nil, -2, 4, nil, 0, 2],
+                                       { -3 => :YELLOW_LOW, -1 => :GREEN_LOW, 0 => :GREEN_LOW, 1 => :BLUE, 2 => :GREEN_HIGH, 3 => :GREEN_HIGH, 4 => :YELLOW_HIGH }],
+        }.each do |description, (values, expected)|
+          it "checks #{description} limits" do
+            @p.append_item("test4", 16, :INT)
+            test4 = @p.get_item("TEST4")
+            test4.limits.values = { DEFAULT: values }
+            @p.update_limits_items_cache(test4)
+            @p.enable_limits("TEST4")
+            expected.each do |value, state|
+              @p.write("TEST4", value)
+              @p.check_limits(:DEFAULT, true)
+              expect(test4.limits.state).to eql(state), "value #{value} was #{test4.limits.state}"
+            end
+          end
+        end
+      end
+
       context "with states" do
         it "handles states without state colors on an item with limits values" do
           test1 = @p.get_item("TEST1")

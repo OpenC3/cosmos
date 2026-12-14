@@ -114,6 +114,58 @@ class TestTsdbMicroservice(unittest.TestCase):
     @patch("openc3.utilities.questdb_client.Sender")
     @patch("openc3.utilities.questdb_client.psycopg.connect")
     @patch("openc3.microservices.microservice.System")
+    def test_shutdown_while_creating_tables_stops_without_an_error(self, mock_system, mock_psycopg, mock_sender):
+        """The operator can stop a PYMULTIGROUP while its children are still being
+        created, and shutdown closes the QuestDB client mid create_table"""
+        mock_query = Mock()
+        mock_psycopg.return_value = mock_query
+        mock_cursor = Mock()
+        mock_cursor.fetchall.return_value = []
+        mock_query.cursor.return_value.__enter__ = Mock(return_value=mock_cursor)
+        mock_query.cursor.return_value.__exit__ = Mock(return_value=False)
+
+        MicroserviceModel(
+            "DEFAULT__TSDB__INST",
+            scope="DEFAULT",
+            topics=["DEFAULT__DECOM__{INST}__HEALTH_STATUS", "DEFAULT__DECOM__{INST}__ADCS"],
+            target_names=["INST"],
+        ).create()
+
+        original = TsdbMicroservice._create_table
+        created = []
+
+        def create_table(tsdb, target_name, packet_name, topic):
+            created.append(packet_name)
+            # Shutdown runs from another thread and closes the client
+            tsdb.shutdown()
+            original(tsdb, target_name, packet_name, topic)
+
+        with patch.object(TsdbMicroservice, "_create_table", autospec=True, side_effect=create_table):
+            tsdb = TsdbMicroservice("DEFAULT__TSDB__INST")
+        # It stops creating tables once it is shut down
+        self.assertEqual(created, ["HEALTH_STATUS"])
+        self.assertIsNone(tsdb.questdb.query)
+        self.assertIsNone(tsdb.questdb.ingest)
+
+    @patch("openc3.utilities.questdb_client.Sender")
+    @patch("openc3.utilities.questdb_client.psycopg.connect")
+    @patch("openc3.microservices.microservice.System")
+    def test_shutdown_before_the_client_exists(self, mock_system, mock_psycopg, mock_sender):
+        """Shutdown can run before __init__ creates the QuestDB client"""
+        MicroserviceModel(
+            "DEFAULT__TSDB__INST",
+            scope="DEFAULT",
+            topics=["DEFAULT__DECOM__{INST}__HEALTH_STATUS"],
+            target_names=["INST"],
+        ).create()
+        tsdb = TsdbMicroservice("DEFAULT__TSDB__INST")
+        del tsdb.questdb
+        tsdb.shutdown()
+        self.assertTrue(tsdb.shutdown_complete)
+
+    @patch("openc3.utilities.questdb_client.Sender")
+    @patch("openc3.utilities.questdb_client.psycopg.connect")
+    @patch("openc3.microservices.microservice.System")
     def test_missing_hostname_env_var(self, mock_system, mock_psycopg, mock_sender):
         """Test initialization fails with missing OPENC3_TSDB_HOSTNAME"""
         del os.environ["OPENC3_TSDB_HOSTNAME"]

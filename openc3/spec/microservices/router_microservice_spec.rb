@@ -168,6 +168,23 @@ module OpenC3
       sleep 0.1 # Allow threads to exit
     end
 
+    it "clears only its own command topic on its db_shard when shut down" do
+      rm = RouterMicroservice.new("DEFAULT__ROUTER__TEST_INT")
+      router = rm.instance_variable_get(:@interface)
+      handler = RouterTlmHandlerThread.new(router, double("tlm").as_null_object, db_shard: 2, scope: "DEFAULT")
+      allow(RouterTopic).to receive(:receive_telemetry) do |*_args, **_kwargs, &block|
+        block.call("{DEFAULT__CMD}ROUTER__TEST_INT", "#{(Time.now.to_f * 1000).to_i}-0", { 'shutdown' => 'true' }, nil)
+      end
+      # rm's own handler thread (db_shard 0) also reads the stubbed topic
+      allow(RouterTopic).to receive(:clear_topics)
+      handler.run
+      # Its targets' TELEMETRY topics, which RouterTopic.topics also returns, are
+      # still being read by other microservices so they must not be trimmed
+      expect(RouterTopic).to have_received(:clear_topics).with(["{DEFAULT__CMD}ROUTER__TEST_INT"], db_shard: 2)
+      rm.shutdown
+      sleep 0.1 # Allow threads to exit
+    end
+
     it "supports router_cmd" do
       init_threads = Thread.list.count
       uservice = RouterMicroservice.new("DEFAULT__ROUTER__TEST_INT")

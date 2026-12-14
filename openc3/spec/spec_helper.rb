@@ -268,17 +268,13 @@ def mock_redis
   # allow(ConnectionPool).to receive(:new).and_return(pool)
   OpenC3::Store.instance_variable_set(:@instances, [])
   OpenC3::EphemeralStore.instance_variable_set(:@instances, [])
-  OpenC3::Store.class_variable_set(:@@db_shard_cache, {})
-  # QuestDBClient keeps its own db_shard cache
-  OpenC3::QuestDBClient.instance_variable_set(:@db_shard_cache, {}) if defined?(OpenC3::QuestDBClient)
   OpenC3::StoreQueued.instance_variable_set(:@instances, [])
   OpenC3::EphemeralStoreQueued.instance_variable_set(:@instances, [])
   OpenC3::StoreQueued.instance_variable_set(:@update_interval, nil)
   OpenC3::EphemeralStoreQueued.instance_variable_set(:@update_interval, nil)
-  # Forget target db_shards cached by a previous test (cached for a minute) so
+  # Forget db_shards cached by a previous test (cached for a minute) so
   # targets it put on a db_shard aren't looked for there
-  OpenC3::Store.class_variable_set(:@@db_shard_cache, {})
-  OpenC3::QuestDBClient.instance_variable_set(:@db_shard_cache, {}) if defined?(OpenC3::QuestDBClient)
+  OpenC3::DbShardResolver.clear_cache
   OpenC3::LimitsEventTopic.clear_active_db_shards_cache if defined?(OpenC3::LimitsEventTopic)
   require 'openc3/models/auth_model'
   OpenC3::AuthModel.set($openc3_password, nil)
@@ -302,7 +298,7 @@ def mock_redis_db_shards
   OpenC3::EphemeralStore.instance_variable_set(:@instances, [])
   OpenC3::StoreQueued.instance_variable_set(:@instances, [])
   OpenC3::EphemeralStoreQueued.instance_variable_set(:@instances, [])
-  OpenC3::Store.class_variable_set(:@@db_shard_cache, {})
+  OpenC3::DbShardResolver.clear_cache
   OpenC3::LimitsEventTopic.clear_active_db_shards_cache if defined?(OpenC3::LimitsEventTopic)
   require 'openc3/models/auth_model'
   OpenC3::AuthModel.set($openc3_password, nil)
@@ -314,7 +310,7 @@ end
 # reads the target json from db_shard 0)
 def set_target_db_shard(target_name, db_shard, scope: 'DEFAULT')
   OpenC3::Store.instance(db_shard: 0).hset("#{scope}__openc3_targets", target_name, JSON.generate({ 'name' => target_name, 'db_shard' => db_shard }))
-  OpenC3::Store.class_variable_set(:@@db_shard_cache, {})
+  OpenC3::DbShardResolver.clear_cache
   OpenC3::LimitsEventTopic.clear_active_db_shards_cache if defined?(OpenC3::LimitsEventTopic)
 end
 

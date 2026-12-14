@@ -26,7 +26,7 @@ RSpec.describe StreamingThread, type: :model do
   describe "redis_thread_body" do
     it "reads with a count bounded by the batch size" do
       thread = StreamingThread.new(streaming_api, collection, 25)
-      expect(OpenC3::Topic).to receive(:read_topics).with([topic], ["0-0"], anything, 25, db_shard: 0).and_return({ topic => [["1-0", {}]] })
+      expect(OpenC3::Topic).to receive(:read_topics).with([topic], ["0-0"], 500, 25).and_return({ topic => [["1-0", {}]] })
       thread.redis_thread_body
     end
 
@@ -52,6 +52,51 @@ RSpec.describe StreamingThread, type: :model do
       thread.redis_thread_body
       expect(object.offset).to eql "6-0"
       expect(thread.instance_variable_get(:@last_tsdb_times)).to eql({ topic => 100 })
+    end
+  end
+
+  describe "start" do
+    # QuestDBClient connections are thread-local, so the thread's own connection
+    # stays open after the thread ends until GC collects it, unless the thread closes it
+    let(:conn) { instance_double(PG::Connection, finished?: false, "type_map_for_results=": nil) }
+
+    before do
+      allow(PG::BasicTypeMapForResults).to receive(:new).and_return(nil)
+      allow(PG::Connection).to receive(:new).and_return(conn)
+      allow(streaming_api).to receive(:complete_thread)
+    end
+
+    # Runs one pass that opens a QuestDB connection, as tsdb_thread_body does
+    def run_logged_thread
+      thread = LoggedStreamingThread.new(streaming_api, collection, scope: "DEFAULT", token: nil)
+      allow(thread).to receive(:thread_body) do
+        OpenC3::QuestDBClient.connection(db_shard: 0)
+        yield if block_given?
+        thread.stop
+      end
+      thread.start
+      expect(thread.join(5)).to be true
+      thread
+    end
+
+    it "closes the thread's QuestDB connection when a LoggedStreamingThread finishes" do
+      expect(conn).to receive(:finish)
+      thread = run_logged_thread
+      expect(streaming_api).to have_received(:complete_thread).with(thread)
+    end
+
+    it "closes the thread's QuestDB connection when a LoggedStreamingThread dies" do
+      allow(OpenC3::Logger).to receive(:error)
+      expect(conn).to receive(:finish)
+      thread = run_logged_thread { raise "boom" }
+      expect(streaming_api).to have_received(:complete_thread).with(thread)
+    end
+
+    it "still completes the thread if closing the QuestDB connection fails" do
+      allow(OpenC3::Logger).to receive(:error)
+      expect(conn).to receive(:finish).and_raise(PG::ConnectionBad, "gone")
+      thread = run_logged_thread
+      expect(streaming_api).to have_received(:complete_thread).with(thread)
     end
   end
 end

@@ -103,6 +103,9 @@ test('gets help info', async ({ page, utils }) => {
 
 test('gets details with right click', async ({ page, utils }) => {
   await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
+  // The derived items come first and the table is virtualized, so search for
+  // TEMP1 since it might not be rendered
+  await page.locator('[data-test="search"] input').fill('TEMP1')
   await page
     .getByRole('cell', { name: 'TEMP1', exact: true })
     .locator('xpath=..') // parent row
@@ -127,9 +130,9 @@ test('gets details with right click', async ({ page, utils }) => {
   await page.locator('[data-test="notifications"]').click({ force: true })
   await expect(detailsDialog).not.toBeVisible()
 
-  // Scroll to the top to allow better right click
-  await page.mouse.wheel(0, 0)
-  await utils.sleep(100)
+  // PACKET_TIMESECONDS is near the end of the packet, so search for it: the
+  // table is virtualized and doesn't render rows far outside the view
+  await page.locator('[data-test="search"] input').fill('PACKET_TIMESECONDS')
   await page
     .getByRole('row', { name: 'PACKET_TIMESECONDS' })
     .locator('[data-test="value"]')
@@ -149,10 +152,12 @@ test('gets details with right click', async ({ page, utils }) => {
   await page.keyboard.press('Escape')
   await expect(detailsDialog).not.toBeVisible()
 
-  // CCSDSSEQCNT has SEQUENCE change limits but is an ignored item
+  // CCSDSSEQCNT has SEQUENCE change limits but is an ignored item. It comes
+  // after the derived items so search for it like PACKET_TIMESECONDS above.
   await page.locator('[data-test=packet-viewer-view]').click()
   await page.locator('text=Show Ignored').click()
   await page.locator('[data-test=packet-viewer-view]').click()
+  await page.locator('[data-test="search"] input').fill('CCSDSSEQCNT')
   await page
     .getByRole('cell', { name: 'CCSDSSEQCNT', exact: true })
     .locator('xpath=..') // parent row
@@ -196,6 +201,7 @@ test('gets details with right click', async ({ page, utils }) => {
   await page.keyboard.press('Escape')
   await expect(detailsDialog).not.toBeVisible()
   await page.unroute('**/openc3-api/api')
+  await page.locator('[data-test="search"] input').clear()
   await page.locator('[data-test=packet-viewer-view]').click()
   await page.locator('text=Show Ignored').click()
   await page.locator('[data-test=packet-viewer-view]').click()
@@ -313,6 +319,8 @@ test('stops polling a removed target and resumes when it returns', async ({
     timeout: RECOVERY_TIMEOUT,
   })
   await page.waitForRequest(isPacketPoll)
+  // TEMP1 might not be rendered in the virtualized table so search for it
+  await page.locator('[data-test="search"] input').fill('TEMP1')
   await matchItem(page, 'TEMP1', /\d+/)
 })
 
@@ -353,6 +361,8 @@ test('stops polling a removed packet and resumes when it returns', async ({
   await expect(unavailableAlert(page)).not.toBeVisible({
     timeout: RECOVERY_TIMEOUT,
   })
+  // TEMP1 might not be rendered in the virtualized table so search for it
+  await page.locator('[data-test="search"] input').fill('TEMP1')
   await matchItem(page, 'TEMP1', /\d+/)
 })
 
@@ -730,6 +740,45 @@ test('searches items despite typos', async ({ page }) => {
     page.locator('tr:has(td div:text-is("TEMP1_MEGA"))'),
   ).toBeVisible()
   await expect(page.locator('tr:has(td div:text-is("TEMP1"))')).toHaveCount(0)
+})
+
+test('lists the item whose full name is typed first', async ({ page }) => {
+  await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
+  await expect(
+    page.locator('tr:has(td div:text-is("TEMP1_MEGA"))'),
+  ).toBeVisible()
+
+  // Names containing TEMP1 still show, but not TEMP2, which is only a typo
+  // away
+  await page.locator('[data-test="search"] input').fill('temp1')
+  await expect(
+    page
+      .locator('tr:has(td:nth-child(2))')
+      .nth(0)
+      .locator('td div:text-is("TEMP1")'),
+  ).toBeVisible()
+  await expect(
+    page.locator('tr:has(td div:text-is("TEMP1_MEGA"))'),
+  ).toBeVisible()
+  await expect(page.locator('tr:has(td div:text-is("TEMP2"))')).toHaveCount(0)
+})
+
+test('allows typos only when nothing matches as typed', async ({ page }) => {
+  await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
+  await expect(
+    page.locator('tr:has(td div:text-is("TEMP1_MEGA"))'),
+  ).toBeVisible()
+
+  // TEMP1HIGH and TEMP1_MEGA are each a typo away from temp1m, but
+  // TEMP1MAX, TEMP1MIN and TEMP1MEAN contain it as typed
+  await page.locator('[data-test="search"] input').fill('temp1m')
+  await expect(page.locator('tr:has(td div:text-is("TEMP1MAX"))')).toBeVisible()
+  await expect
+    .poll(() => page.locator('tr:has(td:nth-child(2))').count())
+    .toEqual(3)
+  await expect(page.locator('tr:has(td div:text-is("TEMP1HIGH"))')).toHaveCount(
+    0,
+  )
 })
 
 test('searches item names rather than values', async ({ page }) => {

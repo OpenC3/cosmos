@@ -14,6 +14,7 @@ import os
 from openc3.environment import OPENC3_SCOPE
 from openc3.io.json_api_object import JsonApiObject
 from openc3.utilities.authentication import authentication_from_environment
+from openc3.utilities.kubernetes_name import service_name
 
 
 class JsonApi:
@@ -82,9 +83,10 @@ class JsonApi:
         else:
             if os.environ.get("KUBERNETES_SERVICE_HOST"):
                 if not hostname:
-                    hostname = f"{scope}__USER__{microservice_name}"
-                hostname = hostname.lower().replace("__", "-").replace("_", "-")
-                return f"{schema}://{hostname}-service:{int(port)}{prefix}"
+                    # Uppercase like the name MicroserviceModel.handle_config stores, since
+                    # the hash in a hashed Kubernetes name depends on case
+                    hostname = f"{scope}__USER__{microservice_name}".upper()
+                return f"{schema}://{service_name(hostname)}:{int(port)}{prefix}"
             else:
                 if not hostname:
                     hostname = "openc3-operator"

@@ -152,6 +152,25 @@ module OpenC3
         expect { model.create() }.to_not raise_error
         expect(ScopeModel.names()).to include("GOOD_SCOPE")
       end
+
+      it "raises unless the scope name starts with a letter" do
+        %w(1SAT _SAT -SAT).each do |name|
+          expect { ScopeModel.new(name: name).create() }.to raise_error(/Invalid scope name: #{name} \(must start with a letter\)/)
+        end
+        expect(ScopeModel.names()).to_not include("1SAT")
+      end
+
+      it "raises on a newline in the scope name" do
+        expect { ScopeModel.new(name: "GOOD\nBAD").create() }.to raise_error(/Invalid scope name/)
+      end
+
+      it "still updates a scope created before scope names had to start with a letter" do
+        Store.hset('openc3_scopes', '1SAT', JSON.generate({ 'name' => '1SAT' }))
+        model = ScopeModel.get_model(name: "1SAT")
+        model.text_log_cycle_time = 100
+        expect { model.update() }.to_not raise_error
+        expect(ScopeModel.get_model(name: "1SAT").text_log_cycle_time).to eql 100
+      end
     end
 
     describe "enabled" do
@@ -223,6 +242,12 @@ module OpenC3
         # Ensure scope_model creates the UNKNOWN target and streams
         target = TargetModel.get(name: "UNKNOWN", scope: "DEFAULT")
         expect(target["name"]).to eql "UNKNOWN"
+        # and the limits group microservice which publishes each target's LIMITS_GROUP under SCOPEMULTI
+        limits_group = MicroserviceModel.get_model(name: "DEFAULT__LIMITSGROUP__DEFAULT", scope: "DEFAULT")
+        expect(limits_group.cmd).to eql ["ruby", "limits_group_microservice.rb", "DEFAULT__LIMITSGROUP__DEFAULT"]
+        expect(limits_group.parent).to eql "DEFAULT__SCOPEMULTI__DEFAULT"
+        multi = MicroserviceModel.get_model(name: "DEFAULT__SCOPEMULTI__DEFAULT", scope: "DEFAULT")
+        expect(multi.cmd).to include("DEFAULT__LIMITSGROUP__DEFAULT")
         # Every scope gets a DEFAULT bridge_microservice (the Iroh hub)
         bridge = MicroserviceModel.get_model(name: "DEFAULT__BRIDGE__DEFAULT", scope: "DEFAULT")
         expect(bridge).to_not be_nil

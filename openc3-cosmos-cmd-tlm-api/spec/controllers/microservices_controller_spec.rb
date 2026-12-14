@@ -197,6 +197,26 @@ RSpec.describe MicroservicesController, type: :controller do
       expect(controller.logger).to have_received(:warn).exactly(5).times
     end
 
+    it "routes to the service a microservice is created with on Kubernetes" do
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with("OPENC3_OPERATOR_HOSTNAME").and_return(nil)
+      allow(ENV).to receive(:[]).with("KUBERNETES_SERVICE_HOST").and_return("10.0.0.1")
+      # A name too long to take the service suffix, so the operator creates the
+      # service with a hashed name
+      name = "DEFAULT__USER__#{'A' * 48}"
+      store = OpenC3::MicroserviceModel.store
+      store.hset(OpenC3::MicroserviceModel::PRIMARY_KEY, name, JSON.generate({ "name" => name, "prefix" => "/myapi", "ports" => [[7791, "TCP"]] }))
+
+      get :traefik
+
+      expect(response).to have_http_status(:ok)
+      services = JSON.parse(response.body)["http"]["services"]
+      url = services["DEFAULT__MICROSERVICE__MICRO1"]["loadBalancer"]["servers"][0]["url"]
+      expect(url).to eq("http://default-microservice-micro1-service:8080")
+      url = services[name]["loadBalancer"]["servers"][0]["url"]
+      expect(url).to eq("http://default-user-#{'a' * 33}-6355bb1e-service:7791")
+    end
+
     it "rejects creating a microservice with a reserved prefix" do
       json = { "name" => "DEFAULT__USER__FILES_API", "prefix" => "files/myapi", "ports" => [[7791, "http"]] }.to_json
       post :create, params: { scope: "DEFAULT", json: json }

@@ -11,20 +11,31 @@
 
 import json
 import time
+from typing import TYPE_CHECKING, Any
 
 from openc3.top_level import CriticalCmdError, HazardousError
 from openc3.topics.topic import Topic
 from openc3.utilities.json import JsonEncoder
-from openc3.utilities.store import Store
-from openc3.utilities.store_queued import EphemeralStoreQueued
 from openc3.utilities.time import to_nsec_from_epoch
+
+
+if TYPE_CHECKING:
+    from openc3.packets.packet import Packet
 
 
 class CommandTopic(Topic):
     COMMAND_ACK_TIMEOUT_S = 30
 
     @classmethod
-    def write_packet(cls, packet, scope):
+    def write_packet(cls, packet: "Packet", scope: str) -> None:
+        """Write a command packet's buffer to its COMMAND topic.
+
+        The topic is written on the target's db_shard through EphemeralStoreQueued.
+
+        Args:
+            packet: The command packet.
+            scope: Scope name.
+        """
         topic = f"{scope}__COMMAND__{{{packet.target_name}}}__{packet.packet_name}"
         msg_hash = {
             "time": to_nsec_from_epoch(packet.packet_time),
@@ -37,19 +48,33 @@ class CommandTopic(Topic):
         }
         if packet.extra:
             msg_hash["extra"] = json.dumps(packet.extra, cls=JsonEncoder)
-        db_shard = Store.db_shard_for_target(packet.target_name, scope=scope)
         minid = Topic.log_stream_safety_minid(packet.target_name, "CMD", scope)
-        EphemeralStoreQueued.instance(db_shard=db_shard).write_topic(topic, msg_hash, minid=minid)
+        Topic.write_topic(topic, msg_hash, minid=minid, queued=True)
 
     @classmethod
-    def send_command(cls, command, timeout, scope, obfuscated_items=None):
+    def send_command(
+        cls,
+        command: dict[str, Any],
+        timeout: float | None,
+        scope: str,
+        obfuscated_items: list[str] | None = None,
+    ) -> dict[str, Any]:
         """Send a command to a target.
 
         Args:
             command: Command hash structure to be written to a topic
             timeout: Timeout in seconds. Set to 0 or negative for fire-and-forget mode (no ACK waiting).
+                None uses COMMAND_ACK_TIMEOUT_S.
             scope: COSMOS scope
             obfuscated_items: List of obfuscated items
+
+        Returns:
+            The command hash.
+
+        Raises:
+            HazardousError: If the command is hazardous.
+            CriticalCmdError: If the command is critical and needs approval.
+            RuntimeError: If the command fails or isn't acked before the timeout.
         """
         if obfuscated_items is None:
             obfuscated_items = []
@@ -62,8 +87,6 @@ class CommandTopic(Topic):
         if extra is not None:
             command["extra"] = json.dumps(extra, cls=JsonEncoder)
 
-        db_shard = Store.db_shard_for_target(command["target_name"], scope=scope)
-
         # Fire-and-forget mode: skip ACK waiting when timeout <= 0
         if timeout <= 0:
             Topic.write_topic(
@@ -71,7 +94,6 @@ class CommandTopic(Topic):
                 command,
                 "*",
                 100,
-                db_shard=db_shard,
             )
             command["cmd_params"] = cmd_params  # Restore the original cmd_params dict
             if extra is not None:
@@ -79,20 +101,19 @@ class CommandTopic(Topic):
             return command
 
         ack_topic = f"{{{scope}__ACKCMD}}TARGET__{command['target_name']}"
-        Topic.update_topic_offsets([ack_topic], db_shard=db_shard)
+        Topic.update_topic_offsets([ack_topic])
         cmd_id = Topic.write_topic(
             f"{{{scope}__CMD}}TARGET__{command['target_name']}",
             command,
             "*",
             100,
-            db_shard=db_shard,
         )
         command["cmd_params"] = cmd_params  # Restore the original cmd_params dict
         if extra is not None:
             command["extra"] = extra
         start_time = time.time()
         while (time.time() - start_time) < timeout:
-            for _, _, msg_hash, _ in Topic.read_topics([ack_topic], db_shard=db_shard):
+            for _, _, msg_hash, _ in Topic.read_topics([ack_topic]):
                 if msg_hash[b"id"] == cmd_id:
                     result = msg_hash[b"result"].decode()
                     if result == "SUCCESS":

@@ -20,6 +20,7 @@ require 'openc3/models/process_status_model'
 # require 'openc3/models/scope_model' # Circular require
 require 'openc3/utilities/logger'
 require 'socket'
+require 'securerandom'
 
 module OpenC3
   class ProcessManagerProcess < OperatorProcess
@@ -40,6 +41,12 @@ module OpenC3
     def start
       super()
       if @process
+        # Host and pid alone aren't unique: a restarted container keeps its
+        # hostname and pids start low again, so a status from before the
+        # restart (kept for CLEANUP_CYCLE_SECONDS) can have the same name.
+        # Keep two underscore-separated parts first because
+        # ProcessStatusController#show treats an id with '__' as a name.
+        @name = "#{@name}__#{SecureRandom.hex(4)}"
         @status = ProcessStatusModel.new(name: @name, process_type: @process_type, detail: @detail, state: "Running", scope: @scope)
         @status.create
       end

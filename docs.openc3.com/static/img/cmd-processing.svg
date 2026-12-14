@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 720" width="1000" height="720" role="img" aria-labelledby="title desc">
+  <title id="title">COSMOS command processing chain</title>
+  <desc id="desc">Commands from a script, a tool, or an API call go to the CmdTlmApi Server, optionally through a command queue that holds and releases them. The server publishes the command on the CMD topic to the Interface Microservice, which builds the command with its accessor and write conversions, passes it through the interface protocols, and writes it to the target. After the write, the Interface Microservice publishes the raw packet to the Command Log Microservice, which stores log files in bucket storage, and the decommutated packet to the TSDB Microservice, which stores values in QuestDB.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #1e293b; text-anchor: middle; }
+      .card { fill: #ffffff; stroke: #475569; stroke-width: 1.5; }
+      .card-opt { fill: #ffffff; stroke: #64748b; stroke-width: 1.5; stroke-dasharray: 6 4; }
+      .actor { fill: #f1f5f9; stroke: #475569; stroke-width: 1.5; stroke-dasharray: 6 4; }
+      .store { fill: #f8fafc; stroke: #475569; stroke-width: 1.5; }
+      .name { font-size: 14px; font-weight: 600; }
+      .sub { font-size: 12px; fill: #475569; }
+      .group-core { fill: #eff6ff; stroke: #1d4ed8; stroke-width: 1.5; }
+      .tab { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; fill: #ffffff; }
+      .link { fill: none; stroke: #475569; stroke-width: 1.75; }
+      .uses { fill: none; stroke: #64748b; stroke-width: 1.5; stroke-dasharray: 5 4; }
+      .label { font-size: 12px; fill: #334155; }
+    </style>
+  </defs>
+
+  <rect width="1000" height="720" rx="12" fill="#ffffff"/>
+
+  <rect x="20" y="14" width="300" height="22" rx="11" fill="#1d4ed8"/>
+  <text class="tab" x="170" y="29">COSMOS COMMAND PROCESSING CHAIN</text>
+
+  <!-- Command sources -->
+  <rect class="actor" x="290" y="56" width="180" height="56" rx="28"/>
+  <text class="name" x="380" y="80">Script</text>
+  <text class="sub" x="380" y="97">Script Runner</text>
+  <rect class="actor" x="530" y="56" width="180" height="56" rx="28"/>
+  <text class="name" x="620" y="80">Tool</text>
+  <text class="sub" x="620" y="97">Command Sender</text>
+  <rect class="actor" x="770" y="56" width="180" height="56" rx="28"/>
+  <text class="name" x="860" y="80">API Call</text>
+  <text class="sub" x="860" y="97">JSON-RPC</text>
+
+  <path class="link" d="M380,112 V136 H600 V158" marker-end="url(#arrow)"/>
+  <path class="link" d="M620,112 V158" marker-end="url(#arrow)"/>
+  <path class="link" d="M860,112 V136 H640 V158" marker-end="url(#arrow)"/>
+
+  <!-- API server and optional queue -->
+  <rect class="card" x="520" y="160" width="200" height="64" rx="8"/>
+  <text class="name" x="620" y="187">CmdTlmApi Server</text>
+  <text class="sub" x="620" y="205">Authorizes &amp; routes</text>
+
+  <path class="uses" d="M722,182 L778,182" marker-end="url(#arrow)"/>
+  <path class="uses" d="M778,204 L722,204" marker-end="url(#arrow)"/>
+  <text class="label" x="750" y="175">hold</text>
+  <text class="label" x="750" y="220">release</text>
+  <rect class="card-opt" x="780" y="160" width="190" height="64" rx="8"/>
+  <text class="name" x="875" y="187">Command Queue</text>
+  <text class="sub" x="875" y="205">Optional</text>
+
+  <path class="link" d="M620,224 V277" marker-end="url(#arrow)"/>
+  <text class="label" x="630" y="256" style="text-anchor:start">CMD topic</text>
+
+  <!-- Interface microservice -->
+  <rect class="group-core" x="440" y="290" width="360" height="310" rx="12"/>
+  <rect x="508" y="279" width="224" height="22" rx="11" fill="#1d4ed8"/>
+  <text class="tab" x="620" y="294">INTERFACE MICROSERVICE</text>
+
+  <rect class="card" x="480" y="316" width="280" height="64" rx="8"/>
+  <text class="name" x="620" y="343">Build command</text>
+  <text class="sub" x="620" y="361">Accessor · write conversions</text>
+  <path class="link" d="M620,380 V406" marker-end="url(#arrow)"/>
+  <rect class="card" x="480" y="408" width="280" height="64" rx="8"/>
+  <text class="name" x="620" y="435">Protocols</text>
+  <text class="sub" x="620" y="453">write_packet · write_data</text>
+  <path class="link" d="M620,472 V498" marker-end="url(#arrow)"/>
+  <rect class="card" x="480" y="500" width="280" height="64" rx="8"/>
+  <text class="name" x="620" y="527">Interface</text>
+  <text class="sub" x="620" y="545">Writes bytes to the target</text>
+
+  <path class="link" d="M620,564 V638" marker-end="url(#arrow)"/>
+  <rect class="actor" x="530" y="640" width="180" height="56" rx="28"/>
+  <text class="name" x="620" y="664">Target</text>
+  <text class="sub" x="620" y="681">Your hardware</text>
+
+  <!-- Logging and storage -->
+  <path class="link" d="M440,410 L382,410" marker-end="url(#arrow)"/>
+  <text class="label" x="411" y="402">raw</text>
+  <rect class="card" x="200" y="378" width="180" height="64" rx="8"/>
+  <text class="name" x="290" y="405">Command Log</text>
+  <text class="sub" x="290" y="423">Microservice</text>
+  <path class="link" d="M200,410 L172,410" marker-end="url(#arrow)"/>
+  <path class="store" d="M20,386 V434 A75,8 0 0,0 170,434 V386"/>
+  <ellipse class="store" cx="95" cy="386" rx="75" ry="8"/>
+  <text class="name" x="95" y="414">Log files</text>
+  <text class="sub" x="95" y="430">Buckets (S3)</text>
+
+  <path class="link" d="M440,530 L382,530" marker-end="url(#arrow)"/>
+  <text class="label" x="411" y="522">decom</text>
+  <rect class="card" x="200" y="498" width="180" height="64" rx="8"/>
+  <text class="name" x="290" y="525">TSDB</text>
+  <text class="sub" x="290" y="543">Microservice</text>
+  <path class="link" d="M200,530 L172,530" marker-end="url(#arrow)"/>
+  <path class="store" d="M20,506 V554 A75,8 0 0,0 170,554 V506"/>
+  <ellipse class="store" cx="95" cy="506" rx="75" ry="8"/>
+  <text class="name" x="95" y="534">Time series DB</text>
+  <text class="sub" x="95" y="550">QuestDB</text>
+</svg>

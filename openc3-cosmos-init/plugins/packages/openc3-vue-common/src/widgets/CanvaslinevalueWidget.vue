@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 
 # Modified by OpenC3, Inc.
-# All changes Copyright 2022, OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
 # All Rights Reserved
 #
 # This file may also be used under the terms of a commercial license
@@ -29,7 +29,7 @@
 import Widget from './Widget'
 export default {
   mixins: [Widget],
-  emits: ['addItem', 'deleteItem'],
+  emits: ['addItem'],
   data() {
     return {
       valueId: 0,
@@ -63,9 +63,6 @@ export default {
     }
     this.valueId = `${this.parameters[0]}__${this.parameters[1]}__${this.parameters[2]}__${type}`
     this.$emit('addItem', this.valueId)
-  },
-  unmounted() {
-    this.$emit('deleteItem', this.valueId)
   },
 }
 </script>

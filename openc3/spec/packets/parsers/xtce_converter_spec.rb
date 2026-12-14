@@ -1409,6 +1409,65 @@ module OpenC3
         FileUtils.rm_rf File.join(spec_install, "TGT1")
       end
 
+      it "round trips ID values of items whose state names look like numbers" do
+        tf = Tempfile.new('unittest')
+        # The Comparison holds the raw ID value. Without useCalibratedValue="false" the
+        # importer reads it as a state name first, and state "2" is raw value 1.
+        tf.puts <<~CONFIG
+          TELEMETRY TGT1 TLMPKT BIG_ENDIAN "Telemetry"
+            APPEND_ID_ITEM MODE 8 UINT 2 "Mode"
+              STATE "2" 1
+              STATE OTHER 2
+            APPEND_ITEM VALUE 16 UINT "Value"
+          COMMAND TGT1 CMDPKT BIG_ENDIAN "Command"
+            APPEND_ID_PARAMETER OPCODE 8 UINT 0 255 2 "Opcode"
+              STATE "2" 1
+              STATE OTHER 2
+            APPEND_PARAMETER VALUE 16 UINT 0 10 5 "Value"
+        CONFIG
+        tf.close
+        @pc.process_file(tf.path, "TGT1")
+        spec_install = File.join("..", "..", "install")
+        @pc.to_xtce(spec_install, "PACKET_TIME")
+        xml_path = File.join(spec_install, "TGT1", "cmd_tlm", "tgt1.xtce")
+        assert_xtce_schema_valid(xml_path)
+
+        doc = Nokogiri::XML(File.read(xml_path))
+        doc.remove_namespaces!
+        expect(doc.at_xpath("//Comparison[@parameterRef='MODE']")['useCalibratedValue']).to eql "false"
+        expect(doc.at_xpath("//Comparison[@parameterRef='OPCODE']")['useCalibratedValue']).to eql "false"
+
+        pc = PacketConfig.new
+        pc.process_file(xml_path, "TGT1")
+        expect(pc.telemetry["TGT1"]["TLMPKT"].get_item("MODE").id_value).to eql 2
+        expect(pc.commands["TGT1"]["CMDPKT"].get_item("OPCODE").id_value).to eql 2
+
+        tf.unlink
+        FileUtils.rm_rf File.join(spec_install, "TGT1")
+      end
+
+      it "omits useCalibratedValue for ID items without states" do
+        tf = Tempfile.new('unittest')
+        tf.puts <<~CONFIG
+          TELEMETRY TGT1 TLMPKT BIG_ENDIAN "Telemetry"
+            APPEND_ID_ITEM ID 8 UINT 1 "Identifier"
+        CONFIG
+        tf.close
+        @pc.process_file(tf.path, "TGT1")
+        spec_install = File.join("..", "..", "install")
+        @pc.to_xtce(spec_install, "PACKET_TIME")
+        xml_path = File.join(spec_install, "TGT1", "cmd_tlm", "tgt1.xtce")
+
+        doc = Nokogiri::XML(File.read(xml_path))
+        doc.remove_namespaces!
+        comparison = doc.at_xpath("//Comparison[@parameterRef='ID']")
+        expect(comparison['value']).to eql "1"
+        expect(comparison['useCalibratedValue']).to be_nil
+
+        tf.unlink
+        FileUtils.rm_rf File.join(spec_install, "TGT1")
+      end
+
       it "round trips a packet with gaps between items" do
         tf = Tempfile.new('unittest')
         # Unpacked items carry a LocationInContainerInBits each, which is what lets the
@@ -1433,6 +1492,36 @@ module OpenC3
         expect(reimported.map(&:name)).to eql original.map(&:name)
         expect(reimported.map(&:bit_offset)).to eql original.map(&:bit_offset)
         expect(reimported.map(&:bit_size)).to eql original.map(&:bit_size)
+
+        tf.unlink
+        FileUtils.rm_rf File.join(spec_install, "TGT1")
+      end
+
+      it "round trips undefined (nil) limits as one sided alarm ranges" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'TELEMETRY TGT1 TLMPKT BIG_ENDIAN "Telemetry"'
+        tf.puts '  ID_ITEM ID 0 16 UINT 1 "Identifier"'
+        tf.puts '  ITEM YELLOW_ONLY 16 16 INT "No red limits"'
+        tf.puts '    LIMITS DEFAULT 1 ENABLED NONE -70.0 60.0 NONE'
+        tf.puts '  ITEM HIGH_ONLY 32 16 INT "Only high limits"'
+        tf.puts '    LIMITS DEFAULT 1 ENABLED NONE NONE 60.0 80.0'
+        tf.close
+        @pc.process_file(tf.path, "TGT1")
+        spec_install = File.join("..", "..", "install")
+        @pc.to_xtce(spec_install, "PACKET_TIME")
+        xml_path = File.join(spec_install, "TGT1", "cmd_tlm", "tgt1.xtce")
+        assert_xtce_schema_valid(xml_path)
+        xml = File.read(xml_path)
+        expect(xml).to include('<xtce:WarningRange minInclusive="-70.0" maxInclusive="60.0"/>')
+        expect(xml).to include('<xtce:WarningRange maxInclusive="60.0"/>')
+        expect(xml).to include('<xtce:CriticalRange maxInclusive="80.0"/>')
+        expect(xml.scan('<xtce:CriticalRange').length).to eql 1
+
+        pc = PacketConfig.new
+        pc.process_file(xml_path, "TGT1")
+        packet = pc.telemetry["TGT1"]["TLMPKT"]
+        expect(packet.get_item("YELLOW_ONLY").limits.values[:DEFAULT]).to eql [nil, -70.0, 60.0, nil]
+        expect(packet.get_item("HIGH_ONLY").limits.values[:DEFAULT]).to eql [nil, nil, 60.0, 80.0]
 
         tf.unlink
         FileUtils.rm_rf File.join(spec_install, "TGT1")

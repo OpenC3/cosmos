@@ -36,7 +36,7 @@ from openc3.topics.topic import Topic
 from openc3.utilities.authorization import authorize
 from openc3.utilities.cmd_log import _build_cmd_output_string
 from openc3.utilities.extract import extract_fields_from_cmd_text
-from openc3.utilities.store import Store
+from openc3.utilities.store import Store  # noqa: F401 - kept for star imports
 
 
 WHITELIST.extend(
@@ -423,8 +423,7 @@ def get_cmd_buffer(*args: str, scope: str = OPENC3_SCOPE, manual: bool = False) 
     )
     TargetModel.packet(target_name, command_name, type="CMD", scope=scope)
     topic = f"{scope}__COMMAND__{{{target_name}}}__{command_name}"
-    db_shard = Store.db_shard_for_target(target_name, scope=scope)
-    msg_id, message = Topic.get_newest_message(topic, db_shard=db_shard)
+    msg_id, message = Topic.get_newest_message(topic)
     if msg_id:
         # Decode the keys for user convenience
         return {k.decode(): v for (k, v) in message.items()}

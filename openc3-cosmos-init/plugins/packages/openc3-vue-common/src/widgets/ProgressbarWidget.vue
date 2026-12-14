@@ -34,7 +34,7 @@ export default {
       default: null,
     },
   },
-  emits: ['addItem', 'deleteItem'],
+  emits: ['addItem'],
   data: function () {
     return {
       valueId: null,
@@ -68,9 +68,6 @@ export default {
       this.valueId = `${this.parameters[0]}__${this.parameters[1]}__${this.parameters[2]}__${type}`
       this.$emit('addItem', this.valueId)
     }
-  },
-  unmounted: function () {
-    this.$emit('deleteItem', this.valueId)
   },
 }
 </script>

@@ -774,11 +774,13 @@ These methods notify the user that something has occurred.
 
 Displays a message to the user and waits for them to press an ok button. If the user clicks Cancel instead, the script is paused but remains at the prompt line. Pressing Go re-displays the prompt.
 
+To show the user a large block of text, such as a CSV or JSON file, save it to a bucket and pass its path as `bucket_file`. Script Runner widens the dialog and displays the file in a scrollable monospace area that keeps newlines and leading whitespace.
+
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
 ```python
-prompt("<Message>")
+prompt("<Message>", bucket_file=<bucket_file>)
 ```
 
 </TabItem>
@@ -786,21 +788,26 @@ prompt("<Message>")
 <TabItem value="ruby" label="Ruby Syntax">
 
 ```ruby
-prompt("<Message>")
+prompt("<Message>", bucket_file: <bucket_file>)
 ```
 
 </TabItem>
 </Tabs>
 
-| Parameter | Description                      |
-| --------- | -------------------------------- |
-| Message   | Message to prompt the user with. |
+| Parameter | Description |
+| --------- | ----------- |
+| Message | Message to prompt the user with. |
+| bucket_file <span class="badge badge--secondary">Since _Coming Soon_</span> | Path of a text file to display, in the form `bucket/path/to/file.ext` (e.g. `config/DEFAULT/targets_modified/INST/data/dump.csv`). The file is read by the user's browser, so per-scope bucket permissions apply. Optional parameter, defaults to nil. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
 prompt("Press OK to continue")
+
+# Write a file to the bucket and show it to the user
+put_target_file("INST/data/dump.csv", csv_text)
+prompt("Review the dump", bucket_file="config/DEFAULT/targets_modified/INST/data/dump.csv")
 ```
 
 </TabItem>
@@ -809,6 +816,10 @@ prompt("Press OK to continue")
 
 ```ruby
 prompt("Press OK to continue")
+
+# Write a file to the bucket and show it to the user
+put_target_file("INST/data/dump.csv", csv_text)
+prompt("Review the dump", bucket_file: "config/DEFAULT/targets_modified/INST/data/dump.csv")
 ```
 
 </TabItem>
@@ -2076,7 +2087,7 @@ status = critical_cmd_status("2fa14183-3148-4399-9a74-a130257118f9") # => WAITIN
 
 ### critical_cmd_info
 
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.6.0</span>
 
 Returns the status of the critical command along with the users who have approved it and the number of approvals required. The number of approvals required is set by the scope's Critical Cmd Approvers setting when the command is created. Each approval must come from a different user, and the user who sent the command can't approve it.
 
@@ -3476,20 +3487,34 @@ values = get_tlm_values(<Items>, stale_time: 30, cache_timeout: 0.1, start_time:
 </TabItem>
 </Tabs>
 
-| Parameter     | Description                                                                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| items         | Array of strings of the form ['TGT__PKT__ITEM__TYPE', ... ]                                                                       |
-| stale_time    | Time in seconds from now that data will be marked stale. Default is 30.                                                           |
-| cache_timeout | Time in seconds to cache the current value table lookup. Default is 0.1.                                                          |
-| start_time    | Optional start of a historical query. If given, values are read from the time series database instead of the current value table. |
-| end_time      | Optional end of a historical query. If not given, the latest single row is returned.                                              |
+| Parameter     | Description                                                                                                                                                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| items         | Array of strings of the form ['TGT__PKT__ITEM__TYPE', ... ]. A `None` (Python) or `nil` (Ruby) entry, as returned by [get_tlm_available](#get_tlm_available) for an item that doesn't exist, returns `[None, None]` in its place. |
+| stale_time    | Time in seconds from now that data will be marked stale. Default is 30.                                                                                                                                                           |
+| cache_timeout | Time in seconds to cache the current value table lookup. Default is 0.1.                                                                                                                                                          |
+| start_time    | Optional ISO 8601 time string, such as `"2026-12-03T00:00:00Z"`. If given, values are read from the time series database instead of the current value table.                                                                      |
+| end_time      | Optional ISO 8601 time string. If not given, the last row recorded before `start_time` is returned. If given, rows from `start_time` up to, but not including, `end_time` are returned. See below for how rows are chosen.        |
+
+The result has one `[value, limits_state]` pair for each requested item, in the same order as `items`. The limits state is the item's limits state, such as `GREEN` or `RED_LOW`, or `None` (`nil` in Ruby) if the item has no limits. If the packet was last received more than `stale_time` seconds ago, the limits state is `STALE`, even for an item without limits. An item in a packet that hasn't been received yet returns `[None, None]` (`[nil, nil]` in Ruby). A target or packet that doesn't exist raises an error. An item that doesn't exist in a packet returns `[None, None]` in a current value lookup, but raises an error with `start_time`. Check item names with [get_tlm_available](#get_tlm_available) if you aren't sure of them.
+
+With `start_time`, pass the items through [get_tlm_available](#get_tlm_available) first. It replaces each value type with one the time series database has, and adds `__LIMITS` to items that have limits. A value type the item doesn't have, such as `CONVERTED` for an item without a conversion, raises a time series database error such as `Invalid column`. The time series database returns a limits state only for items that end in `__LIMITS`. Without `end_time`, the result has the same shape as a current value lookup. With `end_time`, the result is a list of rows, each a list of `[value, limits_state]` pairs; if the range holds only one row, that row is returned on its own. If the time series database has no data for the query, the result is empty: `{}` in Python and Ruby.
+
+In a range lookup, the packet of the first item sets the rows: there is one row each time that packet was received in the range. Every other item shows its latest value at or before that row's time, which can be from before `start_time`. Changes to other packets between those times don't add rows.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
 values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED", "INST__HEALTH_STATUS__TEMP2__RAW"])
-print(values) # [[-100.0, 'RED_LOW'], [0, None]]
+print(values) # [[-100.0, 'RED_LOW'], [0, None]] (TEMP1 is -100.0 and RED_LOW, TEMP2 is 0 with no limits state)
+
+# Last value recorded before a time, read from the time series database
+items = get_tlm_available(["INST__HEALTH_STATUS__TEMP1__CONVERTED"]) # ['INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS']
+values = get_tlm_values(items, start_time="2026-12-03T00:00:00Z")
+if values:
+    print(values) # [[-100.0, 'RED_LOW']]
+else:
+    print("No data recorded before that time")
 ```
 
 </TabItem>
@@ -3498,7 +3523,16 @@ print(values) # [[-100.0, 'RED_LOW'], [0, None]]
 
 ```ruby
 values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED", "INST__HEALTH_STATUS__TEMP2__RAW"])
-puts values.inspect # [[-100.0, :RED_LOW], [0, nil]]
+puts values.inspect # [[-100.0, :RED_LOW], [0, nil]] (TEMP1 is -100.0 and RED_LOW, TEMP2 is 0 with no limits state)
+
+# Last value recorded before a time, read from the time series database
+items = get_tlm_available(["INST__HEALTH_STATUS__TEMP1__CONVERTED"]) # ["INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS"]
+values = get_tlm_values(items, start_time: "2026-12-03T00:00:00Z")
+if values.empty?
+  puts "No data recorded before that time"
+else
+  puts values.inspect # [[-100.0, "RED_LOW"]]
+end
 ```
 
 </TabItem>
@@ -3922,7 +3956,7 @@ check("INST HEALTH_STATUS COLLECTS == 10", type: :RAW)
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Injects a packet into the system as if it was received from an interface.
+Injects a packet into the system as if it was received from an interface. A target's LIMITS_GROUP packet is computed by COSMOS and can't be injected.
 
 When the item hash includes an item with a `VARIABLE_BIT_SIZE`, its length item is set automatically from the item's value. A value for that length item in the hash is ignored.
 
@@ -5049,6 +5083,32 @@ elapsed = wait_check_packet('INST', 'HEALTH_STATUS', 5, 10) # Wait for 5 INST HE
 
 These methods deal with handling telemetry limits.
 
+Each limits group is also published as telemetry in the LIMITS_GROUP packet of the target which defines the group. For a group named THERMAL defined by the INST target, `INST LIMITS_GROUP THERMAL` is the most severe limits state (GREEN, YELLOW or RED) of the group's members with limits enabled. It's BLUE only when every member which counts is BLUE, and DISABLED when limits are disabled on every member. `INST LIMITS_GROUP THERMAL_ENABLED` is TRUE when limits are enabled on every member, FALSE when they're disabled on every member, and PARTIAL otherwise, for example when a nested group is disabled. Read them with `tlm` and wait on them with `wait_check` like any other item. The LIMITS_GROUP packet is computed by COSMOS, so `set_tlm`, `inject_tlm` and `override_tlm` reject it. A packet name of LATEST never resolves to the LIMITS_GROUP packet, so always name the packet to read a group, as in `INST LIMITS_GROUP THERMAL`.
+
+Limits group names only need to be unique within the target which defines them, so two targets can each define a THERMAL group. The limits group methods take the target name and the group name. They also accept just the group name, as they always have, as long as only one target defines a group with that name.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Example">
+
+```python
+print(tlm("INST LIMITS_GROUP THERMAL"))  # BLUE, GREEN, YELLOW, RED or DISABLED
+wait_check("INST LIMITS_GROUP THERMAL != 'RED'", 30)
+check("INST LIMITS_GROUP THERMAL_ENABLED == 'TRUE'")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Example">
+
+```ruby
+puts tlm("INST LIMITS_GROUP THERMAL") # BLUE, GREEN, YELLOW, RED or DISABLED
+wait_check("INST LIMITS_GROUP THERMAL != 'RED'", 30)
+check("INST LIMITS_GROUP THERMAL_ENABLED == 'TRUE'")
+```
+
+</TabItem>
+</Tabs>
+
 ### limits_enabled?, limits_enabled
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
@@ -5197,12 +5257,15 @@ disable_limits("INST HEALTH_STATUS TEMP1")
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Enables limits monitoring on a set of telemetry items specified in a limits group.
+Enables limits monitoring on a set of telemetry items specified in a limits group. If the group contains nested groups, limits are enabled on every group and item below it. With cascade false only the group itself and the items directly in it are enabled, and its nested groups keep their own state.
+
+The target name and cascade parameters are available since 7.6.0. Without a target name the group name must only be defined by one target.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
 ```python
+enable_limits_group("<Target Name>", "<Limits Group Name>", cascade=<True or False>)
 enable_limits_group("<Limits Group Name>")
 ```
 
@@ -5211,21 +5274,27 @@ enable_limits_group("<Limits Group Name>")
 <TabItem value="ruby" label="Ruby Syntax">
 
 ```ruby
+enable_limits_group("<Target Name>", "<Limits Group Name>", cascade: <true or false>)
 enable_limits_group("<Limits Group Name>")
 ```
 
 </TabItem>
 </Tabs>
 
-| Parameter         | Description               |
-| ----------------- | ------------------------- |
-| Limits Group Name | Name of the limits group. |
+| Parameter         | Description                                                                                                                                                                  |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Target Name       | Name of the target which defines the limits group. Optional if only one target defines it.                                                                                   |
+| Limits Group Name | Name of the limits group.                                                                                                                                                    |
+| cascade           | Whether to also enable the nested groups (NESTED_LIMITS_GROUP) and their items. When false only the group itself and the items directly in it are enabled. Defaults to true. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
+enable_limits_group("INST", "SAFE_MODE")
 enable_limits_group("SAFE_MODE")
+# Only SYSTEM PAYLOAD itself and its own items, not its nested groups
+enable_limits_group("SYSTEM", "PAYLOAD", cascade=False)
 ```
 
 </TabItem>
@@ -5233,7 +5302,10 @@ enable_limits_group("SAFE_MODE")
 <TabItem value="ruby" label="Ruby Example">
 
 ```ruby
+enable_limits_group("INST", "SAFE_MODE")
 enable_limits_group("SAFE_MODE")
+# Only SYSTEM PAYLOAD itself and its own items, not its nested groups
+enable_limits_group("SYSTEM", "PAYLOAD", cascade: false)
 ```
 
 </TabItem>
@@ -5243,12 +5315,19 @@ enable_limits_group("SAFE_MODE")
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Disables limits monitoring on a set of telemetry items specified in a limits group.
+Disables limits monitoring on a set of telemetry items specified in a limits group. If the group contains nested groups, limits are disabled on every group and item below it. With cascade false only the group itself and the items directly in it are disabled, so the group is DISABLED and its parents ignore it while its nested groups keep checking limits.
+
+The target name and cascade parameters are available since 7.6.0. Without a target name the group name must only be defined by one target.
+
+To check a group's saved state, read its `_ENABLED` item in the LIMITS_GROUP packet (see [Limits](#limits)). It's FALSE once limits are disabled on every item in the group, or right away for a group disabled with `cascade=False` (`cascade: false` in Ruby), even if its nested groups still have limits enabled. COSMOS updates this packet shortly after the call, so wait for the value with `wait_check` rather than reading it right away. The decom microservices apply the change separately, so they can still check limits for a moment after the value is FALSE. The call is also logged in the Limits Monitor [Limits Log](../tools/limits-monitor.md#limits-log).
+
+Disabled limits stay disabled, including across COSMOS restarts, until they're enabled again. Uninstalling a target removes the saved state of that target's own items, but items of other targets in its groups keep their saved state. Deleting all data with `openc3.sh cleanup` removes the saved state of every item. Disable the group again after the target is installed.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
 ```python
+disable_limits_group("<Target Name>", "<Limits Group Name>", cascade=<True or False>)
 disable_limits_group("<Limits Group Name>")
 ```
 
@@ -5257,21 +5336,29 @@ disable_limits_group("<Limits Group Name>")
 <TabItem value="ruby" label="Ruby Syntax">
 
 ```ruby
+disable_limits_group("<Target Name>", "<Limits Group Name>", cascade: <true or false>)
 disable_limits_group("<Limits Group Name>")
 ```
 
 </TabItem>
 </Tabs>
 
-| Parameter         | Description               |
-| ----------------- | ------------------------- |
-| Limits Group Name | Name of the limits group. |
+| Parameter         | Description                                                                                                                                                                    |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Target Name       | Name of the target which defines the limits group. Optional if only one target defines it.                                                                                     |
+| Limits Group Name | Name of the limits group.                                                                                                                                                      |
+| cascade           | Whether to also disable the nested groups (NESTED_LIMITS_GROUP) and their items. When false only the group itself and the items directly in it are disabled. Defaults to true. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
+disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
+# Only SYSTEM PAYLOAD itself and its own items, not its nested groups
+disable_limits_group("SYSTEM", "PAYLOAD", cascade=False)
+# Confirm every item in INST SAFE_MODE has limits disabled
+wait_check("INST LIMITS_GROUP SAFE_MODE_ENABLED == 'FALSE'", 5)
 ```
 
 </TabItem>
@@ -5279,7 +5366,12 @@ disable_limits_group("SAFE_MODE")
 <TabItem value="ruby" label="Ruby Example">
 
 ```ruby
+disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
+# Only SYSTEM PAYLOAD itself and its own items, not its nested groups
+disable_limits_group("SYSTEM", "PAYLOAD", cascade: false)
+# Confirm every item in INST SAFE_MODE has limits disabled
+wait_check("INST LIMITS_GROUP SAFE_MODE_ENABLED == 'FALSE'", 5)
 ```
 
 </TabItem>
@@ -5289,13 +5381,52 @@ disable_limits_group("SAFE_MODE")
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Returns the list of limits groups in the system.
+Returns the limits groups in the system keyed by group name with their members as `[target, packet, item]` lists. A nested group appears as the LIMITS_GROUP member of the target which defines it, so a group containing the INST group THERMAL lists `["INST", "LIMITS_GROUP", "THERMAL"]`.
+
+Pass a target name (available since 7.6.0) to only return the groups that target defines. Without a target name, a group name which more than one target defines is keyed `TARGET__GROUP` (like `INST__THERMAL`) for each target since the name alone doesn't identify the group.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Syntax">
+
+```python
+get_limits_groups("<Target Name (optional)>")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Syntax">
+
+```ruby
+get_limits_groups("<Target Name (optional)>")
+```
+
+</TabItem>
+</Tabs>
+
+| Parameter   | Description                                                                |
+| ----------- | -------------------------------------------------------------------------- |
+| Target Name | Name of the target whose limits groups to return. Defaults to all targets. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
 limits_groups = get_limits_groups()
+# INST and INST2 both define TEMPS, GROUND and PAYLOAD, and SYSTEM defines PAYLOAD, so each key includes the target
+print(limits_groups)  # =>
+# {'INST__TEMPS': [['INST', 'HEALTH_STATUS', 'TEMP1'], ['INST', 'HEALTH_STATUS', 'TEMP2'], ['INST', 'HEALTH_STATUS', 'TEMP3'], ['INST', 'HEALTH_STATUS', 'TEMP4']],
+#  'INST__GROUND': [['INST', 'HEALTH_STATUS', 'GROUND1STATUS'], ['INST', 'HEALTH_STATUS', 'GROUND2STATUS']],
+#  'INST__PAYLOAD': [['INST', 'LIMITS_GROUP', 'TEMPS'], ['INST', 'LIMITS_GROUP', 'GROUND']],
+#  'INST2__TEMPS': [['INST2', 'HEALTH_STATUS', 'TEMP1'], ['INST2', 'HEALTH_STATUS', 'TEMP2'], ['INST2', 'HEALTH_STATUS', 'TEMP3'], ['INST2', 'HEALTH_STATUS', 'TEMP4']],
+#  'INST2__GROUND': [['INST2', 'HEALTH_STATUS', 'GROUND1STATUS'], ['INST2', 'HEALTH_STATUS', 'GROUND2STATUS']],
+#  'INST2__PAYLOAD': [['INST2', 'LIMITS_GROUP', 'TEMPS'], ['INST2', 'LIMITS_GROUP', 'GROUND']],
+#  'SYSTEM__PAYLOAD': [['INST', 'LIMITS_GROUP', 'TEMPS'], ['INST', 'LIMITS_GROUP', 'GROUND'], ['INST2', 'LIMITS_GROUP', 'TEMPS'], ['INST2', 'LIMITS_GROUP', 'GROUND'], ['INST', 'HEALTH_STATUS', 'ZERO']]}
+
+inst_groups = get_limits_groups("INST")
+print(inst_groups)  # =>
+# {'TEMPS': [['INST', 'HEALTH_STATUS', 'TEMP1'], ['INST', 'HEALTH_STATUS', 'TEMP2'], ['INST', 'HEALTH_STATUS', 'TEMP3'], ['INST', 'HEALTH_STATUS', 'TEMP4']],
+#  'GROUND': [['INST', 'HEALTH_STATUS', 'GROUND1STATUS'], ['INST', 'HEALTH_STATUS', 'GROUND2STATUS']],
+#  'PAYLOAD': [['INST', 'LIMITS_GROUP', 'TEMPS'], ['INST', 'LIMITS_GROUP', 'GROUND']]}
 ```
 
 </TabItem>
@@ -5304,6 +5435,21 @@ limits_groups = get_limits_groups()
 
 ```ruby
 limits_groups = get_limits_groups()
+# INST and INST2 both define TEMPS, GROUND and PAYLOAD, and SYSTEM defines PAYLOAD, so each key includes the target
+puts limits_groups  # =>
+# {"INST__TEMPS"=>[["INST", "HEALTH_STATUS", "TEMP1"], ["INST", "HEALTH_STATUS", "TEMP2"], ["INST", "HEALTH_STATUS", "TEMP3"], ["INST", "HEALTH_STATUS", "TEMP4"]],
+#  "INST__GROUND"=>[["INST", "HEALTH_STATUS", "GROUND1STATUS"], ["INST", "HEALTH_STATUS", "GROUND2STATUS"]],
+#  "INST__PAYLOAD"=>[["INST", "LIMITS_GROUP", "TEMPS"], ["INST", "LIMITS_GROUP", "GROUND"]],
+#  "INST2__TEMPS"=>[["INST2", "HEALTH_STATUS", "TEMP1"], ["INST2", "HEALTH_STATUS", "TEMP2"], ["INST2", "HEALTH_STATUS", "TEMP3"], ["INST2", "HEALTH_STATUS", "TEMP4"]],
+#  "INST2__GROUND"=>[["INST2", "HEALTH_STATUS", "GROUND1STATUS"], ["INST2", "HEALTH_STATUS", "GROUND2STATUS"]],
+#  "INST2__PAYLOAD"=>[["INST2", "LIMITS_GROUP", "TEMPS"], ["INST2", "LIMITS_GROUP", "GROUND"]],
+#  "SYSTEM__PAYLOAD"=>[["INST", "LIMITS_GROUP", "TEMPS"], ["INST", "LIMITS_GROUP", "GROUND"], ["INST2", "LIMITS_GROUP", "TEMPS"], ["INST2", "LIMITS_GROUP", "GROUND"], ["INST", "HEALTH_STATUS", "ZERO"]]}
+
+inst_groups = get_limits_groups("INST")
+puts inst_groups  # =>
+# {"TEMPS"=>[["INST", "HEALTH_STATUS", "TEMP1"], ["INST", "HEALTH_STATUS", "TEMP2"], ["INST", "HEALTH_STATUS", "TEMP3"], ["INST", "HEALTH_STATUS", "TEMP4"]],
+#  "GROUND"=>[["INST", "HEALTH_STATUS", "GROUND1STATUS"], ["INST", "HEALTH_STATUS", "GROUND2STATUS"]],
+#  "PAYLOAD"=>[["INST", "LIMITS_GROUP", "TEMPS"], ["INST", "LIMITS_GROUP", "GROUND"]]}
 ```
 
 </TabItem>
@@ -5313,7 +5459,7 @@ limits_groups = get_limits_groups()
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Sets the current limits set. The default limits set is DEFAULT.
+Sets the current limits set. The default limits set is DEFAULT. Items without limits in the current limits set use their DEFAULT limits, and items without DEFAULT limits have no limits state until one of their limits sets is current.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5453,7 +5599,7 @@ limits_sets = get_limits_sets()
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Returns hash / dict of all the limits settings for a telemetry point. Items with SEQUENCE, CHANGE, or STATIC change limits have no numeric limits values so an empty hash / dict is returned. Use [get_item](#get_item) to see their change limits settings.
+Returns hash / dict of all the limits settings for a telemetry point. Each limits set is an array / list of red low, yellow low, yellow high, red high, and the optional green low and green high limits. A red or yellow limit that isn't defined is `None` (Python) or `nil` (Ruby). Only the limits sets the item defines are returned, which might not include DEFAULT. Items with SEQUENCE, CHANGE, or STATIC change limits have no numeric limits values so an empty hash / dict is returned. Use [get_item](#get_item) to see their change limits settings.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5507,7 +5653,7 @@ puts result['DEFAULT'] # => [-80.0, -70.0, 60.0, 80.0, -20.0, 20.0]
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-The set_limits method sets limits settings for a telemetry point. Note: In most cases it would be better to update your config files or use different limits sets rather than changing limits settings in realtime. Items with SEQUENCE, CHANGE, or STATIC change limits can't be changed with set_limits and raise an error.
+The set_limits method sets limits settings for a telemetry point. Any of the red and yellow limits can be `None` (Python) or `nil` (Ruby) to leave that limit undefined, for example to have no red limits or only high limits, but at least one must be given. Note: In most cases it would be better to update your config files or use different limits sets rather than changing limits settings in realtime. Items with SEQUENCE, CHANGE, or STATIC change limits can't be changed with set_limits and raise an error.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5532,10 +5678,10 @@ set_limits(<Target Name>, <Packet Name>, <Item Name>, <Red Low>, <Yellow Low>, <
 | Target Name | Name of the target of the telemetry item.                                                                                                                                           |
 | Packet Name | Name of the telemetry packet of the telemetry item.                                                                                                                                 |
 | Item Name   | Name of the telemetry item.                                                                                                                                                         |
-| Red Low     | Red Low setting for this limits set. Any value below this value will be make the item red.                                                                                          |
-| Yellow Low  | Yellow Low setting for this limits set. Any value below this value but greater than Red Low will be make the item yellow.                                                           |
-| Yellow High | Yellow High setting for this limits set. Any value above this value but less than Red High will be make the item yellow.                                                            |
-| Red High    | Red High setting for this limits set. Any value above this value will be make the item red.                                                                                         |
+| Red Low     | Red Low setting for this limits set. Any value below this value will be make the item red. None / nil for no Red Low limit.                                                         |
+| Yellow Low  | Yellow Low setting for this limits set. Any value below this value but greater than Red Low will be make the item yellow. None / nil for no Yellow Low limit.                       |
+| Yellow High | Yellow High setting for this limits set. Any value above this value but less than Red High will be make the item yellow. None / nil for no Yellow High limit.                       |
+| Red High    | Red High setting for this limits set. Any value above this value will be make the item red. None / nil for no Red High limit.                                                       |
 | Green Low   | Optional. If given, any value greater than Green Low and less than Green_High will make the item blue indicating a good operational value.                                          |
 | Green High  | Optional. If given, any value greater than Green Low and less than Green_High will make the item blue indicating a good operational value.                                          |
 | Limits Set  | Optional. Set the limits for a specific limits set. If not given then it defaults to setting limits for the CUSTOM limits set.                                                      |
@@ -5547,6 +5693,10 @@ set_limits(<Target Name>, <Packet Name>, <Item Name>, <Red Low>, <Yellow Low>, <
 
 ```python
 set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0, 'TVAC', 1, True)
+# Yellow limits only so TEMP1 never goes red
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', None, 0.0, 50.0, None)
+# High limits only so any value below 50 is green
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', None, None, 50.0, 60.0)
 ```
 
 </TabItem>
@@ -5555,6 +5705,10 @@ set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0,
 
 ```ruby
 set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0, 'TVAC', 1, true)
+# Yellow limits only so TEMP1 never goes red
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', nil, 0.0, 50.0, nil)
+# High limits only so any value below 50 is green
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', nil, nil, 50.0, 60.0)
 ```
 
 </TabItem>
@@ -7775,7 +7929,7 @@ A shared resource record is a hash with the following keys:
 
 ### get_shared_resources
 
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.6.0</span>
 
 Returns an array of the shared resources which have members in the current scope. Members in scopes you don't have system permission in are left out, but `owner` still shows which scope the resource is active in.
 
@@ -7822,7 +7976,7 @@ end
 
 ### get_shared_resource
 
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.6.0</span>
 
 Returns the shared resource record or nil / None if it doesn't exist or has no members in the current scope. Members in scopes you don't have system permission in are left out.
 
@@ -7872,7 +8026,7 @@ puts resource['state'] # 'ACTIVE'
 
 ### switch_shared_resource
 
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.6.0</span>
 
 Makes a shared resource active in a scope. The microservices of the resource's interfaces, routers, and microservices in the currently active scope are stopped first, then the ones in the new scope are started. Until the switch completes the resource is not active in either scope and the record's state is RELEASING. Requires admin permission in both the new scope and the currently active scope.
 
@@ -7930,7 +8084,7 @@ switch_shared_resource("THERMAL_VAC_CHAMBER", "TEST")
 
 ### release_shared_resource
 
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.6.0</span>
 
 Releases a shared resource so it is not active in any scope. Its microservices in the currently active scope are stopped. The resource stays inactive (even if a plugin is reinstalled) until it is switched to a scope with switch_shared_resource. Requires admin permission in the current scope and the currently active scope.
 
@@ -8322,7 +8476,7 @@ stash_delete("run_count")
 
 ## Telemetry Screens
 
-These methods allow the user to open, close or create unique telemetry screens from within a test procedure.
+These methods allow the user to open, close or create unique telemetry screens from within a test procedure. A screen in a subdirectory of the target's screens directory includes the subdirectory in its name, e.g. `display_screen("INST", "SUBSYSTEMS/THERMAL")` opens `INST/screens/subsystems/thermal.txt`.
 
 ### display_screen
 
@@ -8495,13 +8649,13 @@ delete_screen("INST", "ADCS")
 
 <span class="since-heading"><span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.6.0</span></span>
 
-Returns a hash of available telemetry screens keyed by target name, where each value is a list of screen names for that target.
+Returns a hash of available telemetry screens keyed by target name, where each value is a list of screen names for that target. A screen in a subdirectory of the target's screens directory includes the subdirectory in its name, e.g. `POWER/BATTERY` for `TARGET/screens/power/battery.txt`.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
-get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ...], 'INST2': [...]}
+get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ..., 'SUBSYSTEMS/THERMAL'], 'INST2': [...]}
 ```
 
 </TabItem>
@@ -8509,7 +8663,7 @@ get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ...], 'INST2': [...]}
 <TabItem value="ruby" label="Ruby Example">
 
 ```ruby
-get_screen_list() # => {"INST" => ["ADCS", "COMMANDING", ...], "INST2" => [...]}
+get_screen_list() # => {"INST" => ["ADCS", "COMMANDING", ..., "SUBSYSTEMS/THERMAL"], "INST2" => [...]}
 ```
 
 </TabItem>
@@ -10856,7 +11010,7 @@ delete_timeline_activity(name, start, uuid, recurring: false)
 | name      | Name of the timeline                                                                                                                                                     |
 | start     | Start time of the activity. Time / datetime instance.                                                                                                                    |
 | uuid      | UUID of the activity, or the recurring group UUID (the activity's `recurring` `uuid`) when `recurring` is true                                                           |
-| recurring | Whether to also delete every activity in the same recurring group. `start` must be the start of an occurrence that still exists. Default is false. (Since _Coming Soon_) |
+| recurring | Whether to also delete every activity in the same recurring group. `start` must be the start of an occurrence that still exists. Default is false. (Since 7.6.0) |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">

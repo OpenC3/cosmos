@@ -1866,18 +1866,39 @@ export default {
       this.selectedItem.limits = limits
       this.limitsValues = limits
     },
+    // The limits to draw with undefined (null) red and yellow limits moved to
+    // the edge of the graph so their zones aren't drawn. A missing yellow limit
+    // goes to the red limit (no yellow zone) and a missing red limit goes to
+    // the edge (yellow to the edge, or green if both are missing).
+    drawnLimits: function (min, max) {
+      if (this.limitsValues.length === 0) {
+        return this.limitsValues
+      }
+      const [redLow, yellowLow, yellowHigh, redHigh, ...green] =
+        this.limitsValues
+      const yl = yellowLow ?? redLow ?? Math.min(min, ...green)
+      const yh = yellowHigh ?? redHigh ?? Math.max(max, ...green)
+      return [
+        redLow ?? Math.min(min, yl),
+        yl,
+        yh,
+        redHigh ?? Math.max(max, yh),
+        ...green,
+      ]
+    },
     linesPlugin: function () {
       return {
         hooks: {
           draw: (u) => {
             const { ctx, bbox } = u
+            const limits = this.drawnLimits(u.scales.y.min, u.scales.y.max)
             // These are all in canvas units
             const yMin = u.valToPos(u.scales.y.min, 'y', true)
             const yMax = u.valToPos(u.scales.y.max, 'y', true)
-            const redLow = u.valToPos(this.limitsValues[0], 'y', true)
-            const yellowLow = u.valToPos(this.limitsValues[1], 'y', true)
-            const yellowHigh = u.valToPos(this.limitsValues[2], 'y', true)
-            const redHigh = u.valToPos(this.limitsValues[3], 'y', true)
+            const redLow = u.valToPos(limits[0], 'y', true)
+            const yellowLow = u.valToPos(limits[1], 'y', true)
+            const yellowHigh = u.valToPos(limits[2], 'y', true)
+            const redHigh = u.valToPos(limits[3], 'y', true)
 
             // NOTE: These comparisons are tricky because the canvas
             // starts in the upper left with 0,0. Thus it grows downward
@@ -1910,11 +1931,11 @@ export default {
 
             // Draw red limits
             ctx.fillStyle = 'rgba(255,0,0,0.15)'
-            if (u.scales.y.min < this.limitsValues[0]) {
+            if (u.scales.y.min < limits[0]) {
               let start = redLow < yMax ? yMax : redLow
               ctx.fillRect(bbox.left, redLow, bbox.width, yMin - start)
             }
-            if (u.scales.y.max > this.limitsValues[3]) {
+            if (u.scales.y.max > limits[3]) {
               let end = yMin < redHigh ? yMin : redHigh
               ctx.fillRect(bbox.left, yMax, bbox.width, end - yMax)
             }
@@ -1922,15 +1943,15 @@ export default {
             // Draw yellow limits
             ctx.fillStyle = 'rgba(255,255,0,0.15)'
             if (
-              u.scales.y.min < this.limitsValues[1] && // yellowLow
-              u.scales.y.max > this.limitsValues[0] // redLow
+              u.scales.y.min < limits[1] && // yellowLow
+              u.scales.y.max > limits[0] // redLow
             ) {
               let start = yellowLow < yMax ? yMax : yellowLow
               ctx.fillRect(bbox.left, start, bbox.width, redLow - start)
             }
             if (
-              u.scales.y.max > this.limitsValues[2] && // yellowHigh
-              u.scales.y.min < this.limitsValues[3] // redHigh
+              u.scales.y.max > limits[2] && // yellowHigh
+              u.scales.y.min < limits[3] // redHigh
             ) {
               let start = yMin < redHigh ? yMin : redHigh
               let end = yMin < yellowHigh ? yMin : yellowHigh
@@ -1940,11 +1961,11 @@ export default {
             // Draw green limits & operational limits
             ctx.fillStyle = 'rgba(0,255,0,0.15)'
             // If there are no operational limits the interior is all green
-            if (this.limitsValues.length === 4) {
+            if (limits.length === 4) {
               // Determine if we show any green
               if (
-                u.scales.y.min < this.limitsValues[2] && // yellowHigh
-                u.scales.y.max > this.limitsValues[1] // yellowLow
+                u.scales.y.min < limits[2] && // yellowHigh
+                u.scales.y.max > limits[1] // yellowLow
               ) {
                 let start = yellowHigh < yMax ? yMax : yellowHigh
                 let end = yMin < yellowLow ? yMin : yellowLow
@@ -1952,18 +1973,18 @@ export default {
               }
             } else {
               // Operational limits
-              const greenLow = u.valToPos(this.limitsValues[4], 'y', true)
-              const greenHigh = u.valToPos(this.limitsValues[5], 'y', true)
+              const greenLow = u.valToPos(limits[4], 'y', true)
+              const greenHigh = u.valToPos(limits[5], 'y', true)
               if (
-                u.scales.y.min < this.limitsValues[4] && // greenLow
-                u.scales.y.max > this.limitsValues[1] // yellowLow
+                u.scales.y.min < limits[4] && // greenLow
+                u.scales.y.max > limits[1] // yellowLow
               ) {
                 let start = greenLow < yMax ? yMax : greenLow
                 ctx.fillRect(bbox.left, start, bbox.width, yellowLow - start)
               }
               if (
-                u.scales.y.max > this.limitsValues[5] && // greenHigh
-                u.scales.y.min < this.limitsValues[2] // yellowHigh
+                u.scales.y.max > limits[5] && // greenHigh
+                u.scales.y.min < limits[2] // yellowHigh
               ) {
                 let start = yMin < yellowHigh ? yMin : yellowHigh
                 let end = yMin < greenHigh ? yMin : greenHigh

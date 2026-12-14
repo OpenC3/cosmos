@@ -97,56 +97,6 @@ module OpenC3
     end
   end
 
-  describe "self.marshal_dump, self.marshal_load" do
-    it "dumps and load a Ruby object" do
-      capture_io do |_stdout|
-        array = [1, 2, 3, 4]
-        OpenC3.marshal_dump('marshal_test', array)
-        array_load = OpenC3.marshal_load('marshal_test')
-        expect(File.exist?(File.join(OpenC3::PATH, 'marshal_test'))).to be true
-        expect(array).to eql array_load
-        File.delete(File.join(OpenC3::PATH, 'marshal_test'))
-      end
-    end
-
-    it "rescues marshal dump errors" do
-      capture_io do |stdout|
-        expect { OpenC3.marshal_dump('marshal_test', Proc.new { '' }) }.to raise_error(SystemExit)
-        expect(stdout.string).to match("is defined for class Proc")
-      end
-    end
-
-    it "rescues marshal dump errors in a Packet with a Mutex" do
-      capture_io do |stdout|
-        pkt = Packet.new("TGT", "PKT")
-        pkt.append_item("ITEM", 16, :UINT)
-        pkt.read_all
-        expect { OpenC3.marshal_dump('marshal_test', pkt) }.to raise_error(SystemExit)
-        expect(stdout.string).to match("Mutex exists in a packet")
-      end
-    end
-
-    it "rescues marshal load errors" do
-      # Attempt to load something that doesn't exist
-      expect(OpenC3.marshal_load('blah')).to be_nil
-
-      # Attempt to load something that doesn't have the marshal header
-      File.open(File.join(OpenC3::PATH, 'marshal_test'), 'wb') { |f| f.puts "marshal!" }
-      expect(OpenC3.marshal_load('marshal_test')).to be_nil
-
-      # Attempt to load something that has a bad marshal
-      File.open(File.join(OpenC3::PATH, 'marshal_test'), 'wb') do |file|
-        file.write(OpenC3::OPENC3_MARSHAL_HEADER)
-        file.write("\x00\x01")
-      end
-
-      capture_io do |stdout|
-        OpenC3.marshal_load('marshal_test')
-        expect(stdout.string).to match("Marshal load failed with exception")
-      end
-    end
-  end
-
   describe "run_process" do
     it "returns a Thread" do
       if Kernel.is_windows?

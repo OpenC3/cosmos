@@ -118,16 +118,14 @@ export default {
       curTab: null,
       limitsEnabled: limitsEnabled,
       eager: limitsEnabled || this.parentLimitsEager,
-      // One object per tab mapping valueId to the number of widgets on that
-      // tab displaying it, so removing one widget doesn't drop an item that
-      // another widget on the tab still shows
+      // One object per tab keyed by the valueIds its widgets display
       tabItems: [],
     }
   },
   computed: {
-    // With LIMITS_STATE we intercept the addItem / deleteItem events from
-    // each tab's widgets to learn which items are on which tab, then pass
-    // them on to the screen as usual
+    // With LIMITS_STATE we intercept the addItem events from each tab's
+    // widgets to learn which items are on which tab, then pass them on to the
+    // screen as usual
     tabListeners: function () {
       const listeners = this.listeners
       return this.widgets.map((tab, tabIndex) => {
@@ -137,12 +135,8 @@ export default {
         return {
           ...listeners,
           onAddItem: (valueId) => {
-            this.trackItem(tabIndex, valueId, 1)
+            this.trackItem(tabIndex, valueId)
             listeners.onAddItem?.(valueId)
-          },
-          onDeleteItem: (valueId) => {
-            this.trackItem(tabIndex, valueId, -1)
-            listeners.onDeleteItem?.(valueId)
           },
         }
       })
@@ -175,15 +169,9 @@ export default {
   },
   methods: {
     astroStatus: astroStatus,
-    trackItem: function (tabIndex, valueId, delta) {
+    trackItem: function (tabIndex, valueId) {
       this.tabItems[tabIndex] ??= {}
-      const items = this.tabItems[tabIndex]
-      const count = (items[valueId] || 0) + delta
-      if (count > 0) {
-        items[valueId] = count
-      } else {
-        delete items[valueId]
-      }
+      this.tabItems[tabIndex][valueId] = true
     },
   },
 }

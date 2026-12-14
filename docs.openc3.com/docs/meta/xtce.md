@@ -24,6 +24,8 @@ A packet with ID items is exported as a pair: an abstract container holding the 
 
 A packet with no ID items is a single container holding its entries, with no `BaseContainer` at all.
 
+Each `Comparison` holds the raw ID value. When the ID item has states, the `Comparison` also has `useCalibratedValue="false"`, because XTCE otherwise reads the value as an enumeration label. On import, a `Comparison` on an enumerated parameter may give either the label (the XTCE default) or, with `useCalibratedValue="false"`, the raw value. A value that isn't a label is read as a raw value, so files exported by earlier COSMOS versions still import.
+
 ## Running COSMOS using an .xtce definition file
 
 A single .xtce file containing the command and telemetry definitions for a target can be used in place of the normal COSMOS command and telemetry definition files. Simply place the target's .xtce file in the target's cmd_tlm folder and COSMOS will use it for the command and telemetry definitions.

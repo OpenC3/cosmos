@@ -44,8 +44,20 @@ class StreamingThread
     rescue => e
       OpenC3::Logger.error "#{self.class.name} unexpectedly died\n#{e.formatted}"
     ensure
+      begin
+        release_resources()
+      rescue => e
+        OpenC3::Logger.error "#{self.class.name} failed to release resources\n#{e.formatted}"
+      end
       @streaming_api.complete_thread(self)
     end
+  end
+
+  # Called on the streaming thread itself as it exits, so subclasses can close
+  # thread-local resources (such as QuestDB connections) right away instead of
+  # leaving them open until GC collects the thread
+  def release_resources
+    # Intentionally empty: the base class holds nothing thread-local
   end
 
   def add(collection)
@@ -96,74 +108,67 @@ class StreamingThread
     topics, offsets, item_objects_by_topic, packet_objects_by_topic = @collection.topics_offsets_and_objects
     results = []
     if topics.length > 0
-      # Build db_shard groups from the objects' pre-computed db_shards
-      db_shard_groups = build_db_shard_groups(topics, offsets, item_objects_by_topic, packet_objects_by_topic)
-
-      # Read from each db_shard with proportionally shorter timeouts
-      timeout_per_db_shard = [500 / [db_shard_groups.length, 1].max, 100].max
       any_result = false
       newest_msg_ids = {} # topic => newest msg_id read this pass, used to measure lag
-      db_shard_groups.each do |db_shard, group|
-        break if @cancel_thread
-        xread_result = OpenC3::Topic.read_topics(group[:topics], group[:offsets], timeout_per_db_shard, @max_batch_size, db_shard: db_shard) do |topic, msg_id, msg_hash, _|
-          # Recorded before the skip check so skipped messages still count as read
-          newest_msg_ids[topic] = msg_id
-          if skip_message?(topic, msg_hash)
-            # Still advance offsets past skipped messages, otherwise a run of them
-            # longer than the read count would be re-read forever
-            advance_offsets(topic, msg_id, item_objects_by_topic, packet_objects_by_topic)
-            next
-          end
-
-          break if @cancel_thread
-
-          # Get the item objects that need this topic
-          objects = item_objects_by_topic[topic]
-
-          break if @cancel_thread
-          if objects and objects.length > 0
-            objects.each do |object|
-              object.offset = msg_id
-            end
-            # Items share one result entry, which has a single __time
-            each_time_type_group(objects) do |time_type_objects|
-              result_entry = handle_message(msg_hash, time_type_objects)
-              results << result_entry if result_entry
-            end
-          end
-          break if @cancel_thread
-
-          # Transmit if we have a full batch or more
-          if results.length >= @max_batch_size
-            @streaming_api.transmit_results(results)
-            results.clear
-          end
-
-          # Get the packet objects that need this topic
-          objects = packet_objects_by_topic[topic]
-
-          # Update the offset for each object
-          if objects
-            objects.each do |object|
-              object.offset = msg_id
-            end
-
-            objects.each do |object|
-              break if @cancel_thread
-              result_entry = handle_message(msg_hash, [object])
-              results << result_entry if result_entry
-              # Transmit if we have a full batch or more
-              if results.length >= @max_batch_size
-                @streaming_api.transmit_results(results)
-                results.clear
-              end
-            end
-          end
-
-          break if @cancel_thread
+      # Topic reads each topic from its target's db_shard, splitting the timeout between db_shards
+      xread_result = OpenC3::Topic.read_topics(topics, offsets, 500, @max_batch_size) do |topic, msg_id, msg_hash, _|
+        # Recorded before the skip check so skipped messages still count as read
+        newest_msg_ids[topic] = msg_id
+        if skip_message?(topic, msg_hash)
+          # Still advance offsets past skipped messages, otherwise a run of them
+          # longer than the read count would be re-read forever
+          advance_offsets(topic, msg_id, item_objects_by_topic, packet_objects_by_topic)
+          next
         end
-        any_result = true if xread_result and xread_result.length > 0
+
+        break if @cancel_thread
+
+        # Get the item objects that need this topic
+        objects = item_objects_by_topic[topic]
+
+        break if @cancel_thread
+        if objects and objects.length > 0
+          objects.each do |object|
+            object.offset = msg_id
+          end
+          # Items share one result entry, which has a single __time
+          each_time_type_group(objects) do |time_type_objects|
+            result_entry = handle_message(msg_hash, time_type_objects)
+            results << result_entry if result_entry
+          end
+        end
+        break if @cancel_thread
+
+        # Transmit if we have a full batch or more
+        if results.length >= @max_batch_size
+          @streaming_api.transmit_results(results)
+          results.clear
+        end
+
+        # Get the packet objects that need this topic
+        objects = packet_objects_by_topic[topic]
+
+        # Update the offset for each object
+        if objects
+          objects.each do |object|
+            object.offset = msg_id
+          end
+
+          objects.each do |object|
+            break if @cancel_thread
+            result_entry = handle_message(msg_hash, [object])
+            results << result_entry if result_entry
+            # Transmit if we have a full batch or more
+            if results.length >= @max_batch_size
+              @streaming_api.transmit_results(results)
+              results.clear
+            end
+          end
+        end
+
+        break if @cancel_thread
       end
+      any_result = true if xread_result and xread_result.length > 0
 
       # Transmit less than a batch if we have that
       @streaming_api.transmit_results(results)
@@ -327,34 +332,6 @@ class StreamingThread
       @collection.remove(object, exact: true)
     end
     @cancel_thread = true if @collection.empty?
-  end
-
-  # Build db_shard groups from streaming objects' pre-computed db_shards.
-  # Each StreamingObject already knows its db_shard from initialization.
-  # Returns { db_shard => { topics: [], offsets: [] } } with fast path for all-db_shard-0.
-  def build_db_shard_groups(topics, offsets, item_objects_by_topic, packet_objects_by_topic)
-    # Build a topic-to-db_shard map from the objects
-    topic_db_shard = {}
-    item_objects_by_topic.each do |topic, objects|
-      topic_db_shard[topic] = objects[0].db_shard if objects && objects.length > 0
-    end
-    packet_objects_by_topic.each do |topic, objects|
-      topic_db_shard[topic] = objects[0].db_shard if objects && objects.length > 0
-    end
-
-    groups = {}
-    topics.each_with_index do |topic, idx|
-      db_shard = topic_db_shard[topic] || 0
-      groups[db_shard] ||= { topics: [], offsets: [] }
-      groups[db_shard][:topics] << topic
-      groups[db_shard][:offsets] << offsets[idx]
-    end
-
-    # Fast path: if everything is on db_shard 0, use the original arrays
-    if groups.length == 1 && groups.key?(0)
-      groups = { 0 => { topics: topics, offsets: offsets } }
-    end
-    groups
   end
 
   def handoff(collection)

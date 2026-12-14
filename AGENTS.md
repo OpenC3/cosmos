@@ -126,6 +126,11 @@ PWDEBUG=1 pnpm test:parallel --headed        # Debug mode
 ## Code Style
 
 - **Ruby**: RuboCop, configured in `.rubocop.yml`.
+- **Ruby checks**: RuboCop must pass for any Ruby code you write, specs included, before you commit. Run it from the repo root on the files you touched:
+  ```bash
+  just lint-ruby <files>
+  ```
+  New files must pass with no offenses. In existing files, no line you added or changed may produce an offense. Offenses that were already there on lines you didn't touch don't block your change. `just lint-ruby-fix <files>` applies the safe corrections.
 - **Python**: Ruff for lint and format, configured in `openc3/python/pyproject.toml`. Minimum supported Python is 3.10 (ruff `target-version = "py310"`), so don't use syntax newer than that. Commit `uv.lock` with any dependency change.
 - **Python checks**: All three of these must pass for any Python code you write, before you commit. Run them from `openc3/python` on the files you touched (paths relative to `openc3/python`):
   ```bash
@@ -136,6 +141,7 @@ PWDEBUG=1 pnpm test:parallel --headed        # Debug mode
   A ty diagnostic in your code is a failure. CI runs ty as advisory, but that doesn't relax this rule. New files must pass all three with no errors. In existing files, no line you added or changed may produce an error. Errors that were already there on lines you didn't touch don't block your change.
 - **JavaScript/Vue**: ESLint 9 + Prettier, configured in `openc3-cosmos-init/plugins/eslint.config.mjs`. After editing Vue/JS files, always run `pnpm lint` in the package. CI runs `pnpm lint --max-warnings 0`, so any warning fails the build.
 - **Vue API style**: New Vue files must use the Composition API (`<script setup>`), not the Options API. Share logic through composables (`useXxx` functions), not mixins. Existing Options API files can stay as they are for small edits.
+- **Shell `case` statements**: Every `case` in sh, bash, or zsh code (`openc3.sh`, `_openc3`, `openc3/bin/*install`, `scripts/`) needs a default `*)` branch. If nothing should happen, write `*) ;;` with a comment saying why. Without a default, an unexpected value passes through silently.
 
 ## Tests
 
@@ -170,16 +176,26 @@ When touching code that reads or writes Redis, topics, or TSDB:
 
 - **Target data lives on the target's db_shard; everything else is on db_shard 0.**
   Packet definitions (`openc3tlm`/`openc3cmd`), CVT, packet counts, and the
-  `COMMAND`/`DECOMCMD`/`TELEMETRY`/`DECOM` topics are per target. Model configs
-  like `TargetModel` itself are on 0. Look up the shard with
-  `Store.db_shard_for_target` or `QuestDBClient.db_shard_for_target`, or use
-  `TargetModel.store_for_target`.
-- **Pass `db_shard:` explicitly.** `Topic`, `Store.instance`, `EphemeralStore.instance`,
-  and `QuestDBClient` methods default to `db_shard: 0`, so a missing argument
-  silently uses the wrong instance.
-- **Reading many topics:** split them with `Topic.group_topics_by_db_shard` and
-  read each group from its own instance. A single `read_topics` call can't
-  span shards.
+  `COMMAND`/`DECOMCMD`/`TELEMETRY`/`DECOM` topics are per target. Interface and
+  router command topics are on the interface's or router's db_shard, and a
+  microservice's `MICROSERVICE__` topic is on its db_shard. Model configs like
+  `TargetModel` itself are on 0. `DbShardResolver` (`utilities/db_shard_resolver`)
+  is the one place that maps a target, interface, router, microservice, or
+  topic to its db_shard. `Store.db_shard_for_target`,
+  `QuestDBClient.db_shard_for_target`, and `TargetModel.store_for_target` use it.
+- **`Topic` routes by topic name.** `Topic` methods default to `db_shard: nil`,
+  which uses `DbShardResolver.for_topic`, so don't look up a db_shard just to
+  pass it to `Topic`. Pass `db_shard:` only when the name can't say where the
+  topic lives or the lookup can't work: a microservice reading with its own
+  configured db_shard, `TargetModel` deploy before the model is in Redis, or
+  topics written to every db_shard (system and limits events).
+- **Pass `db_shard:` explicitly everywhere else.** `Store.instance`,
+  `EphemeralStore.instance`, and `QuestDBClient` methods default to
+  `db_shard: 0`, so a missing argument silently uses the wrong instance.
+- **Reading many topics:** pass them all to one `Topic.read_topics` call. It
+  groups them by db_shard and reads each one. A reader that owns its non-target
+  topics (an interface or router reading its own command topic and system
+  events) passes `non_target_db_shard:` so they skip the model lookup.
 - **Listing or aggregating:** status and metric models (`InterfaceStatusModel`,
   `MicroserviceStatusModel`, `MetricModel`) include `DbShardedModel`, which
   iterates all active shards. New per-interface or per-microservice data should

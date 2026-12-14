@@ -26,5 +26,9 @@ rescue LoadError
     def config_update
       render json: { status: 'error', message: 'AI chat is only available in COSMOS Enterprise' }, status: :not_implemented
     end
+
+    def models
+      render json: { status: 'error', message: 'AI chat is only available in COSMOS Enterprise' }, status: :not_implemented
+    end
   end
 end

@@ -149,7 +149,7 @@ When the dialog opens, it diffs the latest version against the previous one. If 
 
 - **Click a version** to view it read-only. Click it again to close the view.
 - **Click the diff icon** to compare a version with the version before it. In diff mode, use the **Left** and **Right** dropdowns to compare any two versions side by side.
-- **Click Restore** on an older version to make it the current script contents. Restore saves the older contents as a new version, so no history is lost. Restoring requires the script_edit permission.
+- **Click Restore** on an older version to make it the current script contents. Restore saves the older contents as a new version, so no history is lost. Restoring requires the script_edit permission. With [Script Lifecycle](#script-lifecycle) enabled, a restore moves the script to In Review, so it must be approved again; restoring an approved script requires the script_approver permission.
 
 The latest version always shows the current editor contents, including unsaved edits. This makes it easy to review your changes against the last saved version before saving.
 

@@ -142,7 +142,7 @@ When a Python plugin microservice starts, the COSMOS operator automatically conf
 
 The microservice still runs the COSMOS Python, `/openc3/python/.venv/bin/python`. Its imports find the plugin's packages because the venv's `site-packages` comes first on `PYTHONPATH`. The rest of `PYTHONPATH` is the value set in the COSMOS image, so plugin-specific dependencies (declared in `pyproject.toml` or `requirements.txt`) come from the per-plugin venv, while the core `openc3` library and system dependencies remain available from the base COSMOS Python environment. No manual configuration is needed — the operator handles this automatically when starting the microservice.
 
-A plugin with no venv, for example one installed before COSMOS used per-plugin venvs, falls back to the shared package folder. The operator leaves `VIRTUAL_ENV` and `PATH` alone, sets `PYTHONUSERBASE` to `/gems/python_packages`, and passes the image's `PYTHONPATH` through unchanged. A plugin whose uv install failed still has a venv folder, so the operator configures that venv as shown above. The packages COSMOS installed into the shared folder instead are still importable, because the shared folder comes later on `PYTHONPATH`.
+A plugin with no venv, for example one installed before COSMOS used per-plugin venvs, falls back to the shared package folder. The operator leaves `VIRTUAL_ENV` and `PATH` alone, sets `PYTHONUSERBASE` to `/gems/python_packages`, and passes the image's `PYTHONPATH` through unchanged. The operator uses a plugin's venv only when it has the `.uv_managed` marker, which uv writes once the install succeeds. A plugin whose uv install failed, or whose venv still holds a reserved package such as `openc3`, has a venv folder without the marker, so it falls back to the shared package folder too.
 
 :::note
 The `add_to_search_path` pattern for importing from a plugin's `lib/` directory is still needed, as described in the section below. The per-plugin virtual environment handles third-party package isolation (e.g. `numpy`, `requests`), not plugin-internal `lib/` imports.
@@ -174,6 +174,15 @@ matching how Ruby gems automatically include every gem's `lib/` in
 `$LOAD_PATH`. If you only need your own plugin's helpers, you can narrow the
 glob to your specific gem (e.g.
 `/gems/gems/openc3-cosmos-my-plugin-*/lib`).
+
+`/gems/gems` holds the unpacked contents of each installed gem, one
+`<gem-name>-<version>` folder per gem. When a plugin is installed or upgraded,
+COSMOS uninstalls the other versions of that gem, unless an installed plugin in
+any scope still uses them. If old versions of your gem pile up, check that its
+file name keeps the version after the last hyphen (see
+[Upgrading an Installed Plugin](/docs/getting-started/cli#upgrading-an-installed-plugin)).
+Remove plugins with the Admin Plugins tab or `cli unload` rather than deleting
+folders under `/gems/gems` by hand.
 
 This must run **before** any `from foo import bar` statements that pull from a
 plugin `lib/` folder, otherwise the import raises `ModuleNotFoundError`. If you

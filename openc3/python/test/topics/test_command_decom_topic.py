@@ -26,7 +26,7 @@ class TestCommandDecomTopic(unittest.TestCase):
         mock_redis(self)
         self.captured = {}
 
-        def fake_write_topic(topic, msg_hash, minid=None):
+        def fake_write_topic(topic, msg_hash, *_args, minid=None, **_kwargs):
             self.captured["topic"] = topic
             self.captured["msg_hash"] = msg_hash
             self.captured["minid"] = minid
@@ -35,14 +35,14 @@ class TestCommandDecomTopic(unittest.TestCase):
         self.store_instance.write_topic.side_effect = fake_write_topic
 
         instance_patch = patch(
-            "openc3.topics.command_decom_topic.EphemeralStoreQueued.instance",
+            "openc3.topics.topic.EphemeralStoreQueued.instance",
             return_value=self.store_instance,
         )
         instance_patch.start()
         self.addCleanup(instance_patch.stop)
 
         shard_patch = patch(
-            "openc3.topics.command_decom_topic.Store.db_shard_for_target",
+            "openc3.utilities.db_shard_resolver.DbShardResolver.for_target",
             return_value=0,
         )
         shard_patch.start()

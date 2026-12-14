@@ -89,8 +89,16 @@ class MultiMicroservice(Microservice):
         self.ensure_pool_sizes(models)
 
         for model in models:
+            # The operator can stop this process while it is still creating
+            # its children (they're created one at a time), so stop creating
+            # them once it's shut down
+            if self.cancel_thread:
+                return
             klass = self.load_class(model)
             microservice = klass(model.name)
+            if self.cancel_thread:
+                microservice.shutdown()
+                return
             thread = threading.Thread(target=klass.class_run_body, args=[microservice], daemon=True)
             thread.start()
             ThreadManager.instance().register(thread, shutdown_object=microservice)

@@ -449,7 +449,8 @@ module OpenC3
             file.puts "  <xtce:MetaCommand name=\"PKT\">"
             file.puts "    <xtce:BaseMetaCommand metaCommandRef=\"PKT_Base\">"
             file.puts "      <xtce:ArgumentAssignmentList>"
-            file.puts "        <xtce:ArgumentAssignment argumentName=\"OPCODE\" argumentValue=\"7\"/>"
+            # argumentValue is an xs:integer, which is base 10 even with a leading zero
+            file.puts "        <xtce:ArgumentAssignment argumentName=\"OPCODE\" argumentValue=\"010\"/>"
             # A state name resolves through the enumeration rather than Integer()
             file.puts "        <xtce:ArgumentAssignment argumentName=\"MODE\" argumentValue=\"ON\"/>"
             file.puts "      </xtce:ArgumentAssignmentList>"
@@ -460,8 +461,8 @@ module OpenC3
 
           @pc.process_file(tf.path, 'TGT')
           packet = @pc.commands['TGT']['PKT']
-          expect(packet.get_item('OPCODE').id_value).to eql 7
-          expect(packet.get_item('OPCODE').default).to eql 7
+          expect(packet.get_item('OPCODE').id_value).to eql 10
+          expect(packet.get_item('OPCODE').default).to eql 10
           expect(packet.get_item('MODE').id_value).to eql 1
           expect(packet.id_items.map(&:name)).to include("OPCODE", "MODE")
           tf.unlink
@@ -657,6 +658,73 @@ module OpenC3
         tf.unlink
       end
 
+      # The XTCE schema default for IntegerDataEncoding/@encoding is "unsigned"
+      it "treats an IntegerDataEncoding without an encoding attribute as unsigned" do
+        tf = telemetry_file("TGT") do |file|
+          file.puts "<xtce:ParameterTypeSet>"
+          file.puts "  <xtce:IntegerParameterType name=\"ID_Type\">"
+          file.puts "    <xtce:IntegerDataEncoding sizeInBits=\"4\"/>"
+          file.puts "  </xtce:IntegerParameterType>"
+          file.puts "  <xtce:IntegerParameterType name=\"PAD_Type\" signed=\"true\">"
+          file.puts "    <xtce:IntegerDataEncoding sizeInBits=\"4\"/>"
+          file.puts "  </xtce:IntegerParameterType>"
+          file.puts "  <xtce:IntegerParameterType name=\"VALUE_Type\">"
+          file.puts "    <xtce:IntegerDataEncoding sizeInBits=\"16\"/>"
+          file.puts "  </xtce:IntegerParameterType>"
+          file.puts "  <xtce:IntegerParameterType name=\"SIGNED_Type\">"
+          file.puts "    <xtce:IntegerDataEncoding sizeInBits=\"8\" encoding=\"twosComplement\"/>"
+          file.puts "  </xtce:IntegerParameterType>"
+          file.puts "  <xtce:IntegerParameterType name=\"RAW_SIGNED_Type\" signed=\"false\">"
+          file.puts "    <xtce:IntegerDataEncoding sizeInBits=\"8\" encoding=\"twosComplement\"/>"
+          file.puts "  </xtce:IntegerParameterType>"
+          file.puts "</xtce:ParameterTypeSet>"
+          file.puts "<xtce:ParameterSet>"
+          file.puts "  <xtce:Parameter name=\"PKT_ID\" parameterTypeRef=\"ID_Type\"/>"
+          file.puts "  <xtce:Parameter name=\"PAD\" parameterTypeRef=\"PAD_Type\"/>"
+          file.puts "  <xtce:Parameter name=\"VALUE\" parameterTypeRef=\"VALUE_Type\"/>"
+          file.puts "  <xtce:Parameter name=\"SIGNED\" parameterTypeRef=\"SIGNED_Type\"/>"
+          file.puts "  <xtce:Parameter name=\"RAW_SIGNED\" parameterTypeRef=\"RAW_SIGNED_Type\"/>"
+          file.puts "</xtce:ParameterSet>"
+          file.puts "<xtce:ContainerSet>"
+          file.puts "  <xtce:SequenceContainer name=\"HEADER\" abstract=\"true\">"
+          file.puts "    <xtce:EntryList>"
+          file.puts "      <xtce:ParameterRefEntry parameterRef=\"PKT_ID\"/>"
+          file.puts "      <xtce:ParameterRefEntry parameterRef=\"PAD\"/>"
+          file.puts "    </xtce:EntryList>"
+          file.puts "  </xtce:SequenceContainer>"
+          file.puts "  <xtce:SequenceContainer name=\"STATUS\">"
+          file.puts "    <xtce:EntryList>"
+          file.puts "      <xtce:ParameterRefEntry parameterRef=\"VALUE\"/>"
+          file.puts "      <xtce:ParameterRefEntry parameterRef=\"SIGNED\"/>"
+          file.puts "      <xtce:ParameterRefEntry parameterRef=\"RAW_SIGNED\"/>"
+          file.puts "    </xtce:EntryList>"
+          file.puts "    <xtce:BaseContainer containerRef=\"HEADER\">"
+          file.puts "      <xtce:RestrictionCriteria>"
+          file.puts "        <xtce:Comparison parameterRef=\"PKT_ID\" value=\"15\"/>"
+          file.puts "      </xtce:RestrictionCriteria>"
+          file.puts "    </xtce:BaseContainer>"
+          file.puts "  </xtce:SequenceContainer>"
+          file.puts "</xtce:ContainerSet>"
+        end
+
+        @pc.process_file(tf.path, 'TGT')
+        packet = @pc.telemetry['TGT']['STATUS']
+        expect(packet.get_item('PKT_ID').data_type).to eql :UINT
+        # signed describes the engineering value, the encoding describes the raw bits
+        expect(packet.get_item('PAD').data_type).to eql :UINT
+        expect(packet.get_item('VALUE').data_type).to eql :UINT
+        expect(packet.get_item('SIGNED').data_type).to eql :INT
+        # An explicit encoding wins over signed="false" (the engineering value)
+        expect(packet.get_item('RAW_SIGNED').data_type).to eql :INT
+
+        buffer = ["F00001FFFE"].pack('H*')
+        expect(packet.read('PKT_ID', :RAW, buffer)).to eql 15
+        expect(packet.read('SIGNED', :RAW, buffer)).to eql(-1)
+        expect(packet.read('RAW_SIGNED', :RAW, buffer)).to eql(-2)
+        expect(packet.identify?(buffer)).to be true
+        tf.unlink
+      end
+
       it "processes boolean telemetry" do
         tf = telemetry_file("TGT") do |file|
           file.puts "<xtce:ParameterTypeSet>"
@@ -712,11 +780,11 @@ module OpenC3
         expect(packet.get_item('A').states).to eql({ "NO" => "0", "YES" => "1" })
         expect(packet.get_item('B').bit_offset).to eql 8
         expect(packet.get_item('B').bit_size).to eql 16
-        expect(packet.get_item('B').data_type).to eql :INT
+        expect(packet.get_item('B').data_type).to eql :UINT
         expect(packet.get_item('B').states).to eql({ "FALSE" => 0, "TRUE" => 1 })
         expect(packet.get_item('C').bit_offset).to eql 24
         expect(packet.get_item('C').bit_size).to eql 8
-        expect(packet.get_item('C').data_type).to eql :INT
+        expect(packet.get_item('C').data_type).to eql :UINT
         expect(packet.get_item('B').states).to eql({ "FALSE" => 0, "TRUE" => 1 })
         tf.unlink
       end
@@ -1182,6 +1250,186 @@ module OpenC3
         expect(tlm.identify("\x02\xAB\xCD", ['TGT']).packet_name).to eql 'PKT2'
         expect(tlm.identify("\x03\xAB\xCD", ['TGT'])).to be_nil
         tf.unlink
+      end
+    end
+
+    # XTCE integers are base 10. Ruby's Integer() reads a leading zero as octal, which
+    # gave the wrong value ("010" as 8) or raised ("08").
+    describe "integers with leading zeros" do
+      before(:each) do
+        @pc = PacketConfig.new
+      end
+
+      it "reads telemetry sizes, enumeration values, and locations as base 10" do
+        tf = telemetry_file("TGT") do |file|
+          file.puts '<xtce:ParameterTypeSet>'
+          file.puts '  <xtce:EnumeratedParameterType name="MODE_Type">'
+          file.puts '    <xtce:IntegerDataEncoding sizeInBits="016" encoding="unsigned"/>'
+          file.puts '    <xtce:EnumerationList>'
+          file.puts '      <xtce:Enumeration value="010" label="TEN"/>'
+          file.puts '    </xtce:EnumerationList>'
+          file.puts '  </xtce:EnumeratedParameterType>'
+          file.puts '  <xtce:StringParameterType name="STR_Type">'
+          file.puts '    <xtce:StringDataEncoding>'
+          file.puts '      <xtce:SizeInBits><xtce:Fixed><xtce:FixedValue>016</xtce:FixedValue></xtce:Fixed></xtce:SizeInBits>'
+          file.puts '    </xtce:StringDataEncoding>'
+          file.puts '  </xtce:StringParameterType>'
+          file.puts '  <xtce:IntegerParameterType name="U8_Type" signed="false">'
+          file.puts '    <xtce:IntegerDataEncoding sizeInBits="08" encoding="unsigned"/>'
+          file.puts '  </xtce:IntegerParameterType>'
+          file.puts '</xtce:ParameterTypeSet>'
+          file.puts '<xtce:ParameterSet>'
+          file.puts '  <xtce:Parameter name="MODE" parameterTypeRef="MODE_Type"/>'
+          file.puts '  <xtce:Parameter name="STR" parameterTypeRef="STR_Type"/>'
+          file.puts '  <xtce:Parameter name="AFTER" parameterTypeRef="U8_Type"/>'
+          file.puts '</xtce:ParameterSet>'
+          file.puts '<xtce:ContainerSet>'
+          file.puts '  <xtce:SequenceContainer name="PKT">'
+          file.puts '    <xtce:EntryList>'
+          file.puts '      <xtce:ParameterRefEntry parameterRef="MODE"/>'
+          file.puts '      <xtce:ParameterRefEntry parameterRef="STR"/>'
+          file.puts '      <xtce:ParameterRefEntry parameterRef="AFTER">'
+          file.puts '        <xtce:LocationInContainerInBits referenceLocation="containerStart">'
+          file.puts '          <xtce:FixedValue>040</xtce:FixedValue>'
+          file.puts '        </xtce:LocationInContainerInBits>'
+          file.puts '      </xtce:ParameterRefEntry>'
+          file.puts '    </xtce:EntryList>'
+          file.puts '  </xtce:SequenceContainer>'
+          file.puts '</xtce:ContainerSet>'
+        end
+        @pc.process_file(tf.path, 'TGT')
+        packet = @pc.telemetry['TGT']['PKT']
+        expect(packet.get_item('MODE').bit_size).to eql 16
+        expect(packet.get_item('MODE').states).to eql({ 'TEN' => 10 })
+        expect(packet.get_item('STR').bit_size).to eql 16
+        expect(packet.get_item('AFTER').bit_offset).to eql 40
+        expect(packet.get_item('AFTER').bit_size).to eql 8
+        tf.unlink
+      end
+
+      it "reads command ranges and defaults as base 10" do
+        tf = command_file("TGT") do |file|
+          file.puts '<xtce:ArgumentTypeSet>'
+          file.puts '  <xtce:IntegerArgumentType name="ARG_Type" signed="false" initialValue="012">'
+          file.puts '    <xtce:IntegerDataEncoding sizeInBits="016" encoding="unsigned"/>'
+          file.puts '    <xtce:ValidRange minInclusive="010" maxInclusive="0100"/>'
+          file.puts '  </xtce:IntegerArgumentType>'
+          file.puts '</xtce:ArgumentTypeSet>'
+          file.puts '<xtce:MetaCommandSet>'
+          file.puts '  <xtce:MetaCommand name="PKT">'
+          file.puts '    <xtce:ArgumentList>'
+          file.puts '      <xtce:Argument name="ARG" argumentTypeRef="ARG_Type"/>'
+          file.puts '    </xtce:ArgumentList>'
+          file.puts '    <xtce:CommandContainer name="PKT_Container">'
+          file.puts '      <xtce:EntryList>'
+          file.puts '        <xtce:ArgumentRefEntry argumentRef="ARG"/>'
+          file.puts '      </xtce:EntryList>'
+          file.puts '    </xtce:CommandContainer>'
+          file.puts '  </xtce:MetaCommand>'
+          file.puts '</xtce:MetaCommandSet>'
+        end
+        @pc.process_file(tf.path, 'TGT')
+        arg = @pc.commands['TGT']['PKT'].get_item('ARG')
+        expect(arg.bit_size).to eql 16
+        expect(arg.range).to eql(10..100)
+        expect(arg.default).to eql 12
+        tf.unlink
+      end
+    end
+
+    describe "Comparison on an enumerated parameter" do
+      before(:each) do
+        @pc = PacketConfig.new
+      end
+
+      # The second enumeration label looks like a number but maps to a different raw value
+      def enum_comparison_xtce(comparison)
+        tf = Tempfile.new(['unittest', '.xtce'])
+        tf.puts '<?xml version="1.0" encoding="UTF-8"?>'
+        tf.puts '<xtce:SpaceSystem name="DEMO" xmlns:xtce="http://www.omg.org/spec/XTCE/20180204">'
+        tf.puts '  <xtce:TelemetryMetaData>'
+        tf.puts '    <xtce:ParameterTypeSet>'
+        tf.puts '      <xtce:EnumeratedParameterType name="Mode_Type">'
+        tf.puts '        <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>'
+        tf.puts '        <xtce:EnumerationList>'
+        tf.puts '          <xtce:Enumeration value="1" label="IDLE"/>'
+        tf.puts '          <xtce:Enumeration value="3" label="2"/>'
+        tf.puts '        </xtce:EnumerationList>'
+        tf.puts '      </xtce:EnumeratedParameterType>'
+        tf.puts '      <xtce:IntegerParameterType name="U16_Type">'
+        tf.puts '        <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>'
+        tf.puts '      </xtce:IntegerParameterType>'
+        tf.puts '    </xtce:ParameterTypeSet>'
+        tf.puts '    <xtce:ParameterSet>'
+        tf.puts '      <xtce:Parameter name="MODE" parameterTypeRef="Mode_Type"/>'
+        tf.puts '      <xtce:Parameter name="COUNTER" parameterTypeRef="U16_Type"/>'
+        tf.puts '    </xtce:ParameterSet>'
+        tf.puts '    <xtce:ContainerSet>'
+        tf.puts '      <xtce:SequenceContainer name="HEADER" abstract="true">'
+        tf.puts '        <xtce:EntryList>'
+        tf.puts '          <xtce:ParameterRefEntry parameterRef="MODE"/>'
+        tf.puts '        </xtce:EntryList>'
+        tf.puts '      </xtce:SequenceContainer>'
+        tf.puts '      <xtce:SequenceContainer name="STATUS">'
+        tf.puts '        <xtce:EntryList>'
+        tf.puts '          <xtce:ParameterRefEntry parameterRef="COUNTER"/>'
+        tf.puts '        </xtce:EntryList>'
+        tf.puts '        <xtce:BaseContainer containerRef="HEADER">'
+        tf.puts '          <xtce:RestrictionCriteria>'
+        tf.puts "            #{comparison}"
+        tf.puts '          </xtce:RestrictionCriteria>'
+        tf.puts '        </xtce:BaseContainer>'
+        tf.puts '      </xtce:SequenceContainer>'
+        tf.puts '    </xtce:ContainerSet>'
+        tf.puts '  </xtce:TelemetryMetaData>'
+        tf.puts '</xtce:SpaceSystem>'
+        tf.close
+        tf
+      end
+
+      def mode_id_value(comparison)
+        tf = enum_comparison_xtce(comparison)
+        @pc.process_file(tf.path, 'DEMO')
+        @pc.telemetry['DEMO']['STATUS'].get_item('MODE').id_value
+      ensure
+        tf&.unlink
+      end
+
+      it "resolves an enumeration label to its raw value" do
+        expect(mode_id_value('<xtce:Comparison parameterRef="MODE" value="IDLE"/>')).to eql 1
+      end
+
+      it "matches the label regardless of case" do
+        expect(mode_id_value('<xtce:Comparison parameterRef="MODE" value="idle"/>')).to eql 1
+      end
+
+      it "prefers a label that looks like a number when useCalibratedValue is the default" do
+        expect(mode_id_value('<xtce:Comparison parameterRef="MODE" value="2"/>')).to eql 3
+      end
+
+      it "accepts a raw value that is not a label" do
+        expect(mode_id_value('<xtce:Comparison parameterRef="MODE" value="1"/>')).to eql 1
+      end
+
+      # XTCE ComparisonType: base 10 unless prefixed by 0x, 0o, or 0b
+      it "reads numbers as base 10 unless they have a 0x, 0o, or 0b prefix" do
+        expect(mode_id_value('<xtce:Comparison parameterRef="MODE" value="010"/>')).to eql 10
+        expect(mode_id_value('<xtce:Comparison parameterRef="MODE" value="08"/>')).to eql 8
+        expect(mode_id_value('<xtce:Comparison parameterRef="MODE" value="0x1F"/>')).to eql 31
+        expect(mode_id_value('<xtce:Comparison parameterRef="MODE" value="0o17"/>')).to eql 15
+        expect(mode_id_value('<xtce:Comparison parameterRef="MODE" value="0b101"/>')).to eql 5
+      end
+
+      it "uses the raw value when useCalibratedValue is false" do
+        expect(mode_id_value('<xtce:Comparison parameterRef="MODE" value="2" useCalibratedValue="false"/>')).to eql 2
+      end
+
+      it "does not look up labels when useCalibratedValue is false" do
+        expect { mode_id_value('<xtce:Comparison parameterRef="MODE" value="IDLE" useCalibratedValue="false"/>') }.to raise_error(ArgumentError, "Comparison value 'IDLE' for MODE is not an integer (useCalibratedValue is false)")
+      end
+
+      it "raises a clear error for a value that is neither a label nor an integer" do
+        expect { mode_id_value('<xtce:Comparison parameterRef="MODE" value="BOGUS"/>') }.to raise_error(ArgumentError, "Comparison value 'BOGUS' for MODE is not a state of MODE or an integer")
       end
     end
   end

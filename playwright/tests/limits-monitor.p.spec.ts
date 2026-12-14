@@ -20,65 +20,6 @@ test.use({
   toolName: 'Limits Monitor',
 })
 
-test('changes the limits set', async ({ page, utils }) => {
-  expect(
-    await page.locator('[data-test=limits-set]').locator('input').inputValue(),
-  ).toBe('DEFAULT')
-  await page.locator('[data-test="limits-monitor-file"]').click()
-  await page
-    .locator('[data-test="limits-monitor-file-change-limits-set"]')
-    .click()
-  await page
-    .getByRole('dialog')
-    .locator('[data-test="change-limits-set"]')
-    .click()
-  await page.getByRole('option', { name: 'TVAC' }).click()
-  await page.getByRole('button', { name: 'Ok' }).click()
-  // Poll since inputValue is immediate
-  await expect
-    .poll(
-      async () =>
-        await page
-          .locator('[data-test=limits-set]')
-          .locator('input')
-          .inputValue(),
-      {
-        timeout: 15000,
-      },
-    )
-    .toBe('TVAC')
-
-  await expect(page.locator('[data-test=limits-events]')).toContainText(
-    'Setting Limits Set: TVAC',
-  )
-  await page.locator('[data-test="limits-monitor-file"]').click()
-  await page
-    .locator('[data-test="limits-monitor-file-change-limits-set"]')
-    .click()
-  await page
-    .getByRole('dialog')
-    .locator('[data-test="change-limits-set"]')
-    .click()
-  await page.getByRole('option', { name: 'DEFAULT' }).click()
-  await page.getByRole('button', { name: 'Ok' }).click()
-  // Poll since inputValue is immediate
-  await expect
-    .poll(
-      async () =>
-        await page
-          .locator('[data-test=limits-set]')
-          .locator('input')
-          .inputValue(),
-      {
-        timeout: 15000,
-      },
-    )
-    .toBe('DEFAULT')
-  await expect(page.locator('[data-test=limits-events]')).toContainText(
-    'Setting Limits Set: DEFAULT',
-  )
-})
-
 test('saves, opens, and resets the configuration', async ({ page, utils }) => {
   await expect
     .poll(

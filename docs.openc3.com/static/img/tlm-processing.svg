@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1160" width="1000" height="1160" role="img" aria-labelledby="title desc">
+  <title id="title">COSMOS telemetry processing chain</title>
+  <desc id="desc">The Interface Microservice reads bytes from the target, passes them through the interface protocols, and identifies the packet. It publishes the raw packet on the TELEMETRY topic to the Packet Log Microservice, which stores log files in bucket storage, and to the Decom Microservice. The Decom Microservice runs processors, checks limits, and decommutates the packet with its accessor and read conversions. It writes current values to the Current Value Table in Valkey and publishes the decommutated packet to the TSDB Microservice, which stores values in QuestDB. The CmdTlmApi Server serves current values from the Current Value Table and history from QuestDB to scripts, tools, and API calls.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; fill: #1e293b; text-anchor: middle; }
+      .card { fill: #ffffff; stroke: #475569; stroke-width: 1.5; }
+      .actor { fill: #f1f5f9; stroke: #475569; stroke-width: 1.5; stroke-dasharray: 6 4; }
+      .store { fill: #f8fafc; stroke: #475569; stroke-width: 1.5; }
+      .name { font-size: 14px; font-weight: 600; }
+      .sub { font-size: 12px; fill: #475569; }
+      .group-core { fill: #eff6ff; stroke: #1d4ed8; stroke-width: 1.5; }
+      .tab { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; fill: #ffffff; }
+      .link { fill: none; stroke: #475569; stroke-width: 1.75; }
+      .label { font-size: 12px; fill: #334155; }
+    </style>
+  </defs>
+
+  <rect width="1000" height="1160" rx="12" fill="#ffffff"/>
+
+  <rect x="20" y="14" width="320" height="22" rx="11" fill="#1d4ed8"/>
+  <text class="tab" x="180" y="29">COSMOS TELEMETRY PROCESSING CHAIN</text>
+
+  <!-- Target -->
+  <rect class="actor" x="530" y="56" width="180" height="56" rx="28"/>
+  <text class="name" x="620" y="80">Target</text>
+  <text class="sub" x="620" y="97">Your hardware</text>
+  <path class="link" d="M620,112 V147" marker-end="url(#arrow)"/>
+
+  <!-- Interface microservice -->
+  <rect class="group-core" x="440" y="160" width="360" height="300" rx="12"/>
+  <rect x="508" y="149" width="224" height="22" rx="11" fill="#1d4ed8"/>
+  <text class="tab" x="620" y="164">INTERFACE MICROSERVICE</text>
+
+  <rect class="card" x="480" y="186" width="280" height="64" rx="8"/>
+  <text class="name" x="620" y="213">Interface</text>
+  <text class="sub" x="620" y="231">Reads bytes from the target</text>
+  <path class="link" d="M620,250 V276" marker-end="url(#arrow)"/>
+  <rect class="card" x="480" y="278" width="280" height="64" rx="8"/>
+  <text class="name" x="620" y="305">Protocols</text>
+  <text class="sub" x="620" y="323">read_data · read_packet</text>
+  <path class="link" d="M620,342 V368" marker-end="url(#arrow)"/>
+  <rect class="card" x="480" y="370" width="280" height="64" rx="8"/>
+  <text class="name" x="620" y="397">Identify packet</text>
+  <text class="sub" x="620" y="415">Matches ID items</text>
+
+  <path class="link" d="M620,434 V507" marker-end="url(#arrow)"/>
+  <text class="label" x="630" y="486" style="text-anchor:start">TELEMETRY topic</text>
+
+  <!-- Raw logging -->
+  <path class="link" d="M440,310 L382,310" marker-end="url(#arrow)"/>
+  <text class="label" x="411" y="302">raw</text>
+  <rect class="card" x="200" y="278" width="180" height="64" rx="8"/>
+  <text class="name" x="290" y="305">Packet Log</text>
+  <text class="sub" x="290" y="323">Microservice</text>
+  <path class="link" d="M200,310 L172,310" marker-end="url(#arrow)"/>
+  <path class="store" d="M20,286 V334 A75,8 0 0,0 170,334 V286"/>
+  <ellipse class="store" cx="95" cy="286" rx="75" ry="8"/>
+  <text class="name" x="95" y="314">Log files</text>
+  <text class="sub" x="95" y="330">Buckets (S3)</text>
+
+  <!-- Decom microservice -->
+  <rect class="group-core" x="440" y="520" width="360" height="300" rx="12"/>
+  <rect x="522" y="509" width="196" height="22" rx="11" fill="#1d4ed8"/>
+  <text class="tab" x="620" y="524">DECOM MICROSERVICE</text>
+
+  <rect class="card" x="480" y="546" width="280" height="64" rx="8"/>
+  <text class="name" x="620" y="573">Processors</text>
+  <text class="sub" x="620" y="591">Run packet processors</text>
+  <path class="link" d="M620,610 V636" marker-end="url(#arrow)"/>
+  <rect class="card" x="480" y="638" width="280" height="64" rx="8"/>
+  <text class="name" x="620" y="665">Limits</text>
+  <text class="sub" x="620" y="683">Check limits · limits response</text>
+  <path class="link" d="M620,702 V728" marker-end="url(#arrow)"/>
+  <rect class="card" x="480" y="730" width="280" height="64" rx="8"/>
+  <text class="name" x="620" y="757">Decommutate</text>
+  <text class="sub" x="620" y="775">Accessor · read conversions</text>
+
+  <!-- Decom storage -->
+  <path class="link" d="M440,670 L382,670" marker-end="url(#arrow)"/>
+  <text class="label" x="411" y="662">decom</text>
+  <rect class="card" x="200" y="638" width="180" height="64" rx="8"/>
+  <text class="name" x="290" y="665">TSDB</text>
+  <text class="sub" x="290" y="683">Microservice</text>
+  <path class="link" d="M200,670 L172,670" marker-end="url(#arrow)"/>
+  <path class="store" d="M20,646 V694 A75,8 0 0,0 170,694 V646"/>
+  <ellipse class="store" cx="95" cy="646" rx="75" ry="8"/>
+  <text class="name" x="95" y="674">Time series DB</text>
+  <text class="sub" x="95" y="690">QuestDB</text>
+
+  <path class="link" d="M620,794 V850" marker-end="url(#arrow)"/>
+  <path class="store" d="M545,860 V908 A75,8 0 0,0 695,908 V860"/>
+  <ellipse class="store" cx="620" cy="860" rx="75" ry="8"/>
+  <text class="name" x="620" y="888">CVT</text>
+  <text class="sub" x="620" y="904">Valkey (Redis)</text>
+
+  <!-- API server -->
+  <path class="link" d="M620,916 V968" marker-end="url(#arrow)"/>
+  <text class="label" x="630" y="947" style="text-anchor:start">current values</text>
+  <path class="link" d="M95,702 V1002 H518" marker-end="url(#arrow)"/>
+  <text class="label" x="300" y="994">history</text>
+  <rect class="card" x="520" y="970" width="200" height="64" rx="8"/>
+  <text class="name" x="620" y="997">CmdTlmApi Server</text>
+  <text class="sub" x="620" y="1015">Serves telemetry data</text>
+
+  <path class="link" d="M600,1034 V1054 H380 V1074" marker-end="url(#arrow)"/>
+  <path class="link" d="M620,1034 V1074" marker-end="url(#arrow)"/>
+  <path class="link" d="M640,1034 V1054 H860 V1074" marker-end="url(#arrow)"/>
+
+  <!-- Telemetry consumers -->
+  <rect class="actor" x="290" y="1076" width="180" height="56" rx="28"/>
+  <text class="name" x="380" y="1100">Script</text>
+  <text class="sub" x="380" y="1117">Script Runner</text>
+  <rect class="actor" x="530" y="1076" width="180" height="56" rx="28"/>
+  <text class="name" x="620" y="1100">Tool</text>
+  <text class="sub" x="620" y="1117">Telemetry Viewer</text>
+  <rect class="actor" x="770" y="1076" width="180" height="56" rx="28"/>
+  <text class="name" x="860" y="1100">API Call</text>
+  <text class="sub" x="860" y="1117">JSON-RPC</text>
+</svg>

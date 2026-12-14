@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 import psycopg
 from questdb import Protocol, QuestDBError, QuestDBErrorCode
 
+from openc3.utilities.logger import Logger
 from openc3.utilities.questdb_client import FLOAT32_POS_INF_SENTINEL, QuestDBClient
 from test.test_helper import mock_redis, set_target_db_shard
 
@@ -51,6 +52,67 @@ class TestTsdbLookup(unittest.TestCase):
                 flatten=False,
             )
         self.assertFalse(single.call_args.kwargs["flatten"])
+
+    def test_raises_for_an_item_which_does_not_exist_without_querying(self):
+        items = [
+            ["INST", "HEALTH_STATUS", "TEMP1", "CONVERTED", None],
+            ["INST", "HEALTH_STATUS", "TEMP1X", "CONVERTED", None],
+        ]
+        with (
+            patch.object(QuestDBClient, "db_shard_for_target", return_value=0),
+            patch.object(QuestDBClient, "fetch_packet_def", return_value={"items": [{"name": "TEMP1"}]}),
+            patch.object(QuestDBClient, "query_with_retry") as query,
+            self.assertRaisesRegex(RuntimeError, r"^Item 'INST HEALTH_STATUS TEMP1X' does not exist$"),
+        ):
+            QuestDBClient.tsdb_lookup(items, start_time="2026-09-13T00:00:00Z")
+        query.assert_not_called()
+
+    def test_raises_for_a_packet_which_does_not_exist_without_querying(self):
+        items = [["INST", "BOGUS", "TEMP1", "CONVERTED", None]]
+        with (
+            patch.object(QuestDBClient, "db_shard_for_target", return_value=0),
+            patch(
+                "openc3.models.target_model.TargetModel.packet",
+                side_effect=RuntimeError("Packet definition 'INST BOGUS' does not exist"),
+            ),
+            patch.object(QuestDBClient, "query_with_retry") as query,
+            self.assertRaisesRegex(RuntimeError, r"^Packet 'INST BOGUS' does not exist$"),
+        ):
+            QuestDBClient.tsdb_lookup(items, start_time="2026-09-13T00:00:00Z")
+        query.assert_not_called()
+
+    def test_raises_for_a_packet_which_does_not_exist_with_a_timestamp_item_without_querying(self):
+        # Stored and calculated timestamp items are handled separately from other items
+        for item_name in ["PACKET_TIMESECONDS", "RECEIVED_TIMEFORMATTED"]:
+            with (
+                self.subTest(item_name=item_name),
+                patch.object(QuestDBClient, "db_shard_for_target", return_value=0),
+                patch(
+                    "openc3.models.target_model.TargetModel.packet",
+                    side_effect=RuntimeError("Packet definition 'INST BOGUS' does not exist"),
+                ),
+                patch.object(QuestDBClient, "query_with_retry") as query,
+            ):
+                with self.assertRaisesRegex(RuntimeError, r"^Packet 'INST BOGUS' does not exist$"):
+                    QuestDBClient.tsdb_lookup(
+                        [["INST", "BOGUS", item_name, "RAW", None]], start_time="2026-09-13T00:00:00Z"
+                    )
+                query.assert_not_called()
+
+    def test_queries_the_items_which_exist_and_the_timestamp_items(self):
+        items = [
+            ["INST", "HEALTH_STATUS", "TEMP1", "CONVERTED", None],
+            ["INST", "HEALTH_STATUS", "PACKET_TIMESECONDS", "RAW", None],
+            ["INST", "HEALTH_STATUS", "RECEIVED_TIMEFORMATTED", "RAW", None],
+        ]
+        with (
+            patch.object(QuestDBClient, "db_shard_for_target", return_value=0),
+            patch.object(QuestDBClient, "fetch_packet_def", return_value={"items": [{"name": "TEMP1"}]}),
+            patch.object(QuestDBClient, "query_with_retry", return_value=[]) as query,
+        ):
+            self.assertEqual(QuestDBClient.tsdb_lookup(items, start_time="2026-09-13T00:00:00Z"), {})
+        self.assertIn('"T0.TEMP1__C"', query.call_args[0][0])
+        self.assertEqual(query.call_args.kwargs["params"], ["2026-09-13T00:00:00Z"])
 
 
 # Base time for the db_shard tests. Table times are in seconds after it.
@@ -287,6 +349,45 @@ class TestQueryWithRetry(unittest.TestCase):
         connection.assert_called_with(db_shard=2)
         disconnect.assert_called_once_with(db_shard=2)
 
+    def test_raises_a_connection_error_after_the_last_retry(self):
+        cursor = MagicMock()
+        cursor.__enter__.return_value.execute.side_effect = psycopg.InterfaceError("connection lost")
+        conn = MagicMock()
+        conn.cursor.return_value = cursor
+        with (
+            patch.object(QuestDBClient, "connection", return_value=conn),
+            patch.object(QuestDBClient, "disconnect") as disconnect,
+            patch("openc3.utilities.questdb_client.time.sleep"),
+            self.assertRaisesRegex(RuntimeError, r"^Error querying TSDB \(test\): connection lost$"),
+        ):
+            QuestDBClient.query_with_retry("SELECT 1", max_retries=3, label="test", db_shard=2)
+        self.assertEqual(cursor.__enter__.return_value.execute.call_count, 3)
+        # The broken connection is dropped after the last attempt too
+        self.assertEqual(disconnect.call_count, 3)
+        disconnect.assert_called_with(db_shard=2)
+
+    def test_raises_a_query_error_without_retrying(self):
+        # QuestDB rejects an unknown column with an error psycopg raises as a DatabaseError
+        cursor = MagicMock()
+        cursor.__enter__.return_value.execute.side_effect = psycopg.DatabaseError("Invalid column: T0.TEMP1X__C")
+        conn = MagicMock()
+        conn.cursor.return_value = cursor
+        with (
+            patch.object(QuestDBClient, "connection", return_value=conn),
+            patch.object(QuestDBClient, "disconnect") as disconnect,
+            patch("openc3.utilities.questdb_client.time.sleep") as sleep,
+            patch.object(Logger.instance(), "warn") as warn,
+            self.assertRaisesRegex(
+                RuntimeError, r"^Error querying TSDB \(tsdb_lookup\): Invalid column: T0.TEMP1X__C$"
+            ),
+        ):
+            QuestDBClient.query_with_retry("SELECT T0.TEMP1X__C", params=[1], label="tsdb_lookup", db_shard=2)
+        cursor.__enter__.return_value.execute.assert_called_once()
+        sleep.assert_not_called()
+        warn.assert_not_called()
+        # The connection isn't autocommit, so the failed transaction is reset by disconnecting
+        disconnect.assert_called_once_with(db_shard=2)
+
 
 class TestTlmPacketsWithTables(unittest.TestCase):
     def test_returns_the_packets_with_a_table_queried_by_db_shard(self):
@@ -432,6 +533,97 @@ class TestCreateTableConvertedColumns(unittest.TestCase):
         }
         sql = self._create(item, "CMD")
         self.assertIn('"STATE__C" varchar', sql)
+
+    def test_creates_the_limits_state_column_for_items_with_limits(self):
+        tvac = {"red_low": -80.0, "yellow_low": -70.0, "yellow_high": 60.0, "red_high": 80.0}
+        # Items don't have to define DEFAULT
+        for limits in [{"enabled": True, "DEFAULT": tvac}, {"enabled": True, "TVAC": tvac}]:
+            self.ddl.clear()
+            item = {"name": "TEMP", "data_type": "FLOAT", "bit_size": 32, "limits": limits}
+            self.assertIn('"TEMP__L" symbol', self._create(item, "TLM"))
+
+    def test_creates_the_limits_state_column_for_items_with_change_limits(self):
+        item = {
+            "name": "COUNT",
+            "data_type": "UINT",
+            "bit_size": 16,
+            "limits": {"enabled": True, "DEFAULT": {"change_type": "SEQUENCE", "change_color": "RED"}},
+        }
+        self.assertIn('"COUNT__L" symbol', self._create(item, "TLM"))
+
+    def test_creates_the_limits_state_column_for_derived_items_with_limits(self):
+        item = {
+            "name": "CALC",
+            "data_type": "DERIVED",
+            "read_conversion": {"converted_type": "FLOAT", "converted_bit_size": 64},
+            "limits": {
+                "enabled": True,
+                "TVAC": {"red_low": 1.0, "yellow_low": 2.0, "yellow_high": 3.0, "red_high": 4.0},
+            },
+        }
+        self.assertIn('"CALC__L" symbol', self._create(item, "TLM"))
+
+    def test_creates_the_limits_state_column_for_items_with_state_colors(self):
+        item = {
+            "name": "MODE",
+            "data_type": "UINT",
+            "bit_size": 8,
+            "states": {"SAFE": {"value": 0, "color": "GREEN"}, "BAD": {"value": 1, "color": "RED"}},
+        }
+        self.assertIn('"MODE__L" symbol', self._create(item, "TLM"))
+
+    def test_doesnt_create_the_limits_state_column_without_limits(self):
+        items = [
+            {"name": "PLAIN", "data_type": "UINT", "bit_size": 8, "limits": {"enabled": False}},
+            {"name": "MODE", "data_type": "UINT", "bit_size": 8, "states": {"ON": {"value": 1}, "OFF": {"value": 0}}},
+        ]
+        for item in items:
+            self.ddl.clear()
+            self.assertNotIn("__L", self._create(item, "TLM"))
+
+    def test_commands_dont_create_the_limits_state_column(self):
+        item = {
+            "name": "MODE",
+            "data_type": "UINT",
+            "bit_size": 8,
+            "states": {"BAD": {"value": 1, "color": "RED"}},
+        }
+        self.assertNotIn("MODE__L", self._create(item, "CMD"))
+
+    def test_adds_the_limits_state_column_to_an_existing_table(self):
+        self.client._get_existing_columns = lambda table_name: {"TEMP": "FLOAT"}
+        self.client._get_existing_ttl = lambda table_name: None
+        self.client.connect_ingest = lambda: None
+        item = {
+            "name": "TEMP",
+            "data_type": "FLOAT",
+            "bit_size": 32,
+            "limits": {
+                "enabled": True,
+                "TVAC": {"red_low": 1.0, "yellow_low": 2.0, "yellow_high": 3.0, "red_high": 4.0},
+            },
+        }
+        with patch("openc3.utilities.questdb_client.time.sleep"):
+            sql = self._create(item, "TLM")
+        self.assertIn('ADD COLUMN "TEMP__L" symbol', sql)
+
+    def test_converts_a_varchar_limits_state_column_to_symbol(self):
+        # Limits state columns used to be created as varchar
+        self.client._get_existing_columns = lambda table_name, max_retries=3: {"TEMP": "FLOAT", "TEMP__L": "VARCHAR"}
+        self.client._get_existing_ttl = lambda table_name: None
+        self.client.connect_ingest = lambda: None
+        item = {
+            "name": "TEMP",
+            "data_type": "FLOAT",
+            "bit_size": 32,
+            "limits": {
+                "enabled": True,
+                "DEFAULT": {"red_low": 1.0, "yellow_low": 2.0, "yellow_high": 3.0, "red_high": 4.0},
+            },
+        }
+        with patch("openc3.utilities.questdb_client.time.sleep"):
+            sql = self._create(item, "TLM")
+        self.assertIn('ALTER COLUMN "TEMP__L" TYPE symbol', sql)
 
     def test_telemetry_ignores_write_conversion(self):
         item = {

@@ -10,16 +10,26 @@
 # if purchased from OpenC3, Inc.
 
 import json
+from typing import TYPE_CHECKING
 
 from openc3.topics.topic import Topic
-from openc3.utilities.store import Store
-from openc3.utilities.store_queued import EphemeralStoreQueued
 from openc3.utilities.time import to_nsec_from_epoch
+
+
+if TYPE_CHECKING:
+    from openc3.packets.packet import Packet
 
 
 class TelemetryTopic(Topic):
     @classmethod
-    def write_packet(cls, packet, scope, queued=False):
+    def write_packet(cls, packet: "Packet", scope: str, queued: bool = False) -> None:
+        """Write a telemetry packet's buffer to its TELEMETRY topic on the target's db_shard.
+
+        Args:
+            packet: The telemetry packet.
+            scope: Scope name.
+            queued: Write through EphemeralStoreQueued (batched writes) rather than immediately.
+        """
         msg_hash = {
             "time": to_nsec_from_epoch(packet.packet_time),
             "received_time": to_nsec_from_epoch(packet.received_time),
@@ -31,18 +41,10 @@ class TelemetryTopic(Topic):
         }
         if packet.extra:
             msg_hash["extra"] = json.dumps(packet.extra)
-        db_shard = Store.db_shard_for_target(packet.target_name, scope=scope)
         minid = Topic.log_stream_safety_minid(packet.target_name, "TLM", scope)
-        if queued:
-            EphemeralStoreQueued.instance(db_shard=db_shard).write_topic(
-                f"{scope}__TELEMETRY__{{{packet.target_name}}}__{packet.packet_name}",
-                msg_hash,
-                minid=minid,
-            )
-        else:
-            Topic.write_topic(
-                f"{scope}__TELEMETRY__{{{packet.target_name}}}__{packet.packet_name}",
-                msg_hash,
-                db_shard=db_shard,
-                minid=minid,
-            )
+        Topic.write_topic(
+            f"{scope}__TELEMETRY__{{{packet.target_name}}}__{packet.packet_name}",
+            msg_hash,
+            minid=minid,
+            queued=queued,
+        )

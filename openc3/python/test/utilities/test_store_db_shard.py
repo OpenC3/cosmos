@@ -63,12 +63,12 @@ class TestStoreDbShardForTarget(unittest.TestCase):
 
     def test_caches_the_db_shard_for_60_seconds(self):
         set_target_db_shard("INST", 1)
-        with patch("time.time", return_value=1000.0):
+        with patch("openc3.utilities.db_shard_resolver.time.monotonic", return_value=1000.0):
             self.assertEqual(Store.db_shard_for_target("INST", scope="DEFAULT"), 1)
         Store.hset("DEFAULT__openc3_targets", "INST", json.dumps({"db_shard": 2}))
-        with patch("time.time", return_value=1059.0):
+        with patch("openc3.utilities.db_shard_resolver.time.monotonic", return_value=1059.0):
             self.assertEqual(Store.db_shard_for_target("INST", scope="DEFAULT"), 1)
-        with patch("time.time", return_value=1061.0):
+        with patch("openc3.utilities.db_shard_resolver.time.monotonic", return_value=1061.0):
             self.assertEqual(Store.db_shard_for_target("INST", scope="DEFAULT"), 2)
 
 

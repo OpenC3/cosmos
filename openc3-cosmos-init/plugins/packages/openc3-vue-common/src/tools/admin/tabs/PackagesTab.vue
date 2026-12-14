@@ -153,11 +153,37 @@
         <v-card-text>
           <v-select
             v-model="selectedPlugin"
-            :items="pythonVenvOptions"
+            :items="dialogTargets"
             label="Install into python venv"
             density="comfortable"
             data-test="python-venv-select"
           />
+          <v-alert
+            v-if="sharedConflicts.length > 0"
+            type="warning"
+            variant="tonal"
+            density="compact"
+            data-test="python-system-conflict"
+          >
+            The system environment already has {{ sharedConflictSummary }}.
+            System packages can't be upgraded or replaced from the shared
+            folder: the system environment comes first on the Python path, so
+            the shared copy is never imported.
+            <template v-if="pythonVenvOptions.length > 0">
+              Select a plugin venv to use the uploaded version.
+            </template>
+          </v-alert>
+          <v-alert
+            v-if="sharedUnchecked"
+            type="info"
+            variant="tonal"
+            density="compact"
+            data-test="python-system-unchecked"
+          >
+            The system package list didn't load, so this upload wasn't checked
+            against it. The shared folder can't upgrade or replace a package the
+            system environment already has.
+          </v-alert>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -181,6 +207,15 @@ import { Api, OpenC3Api } from '@openc3/js-common/services'
 import { SimpleTextDialog } from '@/components'
 import { DownloadDialog } from '@/tools/admin'
 import { TimeFilters } from '@/util'
+import {
+  CACHED_VENV,
+  SHARED_VENV,
+  conflictsForTarget,
+  pluginVenvNames,
+  uploadPlan,
+  uploadPluginParam,
+  wheelInstallTargets,
+} from './pythonVenvTargets.js'
 
 export default {
   components: {
@@ -198,6 +233,8 @@ export default {
       progress: 0,
       gems: [],
       python: {},
+      // null until /openc3-api/packages/system loads
+      systemPackages: null,
       pythonTrees: {},
       expandedPlugins: {},
       processes: {},
@@ -205,24 +242,33 @@ export default {
       showPluginSelect: false,
       selectedPlugin: null,
       pendingFiles: null,
+      pendingConflicts: [],
+      pendingUnchecked: false,
+      dialogTargets: [],
     }
   },
   computed: {
     pythonVenvOptions() {
-      return Object.keys(this.python).filter(
-        (k) => k !== 'cached' && k !== 'shared',
-      )
+      return wheelInstallTargets(this.python)
+    },
+    sharedConflicts() {
+      return conflictsForTarget(this.selectedPlugin, this.pendingConflicts)
+    },
+    sharedUnchecked() {
+      return this.pendingUnchecked && this.selectedPlugin === SHARED_VENV
+    },
+    // e.g. "requests 2.32.3 (uploading 2.34.2)"
+    sharedConflictSummary() {
+      return this.sharedConflicts
+        .map((c) => `${c.name} ${c.systemVersion} (uploading ${c.version})`)
+        .join(', ')
     },
     orderedPluginNames() {
       const names = Object.keys(this.python)
-      const reserved = new Set(['cached', 'shared'])
       // Cached first, then plugin venvs sorted, then shared last
-      const cached = names.filter((k) => k === 'cached')
-      const plugins = names
-        .filter((k) => !reserved.has(k))
-        .sort((a, b) => a.localeCompare(b))
-      const shared = names.filter((k) => k === 'shared')
-      return [...cached, ...plugins, ...shared]
+      const cached = names.filter((k) => k === CACHED_VENV)
+      const shared = names.filter((k) => k === SHARED_VENV)
+      return [...cached, ...pluginVenvNames(this.python), ...shared]
     },
   },
   created() {
@@ -253,6 +299,7 @@ export default {
           this.python = response.data.python
         })
         .catch(console.error)
+      this.loadSystemPackages()
       Api.get('/openc3-api/packages/trees')
         .then((response) => {
           this.pythonTrees = response.data
@@ -277,16 +324,33 @@ export default {
       this.progress = 0
       this.$refs.fileInput.click()
     },
-    fileChange(event) {
+    // Leaves systemPackages null when the request fails
+    loadSystemPackages() {
+      return Api.get('/openc3-api/packages/system')
+        .then((response) => {
+          this.systemPackages = response.data
+        })
+        .catch(console.error)
+    },
+    async fileChange(event) {
       const files = event.target.files
       if (files.length > 0) {
-        const hasWheel = [...files].some((f) => !f.name.endsWith('.gem'))
-        const pluginNames = Object.keys(this.python).filter(
-          (k) => k !== 'shared',
+        // A file picked before the list arrived, or after its request failed,
+        // must still be checked against the system packages
+        if (this.systemPackages === null) {
+          await this.loadSystemPackages()
+        }
+        const plan = uploadPlan(
+          [...files].map((f) => f.name),
+          this.python,
+          this.systemPackages,
         )
-        if (hasWheel && pluginNames.length > 0) {
+        if (plan.open) {
           this.pendingFiles = files
-          this.selectedPlugin = null
+          this.pendingConflicts = plan.conflicts
+          this.pendingUnchecked = plan.unchecked
+          this.dialogTargets = plan.targets
+          this.selectedPlugin = plan.selected
           this.showPluginSelect = true
         } else {
           this.uploadFiles(files)
@@ -331,14 +395,18 @@ export default {
     },
     confirmPluginInstall() {
       const files = this.pendingFiles
-      const plugin = this.selectedPlugin
+      const plugin = uploadPluginParam(this.selectedPlugin)
       this.showPluginSelect = false
       this.pendingFiles = null
+      this.pendingConflicts = []
+      this.pendingUnchecked = false
       this.uploadFiles(files, plugin)
     },
     cancelPluginSelect() {
       this.showPluginSelect = false
       this.pendingFiles = null
+      this.pendingConflicts = []
+      this.pendingUnchecked = false
       this.selectedPlugin = null
       this.$refs.fileInput.value = ''
     },

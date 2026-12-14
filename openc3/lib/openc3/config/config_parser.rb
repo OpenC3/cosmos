@@ -18,6 +18,8 @@
 # require 'openc3/top_level' # Circular require
 require 'openc3/ext/config_parser' if RUBY_ENGINE == 'ruby' and !ENV['OPENC3_NO_EXT']
 require 'erb'
+# So plugin.txt ERB can build the Kubernetes service name of a microservice
+require 'openc3/utilities/kubernetes_name'
 require 'fileutils'
 require 'tempfile'
 

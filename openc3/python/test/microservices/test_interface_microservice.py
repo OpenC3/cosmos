@@ -428,12 +428,16 @@ class TestInterfaceMicroservice(unittest.TestCase):
     def test_process_cmd_shutdown_directive_clears_the_topics(self):
         im = InterfaceMicroservice("DEFAULT__INTERFACE__INST_INT")
         self.addCleanup(im.shutdown)
+        handler = InterfaceCmdHandlerThread(im.interface, im, db_shard=2, scope="DEFAULT")
         topic = "{DEFAULT__CMD}INTERFACE__INST_INT"
         msg_id = f"{int(time.time() * 1000)}-0"
         with patch.object(InterfaceTopic, "clear_topics") as clear_topics:
-            result = im.handler_thread.process_cmd(topic, msg_id, {b"shutdown": b"true"}, None)
+            result = handler.process_cmd(topic, msg_id, {b"shutdown": b"true"}, None)
         self.assertEqual(result, "SHUTDOWN")
-        clear_topics.assert_called_once()
+        # Non-target topics (its own command topic, system events) are on the interface's db_shard
+        clear_topics.assert_called_once_with(
+            InterfaceTopic.topics(im.interface, scope="DEFAULT"), non_target_db_shard=2
+        )
 
     def test_ignores_connect_interface_on_a_connected_interface(self):
         im = InterfaceMicroservice("DEFAULT__INTERFACE__INST_INT")

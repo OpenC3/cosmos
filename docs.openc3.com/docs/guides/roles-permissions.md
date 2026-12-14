@@ -182,6 +182,20 @@ When command authority is enabled for a scope, an additional layer of authorizat
   - `script_run`
   - `notebook_run`
 
+### Scripts and Command Authority
+
+Command authority controls manual actions: sending commands from Command Sender and other tools, and starting scripts. It does not apply to the commands a script sends while it runs.
+
+- **Starting a script** requires command authority for the target the script lives under. For example, starting `TARGET_1/procedures/collect.rb` requires command authority for `TARGET_1`.
+- **Commands sent by a running script** are not checked against command authority. A script under `TARGET_1` can send `cmd("TARGET_2 MY_CMD")` even if a different user holds command authority for `TARGET_2`. The usual role and permission checks still apply to every command a script sends.
+
+This is intentional, so operational procedures can command several targets. To keep users from commanding other targets through scripts:
+
+- Remove the `script_edit` permission from users who shouldn't be able to write or change scripts that command other targets. Users with `script_run` but not `script_edit` (like the [Runner](#runner) role) can run existing scripts but can't create or edit them. With [Script Lifecycle](/docs/tools/script-runner#script-lifecycle) enabled, they can only run approved scripts.
+- Use a [custom role](#custom-role-permissions) that grants the `cmd` permission only for specific targets. Permission checks apply to commands sent from scripts, so a user without `cmd` permission for `TARGET_2` can't command it from Command Sender or from a script.
+
+Commands and scripts started by Calendar or Autonomic are not affected by command authority.
+
 ## Custom Roles
 
 In addition to the built-in roles, you can create custom roles with specific permission combinations.

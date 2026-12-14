@@ -324,6 +324,17 @@ class TestTargetModelPacket(unittest.TestCase):
             # Restore timeout
             TargetModel.PACKET_CACHE_TIMEOUT = original_timeout
 
+    def test_drops_expired_entries_when_it_caches_another_packet(self):
+        TargetModel.packet("INST", "HEALTH_STATUS", type="TLM", scope="DEFAULT")
+        original_timeout = TargetModel.PACKET_CACHE_TIMEOUT
+        TargetModel.PACKET_CACHE_TIMEOUT = 0
+        try:
+            TargetModel.packet("INST", "ADCS", type="TLM", scope="DEFAULT")
+            # HEALTH_STATUS expired and isn't requested again, so it must not stay in memory
+            self.assertEqual(list(TargetModel.packet_cache.keys()), ["DEFAULT__TLM__INST__ADCS"])
+        finally:
+            TargetModel.PACKET_CACHE_TIMEOUT = original_timeout
+
     def test_invalidates_cache_on_set_packet(self):
         # First call populates cache
         pkt1 = TargetModel.packet("INST", "HEALTH_STATUS", type="TLM", scope="DEFAULT")
@@ -548,6 +559,25 @@ class TestTargetModelMultipleDbShards(unittest.TestCase):
         self.assertIn("TEMP1", items)
         self.assertIn(b"TEMP1", self.shard1.zrange("DEFAULT__openc3tlm__INST__allitems", 0, -1))
         self.assertFalse(self.shard0.exists("DEFAULT__openc3tlm__INST__allitems"))
+
+    def test_all_item_names_leaves_out_the_limits_group_items(self):
+        # LATEST can't resolve a limits group so listing one breaks get_tlm_available
+        packets = System.telemetry.packets("SYSTEM")
+        self.assertIn("LIMITS_GROUP", packets)
+        model = TargetModel(name="SYSTEM", scope="DEFAULT")
+        model.update_store_telemetry({"SYSTEM": packets})
+        group_items = ["FIRST", "FIRST_ENABLED", "SECOND", "SECOND_ENABLED"]
+        items = TargetModel.all_item_names("SYSTEM", scope="DEFAULT")
+        self.assertIn("PACKET_TIMESECONDS", items)
+        for item in group_items:
+            self.assertNotIn(item, items)
+
+        # Rebuilding the list leaves them out too
+        self.shard0.delete("DEFAULT__openc3tlm__SYSTEM__allitems")
+        items = TargetModel.all_item_names("SYSTEM", scope="DEFAULT")
+        self.assertIn("PACKET_TIMESECONDS", items)
+        for item in group_items:
+            self.assertNotIn(item, items)
 
     def test_item_to_packet_map_is_stored_on_the_target_db_shard(self):
         item_map = TargetModel.get_item_to_packet_map("INST", scope="DEFAULT")
