@@ -530,7 +530,7 @@ module OpenC3
         sentinels += [FLOAT64_POS_INF_SENTINEL, FLOAT64_NEG_INF_SENTINEL, FLOAT64_NAN_SENTINEL]
       end
       predicate = "CAST(\"#{column}\" AS DOUBLE) IN (#{sentinels.join(', ')})"
-      "CASE WHEN max(CASE WHEN #{predicate} THEN 1 ELSE 0 END) = 1 THEN NULL ELSE #{aggregate} END"
+      "CASE WHEN bool_or(#{predicate}) THEN NULL ELSE #{aggregate} END"
     end
 
     # Build aggregation SELECT columns (min/max/avg/stddev) for a single item.

@@ -348,7 +348,7 @@ module OpenC3
       it "aggregates the __C column when it exists and is numeric" do
         existing = { "TEMP1" => "FLOAT", "TEMP1__C" => "DOUBLE", "TEMP1__F" => "VARCHAR" }
         selects, = QuestDBClient.build_aggregation_selects("TEMP1", :CONVERTED, existing_columns: existing)
-        expect(selects.first).to start_with('CASE WHEN max(CASE WHEN CAST("TEMP1__C" AS DOUBLE)')
+        expect(selects.first).to start_with('CASE WHEN bool_or(CAST("TEMP1__C" AS DOUBLE)')
         expect(selects.first).to end_with('THEN NULL ELSE min("TEMP1__C") END as "TEMP1__CN"')
       end
 
@@ -359,7 +359,7 @@ module OpenC3
         existing = { "POSPROGRESS" => "FLOAT", "POSPROGRESS__F" => "VARCHAR" }
         selects, mapping = QuestDBClient.build_aggregation_selects("POSPROGRESS", :CONVERTED, existing_columns: existing)
         expect(selects.length).to eq(4)
-        expect(selects).to all(start_with('CASE WHEN max(CASE WHEN CAST("POSPROGRESS" AS DOUBLE)'))
+        expect(selects).to all(start_with('CASE WHEN bool_or(CAST("POSPROGRESS" AS DOUBLE)'))
         expect(selects[2]).to end_with('THEN NULL ELSE avg("POSPROGRESS") END as "POSPROGRESS__CA"')
         # The mapping value type stays CONVERTED so the requested object still matches.
         expect(mapping["POSPROGRESS__CN"]).to eq(["POSPROGRESS", :MIN, :CONVERTED])
@@ -384,7 +384,7 @@ module OpenC3
           columns = type ? { "TEMP1" => type } : nil
           selects, mapping = QuestDBClient.build_aggregation_selects("TEMP1", :RAW, existing_columns: columns)
           expect(selects.length).to eq(4)
-          expect(selects).to all(start_with('CASE WHEN max(CASE WHEN CAST("TEMP1" AS DOUBLE)'))
+          expect(selects).to all(start_with('CASE WHEN bool_or(CAST("TEMP1" AS DOUBLE)'))
           expect(selects[2]).to end_with('THEN NULL ELSE avg("TEMP1") END as "TEMP1__A"')
           expect(selects[2]).to include(" IN (", QuestDBClient::FLOAT32_NAN_STORED.to_s)
           if type == "FLOAT"

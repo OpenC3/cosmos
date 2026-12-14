@@ -459,7 +459,7 @@ class TestBuildAggregationSelects(unittest.TestCase):
     def test_uses_converted_column_when_it_exists_and_is_numeric(self):
         existing = {"TEMP1": "FLOAT", "TEMP1__C": "DOUBLE", "TEMP1__F": "VARCHAR"}
         selects, _ = QuestDBClient.build_aggregation_selects("TEMP1", "CONVERTED", existing_columns=existing)
-        self.assertTrue(selects[0].startswith('CASE WHEN max(CASE WHEN CAST("TEMP1__C" AS DOUBLE)'))
+        self.assertTrue(selects[0].startswith('CASE WHEN bool_or(CAST("TEMP1__C" AS DOUBLE)'))
         self.assertTrue(selects[0].endswith('THEN NULL ELSE min("TEMP1__C") END as "TEMP1__CN"'))
 
     def test_falls_back_to_raw_when_converted_column_missing(self):
@@ -470,7 +470,7 @@ class TestBuildAggregationSelects(unittest.TestCase):
             "POSPROGRESS", "CONVERTED", existing_columns=existing
         )
         self.assertEqual(len(selects), 4)
-        self.assertTrue(all(s.startswith('CASE WHEN max(CASE WHEN CAST("POSPROGRESS" AS DOUBLE)') for s in selects))
+        self.assertTrue(all(s.startswith('CASE WHEN bool_or(CAST("POSPROGRESS" AS DOUBLE)') for s in selects))
         self.assertTrue(selects[2].endswith('THEN NULL ELSE avg("POSPROGRESS") END as "POSPROGRESS__CA"'))
         # The mapping value type stays CONVERTED so the requested object still matches.
         self.assertEqual(mapping["POSPROGRESS__CN"], ["POSPROGRESS", "MIN", "CONVERTED"])
@@ -488,7 +488,7 @@ class TestBuildAggregationSelects(unittest.TestCase):
                 schema = {"TEMP1": column_type} if column_type else None
                 selects, mapping = QuestDBClient.build_aggregation_selects("TEMP1", "RAW", existing_columns=schema)
                 self.assertEqual(len(selects), 4)
-                self.assertTrue(all(s.startswith('CASE WHEN max(CASE WHEN CAST("TEMP1" AS DOUBLE)') for s in selects))
+                self.assertTrue(all(s.startswith('CASE WHEN bool_or(CAST("TEMP1" AS DOUBLE)') for s in selects))
                 self.assertTrue(selects[2].endswith('THEN NULL ELSE avg("TEMP1") END as "TEMP1__A"'))
                 self.assertIn(" IN (", selects[2])
                 self.assertIn(str(FLOAT32_NAN_STORED), selects[2])

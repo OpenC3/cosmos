@@ -884,7 +884,7 @@ class QuestDBClient:
         if column_type != "FLOAT":
             sentinels += [FLOAT64_POS_INF_SENTINEL, FLOAT64_NEG_INF_SENTINEL, FLOAT64_NAN_SENTINEL]
         predicate = f'CAST("{column}" AS DOUBLE) IN ({", ".join(map(str, sentinels))})'
-        return f"CASE WHEN max(CASE WHEN {predicate} THEN 1 ELSE 0 END) = 1 THEN NULL ELSE {aggregate} END"
+        return f"CASE WHEN bool_or({predicate}) THEN NULL ELSE {aggregate} END"
 
     @staticmethod
     def build_aggregation_selects(
