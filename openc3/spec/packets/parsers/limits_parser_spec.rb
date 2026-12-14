@@ -79,6 +79,25 @@ module OpenC3
         tf.unlink
       end
 
+      it "distinguishes adjacent UINT64 alarm thresholds" do
+        red = 2**64 - 2
+        Tempfile.create('unittest') do |file|
+          file.puts 'TELEMETRY tgt1 pkt1 BIG_ENDIAN "Packet"'
+          file.puts '  APPEND_ITEM count 64 UINT "Counter"'
+          file.puts "    LIMITS SAFE 1 ENABLED NONE NONE #{red - 1} #{red}"
+          file.flush
+          @pc.process_file(file.path, "TGT1")
+        end
+
+        packet = @pc.telemetry["TGT1"]["PKT1"]
+        { red - 2 => :GREEN, red - 1 => :YELLOW_HIGH, red => :RED_HIGH, red + 1 => :RED_HIGH }.each do |value, state|
+          packet.buffer = [value].pack('Q>')
+          packet.check_limits(:SAFE)
+          expect(packet.read("COUNT")).to eq(value)
+          expect(packet.get_item("COUNT").limits.state).to eq(state)
+        end
+      end
+
       it "creates limits without a DEFAULT limits set" do
         tf = Tempfile.new('unittest')
         tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"'
@@ -424,6 +443,12 @@ module OpenC3
           item = parse_limits("DEFAULT 1 ENABLED NONE NONE 90 100", "LOW 1 ENABLED 0 10 NONE NONE")
           expect(item.limits.values[:DEFAULT]).to eql [nil, nil, 90.0, 100.0]
           expect(item.limits.values[:LOW]).to eql [0.0, 10.0, nil, nil]
+        end
+
+        it "preserves large negative and green limits" do
+          high = 2**53 + 1
+          item = parse_limits("DEFAULT 1 ENABLED #{-high - 2} #{-high} NONE NONE 1.5 #{high}")
+          expect(item.limits.values[:DEFAULT]).to eql [-high - 2, -high, nil, nil, 1.5, high]
         end
 
         it "allows green limits with undefined red limits" do

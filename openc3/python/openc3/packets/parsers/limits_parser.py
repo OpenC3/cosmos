@@ -197,7 +197,26 @@ class LimitsParser:
         self._check_values(red_low, yellow_low, yellow_high, red_high)
         return [red_low, yellow_low, yellow_high, red_high]
 
-    def _get_red_yellow_value(self, value: str, name: str) -> float | None:
+    @staticmethod
+    def _parse_limit(value: str) -> int | float:
+        """Keep integer thresholds exact beyond the precision of a float.
+
+        Args:
+            value: A numeric LIMITS parameter.
+
+        Returns:
+            An integer outside ±2**53 for decimal integer input, otherwise a float.
+
+        Raises:
+            ValueError: If the parameter is not numeric.
+        """
+        try:
+            integer = int(value)
+        except ValueError:
+            return float(value)
+        return integer if abs(integer) > 2**53 else float(value)
+
+    def _get_red_yellow_value(self, value: str, name: str) -> int | float | None:
         """Convert a red or yellow limit, which can be NIL, NULL, or NONE to leave the limit undefined.
 
         Args:
@@ -213,7 +232,7 @@ class LimitsParser:
         if str(value).upper() in PacketItemLimits.NIL_LIMITS_VALUES:
             return None
         try:
-            return float(value)
+            return self._parse_limit(value)
         except ValueError as error:
             raise self.parser.error(
                 f"Invalid {name} limit value. Limits can be integers, floats, or NONE.",
@@ -235,7 +254,18 @@ class LimitsParser:
         except ValueError as error:
             raise self.parser.error(str(error), self.usage) from error
 
-    def _get_green_values(self, red_yellow):
+    def _get_green_values(self, red_yellow: list[int | float | None]) -> list[int | float]:
+        """Parse optional green limits and check them against the other limits.
+
+        Args:
+            red_yellow: Red and yellow limits, including any undefined values.
+
+        Returns:
+            Both green limits or an empty list if omitted.
+
+        Raises:
+            ConfigParser.Error: If the pair is incomplete, nonnumeric, or out of range.
+        """
         params = self.parser.parameters
         # Since our initial parameter check verifies between 7 and 9 we do a
         # special check for 8 parameters which is an error
@@ -246,9 +276,9 @@ class LimitsParser:
 
         try:
             err = "green low"
-            green_low = float(params[7])
+            green_low = self._parse_limit(params[7])
             err = "green high"
-            green_high = float(params[8])
+            green_high = self._parse_limit(params[8])
         except ValueError as error:
             raise self.parser.error(
                 f"Invalid {err} limit value. Limits can be integers or floats.",

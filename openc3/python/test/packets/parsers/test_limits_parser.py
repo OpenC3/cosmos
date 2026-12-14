@@ -70,6 +70,23 @@ class TestLimitsParser(unittest.TestCase):
             self.pc.process_file(tf.name, "TGT1")
         tf.close()
 
+    def test_distinguishes_adjacent_uint64_alarm_thresholds(self):
+        red = 2**64 - 2
+        with tempfile.NamedTemporaryFile(mode="w") as tf:
+            tf.write('TELEMETRY tgt1 pkt1 BIG_ENDIAN "Packet"\n')
+            tf.write('  APPEND_ITEM count 64 UINT "Counter"\n')
+            tf.write(f"    LIMITS SAFE 1 ENABLED NONE NONE {red - 1} {red}\n")
+            tf.seek(0)
+            self.pc.process_file(tf.name, "TGT1")
+
+        packet = self.pc.telemetry["TGT1"]["PKT1"]
+        for value, state in [(red - 2, "GREEN"), (red - 1, "YELLOW_HIGH"), (red, "RED_HIGH"), (red + 1, "RED_HIGH")]:
+            with self.subTest(value=value):
+                packet.buffer = bytearray(value.to_bytes(8, "big"))
+                packet.check_limits("SAFE")
+                self.assertEqual(packet.read("COUNT"), value)
+                self.assertEqual(packet.get_item("COUNT").limits.state, state)
+
     def test_creates_limits_without_a_default_limits_set(self):
         tf = tempfile.NamedTemporaryFile(mode="w")
         tf.write('TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"\n')
@@ -467,6 +484,11 @@ class TestLimitsParserUndefinedLimits(unittest.TestCase):
         item = self.parse_limits("DEFAULT 1 ENABLED NONE NONE 90 100", "LOW 1 ENABLED 0 10 NONE NONE")
         self.assertEqual(item.limits.values["DEFAULT"], [None, None, 90.0, 100.0])
         self.assertEqual(item.limits.values["LOW"], [0.0, 10.0, None, None])
+
+    def test_preserves_large_negative_and_green_limits(self):
+        high = 2**53 + 1
+        item = self.parse_limits(f"DEFAULT 1 ENABLED {-high - 2} {-high} NONE NONE 1.5 {high}")
+        self.assertEqual(item.limits.values["DEFAULT"], [-high - 2, -high, None, None, 1.5, high])
 
     def test_allows_green_limits_with_undefined_red_limits(self):
         item = self.parse_limits("DEFAULT 1 ENABLED NONE 10 90 NONE 40 60")

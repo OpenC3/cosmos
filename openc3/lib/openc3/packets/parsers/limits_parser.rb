@@ -200,11 +200,19 @@ module OpenC3
       [red_low, yellow_low, yellow_high, red_high]
     end
 
+    # Adjacent integers beyond 2**53 can round to the same Float.
+    def parse_limit(value)
+      integer = Integer(value, 10, exception: false)
+      return integer if integer && integer.abs > 2**53
+
+      Float(value)
+    end
+
     # Red and yellow limits can be NIL, NULL, or NONE to leave the limit undefined
     def get_red_yellow_value(value, name)
       return nil if PacketItemLimits::NIL_LIMITS_VALUES.include?(value.to_s.upcase)
 
-      Float(value)
+      parse_limit(value)
     rescue ArgumentError, TypeError
       raise @parser.error("Invalid #{name} limit value. Limits can be integers, floats, or NONE.", @usage)
     end
@@ -226,8 +234,8 @@ module OpenC3
       return [] unless params.length == 9
 
       err = nil
-      green_low = Float(params[7]) rescue err = "green low"
-      green_high = Float(params[8]) rescue err = "green high"
+      green_low = parse_limit(params[7]) rescue err = "green low"
+      green_high = parse_limit(params[8]) rescue err = "green high"
       raise @parser.error("Invalid #{err} limit value. Limits can be integers or floats.", @usage) if err
 
       check_values(*red_yellow, green_low, green_high)
