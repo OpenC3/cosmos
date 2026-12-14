@@ -50,13 +50,13 @@ Click **Start** to begin streaming and **Stop** to disconnect. Changing the time
 
 Data Viewer organizes displays into tabs. Each tab holds a single component which is fed by one or more packets or items.
 
-Click the new tab icon to create a tab. This brings up the Configure Component dialog. First you select the component you want to use to visualize the data. Next you add packets (or items) which will populate the component. Finally click Create to see the component visualization.
+Click the new tab icon to create a tab. This brings up the Configure Component dialog. First you select the component you want to use to visualize the data. Each component in the list shows a short description under its name. Next you add packets (or items) which will populate the component. Finally click Create to see the component visualization.
 
 ![Add Component](/img/data_viewer/add_component.png)
 
 Right click a tab to rename it. Click the X on a tab to delete it.
 
-To change a tab's component or its packets and items, click the pencil icon next to the component name, or right click the tab and choose Edit. This opens the Edit Component dialog with the tab's current settings. Click Save to apply the changes. The dialog only offers components with the same Input as the tab (see the table below), so an item based tab can switch between components like COSMOS Item Value and COSMOS Item Table and keep its items. To change a tab from packets to items, or the other way around, create a new tab. Changing the component resets its settings. If Data Viewer is running, a packet based tab that keeps its component also keeps what it has shown, its newly added packets are streamed from the start time, and the rest continue in real time. Any other edit restarts the component with an empty display, and every packet or item in the tab is streamed again from the start time.
+To change a tab's component or its packets and items, click the pencil icon next to the component name, or right click the tab and choose Edit. This opens the Edit Component dialog with the tab's current settings. Click Save to apply the changes. While the tab has packets or items, the dialog only offers components with the same Input (see the table below), so an item based tab can switch between components like COSMOS Item Value and COSMOS Item Table and keep its items. To change a tab from packets to items, or the other way around, delete all of its packets or items and every component is offered again. Changing the component resets its settings. If Data Viewer is running, a packet based tab that keeps its component also keeps what it has shown, its newly added packets are streamed from the start time, and the rest continue in real time. Any other edit restarts the component with an empty display, and every packet or item in the tab is streamed again from the start time.
 
 ### Built-in Components
 

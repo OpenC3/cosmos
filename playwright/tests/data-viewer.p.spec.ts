@@ -485,15 +485,20 @@ test('edits an existing component', async ({ page, utils }) => {
   await expect(textarea).toHaveCount(0)
 })
 
+// Choose a component in the open Configure / Edit Component dialog
+async function selectComponent(page, name: string) {
+  await page.locator('[data-test="select-component"]').click()
+  // getByRole as other tabs show the component name in their titles
+  await page.getByRole('option', { name }).click()
+  await expect(
+    page.locator('.v-list-item-title').getByText(name),
+  ).not.toBeVisible()
+}
+
 // Add a COSMOS Item Value tab with the given INST HEALTH_STATUS items
 async function addItemValueTab(page, utils, items: string[]) {
   await page.locator('[data-test="new-tab"]').click()
-  await page.locator('[data-test="select-component"]').click()
-  // getByRole as other tabs show the component name in their titles
-  await page.getByRole('option', { name: 'COSMOS Item Value' }).click()
-  await expect(
-    page.locator('.v-list-item-title').getByText('COSMOS Item Value'),
-  ).not.toBeVisible()
+  await selectComponent(page, 'COSMOS Item Value')
   await addItems(page, utils, items)
   await page.locator('[data-test=add-component]').click()
 }
@@ -542,6 +547,54 @@ test('edits a stopped component', async ({ page, utils }) => {
   )
   await expect(textarea).toHaveValue(/TEMP2: /)
   await expect(textarea).not.toHaveValue(/TEMP1: /)
+})
+
+test('switches a tab between items and packets', async ({ page, utils }) => {
+  await page.locator('[data-test="data-viewer-file"]').click()
+  await page.getByText('Reset Configuration').click()
+  await addItemValueTab(page, utils, ['TEMP1'])
+  await page.locator('[data-test="start-button"]').click()
+  const textarea = page.locator(
+    '[data-test=history-component-text-area] textarea',
+  )
+  await expect(textarea).toHaveValue(/TEMP1: /)
+
+  // Deleting every item offers the packet components
+  await page.locator('[data-test=edit-component]').click()
+  await page.getByRole('button', { name: 'Delete Item' }).click()
+  await selectComponent(page, 'COSMOS Packet Raw/Decom')
+  await utils.addTargetPacketItem('INST', 'ADCS')
+
+  // Once there's a packet only packet components are offered
+  await page.locator('[data-test=select-component]').click()
+  await expect(
+    page.getByRole('option', { name: 'COSMOS Item Value' }),
+  ).toHaveCount(0)
+  await page.getByRole('option', { name: 'COSMOS Packet Raw/Decom' }).click()
+  await page.locator('[data-test=add-component]').click()
+
+  await expect(page.locator('[data-test=tab]')).toContainText(
+    'INST ADCS [ RAW ]',
+  )
+  await expect(textarea).toHaveValue(/00000010:/)
+  await expect(textarea).not.toHaveValue(/TEMP1: /)
+
+  // And back from packets to items
+  await page.locator('[data-test=edit-component]').click()
+  await page.getByRole('button', { name: 'Delete Item' }).click()
+  await selectComponent(page, 'COSMOS Item Table')
+  await addItems(page, utils, ['TEMP2'])
+  await page.locator('[data-test=add-component]').click()
+
+  await expect(page.locator('[data-test=tab]')).toContainText(
+    'INST HEALTH_STATUS TEMP2',
+  )
+  const table = page.locator('[data-test=item-table]')
+  await expect(table.locator('thead th')).toHaveText(['PACKET TIME', 'TEMP2'])
+  await expect(
+    table.locator('tr.v-data-table__tr').first().locator('td').nth(1),
+  ).toHaveText(/.*\.\d{3} C/)
+  await expect(textarea).toHaveCount(0)
 })
 
 // Editing a packet tab remounted its component, which emptied it, and the
@@ -821,12 +874,7 @@ test('displays event message format', async ({ page, utils }) => {
 // Open the add component dialog with the COSMOS Item Table selected
 async function chooseItemTable(page) {
   await page.locator('[data-test="new-tab"]').click()
-  await page.locator('[data-test="select-component"]').click()
-  // getByRole as other tabs show the component name in their titles
-  await page.getByRole('option', { name: 'COSMOS Item Table' }).click()
-  await expect(
-    page.locator('.v-list-item-title').getByText('COSMOS Item Table'),
-  ).not.toBeVisible()
+  await selectComponent(page, 'COSMOS Item Table')
 }
 
 async function addItems(page, utils, items: string[]) {

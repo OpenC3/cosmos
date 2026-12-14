@@ -47,6 +47,7 @@
                   :disabled="availableComponents.length < 2"
                   item-title="label"
                   item-value="value"
+                  :item-props="componentProps"
                   return-object
                   data-test="select-component"
                 />
@@ -225,8 +226,14 @@ export default {
     arrayComponent: function () {
       return this.selectedComponent.array
     },
+    // Packets and items aren't interchangeable so while an edited tab still
+    // has some, only offer components that take the same input. Once the list
+    // is emptied any component can be chosen.
     availableComponents: function () {
-      return this.components.filter(this.takesTabInput)
+      if (!this.tab || this.packets.length === 0) return this.components
+      return this.components.filter((component) =>
+        this.sameInput(component, this.selectedComponent),
+      )
     },
   },
   watch: {
@@ -239,10 +246,8 @@ export default {
     selectedComponent: {
       immediate: true,
       handler: function (newVal, oldVal) {
-        // Packets and items aren't interchangeable so switching between a
-        // packet and an item component clears the list. Only possible when
-        // adding as editing only offers components that take the tab's input.
-        if (oldVal && !!oldVal.items !== !!newVal.items) {
+        // Switching between a packet and an item component clears the list
+        if (oldVal && !this.sameInput(oldVal, newVal)) {
           this.packets = []
         }
         if (this.selectedComponent.items) {
@@ -258,15 +263,19 @@ export default {
     },
   },
   methods: {
-    // Whether the component takes the same input (packets or items) as the
-    // tab being edited. Changing that would mean rebuilding the tab's list so
-    // it's a new component rather than an edit.
-    takesTabInput: function (component) {
-      return !this.tab || !!component.items === !!this.tab.items
+    // Show the description under the name, two lines fits the longest
+    componentProps: function (component) {
+      return { subtitle: component.description, lines: 'two' }
+    },
+    // Whether two components or tabs take the same input (packets or items)
+    sameInput: function (a, b) {
+      return !!a.items === !!b.items
     },
     initialComponent: function () {
       if (!this.tab) return this.components[0]
-      const available = this.components.filter(this.takesTabInput)
+      const available = this.components.filter((component) =>
+        this.sameInput(component, this.tab),
+      )
       // DataViewer stores user widgets (DATAVIEWERXXX) as XxxWidget
       const found = available.find(
         (component) =>

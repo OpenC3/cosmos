@@ -320,22 +320,30 @@ export default {
           label: 'COSMOS Packet Raw/Decom',
           value: 'DumpComponent',
           items: false,
+          description:
+            'Whole packets as a hex/ASCII dump (Raw) or as item name / value text (Decom)',
         },
         {
           label: 'COSMOS Item Table',
           value: 'ItemTableComponent',
           items: true,
+          description:
+            'Items as columns in a table with one row per packet, optionally only rows where a value changed',
         },
         {
           label: 'COSMOS Item Value',
           value: 'ValueComponent',
           items: true,
+          description:
+            'Items on a single line of text per packet, optionally with the packet and received times',
         },
         {
           label: 'COSMOS Event Message',
           value: 'EventMessageComponent',
           items: true,
           array: true,
+          description:
+            'Just the item values, one per line, with each array element on its own line',
         },
       ],
       counter: 0,
@@ -525,6 +533,7 @@ export default {
             label: label,
             value: matches[index].found[0],
             items: response.data.items,
+            description: 'Custom component added by a plugin',
           })
         })
       } catch (error) {
