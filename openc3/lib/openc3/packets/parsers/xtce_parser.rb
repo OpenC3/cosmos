@@ -354,13 +354,14 @@ module OpenC3
         return false # Already recursed
 
       when 'StaticAlarmRanges'
+        # Limits missing from the ranges are left undefined (nil)
         xtce_recurse_element(element) do |block_element|
           if block_element.name == 'WarningRange'
-            @current_type.limits ||= [0.0, 0.0, 0.0, 0.0]
+            @current_type.limits ||= [nil, nil, nil, nil]
             @current_type.limits[1] = Float(block_element['minInclusive']) if block_element['minInclusive']
             @current_type.limits[2] = Float(block_element['maxInclusive']) if block_element['maxInclusive']
           elsif block_element.name == 'CriticalRange'
-            @current_type.limits ||= [0.0, 0.0, 0.0, 0.0]
+            @current_type.limits ||= [nil, nil, nil, nil]
             @current_type.limits[0] = Float(block_element['minInclusive']) if block_element['minInclusive']
             @current_type.limits[3] = Float(block_element['maxInclusive']) if block_element['maxInclusive']
           end

@@ -20,7 +20,7 @@
     v-model="show"
     persistent
     scrollable
-    width="600"
+    :width="bucketFile ? '85vw' : 600"
     @keydown.esc="cancelHandler"
   >
     <v-card>
@@ -53,6 +53,25 @@
             <span v-text="details" />
           </v-row>
         </v-card-text>
+      </div>
+      <div v-if="bucketFile" class="px-4 pb-2">
+        <div class="text-caption text-medium-emphasis mb-1">
+          {{ bucketFile }}
+        </div>
+        <v-progress-linear v-if="fileLoading" indeterminate />
+        <div
+          v-else-if="fileError"
+          class="openc3-red"
+          data-test="prompt-bucket-file-error"
+        >
+          {{ fileError }}
+        </div>
+        <pre
+          v-else
+          class="bucket-file"
+          data-test="prompt-bucket-file"
+          v-text="fileContent"
+        />
       </div>
       <div v-if="layout === 'combo'">
         <v-row class="ma-2">
@@ -147,7 +166,9 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
+import { Api } from '@openc3/js-common/services'
+import { bucketFileUrl, decodeBase64Text } from '../bucketFile.js'
 
 const props = defineProps({
   title: {
@@ -171,6 +192,11 @@ const props = defineProps({
     default: '',
   },
   hazardous: {
+    type: String,
+    default: '',
+  },
+  // "BUCKET/path/to/file" of a text file to display preformatted
+  bucketFile: {
     type: String,
     default: '',
   },
@@ -199,6 +225,29 @@ const checkedItems = ref([])
 
 const selectOkDisabled = ref(true)
 const selectedItem = ref(null)
+
+const fileContent = ref('')
+const fileError = ref('')
+const fileLoading = ref(false)
+
+async function loadBucketFile() {
+  fileLoading.value = true
+  try {
+    const response = await Api.get(bucketFileUrl(props.bucketFile))
+    fileContent.value = decodeBase64Text(response.data.contents)
+  } catch (error) {
+    const message = error.response?.data?.message || error.message || error
+    fileError.value = `Unable to load ${props.bucketFile}: ${message}`
+  } finally {
+    fileLoading.value = false
+  }
+}
+
+onMounted(() => {
+  if (props.bucketFile) {
+    void loadBucketFile() // Reports its own errors
+  }
+})
 
 const layoutClass = computed(() => {
   const layout = 'px-2 d-flex align-start'
@@ -238,6 +287,17 @@ function cancelHandler() {
 .text {
   font-size: 1rem;
   white-space: pre-line;
+}
+
+.bucket-file {
+  font-family: monospace;
+  font-size: 0.875rem;
+  white-space: pre;
+  overflow: auto;
+  max-height: 60vh;
+  padding: 8px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 4px;
 }
 
 .prompt-buttons-vertical {

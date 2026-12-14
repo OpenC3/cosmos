@@ -44,8 +44,20 @@ class StreamingThread
     rescue => e
       OpenC3::Logger.error "#{self.class.name} unexpectedly died\n#{e.formatted}"
     ensure
+      begin
+        release_resources()
+      rescue => e
+        OpenC3::Logger.error "#{self.class.name} failed to release resources\n#{e.formatted}"
+      end
       @streaming_api.complete_thread(self)
     end
+  end
+
+  # Called on the streaming thread itself as it exits, so subclasses can close
+  # thread-local resources (such as QuestDB connections) right away instead of
+  # leaving them open until GC collects the thread
+  def release_resources
+    # Intentionally empty: the base class holds nothing thread-local
   end
 
   def add(collection)

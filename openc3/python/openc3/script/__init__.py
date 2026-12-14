@@ -273,24 +273,19 @@ def open_bucket_dialog(
 
 def prompt(
     string: str,
-    text_color: str | None = None,
-    background_color: str | None = None,
-    font_size: int | None = None,
-    font_family: str | None = None,
     details: str | None = None,
+    bucket_file: str | None = None,
 ) -> str:
     """Prompt the user with a message and wait for them to acknowledge it.
 
-    Script Runner replaces this command line version with a dialog. The
-    styling arguments are only used by Script Runner.
+    Script Runner replaces this command line version with a dialog.
 
     Args:
         string: Message to prompt the user with.
-        text_color: Color of the message text.
-        background_color: Background color of the dialog.
-        font_size: Font size of the message text.
-        font_family: Font family of the message text.
         details: Additional details to display.
+        bucket_file: Path of a text file in a bucket, as "BUCKET/path/to/file"
+            (e.g. "config/DEFAULT/targets_modified/INST/data/dump.csv").
+            Script Runner displays its contents preformatted in the dialog.
 
     Returns:
         The user's response.
@@ -298,6 +293,8 @@ def prompt(
     print(f"{string}: ")
     if details:
         print(f"Details: {details}\n")
+    if bucket_file:
+        print(f"Bucket file: {bucket_file}\n")
     return input()
 
 

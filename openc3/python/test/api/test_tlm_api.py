@@ -35,6 +35,15 @@ from test.test_helper import System, mock_redis, setup_system, shard_redis
 
 ORIGINAL_PACKET = TargetModel.packet
 PLAIN_TEMP1 = {"name": "TEMP1", "data_type": "UINT", "limits": {}}
+TVAC_TEMP1 = {
+    "name": "TEMP1",
+    "data_type": "UINT",
+    "limits": {
+        "enabled": True,
+        "TVAC": {"red_low": -80.0, "yellow_low": -70.0, "yellow_high": 60.0, "red_high": 80.0},
+    },
+}
+SETTINGS_TEMP1 = {"name": "TEMP1", "data_type": "UINT", "limits": {"enabled": False, "persistence_setting": 1}}
 
 
 # Make TEMP1 a LATEST item in HEALTH_STATUS and PARAMS. PARAMS TEMP1 is the
@@ -1113,6 +1122,14 @@ class TestTlmApi(unittest.TestCase):
             self.assertEqual(
                 get_tlm_available(["INST__LATEST__TEMP1__FORMATTED"]), ["INST__LATEST__TEMP1__FORMATTED__LIMITS"]
             )
+
+    @latest_candidates(params_temp1=TVAC_TEMP1)
+    def test_get_tlm_available_flags_limits_for_items_without_default_limits(self):
+        self.assertEqual(get_tlm_available(["INST__PARAMS__TEMP1__RAW"]), ["INST__PARAMS__TEMP1__RAW__LIMITS"])
+
+    @latest_candidates(params_temp1=SETTINGS_TEMP1)
+    def test_get_tlm_available_doesnt_flag_limits_for_items_with_only_limits_settings(self):
+        self.assertEqual(get_tlm_available(["INST__PARAMS__TEMP1__RAW"]), ["INST__PARAMS__TEMP1__RAW"])
 
     @patch("openc3.api.tlm_api.authorize")
     def test_get_tlm_available_authorizes_and_reads_each_latest_candidate_packet_once(self, mock_authorize):

@@ -429,7 +429,9 @@ module OpenC3
 
       if limits_values
         @limits.values.each do |limits_set, limits_values|
-          config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} #{limits_values[0]} #{limits_values[1]} #{limits_values[2]} #{limits_values[3]}"
+          # Undefined red and yellow limits are written as NONE
+          red_yellow = limits_values[0..3].map { |value| value.nil? ? 'NONE' : value }.join(' ')
+          config << "    LIMITS #{limits_set} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} #{red_yellow}"
           if limits_values[4] && limits_values[5]
             config << " #{limits_values[4]} #{limits_values[5]}\n"
           else

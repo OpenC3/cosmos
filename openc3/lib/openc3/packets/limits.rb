@@ -104,10 +104,10 @@ module OpenC3
     # @param target_name [String] Target Name
     # @param packet_name [String] Packet Name
     # @param item_name [String] Item Name
-    # @param red_low [Float] Red Low Limit
-    # @param yellow_low [Float] Yellow Low Limit
-    # @param yellow_high [Float] Yellow High Limit
-    # @param red_high [Float] Red High Limit
+    # @param red_low [Float, nil] Red Low Limit. nil if undefined.
+    # @param yellow_low [Float, nil] Yellow Low Limit. nil if undefined.
+    # @param yellow_high [Float, nil] Yellow High Limit. nil if undefined.
+    # @param red_high [Float, nil] Red High Limit. nil if undefined.
     # @param green_low [Float] Green Low Limit
     # @param green_high [Float] Green High Limit
     # @param limits_set [String or Symbol or nil] Desired Limits set.  nil = current limits set, recommend using :CUSTOM
@@ -125,22 +125,18 @@ module OpenC3
       else
         limits_set = System.limits_set
       end
-      if !limits.values
-        if limits_set == :DEFAULT
-          limits.values = { :DEFAULT => [] }
-        else
-          raise "DEFAULT limits must be defined for #{target_name} #{packet_name} #{item_name} before setting limits set #{limits_set}"
-        end
-      end
+      # Items don't have to define the DEFAULT limits set
+      limits.values = {} unless limits.values
       limits_for_set = limits.values[limits_set]
       unless limits_for_set
         limits.values[limits_set] = []
         limits_for_set = limits.values[limits_set]
       end
-      limits_for_set[0] = red_low.to_f
-      limits_for_set[1] = yellow_low.to_f
-      limits_for_set[2] = yellow_high.to_f
-      limits_for_set[3] = red_high.to_f
+      # Any of the red and yellow limits can be nil if that limit isn't defined
+      limits_for_set[0] = red_low&.to_f
+      limits_for_set[1] = yellow_low&.to_f
+      limits_for_set[2] = yellow_high&.to_f
+      limits_for_set[3] = red_high&.to_f
       limits_for_set.delete_at(5) if limits_for_set[5]
       limits_for_set.delete_at(4) if limits_for_set[4]
       if green_low && green_high

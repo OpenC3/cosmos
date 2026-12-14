@@ -45,7 +45,7 @@ module OpenC3
         @usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <SEQUENCE/CHANGE/STATIC> <RED/YELLOW> <SEQUENCE STEP (Optional)>"
         @parser.verify_num_parameters(5, 6, @usage)
       else
-        @usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <RED LOW LIMIT> <YELLOW LOW LIMIT> <YELLOW HIGH LIMIT> <RED HIGH LIMIT> <GREEN LOW LIMIT (Optional)> <GREEN HIGH LIMIT (Optional)>"
+        @usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <RED LOW LIMIT or NONE> <YELLOW LOW LIMIT or NONE> <YELLOW HIGH LIMIT or NONE> <RED HIGH LIMIT or NONE> <GREEN LOW LIMIT (Optional)> <GREEN HIGH LIMIT (Optional)>"
         @parser.verify_num_parameters(7, 9, @usage)
       end
     end
@@ -58,13 +58,22 @@ module OpenC3
         raise @parser.error("Item #{item.name} already has #{item.limits.change_type} limits and can't also define numeric LIMITS", @usage)
       end
 
+      # Parse everything before changing the item so an error doesn't leave it partially updated
       limits_set = get_limits_set()
-      initialize_limits_values(packet, item)
-      ensure_consistency_with_default(packet, item, warnings)
+      values = get_values()
+      enabled = get_enabled()
+      persistence = get_persistence()
 
-      item.limits.values[limits_set] = get_values()
-      item.limits.enabled = get_enabled()
-      item.limits.persistence_setting = get_persistence()
+      first_set = item.limits.values.nil?
+      initialize_limits_values(item)
+      ensure_consistency_with_previous_set(packet, item, warnings) unless first_set
+
+      # Delete first so a redefined set moves to the end, keeping the sets in
+      # the order they were last defined (see ensure_consistency_with_previous_set)
+      item.limits.values.delete(limits_set)
+      item.limits.values[limits_set] = values
+      item.limits.enabled = enabled
+      item.limits.persistence_setting = persistence
       item.limits.persistence_count = 0
 
       packet.update_limits_items_cache(item)
@@ -129,23 +138,21 @@ module OpenC3
       step
     end
 
-    def initialize_limits_values(packet, item)
-      limits_set = get_limits_set()
-      # Values must be initialized with a :DEFAULT key
-      if !item.limits.values
-        if limits_set == :DEFAULT
-          item.limits.values = { :DEFAULT => [] }
-        else
-          raise @parser.error("DEFAULT limits set must be defined for #{packet.target_name} #{packet.packet_name} #{item.name} before setting limits set #{limits_set}")
-        end
-      end
+    def initialize_limits_values(item)
+      # An item doesn't have to define the DEFAULT limits set. An item without
+      # limits for the current limits set (or DEFAULT) has no limits state.
+      item.limits.values = {} unless item.limits.values
     end
 
-    def ensure_consistency_with_default(packet, item, warnings)
-      # Nothing to do if we're already :DEFAULT
-      return if get_limits_set() == :DEFAULT
+    # Every LIMITS line sets the item's single enabled and persistence setting,
+    # so the current settings came from the most recently defined limits set.
+    # Warn if this limits set would change them.
+    def ensure_consistency_with_previous_set(packet, item, warnings)
+      limits_set = get_limits_set()
+      previous_set = (item.limits.values.keys - [limits_set]).last
+      return unless previous_set
 
-      msg = "TELEMETRY Item #{packet.target_name} #{packet.packet_name} #{item.name} #{get_limits_set()} limits _TYPE_ setting conflict with DEFAULT"
+      msg = "TELEMETRY Item #{packet.target_name} #{packet.packet_name} #{item.name} #{limits_set} limits _TYPE_ setting conflict with #{previous_set}"
       # XOR our setting with the items current setting
       # If it returns true then we have a mismatch and log the error
       if get_enabled() ^ item.limits.enabled
@@ -179,28 +186,37 @@ module OpenC3
 
     def get_values
       values = get_red_yellow_values()
-      values += get_green_values(values[1], values[2])
+      values += get_green_values(values)
       values
     end
 
     def get_red_yellow_values
       params = @parser.parameters
-      err = nil
-      red_low = Float(params[3]) rescue err = "red low"
-      yellow_low = Float(params[4]) rescue err = "yellow low"
-      yellow_high = Float(params[5]) rescue err = "yellow high"
-      red_high = Float(params[6]) rescue err = "red high"
-      raise @parser.error("Invalid #{err} limit value. Limits can be integers or floats.", @usage) if err
-
-      # Verify valid limits are specified
-      if (red_low > yellow_low) or (yellow_low >= yellow_high) or (yellow_high > red_high)
-        raise @parser.error("Invalid limits specified. Ensure yellow limits are within red limits.", @usage)
-      end
-
+      red_low = get_red_yellow_value(params[3], "red low")
+      yellow_low = get_red_yellow_value(params[4], "yellow low")
+      yellow_high = get_red_yellow_value(params[5], "yellow high")
+      red_high = get_red_yellow_value(params[6], "red high")
+      check_values(red_low, yellow_low, yellow_high, red_high)
       [red_low, yellow_low, yellow_high, red_high]
     end
 
-    def get_green_values(yellow_low, yellow_high)
+    # Red and yellow limits can be NIL, NULL, or NONE to leave the limit undefined
+    def get_red_yellow_value(value, name)
+      return nil if PacketItemLimits::NIL_LIMITS_VALUES.include?(value.to_s.upcase)
+
+      Float(value)
+    rescue ArgumentError, TypeError
+      raise @parser.error("Invalid #{name} limit value. Limits can be integers, floats, or NONE.", @usage)
+    end
+
+    def check_values(*values)
+      PacketItemLimits.check_values(*values)
+    rescue ArgumentError => e
+      raise @parser.error(e.message, @usage)
+    end
+
+    # @param red_yellow [Array] The red low, yellow low, yellow high, and red high limits
+    def get_green_values(red_yellow)
       params = @parser.parameters
       # Since our initial parameter check verifies between 7 and 9 we do a
       # special check for 8 parameters which is an error
@@ -214,10 +230,7 @@ module OpenC3
       green_high = Float(params[8]) rescue err = "green high"
       raise @parser.error("Invalid #{err} limit value. Limits can be integers or floats.", @usage) if err
 
-      if (yellow_low > green_low) or (green_low >= green_high) or (green_high > yellow_high)
-        raise @parser.error("Invalid limits specified. Ensure green limits are within yellow limits.", @usage)
-      end
-
+      check_values(*red_yellow, green_low, green_high)
       [green_low, green_high]
     end
   end

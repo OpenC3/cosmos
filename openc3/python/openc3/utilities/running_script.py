@@ -276,13 +276,47 @@ class RunningScript:
         """Goto, Run From Line, or Execute Selection can't start at the requested line,
         for example a line past the end of the file or inside a method or block"""
 
+    class GotoReturnError(StopScriptError):
+        """Raised when a goto finishes the rest of a file that was called with start().
+
+        It unwinds the file's original run so start() returns to its caller, which keeps
+        running instead of the whole script stopping.
+        """
+
+        def __init__(self, procedure_name: str) -> None:
+            """Create the error for the started file the goto finished.
+
+            Args:
+                procedure_name: The file the goto ran, without the '*' modified marker.
+            """
+            super().__init__(f"Goto completed {procedure_name}")
+            self.procedure_name = procedure_name
+
     @staticmethod
-    def validate_partial_script(text, partial_text, filename, line_no, end_line_no):
-        """Goto and Execute Selection run a slice of the file as its own code. Explain a
+    def validate_partial_script(
+        text: str, partial_text: str, filename: str, line_no: int, end_line_no: int | None
+    ) -> None:
+        """Check that the slice Goto or Execute Selection will run can run on its own.
+
+        Goto and Execute Selection run a slice of the file as its own code. Explain a
         slice that can't run on its own instead of raising a confusing SyntaxError. A whole
         file that doesn't parse is left to the normal SyntaxError. Uses compile rather than
         ast.parse because only the compiler reports a slice with 'return' outside a function
-        or 'break' outside a loop."""
+        or 'break' outside a loop.
+
+        Args:
+            text: The whole file.
+            partial_text: The slice that will run.
+            filename: The file name, used in the error message.
+            line_no: The first line of the slice (1-based).
+            end_line_no: The last line of an Execute Selection, or None for Goto / Run From Line.
+
+        Raises:
+            RunningScript.InvalidStartLineError: The slice can't run on its own, or a Goto
+                starts inside a method.
+        """
+        if end_line_no is None:
+            RunningScript.validate_goto_outside_def(text, filename, line_no)
         try:
             compile(partial_text, filename, "exec", dont_inherit=True)
             return
@@ -302,6 +336,40 @@ class RunningScript:
             "that starts above it, and the script can't run on its own from there. "
             "Use Step to move through a method or right-click Execute Selection."
         )
+
+    @staticmethod
+    def validate_goto_outside_def(text: str, filename: str, line_no: int) -> None:
+        """Refuse a Goto or Run From Line that starts inside a method body.
+
+        Goto runs from line_no to the end of the file as top level code. Started inside
+        a method body, the rest of the body runs outside the method and the method never
+        returns to its caller, so refuse it like Ruby does. Lines inside if and loop bodies
+        are still allowed. A file that doesn't parse is left to the normal SyntaxError.
+
+        Args:
+            text: The whole file.
+            filename: The file name, used in the error message.
+            line_no: The line the goto starts at (1-based).
+
+        Raises:
+            RunningScript.InvalidStartLineError: line_no is inside a def or async def body.
+        """
+        try:
+            tree = ast.parse(text, filename)
+        except SyntaxError:
+            return
+        for node in ast.walk(tree):
+            # lineno is the def line (decorators come before it), so the def itself is allowed
+            if (
+                isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                and node.end_lineno is not None
+                and node.lineno < line_no <= node.end_lineno
+            ):
+                raise RunningScript.InvalidStartLineError(
+                    f"Cannot start at line {line_no} of {filename}: it is inside the method '{node.name}' "
+                    f"that starts at line {node.lineno}. Goto can only move to a line outside any method. "
+                    "Use Step to move through a method or right-click Execute Selection."
+                )
 
     # Matches the following test cases:
     # class MySuite(TestSuite)
@@ -363,13 +431,18 @@ class RunningScript:
             tags = []
 
         log_dir = os.path.join(RAILS_ROOT, "tmp", "script_logs")
-        if not os.path.exists(log_dir):
-            os.mkdir(log_dir)
+        # exist_ok since scripts started together race to create it
+        os.makedirs(log_dir, exist_ok=True)
 
         cls.my_message_log = MessageLog("sr", log_dir, tags=tags, scope=scope)
         return cls.my_message_log
 
-    def __init__(self, script_status):
+    def __init__(self, script_status: ScriptStatusModel) -> None:
+        """Set up the running script and make it the active instance.
+
+        Args:
+            script_status: The status model of the script to run.
+        """
         RunningScript.instance = self
         # Flush the replay queue (used by running_script_anycable_publish) quickly
         # so live output/state stays near real-time. Set explicitly here so the
@@ -384,6 +457,9 @@ class RunningScript:
         self.output_io = StringIO("")
         self.capturing_output = False
         self.executing_selection = False
+        # Files currently running from start() calls, innermost last. Goto uses it
+        # to return to the caller when it finishes one of them.
+        self.start_stack = []
         self.output_io_mutex = Lock()
         self.continue_after_error = True
         self.debug_text = None
@@ -548,7 +624,8 @@ class RunningScript:
     def graceful_kill(self):
         self.stop = True
 
-    def initialize_variables(self):
+    def initialize_variables(self) -> None:
+        """Reset the run state (pause, step, goto, start stack, ...) for a new run."""
         RunningScript.error = None
         self.go = False
         self.pause = False
@@ -566,6 +643,7 @@ class RunningScript:
         self.current_file = None
         self.execute_while_paused_info = None
         self.executing_selection = False
+        self.start_stack = []
 
     def unique_filename(self):
         if self.script_status.filename and self.script_status.filename != "":
@@ -676,18 +754,33 @@ class RunningScript:
             line_number = line_number + self.line_offset
             self.handle_output_io(filename, line_number)
 
-    def exception_instrumentation(self, filename, line_number):
+    def exception_instrumentation(self, filename: str, line_number: int) -> bool | None:
+        """Handle the exception a script line raised. Call it from an except block.
+
+        Args:
+            filename: The file the line is in.
+            line_number: The line number within the running text.
+
+        Returns:
+            True if the user asked to retry the line, False or None otherwise.
+
+        Raises:
+            StopScriptError: Re-raised, including subclasses like GotoReturnError, as is
+                SkipScriptError, SkipTestCase, and any exception when instrumentation is off.
+        """
         exc_type, exc_value, exc_traceback = sys.exc_info()
         if (
-            exc_type == StopScriptError
-            or exc_type == SkipScriptError
-            or exc_type == SkipTestCase  # DEPRECATED but still valid
+            # issubclass so subclasses like GotoReturnError unwind rather than error
+            # SkipTestCase is DEPRECATED but still valid
+            (exc_type is not None and issubclass(exc_type, (StopScriptError, SkipScriptError, SkipTestCase)))
             or not self.use_instrumentation
         ):
             raise exc_value
         elif not exc_value == RunningScript.error:
             line_number = line_number + self.line_offset
             return self.handle_exception(exc_type, exc_value, exc_traceback, False, filename, line_number)
+        # The error was already handled, so there's nothing to retry
+        return None
 
     def perform_wait(self, prompt):
         self.mark_waiting()
@@ -1135,8 +1228,8 @@ class RunningScript:
             self.suite_report = SuiteRunner.suite_results.report()
             # Write out the report to a local file
             log_dir = os.path.join(RAILS_ROOT, "tmp", "script_logs")
-            if not os.path.exists(log_dir):
-                os.mkdir(log_dir)
+            # exist_ok since scripts started together race to create it
+            os.makedirs(log_dir, exist_ok=True)
             filename = os.path.join(log_dir, build_timestamped_filename(["sr", "__".join(parts)]))
             with open(filename, "wb") as file:
                 file.write(SuiteRunner.suite_results.report().encode())
@@ -1446,13 +1539,46 @@ def run_mode():
 openc3.script.run_mode = run_mode
 
 
-def start(procedure_name, line_no=1, end_line_no=None, bind_variables=False, complete=False):
-    RunningScript.instance.execute_while_paused_info = None
+def start(
+    procedure_name: str,
+    line_no: int = 1,
+    end_line_no: int | None = None,
+    bind_variables: bool = False,
+    complete: bool = False,
+) -> bool:
+    """Run a script file, or part of one, inside the running script.
+
+    Scripts call it to run another procedure. Goto, Run From Line, and Execute Selection
+    also use it to run part of a file. A goto that finishes a file called by start()
+    returns to that start() so its caller keeps running.
+
+    Args:
+        procedure_name: The file to run. A trailing '*' (modified marker) is ignored.
+        line_no: The first line to run (1-based).
+        end_line_no: The last line to run for Execute Selection, or None to run to the end.
+        bind_variables: Run with the current script's variables rather than the globals.
+        complete: Mark the script completed and stop it when the run finishes
+            (Goto, Run From Line, and Execute Selection).
+
+    Returns:
+        True if the file had to be loaded and instrumented, False if it was cached.
+
+    Raises:
+        RunningScript.InvalidStartLineError: The file can't be read or the lines can't run.
+        StopScriptError: The run was complete, or the script was stopped.
+        RuntimeError: Called outside of Script Runner.
+    """
+    instance = RunningScript.instance
+    if instance is None:
+        raise RuntimeError("start is only supported in Script Runner")
+    instance.execute_while_paused_info = None
+    # Captured before end_line_no is filled in below for goto / run from line
+    runs_to_end = end_line_no is None
     path = procedure_name
 
     # Decide if using script engine
     use_script_engine = False
-    if RunningScript.instance.script_engine is not None and procedure_name:
+    if instance.script_engine is not None and procedure_name:
         extension = str(os.path.splitext(procedure_name)[1]).lower()
         if extension != ".py":
             use_script_engine = True
@@ -1475,7 +1601,7 @@ def start(procedure_name, line_no=1, end_line_no=None, bind_variables=False, com
         instrumented_script = instrumented_cache
         cached = True
         running_script_anycable_publish(
-            f"running-script-channel:{RunningScript.instance.id()}",
+            f"running-script-channel:{instance.id()}",
             {
                 "type": "file",
                 "filename": procedure_name,
@@ -1485,15 +1611,15 @@ def start(procedure_name, line_no=1, end_line_no=None, bind_variables=False, com
         )
     else:
         # Retrieve file
-        text = TargetFile.body(RunningScript.instance.scope(), procedure_name)
+        text = TargetFile.body(instance.scope(), procedure_name)
         if not text:
             raise RunningScript.InvalidStartLineError(
-                f"Unable to retrieve: {procedure_name} in scope {RunningScript.instance.scope()}"
+                f"Unable to retrieve: {procedure_name} in scope {instance.scope()}"
             )
         else:
             text = text.decode()
         running_script_anycable_publish(
-            f"running-script-channel:{RunningScript.instance.id()}",
+            f"running-script-channel:{instance.id()}",
             {
                 "type": "file",
                 "filename": procedure_name,
@@ -1567,60 +1693,80 @@ def start(procedure_name, line_no=1, end_line_no=None, bind_variables=False, com
                 instrumented_script = RunningScript.instrument_script(text, path, line_offset=line_no - 1, cache=False)
         cached = False
 
-    running = ScriptStatusModel.all(scope=RunningScript.instance.scope(), type="running")
+    running = ScriptStatusModel.all(scope=instance.scope(), type="running")
     running_script_anycable_publish(
         "all-scripts-channel",
         {
             "type": "start",
             "filename": procedure_name,
             "active_scripts": len(running),
-            "scope": RunningScript.instance.scope(),
+            "scope": instance.scope(),
         },
     )
 
-    if use_script_engine:
-        if line_no != 1 or end_line_no is not None:
-            if end_line_no is None:
-                # Goto line
-                RunningScript.instance.script_engine.run_text(
-                    instrumented_script, filename=procedure_name, line_no=line_no, bind_variables=True
+    # A file run by start() (e.g. a procedure calling another) can be returned to by goto.
+    # Goto, Run From Line, and Execute Selection runs (complete or end_line_no) are not.
+    returnable = not complete and runs_to_end
+    # The '*' modified marker is ignored so start("x.py*") and goto("x.py", 5) match
+    stack_name = TargetFile.strip_modified(procedure_name)
+    if returnable:
+        instance.start_stack.append(stack_name)
+    try:
+        if use_script_engine:
+            if line_no != 1 or end_line_no is not None:
+                if end_line_no is None:
+                    # Goto line
+                    instance.script_engine.run_text(
+                        instrumented_script, filename=procedure_name, line_no=line_no, bind_variables=True
+                    )
+                else:
+                    # Execute selection
+                    instance.script_engine.run_text(
+                        instrumented_script,
+                        filename=procedure_name,
+                        line_no=line_no,
+                        end_line_no=end_line_no,
+                        bind_variables=True,
+                    )
+            else:
+                instance.script_engine.run_text(instrumented_script, filename=procedure_name)
+        else:
+            if bind_variables:
+                instance.script_binding[0]["__name__"] = instance.script_binding[0].get(
+                    "__name__",
+                    instance.script_globals.get("__name__", "__main__"),
+                )
+                instance.script_binding[0]["__file__"] = procedure_name
+                # exec runs the user's script, which is what start is for
+                # nosec
+                exec(
+                    instrumented_script,
+                    instance.script_binding[0],
+                    instance.script_binding[1],
                 )
             else:
-                # Execute selection
-                RunningScript.instance.script_engine.run_text(
-                    instrumented_script,
-                    filename=procedure_name,
-                    line_no=line_no,
-                    end_line_no=end_line_no,
-                    bind_variables=True,
-                )
-        else:
-            RunningScript.instance.script_engine.run_text(instrumented_script, filename=procedure_name)
-    else:
-        if bind_variables:
-            RunningScript.instance.script_binding[0]["__name__"] = RunningScript.instance.script_binding[0].get(
-                "__name__",
-                RunningScript.instance.script_globals.get("__name__", "__main__"),
-            )
-            RunningScript.instance.script_binding[0]["__file__"] = procedure_name
-            exec(
-                instrumented_script,
-                RunningScript.instance.script_binding[0],
-                RunningScript.instance.script_binding[1],
-            )
-        else:
-            RunningScript.instance.script_globals["__name__"] = RunningScript.instance.script_globals.get(
-                "__name__", "__main__"
-            )
-            RunningScript.instance.script_globals["__file__"] = procedure_name
-            exec(instrumented_script, RunningScript.instance.script_globals)
+                instance.script_globals["__name__"] = instance.script_globals.get("__name__", "__main__")
+                instance.script_globals["__file__"] = procedure_name
+                # nosec
+                exec(instrumented_script, instance.script_globals)
+    except RunningScript.GotoReturnError as goto_return:
+        # A goto finished the rest of this file, so return to our caller
+        if not returnable or goto_return.procedure_name != stack_name:
+            raise
+    finally:
+        if returnable:
+            instance.start_stack.pop()
 
     if complete:
-        RunningScript.instance.script_status.state = "completed"
-        RunningScript.instance.script_status.end_time = (
+        # A goto in a file called by start() returns to that start() so its caller keeps
+        # running. Otherwise the goto ran the rest of the script so the script is done.
+        if runs_to_end and stack_name in instance.start_stack:
+            raise RunningScript.GotoReturnError(stack_name)
+        instance.script_status.state = "completed"
+        instance.script_status.end_time = (
             cdatetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         )
-        RunningScript.instance.script_status.update(queued=True)
+        instance.script_status.update(queued=True)
         raise StopScriptError
 
     # Return whether we had to load and instrument this file, i.e. it was not cached

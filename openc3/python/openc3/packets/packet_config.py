@@ -90,6 +90,8 @@ class PacketConfig:
         self.converted_bit_size = None
         self.proc_text = ""
         self.building_generic_conversion = False
+        # Used for errors raised when finishing an item
+        self._current_parser: ConfigParser | None = None
         # Hash of Hashes. First index by target name and then item name.
         # Returns an array of packets with that target and item.
         self.latest_data = {}
@@ -151,6 +153,7 @@ class PacketConfig:
             raise ValueError("process_target_name is required (XTCE parsing not yet implemented)")
         parser = ConfigParser("https://docs.openc3.com/docs")
         parser.target_name = process_target_name
+        self._current_parser = parser
         for keyword, params in parser.parse_file(filename):
             if self.building_generic_conversion:
                 match keyword:
@@ -370,6 +373,7 @@ class PacketConfig:
 
         # Complete the last defined packet
         self.finish_packet()
+        self._current_parser = None
 
     def to_config(self, output_dir):
         """Export packet configurations to text files

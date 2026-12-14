@@ -187,6 +187,8 @@ module OpenC3
       process_target_name = process_target_name.upcase
       parser = ConfigParser.new("https://docs.openc3.com/docs")
       parser.instance_variable_set(:@target_name, process_target_name)
+      # Used for errors raised when finishing an item
+      @current_parser = parser
       # run_erb is false: ERB is only rendered once, at plugin install time
       # (TargetModel#deploy), before files are written to the targets bucket. The
       # targets_modified overlay (e.g. dynamically created packets) is never ERB
@@ -340,6 +342,7 @@ module OpenC3
 
       # Complete the last defined packet
       finish_packet()
+      @current_parser = nil
     end
 
     # Adds the <TARGET> LIMITS_GROUP packet for the limits groups the target defines.

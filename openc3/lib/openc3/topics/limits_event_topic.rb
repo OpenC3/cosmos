@@ -604,6 +604,13 @@ module OpenC3
         # share System.limits_set, so a decom still catching up on old events must
         # not switch the others back to an obsolete set.
         System.limits_set = current_set(scope: scope)
+        # Items don't have to define every limits set (not even DEFAULT) so clear
+        # the state of items left without limits rather than wait for their next packet
+        telemetry.each do |_target_name, packets|
+          packets.each do |_packet_name, packet|
+            packet.clear_limits_states_without_set(System.limits_set)
+          end
+        end
       end
     end
 

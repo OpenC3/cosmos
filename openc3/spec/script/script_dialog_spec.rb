@@ -40,5 +40,18 @@ module OpenC3
         expect(captured).to include ".rb"
       end
     end
+
+    describe "prompt stub" do
+      include OpenC3::Script
+
+      it "accepts a bucket_file kwarg and shows the path" do
+        printed = []
+        allow(self).to receive(:print) { |arg| printed << arg }
+        allow(self).to receive(:gets).and_return("Ok\n")
+        result = prompt("Review", bucket_file: "config/DEFAULT/targets_modified/INST/dump.csv")
+        expect(result).to eql "Ok"
+        expect(printed.join).to include "config/DEFAULT/targets_modified/INST/dump.csv"
+      end
+    end
   end
 end

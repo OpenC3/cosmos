@@ -21,7 +21,9 @@ import { NotFound } from '@openc3/vue-common/components'
 
 const routes = [
   {
-    path: '/:target?/:screen?',
+    // The screen can include subdirectories of TARGET/screens/, e.g.
+    // /tools/tlmviewer/INST/SUB/FOO opens screen SUB/FOO
+    path: '/:target?/:screen(.*)?',
     name: 'TlmViewer',
     component: () => import('./tools/TlmViewer/TlmViewer.vue'),
   },
