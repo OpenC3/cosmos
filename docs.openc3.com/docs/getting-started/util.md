@@ -198,10 +198,9 @@ Open a shell into the Docker/Podman host VM. This is useful for debugging and in
 
 ```bash
 ❯ ./openc3.sh util hostenter
-Unable to find image 'alpine:3.21.4' locally
-3.21.4: Pulling from library/alpine
-Digest: sha256:b6a6be0ff92ab6db8acd94f5d1b7a6c2f0f5d10ce3c24af348d333ac6da80685
-Status: Downloaded newer image for alpine:3.21.4
+Unable to find image 'debian:trixie-slim' locally
+trixie-slim: Pulling from library/debian
+Status: Downloaded newer image for debian:trixie-slim
 sh-5.2# uname -a
 Linux docker-desktop 6.10.4-linuxkit #1 SMP PREEMPT_DYNAMIC Thu Aug  8 14:33:14 UTC 2024 aarch64 Linux
 sh-5.2# exit
@@ -212,8 +211,7 @@ sh-5.2# exit
 No parameters required.
 
 **Environment Variables**:
-- `OPENC3_DEPENDENCY_REGISTRY`: Registry for the Alpine image (defaults if not set)
-- `ALPINE_VERSION`: Alpine Linux version
-- `ALPINE_BUILD`: Alpine Linux build number
+- `OPENC3_DEPENDENCY_REGISTRY`: Registry for the Debian image (defaults if not set)
+- `DEBIAN_RELEASE`: Debian release codename (defaults to `trixie`)
 
 **Note**: This command requires privileged access and opens an interactive shell. Type `exit` to leave the host shell.
