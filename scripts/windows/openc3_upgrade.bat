@@ -52,26 +52,47 @@ if %errorlevel% equ 0 (
     set TAG=!TAG:enterprise-=!
 )
 
-REM OPENC3_UPGRADE_REEXEC is set when this script was started by an older
-REM version of itself (see below), which already set up the remote and fetched.
-if defined OPENC3_UPGRADE_REEXEC goto validate_tag
-
-REM Setup the 'cosmos' remote for core or enterprise
+REM Setup the 'cosmos' remote for core or enterprise. Keep a URL the user set
+REM (e.g. a mirror) unless it points at the other edition, and move projects off
+REM the private GitHub enterprise repo that older versions of this script set,
+REM unless an 'insteadOf' rule sends that URL somewhere else, like a mirror.
+set "OLD_ENTERPRISE_URL=https://github.com/OpenC3/cosmos-enterprise-project.git"
 if "%UPGRADING_TO_ENTERPRISE%"=="true" (
-    set COSMOS_URL=https://github.com/OpenC3/cosmos-enterprise-project.git
+    set "COSMOS_URL=https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git"
     set REMOTE_DESC=enterprise
 ) else (
-    set COSMOS_URL=https://github.com/OpenC3/cosmos-project.git
+    set "COSMOS_URL=https://github.com/OpenC3/cosmos-project.git"
     set REMOTE_DESC=core
 )
-git remote -v | findstr /b "cosmos " >nul 2>&1
-if !errorlevel! equ 0 (
-    echo Setting 'cosmos' remote to the !REMOTE_DESC! repository.
-    git remote set-url cosmos !COSMOS_URL!
-) else (
-    echo Adding 'cosmos' remote for the !REMOTE_DESC! repository.
-    git remote add cosmos !COSMOS_URL!
+REM The configured URL, before any 'insteadOf' rewrite ('git remote get-url' applies them)
+set "CURRENT_URL="
+for /f "delims=" %%u in ('git config --get remote.cosmos.url 2^>nul') do set "CURRENT_URL=%%u"
+set "CURRENT_EDITION="
+REM Substring test: removing the name changes the URL only if it contains it
+if defined CURRENT_URL (
+    if not "!CURRENT_URL:cosmos-project=!"=="!CURRENT_URL!" set CURRENT_EDITION=core
+    if not "!CURRENT_URL:cosmos-enterprise-project=!"=="!CURRENT_URL!" set CURRENT_EDITION=enterprise
 )
+set SET_REMOTE=false
+if "!CURRENT_URL!"=="!OLD_ENTERPRISE_URL!" (
+    for /f "delims=" %%u in ('git remote get-url cosmos 2^>nul') do set "FETCH_URL=%%u"
+    if "!FETCH_URL!"=="!OLD_ENTERPRISE_URL!" set SET_REMOTE=true
+    if "!FETCH_URL!"=="!COSMOS_URL!" set SET_REMOTE=true
+)
+if defined CURRENT_EDITION if /i not "!CURRENT_EDITION!"=="!REMOTE_DESC!" set SET_REMOTE=true
+if not defined CURRENT_URL (
+    echo Adding 'cosmos' remote for the !REMOTE_DESC! repository.
+    git remote add cosmos "!COSMOS_URL!"
+) else if "!SET_REMOTE!"=="true" (
+    echo Setting 'cosmos' remote to the !REMOTE_DESC! repository.
+    git remote set-url cosmos "!COSMOS_URL!"
+) else (
+    echo Using 'cosmos' remote: !CURRENT_URL!
+)
+
+REM OPENC3_UPGRADE_REEXEC is set when this script was started by an older
+REM version of itself (see below), which already fetched.
+if defined OPENC3_UPGRADE_REEXEC goto validate_tag
 
 REM Fetch the latest changes from the 'cosmos' remote
 echo Fetching latest changes from 'cosmos' remote.

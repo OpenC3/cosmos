@@ -66,25 +66,46 @@ case "$1" in
   *) tag="$1" ;;
 esac
 
-# OPENC3_UPGRADE_REEXEC is set when this script was started by an older
-# version of itself (see below), which already set up the remote and fetched.
-if [[ -z "$OPENC3_UPGRADE_REEXEC" ]]; then
-  # Setup the 'cosmos' remote for core or enterprise
-  if [[ "$UPGRADING_TO_ENTERPRISE" == true ]]; then
-    COSMOS_URL="https://github.com/OpenC3/cosmos-enterprise-project.git"
-    REMOTE_DESC="enterprise"
-  else
-    COSMOS_URL="https://github.com/OpenC3/cosmos-project.git"
-    REMOTE_DESC="core"
-  fi
-  if git remote -v | grep -q '^cosmos[[:space:]]'; then
-    echo "Setting 'cosmos' remote to the $REMOTE_DESC repository."
-    git remote set-url cosmos "$COSMOS_URL"
-  else
-    echo "Adding 'cosmos' remote for the $REMOTE_DESC repository."
-    git remote add cosmos "$COSMOS_URL"
-  fi
+# Setup the 'cosmos' remote for core or enterprise. Keep a URL the user set
+# (e.g. a mirror) unless it points at the other edition, and move projects off
+# the private GitHub enterprise repo that older versions of this script set,
+# unless an 'insteadOf' rule sends that URL somewhere else, like a mirror.
+OLD_ENTERPRISE_URL="https://github.com/OpenC3/cosmos-enterprise-project.git"
+if [[ "$UPGRADING_TO_ENTERPRISE" == true ]]; then
+  COSMOS_URL="https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git"
+  REMOTE_DESC="enterprise"
+else
+  COSMOS_URL="https://github.com/OpenC3/cosmos-project.git"
+  REMOTE_DESC="core"
+fi
+# The configured URL, before any 'insteadOf' rewrite ('git remote get-url' applies them)
+CURRENT_URL="$(git config --get remote.cosmos.url || true)"
+MIGRATE_OLD_URL=false
+if [[ "$CURRENT_URL" == "$OLD_ENTERPRISE_URL" ]]; then
+  case "$(git remote get-url cosmos)" in
+    "$OLD_ENTERPRISE_URL" | "$COSMOS_URL") MIGRATE_OLD_URL=true ;;
+    *) ;; # Rewritten to a mirror, keep it
+  esac
+fi
+case "$CURRENT_URL" in
+  *cosmos-enterprise-project*) CURRENT_EDITION="enterprise" ;;
+  *cosmos-project*) CURRENT_EDITION="core" ;;
+  *) CURRENT_EDITION="" ;; # Custom URL, keep it
+esac
+if [[ -z "$CURRENT_URL" ]]; then
+  echo "Adding 'cosmos' remote for the $REMOTE_DESC repository."
+  git remote add cosmos "$COSMOS_URL"
+elif [[ "$MIGRATE_OLD_URL" == true ]] ||
+     [[ -n "$CURRENT_EDITION" && "$CURRENT_EDITION" != "$REMOTE_DESC" ]]; then
+  echo "Setting 'cosmos' remote to the $REMOTE_DESC repository."
+  git remote set-url cosmos "$COSMOS_URL"
+else
+  echo "Using 'cosmos' remote: $CURRENT_URL"
+fi
 
+# OPENC3_UPGRADE_REEXEC is set when this script was started by an older
+# version of itself (see below), which already fetched.
+if [[ -z "$OPENC3_UPGRADE_REEXEC" ]]; then
   # Fetch the latest changes from the 'cosmos' remote
   echo "Fetching latest changes from 'cosmos' remote."
   git fetch cosmos

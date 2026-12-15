@@ -57,6 +57,16 @@ You can also manually download the [`openc3_upgrade.sh`](https://github.com/Open
 
 For step by step instructions see our [COSMOS Upgrade](https://youtu.be/Z3o1RACKE74?si=ngoo9tmrmB2O2OgC) video on our [YouTube Channel](https://www.youtube.com/@openc3).
 :::
+
+:::warning[Enterprise: one-time step when upgrading from before _Coming Soon_]
+Upgrade scripts before _Coming Soon_ fetch Enterprise releases from a private GitHub repository instead of `repos.openc3.com`, so `git fetch cosmos` fails. Run this once in your project, then upgrade as usual:
+
+```sh
+git config url.https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git.insteadOf https://github.com/OpenC3/cosmos-enterprise-project.git
+```
+
+The upgrade then fetches from `repos.openc3.com` and switches the `cosmos` remote to it, so later upgrades need nothing extra. From _Coming Soon_ the upgrade script keeps a `cosmos` remote you set yourself, such as a mirror, unless it points at the other edition.
+:::
 &nbsp;
 &nbsp;
 
