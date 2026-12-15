@@ -65,7 +65,12 @@ Upgrade scripts before _Coming Soon_ fetch Enterprise releases from a private Gi
 git config url.https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git.insteadOf https://github.com/OpenC3/cosmos-enterprise-project.git
 ```
 
-The upgrade then fetches from `repos.openc3.com` and switches the `cosmos` remote to it, so later upgrades need nothing extra. From _Coming Soon_ the upgrade script keeps a `cosmos` remote you set yourself, such as a mirror, unless it points at the other edition.
+The upgrade then fetches from `repos.openc3.com` and switches the `cosmos` remote to it, so later upgrades need nothing extra. From _Coming Soon_ the upgrade script keeps a `cosmos` remote you set yourself, such as a mirror, unless it is the official URL of the other edition. Upgrading from Core to Enterprise always sets the `cosmos` remote to `repos.openc3.com`. To fetch Enterprise from your own mirror instead, replace `MIRROR_URL` with your mirror's URL and run:
+
+```sh
+git config url.MIRROR_URL.insteadOf https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git
+```
+
 :::
 &nbsp;
 &nbsp;

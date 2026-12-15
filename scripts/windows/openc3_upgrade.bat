@@ -53,33 +53,48 @@ if %errorlevel% equ 0 (
 )
 
 REM Setup the 'cosmos' remote for core or enterprise. Keep a URL the user set
-REM (e.g. a mirror) unless it points at the other edition, and move projects off
-REM the private GitHub enterprise repo that older versions of this script set,
-REM unless an 'insteadOf' rule sends that URL somewhere else, like a mirror.
+REM (e.g. a mirror) unless it is the official URL of the other edition, and move
+REM projects off the private GitHub enterprise repo that older versions of this
+REM script set, unless an 'insteadOf' rule sends that URL somewhere else, like a
+REM mirror. Going from Core to Enterprise always sets the Enterprise URL: the Core
+REM project's remote serves Core, which has the same tag names, so keeping it
+REM would apply Core files. An Enterprise mirror can take over the official URL
+REM with an 'insteadOf' rule.
+set "CORE_URL=https://github.com/OpenC3/cosmos-project.git"
+set "ENTERPRISE_URL=https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git"
 set "OLD_ENTERPRISE_URL=https://github.com/OpenC3/cosmos-enterprise-project.git"
 if "%UPGRADING_TO_ENTERPRISE%"=="true" (
-    set "COSMOS_URL=https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git"
+    set "COSMOS_URL=!ENTERPRISE_URL!"
     set REMOTE_DESC=enterprise
 ) else (
-    set "COSMOS_URL=https://github.com/OpenC3/cosmos-project.git"
+    set "COSMOS_URL=!CORE_URL!"
     set REMOTE_DESC=core
 )
 REM The configured URL, before any 'insteadOf' rewrite ('git remote get-url' applies them)
 set "CURRENT_URL="
 for /f "delims=" %%u in ('git config --get remote.cosmos.url 2^>nul') do set "CURRENT_URL=%%u"
-set "CURRENT_EDITION="
-REM Substring test: removing the name changes the URL only if it contains it
-if defined CURRENT_URL (
-    if not "!CURRENT_URL:cosmos-project=!"=="!CURRENT_URL!" set CURRENT_EDITION=core
-    if not "!CURRENT_URL:cosmos-enterprise-project=!"=="!CURRENT_URL!" set CURRENT_EDITION=enterprise
-)
 set SET_REMOTE=false
-if "!CURRENT_URL!"=="!OLD_ENTERPRISE_URL!" (
-    for /f "delims=" %%u in ('git remote get-url cosmos 2^>nul') do set "FETCH_URL=%%u"
-    if "!FETCH_URL!"=="!OLD_ENTERPRISE_URL!" set SET_REMOTE=true
-    if "!FETCH_URL!"=="!COSMOS_URL!" set SET_REMOTE=true
+if not defined CURRENT_URL goto remote_decided
+if "!CURRENT_URL!"=="!COSMOS_URL!" goto remote_decided
+if "%IS_ENTERPRISE%"=="false" if "%UPGRADING_TO_ENTERPRISE%"=="true" (
+    set SET_REMOTE=true
+    goto remote_decided
 )
-if defined CURRENT_EDITION if /i not "!CURRENT_EDITION!"=="!REMOTE_DESC!" set SET_REMOTE=true
+if "!CURRENT_URL!"=="!OLD_ENTERPRISE_URL!" (
+    REM The other edition when upgrading Core
+    if "%UPGRADING_TO_ENTERPRISE%"=="false" set SET_REMOTE=true
+    REM Otherwise move it unless it is rewritten to a mirror
+    if "%UPGRADING_TO_ENTERPRISE%"=="true" (
+        for /f "delims=" %%u in ('git remote get-url cosmos 2^>nul') do set "FETCH_URL=%%u"
+        if "!FETCH_URL!"=="!OLD_ENTERPRISE_URL!" set SET_REMOTE=true
+        if "!FETCH_URL!"=="!COSMOS_URL!" set SET_REMOTE=true
+    )
+    goto remote_decided
+)
+REM The official URL of the other edition; any other URL is the user's, keep it
+if "!CURRENT_URL!"=="!CORE_URL!" set SET_REMOTE=true
+if "!CURRENT_URL!"=="!ENTERPRISE_URL!" set SET_REMOTE=true
+:remote_decided
 if not defined CURRENT_URL (
     echo Adding 'cosmos' remote for the !REMOTE_DESC! repository.
     git remote add cosmos "!COSMOS_URL!"
