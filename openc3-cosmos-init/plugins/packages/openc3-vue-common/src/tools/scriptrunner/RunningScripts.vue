@@ -53,6 +53,7 @@
           <v-data-table-server
             :headers="runningHeaders"
             :items="runningScripts"
+            item-value="name"
             :items-length="runningTotal"
             :loading="runningLoading"
             disable-sort
@@ -124,6 +125,7 @@
           <v-data-table-server
             :headers="completedHeaders"
             :items="completedScripts"
+            item-value="name"
             :items-length="completedTotal"
             :loading="completedLoading"
             disable-sort
@@ -270,8 +272,12 @@ function useScriptTable(endpoint, errorTitle) {
   const loading = ref(false)
   const page = ref(1)
   const itemsPerPage = ref(10)
+  // Bumped on every fetch, so a slower earlier fetch (such as the 5 second
+  // refresh) can't replace the results of a later one (such as a search)
+  let fetchCount = 0
 
   async function fetchScripts() {
+    const fetchId = ++fetchCount
     loading.value = true
     const offset = (page.value - 1) * itemsPerPage.value
     const searchParam = encodeURIComponent(search.value || '')
@@ -279,13 +285,21 @@ function useScriptTable(endpoint, errorTitle) {
       const { data } = await Api.get(
         `${endpoint}?scope=DEFAULT&offset=${offset}&limit=${itemsPerPage.value}&search=${searchParam}`,
       )
+      if (fetchId !== fetchCount) {
+        return
+      }
       scripts.value = data.items || []
       total.value = data.total || scripts.value.length
     } catch (error) {
+      if (fetchId !== fetchCount) {
+        return
+      }
       console.error(error)
       notify.caution({ title: errorTitle, body: error.message })
     } finally {
-      loading.value = false
+      if (fetchId === fetchCount) {
+        loading.value = false
+      }
     }
   }
 
