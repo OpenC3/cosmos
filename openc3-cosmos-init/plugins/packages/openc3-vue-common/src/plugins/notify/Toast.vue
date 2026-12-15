@@ -84,11 +84,10 @@ export default {
 
       const fg = getStatusColorContrast(notification.level)
       const bg = AstroStatusColors[UnknownToAstroStatus[notification.level]]
-      const label = notification.viewAlerts
-        ? 'View Alerts'
-        : mustAck
-          ? 'Acknowledge'
-          : 'Dismiss'
+      let label = mustAck ? 'Acknowledge' : 'Dismiss'
+      if (notification.viewAlerts) {
+        label = 'View Alerts'
+      }
 
       showToast(this.toastText(notification), {
         id,
@@ -102,10 +101,6 @@ export default {
           style: `background-color:${bg}!important;color:${fg}!important;`,
           'data-test': 'toast',
         },
-        // vuetify-sonner auto-dismisses the toast when this button is clicked,
-        // so the handler only needs to relay the acknowledgement. Acking a
-        // must-ack alert also acks it in the notifications menu via a window
-        // event (the menu lives in a separate app instance).
         action: {
           label,
           buttonProps: {
@@ -241,7 +236,6 @@ export default {
 [data-sonner-toaster] {
   --width: 500px !important;
 }
-/* Unstyled sonner toasts shrink to fit and sit left of center */
 [data-sonner-toaster] [data-sonner-toast][data-x-position='center'] {
   left: 0;
   right: 0;

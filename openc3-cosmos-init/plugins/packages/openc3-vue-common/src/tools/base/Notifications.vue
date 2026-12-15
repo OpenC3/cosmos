@@ -576,7 +576,6 @@ export default {
       // opens the notifications menu.
       this.persistStreamOffset()
     },
-    // Never trim un-acked alerts: the reconnect offset would skip past them
     trimHistory: function (notifications) {
       let alerts = MAX_UNACKED_ALERTS
       let others = NOTIFICATION_HISTORY_MAX_LENGTH
@@ -589,8 +588,6 @@ export default {
         )
         .reverse()
     },
-    // Only alerts toast (gated by the master toggle). Everything else,
-    // including limits notifications, only appears in the menu.
     showAlertToasts: function () {
       this.$notify?.showAlerts(this.showToast ? this.unackedAlerts : [], () => {
         this.showNotificationPane = true
