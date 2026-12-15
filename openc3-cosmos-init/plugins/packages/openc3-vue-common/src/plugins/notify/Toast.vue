@@ -33,6 +33,9 @@ import {
   AstroStatusColors,
   getStatusColorContrast,
 } from '@/icons'
+import { highestLevel } from '@/util/AstroStatus'
+
+const MAX_ALERT_TOASTS = 3
 
 export default {
   components: {
@@ -65,7 +68,11 @@ export default {
     // Called by the Notify plugin. Each call adds a new stacked toast. Toasts
     // with a duration auto-hide; a null/0 duration (used for alerts) makes the
     // toast persist until the user acknowledges it by clicking Acknowledge.
-    toast: function (notification, duration) {
+    toast: function (
+      notification,
+      duration,
+      id = `openc3-toast-${this.nextId++}`,
+    ) {
       if (this.noToastPaths.includes(window.location.pathname)) {
         return
       }
@@ -73,17 +80,22 @@ export default {
         duration = 5000
       }
       const mustAck = !duration
-      const id = `openc3-toast-${this.nextId++}`
       this.active.set(id, notification)
 
       const fg = getStatusColorContrast(notification.level)
       const bg = AstroStatusColors[UnknownToAstroStatus[notification.level]]
+      const label = notification.viewAlerts
+        ? 'View Alerts'
+        : mustAck
+          ? 'Acknowledge'
+          : 'Dismiss'
 
       showToast(this.toastText(notification), {
         id,
         description: this.toastDescription(notification),
         // Infinity keeps alerts up until the user acknowledges them.
         duration: mustAck ? Infinity : duration,
+        dismissible: !notification.viewAlerts,
         prependIcon: this.toastNotificationIcon(notification),
         prependIconProps: { style: `color:${fg}` },
         cardProps: {
@@ -95,14 +107,15 @@ export default {
         // must-ack alert also acks it in the notifications menu via a window
         // event (the menu lives in a separate app instance).
         action: {
-          label: mustAck ? 'Acknowledge' : 'Dismiss',
+          label,
           buttonProps: {
             variant: 'text',
             style: `color:${fg}`,
             'data-test': 'dismiss-toast',
-            'aria-label': mustAck ? 'Acknowledge' : 'Dismiss',
+            'aria-label': label,
           },
           onClick: () => {
+            notification.viewAlerts?.()
             if (mustAck && notification.msg_id) {
               window.dispatchEvent(
                 new CustomEvent('openc3-ack-alert', {
@@ -118,6 +131,37 @@ export default {
         onAutoClose: () => this.active.delete(id),
       })
     },
+    showAlerts: function (alerts, viewAlerts) {
+      const summarize = alerts.length > MAX_ALERT_TOASTS
+      const pending = new Map(
+        summarize ? [] : alerts.map((alert) => [alert.msg_id, alert]),
+      )
+      let summaryId
+      for (const [id, notification] of this.active) {
+        if (notification.viewAlerts) {
+          summaryId = id
+        } else if (
+          notification.msg_id &&
+          !pending.delete(notification.msg_id)
+        ) {
+          this.dismissToast(id)
+        }
+      }
+      pending.forEach((alert) => this.toast(alert, null))
+      if (summarize) {
+        this.toast(
+          {
+            title: `${alerts.length} unacknowledged alerts`,
+            level: highestLevel(alerts.map((alert) => alert.level)),
+            viewAlerts,
+          },
+          null,
+          summaryId,
+        )
+      } else if (summaryId) {
+        this.dismissToast(summaryId)
+      }
+    },
     dismissAll: function () {
       showToast.dismiss()
       this.active.clear()
@@ -127,10 +171,13 @@ export default {
     dismissMatching: function (predicate) {
       for (const [id, notification] of this.active) {
         if (predicate(notification)) {
-          showToast.dismiss(id)
-          this.active.delete(id)
+          this.dismissToast(id)
         }
       }
+    },
+    dismissToast: function (id) {
+      showToast.dismiss(id)
+      this.active.delete(id)
     },
     // Primary (prominent) line of the toast.
     toastText: function (notification) {
@@ -193,5 +240,10 @@ export default {
 <style>
 [data-sonner-toaster] {
   --width: 500px !important;
+}
+/* Unstyled sonner toasts shrink to fit and sit left of center */
+[data-sonner-toaster] [data-sonner-toast][data-x-position='center'] {
+  left: 0;
+  right: 0;
 }
 </style>

@@ -93,19 +93,22 @@
           lines="two"
           width="520"
           max-width="calc(100vw - 24px)"
-          max-height="80vh"
-          class="overflow-y-auto"
           data-test="notification-list"
         >
-          <template v-for="(notification, index) in notificationList">
+          <v-virtual-scroll
+            v-slot="{ item: notification, index }"
+            :items="notificationList"
+            item-height="64"
+            max-height="80vh"
+          >
             <template v-if="notification.header">
-              <v-divider v-if="index !== 0" :key="index" class="mb-2" />
-              <v-list-subheader :key="notification.header">
+              <v-divider v-if="index !== 0" class="mb-2" />
+              <v-list-subheader>
                 {{ notification.header }}
               </v-list-subheader>
             </template>
 
-            <v-list-item v-else :key="`notification-${index}`" class="pl-2">
+            <v-list-item v-else class="pl-2">
               <template #prepend>
                 <!-- astro rux-status has no 'fatal' shape, so draw an octagon
                      in the fatal color instead. Wrapped in a span so it isn't a
@@ -148,7 +151,7 @@
                 </v-btn>
               </template>
             </v-list-item>
-          </template>
+          </v-virtual-scroll>
         </v-list>
       </v-card>
     </v-menu>
@@ -196,6 +199,8 @@ import { AstroStatusColors, UnknownToAstroStatus } from '@/icons'
 import { AstroStatus } from '@/util'
 
 const NOTIFICATION_HISTORY_MAX_LENGTH = 1000
+const MAX_UNACKED_ALERTS = 10000
+const MESSAGE_BATCH_MS = 250
 const { highestLevel, orderByLevel, groupByLevel } = AstroStatus
 
 // Redis stream ids are "<ms>-<seq>". The MessagesChannel start_offset is
@@ -278,6 +283,11 @@ export default {
         .filter((notification) => notification.read)
         .sort((a, b) => b.time - a.time)
     },
+    unackedAlerts: function () {
+      return this.notifications.filter(
+        (notification) => notification.type === 'alert' && !notification.read,
+      )
+    },
     unreadNotifications: function () {
       return this.notifications
         .filter((notification) => !notification.read)
@@ -305,12 +315,10 @@ export default {
         this.markAllAsRead()
       }
     },
+    unackedAlerts: 'showAlertToasts',
     showToast: function (val) {
       localStorage.notoast = !val
-      if (!val) {
-        // Disabling toasts removes any that are currently displayed
-        this.$notify?.dismissAll()
-      }
+      this.showAlertToasts()
     },
     toastPosition: function (val) {
       localStorage.toastPosition = val
@@ -321,6 +329,8 @@ export default {
     },
   },
   created: function () {
+    this.pendingMessages = []
+    this.batchTimer = null
     // Toasts default on (opt-out), position defaults to top
     this.showToast = localStorage.notoast !== 'true'
     this.toastPosition =
@@ -344,6 +354,7 @@ export default {
       .catch(logUnlessAuthRequired)
   },
   unmounted: function () {
+    clearTimeout(this.batchTimer)
     window.removeEventListener('openc3-ack-alert', this.onAckAlert)
     this.ackChannel?.close()
     if (this.subscription) {
@@ -368,27 +379,23 @@ export default {
         return new Set()
       }
     },
-    persistAckedAlert: function (msgId) {
+    persistAckedAlerts: function (msgIds) {
       const acked = this.ackedAlertSet()
-      acked.add(msgId)
-      let ids = Array.from(acked)
-      if (ids.length > NOTIFICATION_HISTORY_MAX_LENGTH) {
-        ids = ids.slice(ids.length - NOTIFICATION_HISTORY_MAX_LENGTH)
-      }
-      localStorage.ackedAlerts = JSON.stringify(ids)
+      msgIds.forEach((msgId) => acked.add(msgId))
+      localStorage.ackedAlerts = JSON.stringify(
+        Array.from(acked).slice(-MAX_UNACKED_ALERTS),
+      )
     },
     // Mark a single alert acknowledged (read + persisted). Callers persist the
     // stream offset and dismiss toasts once after their batch of acks.
     acknowledgeAlert: function (notification) {
       notification.read = true
-      this.persistAckedAlert(notification.msg_id)
+      this.persistAckedAlerts([notification.msg_id])
     },
     ackNotification: function (notification) {
       this.acknowledgeAlert(notification)
       this.persistStreamOffset()
       this.broadcastAcks([notification.msg_id])
-      // Also dismiss the matching toast if it's still showing
-      this.$notify?.dismiss((toast) => toast.msg_id === notification.msg_id)
     },
     // Tell this browser's other tabs which alerts were just acknowledged.
     broadcastAcks: function (msgIds) {
@@ -403,14 +410,13 @@ export default {
       if (!msgIds.size) {
         return
       }
-      msgIds.forEach((msgId) => this.persistAckedAlert(msgId))
+      this.persistAckedAlerts(msgIds)
       this.notifications.forEach((notification) => {
         if (msgIds.has(notification.msg_id)) {
           notification.read = true
         }
       })
       this.persistStreamOffset()
-      this.$notify?.dismiss((toast) => msgIds.has(toast.msg_id))
     },
     // Handles an alert acknowledged from its toast (fired in the Toast app
     // instance) so the menu marks the same alert read.
@@ -424,7 +430,7 @@ export default {
       if (notification) {
         this.acknowledgeAlert(notification)
       } else {
-        this.persistAckedAlert(msgId)
+        this.persistAckedAlerts([msgId])
       }
       this.persistStreamOffset()
       this.broadcastAcks([msgId])
@@ -433,15 +439,15 @@ export default {
       const msgIds = []
       this.notifications.forEach((notification) => {
         if (notification.type === 'alert' && !notification.read) {
-          this.acknowledgeAlert(notification)
+          notification.read = true
           msgIds.push(notification.msg_id)
         }
       })
+      this.persistAckedAlerts(msgIds)
       this.persistStreamOffset()
       // Send the ids rather than "ack all" so another tab doesn't ack an alert
       // that reached it but not this tab yet, which the user hasn't seen
       this.broadcastAcks(msgIds)
-      this.$notify?.dismiss((toast) => toast.type === 'alert')
     },
     // The reconnect stream offset must sit just below the oldest
     // un-acknowledged alert so that alert is replayed (and re-toasted) after a
@@ -449,9 +455,7 @@ export default {
     // tracks the read high-water mark so already-seen messages aren't refetched.
     persistStreamOffset: function () {
       let offset = localStorage.lastReadNotification
-      const unackedAlerts = this.notifications.filter(
-        (notification) => notification.type === 'alert' && !notification.read,
-      )
+      const unackedAlerts = this.unackedAlerts
       if (unackedAlerts.length) {
         const oldest = unackedAlerts.reduce(
           (min, notification) =>
@@ -530,11 +534,13 @@ export default {
     },
     receiveMessage: function (parsed) {
       this.cable.recordPing()
-
-      // Cut down if we're being flooded
-      if (parsed.length > NOTIFICATION_HISTORY_MAX_LENGTH) {
-        parsed.splice(0, parsed.length - NOTIFICATION_HISTORY_MAX_LENGTH)
-      }
+      this.pendingMessages = this.pendingMessages.concat(parsed)
+      this.batchTimer ??= setTimeout(this.processMessages, MESSAGE_BATCH_MS)
+    },
+    processMessages: function () {
+      let parsed = this.pendingMessages
+      this.pendingMessages = []
+      this.batchTimer = null
 
       // Filter out ephemeral
       let ephemeral = parsed.filter(
@@ -549,7 +555,6 @@ export default {
         })
       }
 
-      const alertToasts = []
       const acked = this.ackedAlertSet()
       parsed.forEach((notification) => {
         // Alerts are read only once acknowledged; others use the read marker
@@ -563,51 +568,33 @@ export default {
             ) <= 0
         }
         notification.level = notification.level || 'INFO'
-        if (notification.read) {
-          return // Don't toast read notifications
-        }
-        // Only alerts toast (gated by the master toggle). Everything else,
-        // including limits notifications, only appears in the menu.
-        if (notification.type === 'alert' && this.showToast) {
-          // Alerts require acknowledgement regardless of level. Each one is
-          // toasted individually so the user must dismiss (ack) all of them.
-          alertToasts.push(notification)
-        }
       })
 
-      // Notify takes a minute to be ready on app load
-      if (this.$notify) {
-        alertToasts.forEach((notification) => {
-          // Go straight through open() so the original log level (FATAL, ERROR,
-          // WARN, INFO, DEBUG) reaches the toast. The severity-named methods
-          // (this.$notify.critical, etc.) collapse levels (FATAL->critical,
-          // DEBUG->normal), which would give the wrong icon and color.
-          this.$notify.open({
-            ...notification,
-            method: 'toast',
-            type: 'alert',
-            duration: null, // Persist until the user acknowledges the alert
-            saveToHistory: false,
-          })
-        })
-      }
-
-      if (
-        this.notifications.length + parsed.length >
-        NOTIFICATION_HISTORY_MAX_LENGTH
-      ) {
-        this.notifications.splice(
-          0,
-          this.notifications.length +
-            parsed.length -
-            NOTIFICATION_HISTORY_MAX_LENGTH,
-        )
-      }
-      this.notifications = this.notifications.concat(parsed)
+      this.notifications = this.trimHistory(this.notifications.concat(parsed))
       // A newly received un-acked alert must lower the persisted reconnect
       // offset immediately, so it survives a reload even if the user never
       // opens the notifications menu.
       this.persistStreamOffset()
+    },
+    // Never trim un-acked alerts: the reconnect offset would skip past them
+    trimHistory: function (notifications) {
+      let alerts = MAX_UNACKED_ALERTS
+      let others = NOTIFICATION_HISTORY_MAX_LENGTH
+      return [...notifications]
+        .reverse()
+        .filter((notification) =>
+          notification.type === 'alert' && !notification.read
+            ? alerts-- > 0
+            : others-- > 0,
+        )
+        .reverse()
+    },
+    // Only alerts toast (gated by the master toggle). Everything else,
+    // including limits notifications, only appears in the menu.
+    showAlertToasts: function () {
+      this.$notify?.showAlerts(this.showToast ? this.unackedAlerts : [], () => {
+        this.showNotificationPane = true
+      })
     },
     receiveScript: function (data) {
       this.cable.recordPing()
