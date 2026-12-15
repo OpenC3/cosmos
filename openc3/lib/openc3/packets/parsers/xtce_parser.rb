@@ -16,10 +16,47 @@
 # if purchased from OpenC3, Inc.
 
 require 'nokogiri'
-require 'ostruct'
 
 module OpenC3
   class XtceParser
+    # Like OpenStruct, without the methods OpenStruct defines on every instance, which
+    # are slow to create and to garbage collect in a large file
+    class XtceObject
+      def initialize
+        @values = {}
+      end
+
+      def [](name)
+        @values[name.to_sym]
+      end
+
+      def []=(name, value)
+        @values[name.to_sym] = value
+      end
+
+      def method_missing(name, *args)
+        if name.end_with?('=')
+          @values[name.to_s.chomp('=').to_sym] = args[0]
+        else
+          @values[name]
+        end
+      end
+
+      def respond_to_missing?(_name, _include_private = false)
+        true
+      end
+    end
+
+    PacketElement = Struct.new(:element, :target_name, :cmd_or_tlm, :built)
+
+    # Packet#define re-sorts all the items whenever one is defined out of order, which
+    # every item copied by a ContainerRefEntry is. Sort once in finish_packet instead.
+    class UnsortedItems < Array
+      def sort
+        self
+      end
+    end
+
     attr_accessor :current_target_name
 
     # The target the file defined, still readable after parsing finishes.
@@ -85,6 +122,11 @@ module OpenC3
       end
       finish_packet()
 
+      # Build packets once every type and parameter has been read, since XTCE can
+      # reference definitions that come later in the file
+      @building_packets = true
+      @packet_elements.each { |packet_element| build_packet(packet_element) }
+
       # Remove abstract
       if @commands[@current_target_name]
         @commands[@current_target_name].delete_if { |packet_name, packet| packet.abstract }
@@ -104,7 +146,8 @@ module OpenC3
     # Add current packet into hash if it exists
     def finish_packet
       if @current_packet
-        @warnings += @current_packet.check_bit_offsets
+        @current_packet.instance_variable_set(:@sorted_items, Array.new(@current_packet.sorted_items).sort)
+        @warnings.concat(@current_packet.check_bit_offsets)
         set_packet_endianness()
         if @current_cmd_or_tlm == PacketConfig::COMMAND
           PacketParser.check_item_data_types(@current_packet)
@@ -146,10 +189,29 @@ module OpenC3
       @parameters = {}
       @arguments = {}
       @containers = {}
+      @packet_elements = []
+      @packet_elements_by_name = {}
+      @building_packets = false
+      @ignored_elements = {}
+    end
+
+    def build_packet(packet_element)
+      return if !packet_element || packet_element.built
+
+      packet_element.built = true
+      saved = [@current_packet, @current_target_name, @current_cmd_or_tlm]
+      @current_packet = nil
+      @current_target_name = packet_element.target_name
+      @current_cmd_or_tlm = packet_element.cmd_or_tlm
+      xtce_recurse_element(packet_element.element) do |element|
+        xtce_process_element(element)
+      end
+      finish_packet()
+      @current_packet, @current_target_name, @current_cmd_or_tlm = saved
     end
 
     def create_new_type(element)
-      current_type = OpenStruct.new
+      current_type = XtceObject.new
       element.attributes.each do |att_name, att|
         current_type[att.name] = att.value
       end
@@ -168,6 +230,13 @@ module OpenC3
 
     def xtce_process_element(element)
       if XTCE_IGNORED_ELEMENTS.include?(element.name)
+        return false
+      end
+
+      if !@building_packets && (element.name == 'SequenceContainer' || element.name == 'MetaCommand')
+        packet_element = PacketElement.new(element, @current_target_name, @current_cmd_or_tlm, false)
+        @packet_elements << packet_element
+        @packet_elements_by_name[[element.name, element['name']]] ||= packet_element
         return false
       end
 
@@ -425,14 +494,14 @@ module OpenC3
         end
 
       when 'Parameter'
-        @current_parameter = OpenStruct.new
+        @current_parameter = XtceObject.new
         element.attributes.each do |att_name, att|
           @current_parameter[att.name] = att.value
         end
         @parameters[element["name"]] = @current_parameter
 
       when 'Argument'
-        @current_argument = OpenStruct.new
+        @current_argument = XtceObject.new
         element.attributes.each do |att_name, att|
           @current_argument[att.name] = att.value
         end
@@ -470,6 +539,7 @@ module OpenC3
       when "SequenceContainer"
         finish_packet()
         @current_packet = Packet.new(@current_target_name, element['name'], :BIG_ENDIAN, element['shortDescription'])
+        @current_packet.instance_variable_set(:@sorted_items, UnsortedItems.new(@current_packet.sorted_items))
         @current_packet.abstract = ConfigParser.handle_true_false_nil(element['abstract'])
         @containers[element['name']] = @current_packet
         PacketParser.finish_create_telemetry(@current_packet, @telemetry, {}, @warnings)
@@ -509,6 +579,7 @@ module OpenC3
       when 'MetaCommand'
         finish_packet()
         @current_packet = Packet.new(@current_target_name, element['name'], :BIG_ENDIAN, element['shortDescription'])
+        @current_packet.instance_variable_set(:@sorted_items, UnsortedItems.new(@current_packet.sorted_items))
         @current_packet.abstract = ConfigParser.handle_true_false_nil(element['abstract'])
         PacketParser.finish_create_command(@current_packet, @commands, @warnings)
 
@@ -536,7 +607,8 @@ module OpenC3
         @current_packet.update_id_items(item)
 
       else
-        puts "  Ignoring Unknown: <#{element.name}>"
+        puts "  Ignoring Unknown: <#{element.name}>" unless @ignored_elements[element.name]
+        @ignored_elements[element.name] = true
 
       end # case element.name
 
@@ -869,8 +941,10 @@ module OpenC3
         # Need to add BaseContainer items to current_packet
         # Lookup the base packet
         if base_name == 'BaseMetaCommand'
+          build_packet(@packet_elements_by_name[['MetaCommand', element['metaCommandRef']]])
           base_packet = @commands[@current_packet.target_name][element['metaCommandRef'].to_s.upcase]
         else
+          build_packet(@packet_elements_by_name[['SequenceContainer', element['containerRef']]])
           base_packet = @containers[element['containerRef']]
         end
         if base_packet
