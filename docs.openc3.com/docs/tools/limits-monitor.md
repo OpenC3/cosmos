@@ -7,7 +7,7 @@ sidebar_custom_props:
 
 ## Introduction
 
-Use Limits Monitor to see which telemetry items go yellow or red. The list tracks those items even after they recover, so you can review and dismiss them. Search the Limits Log for recent transitions, or ignore an item or packet to filter it out of the list. For a walkthrough from configuration to monitoring, see [Telemetry Limits](../guides/telemetry-limits.md).
+The Limits Monitor application provides situational awareness for all telemetry items with limits. All limits items which violate their yellow or red limits are shown and continue to be shown until explicitly dismissed. Individual items and entire packets can be manually ignored to filter out known issues. In addition, all limits events are logged in a table which can be searched.
 
 ![Limits Monitor showing temperature and status items](/img/limits_monitor/limits_monitor.png)
 
@@ -35,7 +35,7 @@ This dialog displays all the items which the user has manually ignored by clicki
 
 #### Change Limits Set
 
-Use **File → Change Limits Set** when switching between operating conditions such as normal operation and thermal vacuum testing. The selection applies to the whole scope. Each item uses its [`LIMITS`](../configuration/telemetry#limits) thresholds for the selected set or falls back to its own `DEFAULT` thresholds. If neither is defined, the item has no numeric limits state.
+Limits sets are defined with the [LIMITS](../configuration/telemetry#limits) keyword on telemetry items. Items can define a DEFAULT limits set and other named limits sets. COSMOS only has a single limits set active at one time. An item without limits in the active set uses its DEFAULT limits, and an item without DEFAULT limits has no limits (it isn't colored) until one of its limits sets is active. This dialog allows the user to change the active limits set and apply new limit values across all of COSMOS.
 
 ![Change Limits Set](/img/limits_monitor/change_limits_set.png)
 
