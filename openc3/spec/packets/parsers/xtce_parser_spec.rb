@@ -1672,6 +1672,239 @@ module OpenC3
         expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(RuntimeError, "Unknown ContainerRefEntry: MISSING")
         tf.unlink
       end
+
+      def xtce_tempfile(xml)
+        tf = Tempfile.new(['unittest', '.xtce'])
+        tf.puts '<?xml version="1.0" encoding="UTF-8"?>'
+        tf.puts xml
+        tf.close
+        tf
+      end
+
+      it "uses the type defined before a packet when a later SpaceSystem reuses the type name" do
+        tf = xtce_tempfile(<<~XML)
+          <xtce:SpaceSystem name="ROOT" xmlns:xtce="http://www.omg.org/spec/XTCE/20180204">
+            <xtce:TelemetryMetaData>
+              <xtce:ParameterTypeSet>
+                <xtce:IntegerParameterType name="U_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+                </xtce:IntegerParameterType>
+              </xtce:ParameterTypeSet>
+              <xtce:ParameterSet>
+                <xtce:Parameter name="P" parameterTypeRef="U_Type"/>
+              </xtce:ParameterSet>
+              <xtce:ContainerSet>
+                <xtce:SequenceContainer name="PKT">
+                  <xtce:EntryList>
+                    <xtce:ParameterRefEntry parameterRef="P"/>
+                  </xtce:EntryList>
+                </xtce:SequenceContainer>
+              </xtce:ContainerSet>
+            </xtce:TelemetryMetaData>
+            <xtce:CommandMetaData>
+              <xtce:ArgumentTypeSet>
+                <xtce:IntegerArgumentType name="U_Arg_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+                </xtce:IntegerArgumentType>
+              </xtce:ArgumentTypeSet>
+              <xtce:MetaCommandSet>
+                <xtce:MetaCommand name="CMD">
+                  <xtce:ArgumentList>
+                    <xtce:Argument name="A" argumentTypeRef="U_Arg_Type"/>
+                  </xtce:ArgumentList>
+                  <xtce:CommandContainer name="CMD_Container">
+                    <xtce:EntryList>
+                      <xtce:ArgumentRefEntry argumentRef="A"/>
+                    </xtce:EntryList>
+                  </xtce:CommandContainer>
+                </xtce:MetaCommand>
+              </xtce:MetaCommandSet>
+            </xtce:CommandMetaData>
+            <xtce:SpaceSystem name="SUB">
+              <xtce:TelemetryMetaData>
+                <xtce:ParameterTypeSet>
+                  <xtce:IntegerParameterType name="U_Type" signed="false">
+                    <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>
+                  </xtce:IntegerParameterType>
+                </xtce:ParameterTypeSet>
+                <xtce:ParameterSet>
+                  <xtce:Parameter name="Q" parameterTypeRef="U_Type"/>
+                </xtce:ParameterSet>
+                <xtce:ContainerSet>
+                  <xtce:SequenceContainer name="SUB_PKT">
+                    <xtce:EntryList>
+                      <xtce:ParameterRefEntry parameterRef="Q"/>
+                    </xtce:EntryList>
+                  </xtce:SequenceContainer>
+                </xtce:ContainerSet>
+              </xtce:TelemetryMetaData>
+              <xtce:CommandMetaData>
+                <xtce:ArgumentTypeSet>
+                  <xtce:IntegerArgumentType name="U_Arg_Type" signed="false">
+                    <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>
+                  </xtce:IntegerArgumentType>
+                </xtce:ArgumentTypeSet>
+                <xtce:MetaCommandSet>
+                  <xtce:MetaCommand name="SUB_CMD">
+                    <xtce:ArgumentList>
+                      <xtce:Argument name="B" argumentTypeRef="U_Arg_Type"/>
+                    </xtce:ArgumentList>
+                    <xtce:CommandContainer name="SUB_CMD_Container">
+                      <xtce:EntryList>
+                        <xtce:ArgumentRefEntry argumentRef="B"/>
+                      </xtce:EntryList>
+                    </xtce:CommandContainer>
+                  </xtce:MetaCommand>
+                </xtce:MetaCommandSet>
+              </xtce:CommandMetaData>
+            </xtce:SpaceSystem>
+          </xtce:SpaceSystem>
+        XML
+        @pc.process_file(tf.path, nil)
+        expect(@pc.telemetry['ROOT']['PKT'].get_item('P').bit_size).to eql 8
+        expect(@pc.telemetry['SUB']['SUB_PKT'].get_item('Q').bit_size).to eql 16
+        expect(@pc.commands['ROOT']['CMD'].get_item('A').bit_size).to eql 8
+        expect(@pc.commands['SUB']['SUB_CMD'].get_item('B').bit_size).to eql 16
+        tf.unlink
+      end
+
+      it "uses the parameter defined before a packet when a later SpaceSystem reuses the parameter name" do
+        tf = xtce_tempfile(<<~XML)
+          <xtce:SpaceSystem name="ROOT" xmlns:xtce="http://www.omg.org/spec/XTCE/20180204">
+            <xtce:TelemetryMetaData>
+              <xtce:ParameterTypeSet>
+                <xtce:IntegerParameterType name="U8_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+                </xtce:IntegerParameterType>
+                <xtce:IntegerParameterType name="U16_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>
+                </xtce:IntegerParameterType>
+              </xtce:ParameterTypeSet>
+              <xtce:ParameterSet>
+                <xtce:Parameter name="P" parameterTypeRef="U8_Type"/>
+              </xtce:ParameterSet>
+              <xtce:ContainerSet>
+                <xtce:SequenceContainer name="PKT">
+                  <xtce:EntryList>
+                    <xtce:ParameterRefEntry parameterRef="P"/>
+                  </xtce:EntryList>
+                  <xtce:BaseContainer containerRef="PKT_BASE">
+                    <xtce:RestrictionCriteria>
+                      <xtce:Comparison parameterRef="P" value="1"/>
+                    </xtce:RestrictionCriteria>
+                  </xtce:BaseContainer>
+                </xtce:SequenceContainer>
+                <xtce:SequenceContainer name="PKT_BASE" abstract="true">
+                  <xtce:EntryList/>
+                </xtce:SequenceContainer>
+              </xtce:ContainerSet>
+            </xtce:TelemetryMetaData>
+            <xtce:SpaceSystem name="SUB">
+              <xtce:TelemetryMetaData>
+                <xtce:ParameterSet>
+                  <xtce:Parameter name="P" parameterTypeRef="U16_Type"/>
+                </xtce:ParameterSet>
+                <xtce:ContainerSet>
+                  <xtce:SequenceContainer name="SUB_PKT">
+                    <xtce:EntryList>
+                      <xtce:ParameterRefEntry parameterRef="P"/>
+                    </xtce:EntryList>
+                  </xtce:SequenceContainer>
+                </xtce:ContainerSet>
+              </xtce:TelemetryMetaData>
+            </xtce:SpaceSystem>
+          </xtce:SpaceSystem>
+        XML
+        @pc.process_file(tf.path, nil)
+        packet = @pc.telemetry['ROOT']['PKT']
+        expect(packet.get_item('P').bit_size).to eql 8
+        expect(packet.get_item('P').id_value).to eql 1
+        expect(@pc.telemetry['SUB']['SUB_PKT'].get_item('P').bit_size).to eql 16
+        tf.unlink
+      end
+
+      it "raises on containers that are each based on the other" do
+        tf = later_reference_file(<<~XML)
+          <xtce:SequenceContainer name="A">
+            <xtce:EntryList>
+              <xtce:ParameterRefEntry parameterRef="APID"/>
+            </xtce:EntryList>
+            <xtce:BaseContainer containerRef="B"/>
+          </xtce:SequenceContainer>
+          <xtce:SequenceContainer name="B">
+            <xtce:EntryList>
+              <xtce:ParameterRefEntry parameterRef="SEQ"/>
+            </xtce:EntryList>
+            <xtce:BaseContainer containerRef="A"/>
+          </xtce:SequenceContainer>
+        XML
+        expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(RuntimeError, "Circular reference to SequenceContainer: A")
+        tf.unlink
+      end
+
+      it "raises on a MetaCommand based on itself" do
+        tf = command_file("TGT") do |file|
+          file.puts <<~XML
+            <xtce:MetaCommandSet>
+              <xtce:MetaCommand name="CMD">
+                <xtce:BaseMetaCommand metaCommandRef="CMD"/>
+              </xtce:MetaCommand>
+            </xtce:MetaCommandSet>
+          XML
+        end
+        expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(RuntimeError, "Circular reference to MetaCommand: CMD")
+        tf.unlink
+      end
+
+      it "resolves a later BaseMetaCommand in its own SpaceSystem when an earlier SpaceSystem uses the same name" do
+        tf = xtce_tempfile(<<~XML)
+          <xtce:SpaceSystem name="ROOT" xmlns:xtce="http://www.omg.org/spec/XTCE/20180204">
+            <xtce:CommandMetaData>
+              <xtce:ArgumentTypeSet>
+                <xtce:IntegerArgumentType name="U8_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+                </xtce:IntegerArgumentType>
+              </xtce:ArgumentTypeSet>
+              <xtce:MetaCommandSet>
+                <xtce:MetaCommand name="CMD_BASE" abstract="true">
+                  <xtce:ArgumentList>
+                    <xtce:Argument name="ROOT_ARG" argumentTypeRef="U8_Type"/>
+                  </xtce:ArgumentList>
+                  <xtce:CommandContainer name="ROOT_CMD_BASE_Container">
+                    <xtce:EntryList>
+                      <xtce:ArgumentRefEntry argumentRef="ROOT_ARG"/>
+                    </xtce:EntryList>
+                  </xtce:CommandContainer>
+                </xtce:MetaCommand>
+              </xtce:MetaCommandSet>
+            </xtce:CommandMetaData>
+            <xtce:SpaceSystem name="SUB">
+              <xtce:CommandMetaData>
+                <xtce:MetaCommandSet>
+                  <xtce:MetaCommand name="CMD">
+                    <xtce:BaseMetaCommand metaCommandRef="CMD_BASE"/>
+                  </xtce:MetaCommand>
+                  <xtce:MetaCommand name="CMD_BASE" abstract="true">
+                    <xtce:ArgumentList>
+                      <xtce:Argument name="SUB_ARG" argumentTypeRef="U8_Type"/>
+                    </xtce:ArgumentList>
+                    <xtce:CommandContainer name="SUB_CMD_BASE_Container">
+                      <xtce:EntryList>
+                        <xtce:ArgumentRefEntry argumentRef="SUB_ARG"/>
+                      </xtce:EntryList>
+                    </xtce:CommandContainer>
+                  </xtce:MetaCommand>
+                </xtce:MetaCommandSet>
+              </xtce:CommandMetaData>
+            </xtce:SpaceSystem>
+          </xtce:SpaceSystem>
+        XML
+        @pc.process_file(tf.path, nil)
+        command = @pc.commands['SUB']['CMD']
+        expect(command.get_item('SUB_ARG').bit_offset).to eql 0
+        expect { command.get_item('ROOT_ARG') }.to raise_error(RuntimeError, /does not exist/)
+        tf.unlink
+      end
     end
 
     describe "warnings" do
