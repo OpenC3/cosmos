@@ -135,7 +135,7 @@ jobs:
       - name: Run Python integration tests
         working-directory: openc3/python
         run: |
-          uv run --frozen pytest ../test/integration/tsdb/python/ -v --tb=short
+          uv run --no-sync --no-build pytest ../test/integration/tsdb/python/ -v --tb=short
 
       - name: Run Ruby CvtModel integration tests
         working-directory: openc3/test/integration/tsdb/ruby
