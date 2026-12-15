@@ -337,11 +337,21 @@ test('loads the script contents when connecting to a running script', async ({
   await toast.locator('button:has-text("Dismiss")').click()
   // This automatically brings up the Running Scripts sheet, so we can connect to the running script
   await attachPage.getByText('Running Scripts').click()
+  // Wait for the search results, or the first Connect button can belong to
+  // another script listed before the search
+  const searched = attachPage.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      url.pathname === '/script-api/running-script' &&
+      url.searchParams.get('search') === filename
+    )
+  })
   await attachPage.locator('[data-test=running-search] input').fill(filename)
+  await searched
   await attachPage
-    .locator('[data-test=running-scripts]')
+    .locator('[data-test=running-scripts] tbody tr')
+    .filter({ hasText: filename })
     .getByRole('button', { name: 'Connect' })
-    .first()
     .click()
   await expect(attachPage.locator('[data-test=filename] input')).toHaveValue(
     filename,
@@ -358,6 +368,41 @@ test('loads the script contents when connecting to a running script', async ({
   // Don't leave the script running for the rest of the suite
   await page.locator('[data-test=go-button]').click()
   await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
+})
+
+test('keeps each running script on its own row when the list refreshes', async ({
+  page,
+  utils,
+}) => {
+  // The list comes from the server in whatever order it likes, and refreshes
+  // every 5 seconds. Each row must stay with its script, or a click landing
+  // during a refresh hits another script's Connect or Stop button.
+  let ids = ['101', '102']
+  await page.route(
+    (url) => url.pathname === '/script-api/running-script',
+    async (route) => {
+      const items = ids.map((id) => ({
+        name: id,
+        filename: `INST/procedures/row_${id}.rb`,
+        username: 'operator',
+        user_full_name: 'Operator',
+        start_time: new Date().toISOString(),
+      }))
+      await route.fulfill({ json: { items, total: items.length } })
+    },
+  )
+  await page.locator('[data-test=script-runner-script]').click()
+  await page.getByText('Execution Status').click()
+  await page.getByRole('tab', { name: 'Running Scripts' }).click()
+  const rows = page.locator('[data-test=running-scripts] tbody tr')
+  await expect(rows.first()).toContainText('row_101')
+  const row101 = await rows.first().elementHandle()
+
+  // The next refresh lists the same scripts in the other order
+  ids = ['102', '101']
+  await page.getByRole('button', { name: 'Refresh' }).first().click()
+  await expect(rows.first()).toContainText('row_102')
+  expect(await row101?.textContent()).toContain('row_101')
 })
 
 // Remaining menu items tested in other cosmos-script-runner tests

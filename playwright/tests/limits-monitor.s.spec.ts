@@ -25,6 +25,10 @@ test.use({
   toolName: 'Limits Monitor',
 })
 
+// Each new tab can go through Keycloak and then load its tool bundle before
+// the tool is ready. Allow for the slower startup with all tabs on a CI runner.
+const TOOL_READY_TIMEOUT = 30000
+
 // Collects the log messages CmdTlmServer receives over the cable. The log
 // table only keeps the newest 200 rows, so a message can scroll out of the
 // table before the test checks it.
@@ -55,7 +59,10 @@ async function openCmdTlmServer(page: Page, since: number) {
     })
   })
   await server.goto('/tools/cmdtlmserver')
-  await expect(server.locator('[data-test=log-messages]')).toContainText('INFO')
+  await expect(server.locator('[data-test=log-messages]')).toContainText(
+    'INFO',
+    { timeout: TOOL_READY_TIMEOUT },
+  )
   return messages
 }
 
@@ -208,7 +215,9 @@ const TVAC_ITEMS = ['TVAC_ONLY', 'TVAC_HIGH_ONLY']
 async function openPacketViewer(page: Page, utils: Utilities, target: string) {
   const viewer = await page.context().newPage()
   await viewer.goto(`/tools/packetviewer/${target}/HEALTH_STATUS/`)
-  await expect(viewer.locator('.v-app-bar')).toContainText('Packet Viewer')
+  await expect(viewer.locator('.v-app-bar')).toContainText('Packet Viewer', {
+    timeout: TOOL_READY_TIMEOUT,
+  })
   await utils.dropdownSelectedValue(
     viewer,
     '[data-test=select-target]',
@@ -236,7 +245,7 @@ async function openLimitsScreen(page: Page) {
   await viewer.goto('/tools/tlmviewer/INST/LIMITS')
   await expect(
     viewer.locator('.v-toolbar:has-text("INST LIMITS")'),
-  ).toBeVisible()
+  ).toBeVisible({ timeout: TOOL_READY_TIMEOUT })
   return viewer
 }
 
@@ -260,6 +269,8 @@ async function expectEmptyLimitsBars(viewer: Page) {
 }
 
 test('changes the limits set', async ({ page, utils }) => {
+  // Startup is sequential for two Packet Viewers and one Telemetry Viewer.
+  test.setTimeout(120000)
   const limitsSet = page.locator('[data-test=limits-set]').locator('input')
   await expect(limitsSet).not.toHaveValue('')
   // Other tests expect DEFAULT so restore it if an earlier run failed in TVAC

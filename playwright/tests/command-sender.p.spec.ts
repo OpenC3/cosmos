@@ -1014,7 +1014,8 @@ test('pastes and steps through the history with the keyboard', async ({
 test('pastes commands written with single quotes', async ({ page, utils }) => {
   await page.locator('[data-test="clear-history"]').click()
   await utils.selectTargetPacketItem('INST', 'CLEAR')
-  await pasteCommand(page, "cmd('INST ABORT')")
+  await expect(commandLine(page)).toHaveValue('cmd("INST CLEAR")')
+  await pasteLine(page, "cmd('INST ABORT')")
   await expect(page.locator('[data-test=sender-status]')).toContainText(
     'Loaded INST ABORT, press Send to send it',
   )
@@ -1027,7 +1028,7 @@ test('pastes commands written with single quotes', async ({ page, utils }) => {
   await checkSent(page, 'cmd("INST ABORT")')
 
   // Single quoted with double quoted values and a single quoted queue keyword
-  await pasteCommand(
+  await pasteLine(
     page,
     `cmd('INST COLLECT with TYPE "NORMAL", DURATION 2', queue='None')`,
   )

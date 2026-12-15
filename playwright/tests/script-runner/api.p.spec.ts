@@ -133,8 +133,18 @@ test('runs a script', async ({ page, utils }) => {
   ).toBeVisible()
   // Search keeps our script on the first page, and identifying its row by id
   // (rendered as a button in the Id column) means the 5 second refresh can't
-  // shift another script's Connect button under the click.
+  // shift another script's Connect button under the click. Wait for the search
+  // results first: the search also matches other scripts whose filenames
+  // contain the id (temp files are named by time), and they replace the rows.
+  const searched = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return (
+      url.pathname === '/script-api/running-script' &&
+      url.searchParams.get('search') === scriptId
+    )
+  })
   await page.locator('[data-test=running-search] input').fill(scriptId)
+  await searched
   const scriptRow = page
     .locator('[data-test="running-scripts"] tbody tr')
     .filter({ has: page.getByRole('button', { name: scriptId, exact: true }) })

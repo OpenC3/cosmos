@@ -67,6 +67,10 @@ jobs:
       - name: Build OpenC3
         run: bundle install; bundle exec rake build
         working-directory: openc3
+        env:
+          # Install exactly what openc3/Gemfile.lock pins and fail if it is
+          # stale; the env var replaces the deprecated --frozen flag
+          BUNDLE_FROZEN: "true"
       - name: Run cmd-tlm-api tests
         run: bundle exec rspec
         working-directory: openc3-cosmos-cmd-tlm-api
@@ -111,6 +115,10 @@ jobs:
       - name: Build OpenC3
         run: bundle install; bundle exec rake build
         working-directory: openc3
+        env:
+          # Install exactly what openc3/Gemfile.lock pins and fail if it is
+          # stale; the env var replaces the deprecated --frozen flag
+          BUNDLE_FROZEN: "true"
       - name: Run script-runner-api tests
         run: bundle exec rspec
         working-directory: openc3-cosmos-script-runner-api
@@ -151,8 +159,8 @@ jobs:
           cache-suffix: ${{ matrix.python-version }}
       - name: Run unit tests
         run: |
-          uv run --frozen coverage run -m pytest ../../openc3-cosmos-script-runner-api/test/
-          uv run --frozen coverage xml -i
+          uv run --no-sync --no-build coverage run -m pytest ../../openc3-cosmos-script-runner-api/test/
+          uv run --no-sync --no-build coverage xml -i
         working-directory: openc3/python
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
