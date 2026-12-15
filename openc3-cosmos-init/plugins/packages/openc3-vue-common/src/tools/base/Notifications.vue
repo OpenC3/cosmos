@@ -611,7 +611,11 @@ export default {
     },
     receiveScript: function (data) {
       this.cable.recordPing()
-      this.numScripts = data['active_scripts']
+      // Script Runner's lock and unlock messages share this channel and
+      // don't carry a count
+      if (data['active_scripts'] !== undefined) {
+        this.numScripts = data['active_scripts']
+      }
     },
     formatShortDateTime: function (nsec) {
       if (!nsec) return ''

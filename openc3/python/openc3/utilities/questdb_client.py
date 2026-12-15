@@ -655,8 +655,18 @@ class QuestDBClient:
                 return {"data_type": None, "array_size": None}
 
     @classmethod
-    def query_with_retry(cls, query, params=None, max_retries=5, label=None, db_shard=0):
-        """Execute a SQL query with automatic retry on connection errors.
+    def query_with_retry(
+        cls,
+        query: str,
+        params: list[Any] | tuple[Any, ...] | None = None,
+        max_retries: int = 5,
+        label: str | None = None,
+        db_shard: int = 0,
+    ) -> list[dict[str, Any]]:
+        """Execute a SQL query, reconnecting and retrying on connection errors.
+
+        Only connection errors are retried. An error in the query itself, such as an
+        unknown column, fails the same way every time so it is raised without retrying.
 
         Args:
             query: SQL query string
@@ -669,7 +679,7 @@ class QuestDBClient:
             List of result rows (dicts)
 
         Raises:
-            RuntimeError: After exhausting retries
+            RuntimeError: On a query error, or a connection error after exhausting retries
         """
         from openc3.utilities.logger import Logger
 
@@ -681,14 +691,20 @@ class QuestDBClient:
                 with conn.cursor(binary=True, row_factory=dict_row) as cursor:
                     cursor.execute(query, params or None)
                     return cursor.fetchall()
-            except (psycopg.Error, OSError) as e:
+            except (*cls._CONNECTION_ERROR_TYPES, OSError) as e:
+                # Disconnect first so a broken connection isn't left behind when retries run out
+                cls.disconnect(db_shard=db_shard)
                 retry_count += 1
                 if retry_count >= max_retries:
                     raise RuntimeError(f"Error querying TSDB{label_str}: {e!s}") from e
                 Logger.warn(f"TSDB{label_str}: Retrying due to error: {e!s}")
                 Logger.warn(f"TSDB{label_str}: Last query: {query}")
-                cls.disconnect(db_shard=db_shard)
                 time.sleep(0.1)
+            except psycopg.Error as e:
+                # The connection isn't autocommit, so a query error leaves it in a failed
+                # transaction that rejects every later query. Disconnect to reset it.
+                cls.disconnect(db_shard=db_shard)
+                raise RuntimeError(f"Error querying TSDB{label_str}: {e!s}") from e
 
     @classmethod
     def table_names(cls, db_shard: int = 0) -> set[str] | None:
@@ -933,8 +949,16 @@ class QuestDBClient:
         return existing
 
     @classmethod
-    def tsdb_lookup(cls, items, start_time, end_time=None, scope="DEFAULT", flatten=True):
+    def tsdb_lookup(
+        cls,
+        items: list[Any],
+        start_time: str,
+        end_time: str | None = None,
+        scope: str = "DEFAULT",
+        flatten: bool = True,
+    ) -> list[Any] | dict[Any, Any]:
         """Query historical telemetry data from QuestDB for a list of items.
+
         Builds the SQL query, executes it, and decodes all results.
         Supports cross-db_shard queries by grouping items by db_shard, executing
         separate queries per db_shard, and aligning the results by packet time.
@@ -951,6 +975,9 @@ class QuestDBClient:
             Array of [value, limits_state] pairs per row, or {} if no results.
             Single-row results return a flat array (unless flatten is False); multi-row results
             return array of arrays.
+
+        Raises:
+            RuntimeError: If a packet or item doesn't exist, or the query fails
         """
         items = [TlmItem(*item) for item in items]
 
@@ -1048,10 +1075,32 @@ class QuestDBClient:
         return merged
 
     @classmethod
-    def _tsdb_lookup_packet_rows(cls, items, times, start_time, end_time, scope, db_shard):
+    def _tsdb_lookup_packet_rows(
+        cls,
+        items: list[TlmItem],
+        times: list[int],
+        start_time: str,
+        end_time: str | None,
+        scope: str,
+        db_shard: int,
+    ) -> list[Any]:
         """Query the rows of a single packet needed to align it to the driving row times.
-        Each row ends with its packet time in nanoseconds.
+
+        Args:
+            items: Items to look up, all in the same packet
+            times: Packet times in nanoseconds of the driving rows
+            start_time: Start timestamp for the query
+            end_time: End timestamp, or None for a single driving row before start_time
+            scope: Scope name
+            db_shard: DB_Shard number to query
+
+        Returns:
+            Rows of [value, limits_state] pairs, each ending with its packet time in nanoseconds
+
+        Raises:
+            RuntimeError: If a packet or item doesn't exist, or the query fails
         """
+        queries: list[dict[str, Any]]
         if end_time:
             # The last row before start_time followed by the rows in the range
             queries = [{"start_time": start_time}, {"start_time": start_time, "end_time": end_time}]
@@ -1075,20 +1124,34 @@ class QuestDBClient:
     @classmethod
     def _tsdb_lookup_single_db_shard(
         cls,
-        items,
-        start_time,
-        end_time=None,
-        scope="DEFAULT",
-        db_shard=0,
-        flatten=True,
-        inclusive=False,
-        with_time=False,
-    ):
+        items: list[TlmItem],
+        start_time: str,
+        end_time: str | None = None,
+        scope: str = "DEFAULT",
+        db_shard: int = 0,
+        flatten: bool = True,
+        inclusive: bool = False,
+        with_time: bool = False,
+    ) -> list[Any] | dict[Any, Any]:
         """Execute a tsdb_lookup query against a single db_shard.
+
         This contains the ASOF JOIN logic for items all on the same QuestDB instance.
-        When flatten is True a single row result is returned as a flat array rather than a list of rows.
-        When inclusive is True a query without an end_time returns the last row at or before start_time.
-        When with_time is True each row ends with its packet time in nanoseconds.
+
+        Args:
+            items: Items to look up, all on this db_shard. item_name may be None for a placeholder.
+            start_time: Start timestamp for the query
+            end_time: End timestamp, or None for the last row before start_time
+            scope: Scope name
+            db_shard: DB_Shard number to query
+            flatten: Whether a single row result is returned as a flat array rather than a list of rows
+            inclusive: Whether a query without an end_time returns the last row at or before start_time
+            with_time: Whether each row ends with its packet time in nanoseconds
+
+        Returns:
+            Array of [value, limits_state] pairs per row, or {} if no results
+
+        Raises:
+            RuntimeError: If a packet or item doesn't exist, or the query fails
         """
         tables = {}
         names = []
@@ -1115,6 +1178,16 @@ class QuestDBClient:
                 current_position += 1
                 continue
 
+            cache_key = (target_name, packet_name)
+            if cache_key not in packet_cache:
+                packet_cache[cache_key] = cls.fetch_packet_def(target_name, packet_name, scope=scope)
+
+            packet_def = packet_cache[cache_key]
+            # Check the definitions since QuestDB rejects an unknown table or column with an SQL error.
+            # Check the packet before the timestamp items since they need its table too.
+            if packet_def is None:
+                raise RuntimeError(f"Packet '{target_name} {packet_name}' does not exist")
+
             table_name, _ = cls.sanitize_table_name(target_name, packet_name, scope=scope)
             tables[table_name] = 1
             index = list(tables.keys()).index(table_name)
@@ -1138,13 +1211,9 @@ class QuestDBClient:
                 continue
 
             safe_item_name = cls.sanitize_column_name(item_name)
-
-            cache_key = (target_name, packet_name)
-            if cache_key not in packet_cache:
-                packet_cache[cache_key] = cls.fetch_packet_def(target_name, packet_name, scope=scope)
-
-            packet_def = packet_cache[cache_key]
             item_def = cls.find_item_def(packet_def, item_name)
+            if item_def is None:
+                raise RuntimeError(f"Item '{target_name} {packet_name} {item_name}' does not exist")
 
             suffix = cls.column_suffix_for_value_type(value_type)
             col_name = f"T{index}.{safe_item_name}{suffix}"
@@ -1336,8 +1405,9 @@ class QuestDBClient:
         return re.sub(r"\s+", "", sql_type.upper())
 
     # psycopg errors that indicate the connection itself is broken (vs a SQL error).
-    # These are the only DDL failures we retry — schema errors, missing tables, etc.
-    # bubble up so the caller sees them.
+    # These are the only DDL and query failures we retry, along with OSError in
+    # query_with_retry. Schema errors, missing tables, etc. bubble up so the caller
+    # sees them.
     _CONNECTION_ERROR_TYPES = (psycopg.OperationalError, psycopg.InterfaceError)
 
     def _execute_ddl(self, sql, max_retries=3):

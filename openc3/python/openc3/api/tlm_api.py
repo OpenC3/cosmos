@@ -506,6 +506,8 @@ def get_tlm_values(
     Raises:
         TypeError: If items is not a non-empty list of strings.
         ValueError: If an item is not formatted as TGT__PKT__ITEM__TYPE.
+        RuntimeError: If a packet or item doesn't exist, or with start_time if the time
+            series database query fails.
     """
     if not isinstance(items, list) or len(items) == 0:
         raise TypeError("items must be array of strings: ['TGT__PKT__ITEM__TYPE', ...]")

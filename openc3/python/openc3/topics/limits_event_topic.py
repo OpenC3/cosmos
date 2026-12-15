@@ -587,7 +587,7 @@ class LimitsEventTopic(Topic):
                 if target:
                     packet = target.get(packet_name)
                     if packet:
-                        enabled = event.get("enabled", None)
+                        enabled = event.get("enabled")
                         persistence = event.get("persistence", 1)
                         System.limits.set(
                             target_name,
@@ -597,8 +597,8 @@ class LimitsEventTopic(Topic):
                             event["yellow_low"],
                             event["yellow_high"],
                             event["red_high"],
-                            event.get("green_low", None),
-                            event.get("green_high", None),
+                            event.get("green_low"),
+                            event.get("green_high"),
                             event["limits_set"],
                             persistence,
                             enabled,
