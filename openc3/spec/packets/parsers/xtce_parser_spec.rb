@@ -1546,17 +1546,19 @@ module OpenC3
         @pc = PacketConfig.new
       end
 
-      def import_xtce(body)
+      # validate: false is only for files the 1.3 schema rejects but COSMOS still reads
+      def import_xtce(body, validate: true)
+        tf = nil
         tf = Tempfile.new(['unittest', '.xtce'])
         tf.puts '<?xml version="1.0" encoding="UTF-8"?>'
         tf.puts '<xtce:SpaceSystem name="DEMO" xmlns:xtce="http://www.omg.org/spec/XTCE/20250214">'
         tf.puts body
         tf.puts '</xtce:SpaceSystem>'
         tf.close
-        expect(XtceConverter.schema_errors(tf.path)).to be_empty
+        expect(XtceConverter.schema_errors(tf.path)).to be_empty if validate
         @pc.process_file(tf.path, 'DEMO')
       ensure
-        tf.unlink
+        tf&.unlink
       end
 
       # Telemetry with one container, PKT, holding the given entries
@@ -1621,6 +1623,11 @@ module OpenC3
         it "fails on #{encoding} integers, which COSMOS can't read" do
           expect { import_value(int_type(%(sizeInBits="16" encoding="#{encoding}"))) }.to raise_error(RuntimeError, /COSMOS does not support #{encoding} integers/)
         end
+      end
+
+      it "reads twosCompliment, the XTCE 1.0 spelling, as signed" do
+        import_xtce(telemetry(int_type('sizeInBits="16" encoding="twosCompliment"'), parameter('VALUE', 'VALUE_Type'), entry('VALUE')), validate: false)
+        expect(@pc.telemetry['DEMO']['PKT'].get_item('VALUE').data_type).to eql :INT
       end
 
       it "fails on floats COSMOS can't read" do

@@ -708,6 +708,8 @@ module OpenC3
         # The encoding describes the raw bits, which is what the COSMOS data type
         # represents, so it decides INT vs UINT regardless of the type's signed attribute.
         @current_type.encoding = 'unsigned' unless element['encoding']
+        # XTCE 1.0 spelled it twosCompliment, which files written for it still use
+        @current_type.encoding = 'twosComplement' if @current_type.encoding == 'twosCompliment'
         unless ['unsigned', 'twosComplement'].include?(@current_type.encoding)
           xtce_unsupported(element, "#{@current_type.encoding} integers")
         end
@@ -752,12 +754,14 @@ module OpenC3
         return :BIG_ENDIAN
       when 'leastSignificantByteFirst'
         return :LITTLE_ENDIAN
+      else
+        # A ByteOrderList, given as the significance of each byte, is handled below
       end
 
       begin
         significance = byte_order.to_s.split(',').map { |byte| xtce_integer(byte.strip) }
       rescue ArgumentError
-        xtce_unsupported(element, "the byte order #{byte_order}")
+        return xtce_unsupported(element, "the byte order #{byte_order}")
       end
       ascending = (0...significance.length).to_a
       # A single byte is the same either way. ByteOrderList has always reported it as
@@ -803,6 +807,8 @@ module OpenC3
           xtce_check_termination_char(child)
         when 'DiscreteLookupList', 'LeadingSize'
           xtce_unsupported(child, XTCE_UNSUPPORTED_ELEMENTS[child.name])
+        else
+          # Nothing else changes the size
         end
       end
       @current_type.sizeInBits = 0
@@ -905,6 +911,8 @@ module OpenC3
             else
               xtce_unsupported(value || index, XTCE_UNSUPPORTED_ELEMENTS['DiscreteLookupList'])
             end
+          else
+            # Only the starting and ending indexes give the size
           end
         end
       end
@@ -993,7 +1001,7 @@ module OpenC3
       end
     end
 
-    def xtce_context_conversion(item, object, type, default)
+    def xtce_context_conversion(object, type, default)
       contexts = type.context_calibrators
       return default if contexts.empty?
 
@@ -1162,6 +1170,8 @@ module OpenC3
           @current_type.cosmos_lines ||= []
           @current_type.cosmos_lines << element.text.to_s.strip
         end
+      else
+        # Other AncillaryData belongs to other tools
       end
     end
 
@@ -1204,6 +1214,8 @@ module OpenC3
           # reported as a duplicate. This line adds what XTCE couldn't hold.
           item.states&.delete(params[0].to_s.upcase)
           StateParser.parse(parser, @current_packet, @current_cmd_or_tlm, item, @warnings)
+        else
+          # COSMOS_ANCILLARY_KEYWORDS was checked above, so every keyword is handled
         end
       end
     end
@@ -1467,7 +1479,7 @@ module OpenC3
 
     def set_conversion(item, object, type)
       conversion = type.conversion
-      conversion = xtce_context_conversion(item, object, type, conversion) if type.context_calibrators
+      conversion = xtce_context_conversion(object, type, conversion) if type.context_calibrators
       if type.time_scale || type.time_offset
         conversion = xtce_scaled_conversion(conversion, type.time_scale || 1.0, type.time_offset || 0.0)
       end
@@ -1661,6 +1673,8 @@ module OpenC3
               return [child_element['referenceLocation'], xtce_integer(child_element2.text)]
             when 'DynamicValue', 'DiscreteLookupList'
               xtce_unsupported(child_element, 'item locations that come from another item')
+            else
+              # Whitespace and comments between the elements
             end
           end
         end

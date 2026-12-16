@@ -870,9 +870,10 @@ module OpenC3
         enabled = item.limits.enabled ? 'ENABLED' : 'DISABLED'
         item.limits_values.each do |limits_set, values|
           # The DEFAULT set is an XTCE alarm unless it has an operational (green) range
-          next if limits_set == :DEFAULT && values.compact.length <= 4
+          next if limits_set == :DEFAULT && values.length <= 4
 
-          lines << "LIMITS #{limits_set} #{persistence} #{enabled} #{values.join(' ')}"
+          # NONE keeps an undefined limit's place
+          lines << "LIMITS #{limits_set} #{persistence} #{enabled} #{values.map { |value| value.nil? ? 'NONE' : value }.join(' ')}"
         end
       end
       if item.format_string && !exact_number_format?(item, param_or_arg)

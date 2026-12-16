@@ -2168,6 +2168,25 @@ module OpenC3
           expect(other.get_item('MODE').limits.state).to eql :RED
         end
 
+        it "keeps undefined (NONE) limits in place" do
+          config = %(TELEMETRY TGT1 LPKT BIG_ENDIAN "limits"\n) +
+                   %(  APPEND_ITEM PRES 16 UINT "pressure"\n) +
+                   %(    LIMITS DEFAULT 1 ENABLED NONE 20 80 NONE 40 60\n) +
+                   %(    LIMITS HOT 1 ENABLED 10 20 NONE NONE\n)
+          imported = export_and_import(config)
+          expect(File.read(xml_path)).to include('LIMITS HOT 1 ENABLED 10.0 20.0 NONE NONE')
+          expect(imported.telemetry['TGT1']['LPKT'].get_item('PRES').limits.values).to eql @pc.telemetry['TGT1']['LPKT'].get_item('PRES').limits.values
+        end
+
+        it "writes items whose XTCE names are the same as one Parameter" do
+          config = %(TELEMETRY TGT1 PKT1 BIG_ENDIAN "one"\n  APPEND_ITEM A.B 8 UINT "dotted"\n) +
+                   %(TELEMETRY TGT1 PKT2 BIG_ENDIAN "two"\n  APPEND_ITEM A_B 8 UINT "underscored"\n)
+          export_and_import(config)
+          xml = File.read(xml_path)
+          expect(xml.scan('<xtce:Parameter name="A_B"').length).to eql 1
+          expect(xml.scan('<xtce:IntegerParameterType name="A_B_Type"').length).to eql 1
+        end
+
         it "writes no ArgumentTypeSet for commands with only ID parameters" do
           imported = export_and_import(%(COMMAND TGT1 PING BIG_ENDIAN "ping"\n  APPEND_ID_PARAMETER OP 8 UINT 3 3 3 "op"\n))
           expect(File.read(xml_path)).not_to include('ArgumentTypeSet')

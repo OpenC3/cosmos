@@ -1249,6 +1249,33 @@ class TestXtceConverter(unittest.TestCase):
         # Names XTCE allows get no alias
         self.assertNotIn('alias="TGT1"', xml)
 
+    def test_xtce_names_that_become_the_same_are_written_once(self):
+        """Items whose XTCE names are the same are one Parameter, as in Ruby"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT1 BIG_ENDIAN "one"\n'
+            '  APPEND_ITEM A.B 8 UINT "dotted"\n'
+            'TELEMETRY TGT1 PKT2 BIG_ENDIAN "two"\n'
+            '  APPEND_ITEM A_B 8 UINT "underscored"\n'
+        )
+        self.assertEqual(xml.count('<xtce:Parameter name="A_B"'), 1)
+        self.assertEqual(xml.count('<xtce:IntegerParameterType name="A_B_Type"'), 1)
+
+    def test_xtce_keeps_undefined_limits_in_place(self):
+        """Undefined (NONE) limits are written as NONE, and a DEFAULT set with a green range is kept"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "limits"\n'
+            '  APPEND_ITEM PRES 16 UINT "pressure"\n'
+            "    LIMITS DEFAULT 1 ENABLED NONE 20 80 NONE 40 60\n"
+            "    LIMITS HOT 1 ENABLED 10 20 NONE NONE\n"
+        )
+        self.assertIn(
+            '<xtce:AncillaryData name="COSMOS">LIMITS DEFAULT 1 ENABLED NONE 20.0 80.0 NONE 40.0 60.0</xtce:AncillaryData>',
+            xml,
+        )
+        self.assertIn(
+            '<xtce:AncillaryData name="COSMOS">LIMITS HOT 1 ENABLED 10.0 20.0 NONE NONE</xtce:AncillaryData>', xml
+        )
+
     def test_xtce_allow_short(self):
         """ALLOW_SHORT is AncillaryData on the telemetry container"""
         xml = self.export_xtce('TELEMETRY TGT1 PKT BIG_ENDIAN "short"\n  ALLOW_SHORT\n  APPEND_ITEM A 8 UINT "a"\n')

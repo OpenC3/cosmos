@@ -546,9 +546,8 @@ class XtceConverter:
                 if item.data_type == "DERIVED" or item.data_type in self.NON_BINARY_DATA_TYPES:
                     continue
 
-                if item.name not in unique:
-                    unique[item.name] = []
-                unique[item.name].append(item)
+                # Keyed on the XTCE name, since names that become the same are one Parameter
+                unique.setdefault(self.xtce_name(item.name), []).append(item)
 
         # Flatten arrays with single items, keep first for duplicates
         for item_name, unique_items in unique.items():
@@ -1272,9 +1271,11 @@ class XtceConverter:
             enabled = "ENABLED" if item.limits.enabled else "DISABLED"
             for limits_set, values in item.limits_values.items():
                 # The DEFAULT set is an XTCE alarm unless it has an operational (green) range
-                if limits_set == "DEFAULT" and len([v for v in values if v is not None]) <= 4:
+                if limits_set == "DEFAULT" and len(values) <= 4:
                     continue
-                lines.append(f"LIMITS {limits_set} {persistence} {enabled} {' '.join(str(v) for v in values)}")
+                # NONE keeps an undefined limit's place
+                limits = " ".join("NONE" if value is None else str(value) for value in values)
+                lines.append(f"LIMITS {limits_set} {persistence} {enabled} {limits}")
         if item.format_string and not self._exact_number_format(item, param_or_arg):
             lines.append(f"FORMAT_STRING {self._config_quote(item.format_string)}")
         native = self._native_calibrator(item, param_or_arg)
