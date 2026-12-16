@@ -2170,12 +2170,12 @@ module OpenC3
 
         it "keeps undefined (NONE) limits in place" do
           config = %(TELEMETRY TGT1 LPKT BIG_ENDIAN "limits"\n) +
-                   %(  APPEND_ITEM PRES 16 UINT "pressure"\n) +
+                   %(  APPEND_ITEM PRESSURE 16 UINT "pressure"\n) +
                    %(    LIMITS DEFAULT 1 ENABLED NONE 20 80 NONE 40 60\n) +
                    %(    LIMITS HOT 1 ENABLED 10 20 NONE NONE\n)
           imported = export_and_import(config)
           expect(File.read(xml_path)).to include('LIMITS HOT 1 ENABLED 10.0 20.0 NONE NONE')
-          expect(imported.telemetry['TGT1']['LPKT'].get_item('PRES').limits.values).to eql @pc.telemetry['TGT1']['LPKT'].get_item('PRES').limits.values
+          expect(imported.telemetry['TGT1']['LPKT'].get_item('PRESSURE').limits.values).to eql @pc.telemetry['TGT1']['LPKT'].get_item('PRESSURE').limits.values
         end
 
         it "writes items whose XTCE names are the same as one Parameter" do

@@ -1264,7 +1264,7 @@ class TestXtceConverter(unittest.TestCase):
         """Undefined (NONE) limits are written as NONE, and a DEFAULT set with a green range is kept"""
         xml = self.export_xtce(
             'TELEMETRY TGT1 PKT BIG_ENDIAN "limits"\n'
-            '  APPEND_ITEM PRES 16 UINT "pressure"\n'
+            '  APPEND_ITEM PRESSURE 16 UINT "pressure"\n'
             "    LIMITS DEFAULT 1 ENABLED NONE 20 80 NONE 40 60\n"
             "    LIMITS HOT 1 ENABLED 10 20 NONE NONE\n"
         )
