@@ -14,6 +14,7 @@ import threading
 from contextlib import contextmanager
 
 from openc3.accessors.binary_accessor import BinaryAccessor
+from openc3.environment import OPENC3_ALLOW_SHORT_ZERO_FILL
 from openc3.packets.structure_item import StructureItem
 from openc3.utilities.string import formatted
 
@@ -619,10 +620,12 @@ class Structure:
 
         if self.accessor.enforce_length() and len(self._buffer) != self.defined_length:
             if len(self._buffer) < self.defined_length:
-                # Only resize if short_buffer_allowed is false
-                # When short_buffer_allowed is true, keep the buffer short so reads
-                # of items beyond the buffer return None
                 if not self.short_buffer_allowed:
                     raise ValueError("Buffer length less than defined length")
+                # When short_buffer_allowed is true, keep the buffer short so reads
+                # of items beyond the buffer return None unless OPENC3_ALLOW_SHORT_ZERO_FILL
+                # is set to opt-in to the old behavior of zero-filling the packet to defined size
+                if OPENC3_ALLOW_SHORT_ZERO_FILL:
+                    self.resize_buffer()
             elif self.fixed_size and self.defined_length != 0:
                 raise ValueError("Buffer length greater than defined length")

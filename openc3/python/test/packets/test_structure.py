@@ -1236,6 +1236,37 @@ class TestStructureShortBufferAllowed(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Buffer length less than defined length"):
             s.buffer = b"\x00\x01"
 
+    @patch("openc3.packets.structure.OPENC3_ALLOW_SHORT_ZERO_FILL", True)
+    def test_zero_fills_short_buffer_when_allow_short_zero_fill_enabled(self):
+        s = Structure("BIG_ENDIAN")
+        s.append_item("item1", 16, "UINT")
+        s.append_item("item2", 16, "UINT")
+        s.append_item("item3", 16, "UINT")
+        s.short_buffer_allowed = True
+        s.buffer = b"\x00\x01"
+        self.assertEqual(s.buffer, b"\x00\x01\x00\x00\x00\x00")
+        self.assertEqual(s.read("item1"), 1)
+        self.assertEqual(s.read("item2"), 0)
+        self.assertEqual(s.read("item3"), 0)
+
+    @patch("openc3.packets.structure.OPENC3_ALLOW_SHORT_ZERO_FILL", False)
+    def test_keeps_short_buffer_when_allow_short_zero_fill_disabled(self):
+        s = Structure("BIG_ENDIAN")
+        s.append_item("item1", 16, "UINT")
+        s.append_item("item2", 16, "UINT")
+        s.short_buffer_allowed = True
+        s.buffer = b"\x00\x01"
+        self.assertEqual(len(s.buffer), 2)
+        self.assertIsNone(s.read("item2"))
+
+    @patch("openc3.packets.structure.OPENC3_ALLOW_SHORT_ZERO_FILL", True)
+    def test_raises_when_short_buffer_not_allowed_even_with_zero_fill(self):
+        s = Structure("BIG_ENDIAN")
+        s.append_item("item1", 16, "UINT")
+        s.append_item("item2", 16, "UINT")
+        with self.assertRaisesRegex(ValueError, "Buffer length less than defined length"):
+            s.buffer = b"\x00\x01"
+
     def variable_bit_size_structure(self, short_buffer_allowed):
         s = Structure("BIG_ENDIAN")
         s.append_item("LENGTH", 32, "UINT")
