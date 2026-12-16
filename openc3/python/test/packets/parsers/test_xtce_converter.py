@@ -10,6 +10,7 @@
 # if purchased from OpenC3, Inc.
 
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -27,7 +28,7 @@ class TestXtceConverter(unittest.TestCase):
     # implementations can't drift onto different copies. Tests aren't packaged, so
     # reaching across the repo here is fine.
     SCHEMA_PATH = os.path.join(
-        os.path.dirname(__file__), "..", "..", "..", "..", "data", "xtce_schemas", "SpaceSystem_20180204.xsd"
+        os.path.dirname(__file__), "..", "..", "..", "..", "data", "xtce_schemas", "SpaceSystem_20250214.xsd"
     )
 
     @classmethod
@@ -48,11 +49,11 @@ class TestXtceConverter(unittest.TestCase):
             os.unlink(path)
 
     def assert_schema_valid(self, xtce_file):
-        """Assert the generated XTCE file validates against the OMG XTCE 1.2 schema."""
+        """Assert the generated XTCE file validates against the OMG XTCE 1.3 schema."""
         doc = etree.parse(xtce_file)
         if not self._schema.validate(doc):
             errors = "\n".join(f"line {e.line}: {e.message}" for e in self._schema.error_log)
-            self.fail(f"XTCE 1.2 schema validation errors:\n{errors}")
+            self.fail(f"XTCE 1.3 schema validation errors:\n{errors}")
 
     def test_converter_creates_output_directory(self):
         """Test that converter creates the output directory"""
@@ -439,9 +440,9 @@ class TestXtceConverter(unittest.TestCase):
             self.assertTrue(os.path.exists(xtce_file))
             self.assert_schema_valid(xtce_file)
 
-    def test_xtce_declares_version_1_2(self):
-        """The converter declares XTCE 1.2, matching the Ruby converter"""
-        self.assertEqual(XtceConverter.XTCE_NAMESPACE, "http://www.omg.org/spec/XTCE/20180204")
+    def test_xtce_declares_version_1_3(self):
+        """The converter declares XTCE 1.3, matching the Ruby converter"""
+        self.assertEqual(XtceConverter.XTCE_NAMESPACE, "http://www.omg.org/spec/XTCE/20250214")
 
         self.process_config('TELEMETRY TGT1 PKT1 LITTLE_ENDIAN "Test"\n  APPEND_ITEM ITEM1 8 UINT "Item"\n')
 
@@ -453,8 +454,30 @@ class TestXtceConverter(unittest.TestCase):
             schema_location = root.get(f"{{{XtceConverter.XSI_NAMESPACE}}}schemaLocation")
             self.assertEqual(
                 schema_location,
-                "http://www.omg.org/spec/XTCE/20180204 https://www.omg.org/spec/XTCE/20180204/SpaceSystem.xsd",
+                "http://www.omg.org/spec/XTCE/20250214 https://www.omg.org/spec/XTCE/20250214/SpaceSystem.xsd",
             )
+            self.assert_schema_valid(xtce_file)
+
+    def test_xtce_leaves_out_argument_default_outside_xs_long(self):
+        """XTCE 1.3 types an integer argument's initialValue as xs:long, so a 64-bit
+        unsigned default above the xs:long maximum is left out rather than written invalid.
+        """
+        self.process_config(
+            'COMMAND TGT1 CMDPKT BIG_ENDIAN "Command"\n'
+            '  PARAMETER BIG 0 64 UINT MIN MAX MAX "Big"\n'
+            '  PARAMETER SMALL 64 8 UINT 0 10 5 "Small"\n'
+        )
+
+        with tempfile.TemporaryDirectory() as output_dir:
+            XtceConverter.convert(self.pc.commands, self.pc.telemetry, output_dir)
+            xtce_file = os.path.join(output_dir, "TGT1", "cmd_tlm", "tgt1.xtce")
+            tree = etree.parse(xtce_file)
+            nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
+            big = tree.find('.//xtce:IntegerArgumentType[@name="CMDPKT_BIG_Type"]', namespaces=nsmap)
+            self.assertIsNone(big.get("initialValue"))
+            small = tree.find('.//xtce:IntegerArgumentType[@name="CMDPKT_SMALL_Type"]', namespaces=nsmap)
+            self.assertEqual(small.get("initialValue"), "5")
+            self.assert_schema_valid(xtce_file)
 
     def test_xtce_little_endian_byte_order(self):
         """Little endian items larger than a byte set byteOrder on the DataEncoding.
@@ -548,9 +571,10 @@ class TestXtceConverter(unittest.TestCase):
             # Both arrays hold 10 elements (80 bits of 8, 640 bits of 64), so the
             # inclusive ending index is 9. The single Dimension is what makes the array
             # one-dimensional; the indices give that dimension's length.
+            # Argument types are named for their command
             for type_name, item_name in [
                 ("ArrayParameterType", "ARRAY_ITEM"),
-                ("ArrayArgumentType", "CMD_ARRAY"),
+                ("ArrayArgumentType", "CMD1_CMD_ARRAY"),
             ]:
                 array_type = tree.find(f'.//xtce:{type_name}[@name="{item_name}_ArrayType"]', namespaces=nsmap)
                 self.assertIsNotNone(array_type, item_name)
@@ -690,7 +714,7 @@ class TestXtceConverter(unittest.TestCase):
             tree = etree.parse(xtce_file)
             nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
 
-            enum_type = tree.find('.//xtce:EnumeratedArgumentType[@name="PARAM1_Type"]', namespaces=nsmap)
+            enum_type = tree.find('.//xtce:EnumeratedArgumentType[@name="CMD1_PARAM1_Type"]', namespaces=nsmap)
             self.assertEqual(enum_type.get("initialValue"), "ON")
             labels = [e.get("label") for e in enum_type.findall(".//xtce:Enumeration", namespaces=nsmap)]
             self.assertEqual(labels, ["OFF", "ON"])
@@ -746,13 +770,13 @@ class TestXtceConverter(unittest.TestCase):
             nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
 
             # Arguments wrap the range in a ValidRangeSet per the XTCE schema
-            int_type = tree.find('.//xtce:IntegerArgumentType[@name="INT_PARAM_Type"]', namespaces=nsmap)
+            int_type = tree.find('.//xtce:IntegerArgumentType[@name="CMD1_INT_PARAM_Type"]', namespaces=nsmap)
             self.assertEqual(int_type.get("initialValue"), "5")
             int_range = int_type.find("xtce:ValidRangeSet/xtce:ValidRange", namespaces=nsmap)
             self.assertEqual(int_range.get("minInclusive"), "-100")
             self.assertEqual(int_range.get("maxInclusive"), "100")
 
-            float_type = tree.find('.//xtce:FloatArgumentType[@name="FLOAT_PARAM_Type"]', namespaces=nsmap)
+            float_type = tree.find('.//xtce:FloatArgumentType[@name="CMD1_FLOAT_PARAM_Type"]', namespaces=nsmap)
             self.assertEqual(float_type.get("initialValue"), "0.5")
             self.assertIsNotNone(float_type.find("xtce:ValidRangeSet/xtce:ValidRange", namespaces=nsmap))
 
@@ -776,20 +800,20 @@ class TestXtceConverter(unittest.TestCase):
 
             # String initialValue is the value itself. Quoting it would make the quotes
             # part of the default for every reader but our own importer.
-            str_type = tree.find('.//xtce:StringArgumentType[@name="STR_PARAM_Type"]', namespaces=nsmap)
+            str_type = tree.find('.//xtce:StringArgumentType[@name="CMD1_STR_PARAM_Type"]', namespaces=nsmap)
             self.assertEqual(str_type.get("initialValue"), "DEAD")
 
             # Binary initialValue is xs:hexBinary: raw hex digits, no 0x prefix, upper
             # case (hexBinary's canonical form, and what the Ruby converter writes)
-            bin_type = tree.find('.//xtce:BinaryArgumentType[@name="BIN_PARAM_Type"]', namespaces=nsmap)
+            bin_type = tree.find('.//xtce:BinaryArgumentType[@name="CMD1_BIN_PARAM_Type"]', namespaces=nsmap)
             self.assertEqual(bin_type.get("initialValue"), "DEADBEEF")
 
             # A string default given as printable bytes round trips as text
-            printable = tree.find('.//xtce:StringArgumentType[@name="PRINTABLE_PARAM_Type"]', namespaces=nsmap)
+            printable = tree.find('.//xtce:StringArgumentType[@name="CMD1_PRINTABLE_PARAM_Type"]', namespaces=nsmap)
             self.assertEqual(printable.get("initialValue"), "DEAD")
 
             # A string default that isn't printable falls back to a hex literal
-            unprintable = tree.find('.//xtce:StringArgumentType[@name="UNPRINTABLE_PARAM_Type"]', namespaces=nsmap)
+            unprintable = tree.find('.//xtce:StringArgumentType[@name="CMD1_UNPRINTABLE_PARAM_Type"]', namespaces=nsmap)
             self.assertEqual(unprintable.get("initialValue"), "0xDEAD")
 
     def test_xtce_unrepresentable_default_is_skipped(self):
@@ -832,11 +856,11 @@ class TestXtceConverter(unittest.TestCase):
 
             # A full 64 bit UINT range exceeds IntegerRangeType's xs:long bounds, so
             # emitting it would be schema invalid
-            uint_type = tree.find('.//xtce:IntegerArgumentType[@name="UINT_PARAM_Type"]', namespaces=nsmap)
+            uint_type = tree.find('.//xtce:IntegerArgumentType[@name="CMD1_UINT_PARAM_Type"]', namespaces=nsmap)
             self.assertIsNone(uint_type.find("xtce:ValidRangeSet", namespaces=nsmap))
 
             # FloatRangeType is xs:double, so even the FLOAT MIN / MAX defaults fit
-            float_type = tree.find('.//xtce:FloatArgumentType[@name="FLOAT_PARAM_Type"]', namespaces=nsmap)
+            float_type = tree.find('.//xtce:FloatArgumentType[@name="CMD1_FLOAT_PARAM_Type"]', namespaces=nsmap)
             float_range = float_type.find("xtce:ValidRangeSet/xtce:ValidRange", namespaces=nsmap)
             self.assertIsNotNone(float_range)
             self.assertEqual(float(float_range.get("minInclusive")), -sys.float_info.max)
@@ -990,13 +1014,13 @@ class TestXtceConverter(unittest.TestCase):
             tree = etree.parse(xtce_file)
             nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
 
-            escaped = tree.find('.//xtce:StringArgumentType[@name="STR_Type"]', namespaces=nsmap)
+            escaped = tree.find('.//xtce:StringArgumentType[@name="CMD1_STR_Type"]', namespaces=nsmap)
             self.assertEqual(escaped.get("initialValue"), "0x" + b"0xABCD".hex().upper())
-            plain = tree.find('.//xtce:StringArgumentType[@name="STR2_Type"]', namespaces=nsmap)
+            plain = tree.find('.//xtce:StringArgumentType[@name="CMD1_STR2_Type"]', namespaces=nsmap)
             self.assertEqual(plain.get("initialValue"), "HELLO")
 
     def test_xtce_validates_against_schema(self):
-        """Generated XTCE validates against the OMG XTCE 1.2 schema.
+        """Generated XTCE validates against the OMG XTCE 1.3 schema.
 
         Exercises little-endian multi-byte integer/float, an enumeration, a string,
         and both telemetry and command array items so the byteOrder attribute and
@@ -1022,6 +1046,213 @@ class TestXtceConverter(unittest.TestCase):
             XtceConverter.convert(self.pc.commands, self.pc.telemetry, output_dir)
             xtce_file = os.path.join(output_dir, "TGT1", "cmd_tlm", "tgt1.xtce")
             self.assert_schema_valid(xtce_file)
+
+    # Every COSMOS feature here either maps to XTCE or is carried in COSMOS AncillaryData
+    ROUND_TRIP_CONFIG = (
+        'TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n'
+        '  APPEND_ID_ITEM ID 8 UINT 1 "id"\n'
+        '  APPEND_ITEM LEN 8 UINT "length"\n'
+        '  APPEND_ITEM VAR 0 BLOCK "variable block"\n'
+        "    VARIABLE_BIT_SIZE LEN\n"
+        '  APPEND_ITEM SLEN 16 UINT "string length"\n'
+        '  APPEND_ITEM VSTR 0 STRING "variable string"\n'
+        "    VARIABLE_BIT_SIZE SLEN 8 16\n"
+        '  APPEND_ITEM COUNT 8 UINT "array count"\n'
+        '  APPEND_ARRAY_ITEM ARR 16 UINT 0 "variable array"\n'
+        "    VARIABLE_BIT_SIZE COUNT 16\n"
+        '  APPEND_ITEM TEMP 16 UINT "temp"\n'
+        "    SEG_POLY_READ_CONVERSION 0 0 1\n"
+        "    SEG_POLY_READ_CONVERSION 100 50 2\n"
+        '    FORMAT_STRING "%0.2f"\n'
+        "    LIMITS DEFAULT 3 ENABLED 10 20 80 90 40 60\n"
+        "    LIMITS COLD 3 ENABLED 0 5 50 60\n"
+        '  APPEND_ITEM VOLTS 16 INT "volts"\n'
+        "    POLY_READ_CONVERSION 1.5 0.25\n"
+        '    FORMAT_STRING "%.3f"\n'
+        "    LIMITS DEFAULT 1 DISABLED -10 -5 5 10\n"
+        '  APPEND_ITEM HEX 16 UINT "hex"\n'
+        '    FORMAT_STRING "0x%04x"\n'
+        '  APPEND_ITEM MODE 8 UINT "mode"\n'
+        "    STATE SAFE 0 GREEN\n"
+        "    STATE WARN 1 YELLOW\n"
+        "    STATE BAD 2 RED\n"
+        '  APPEND_ITEM SECS 32 UINT "time"\n'
+        "    READ_CONVERSION openc3/conversions/unix_time_conversion.py SECS\n"
+        'COMMAND TGT1 CMD BIG_ENDIAN "cmd"\n'
+        '  APPEND_ID_PARAMETER OP 8 UINT 1 1 1 "op"\n'
+        '  APPEND_PARAMETER FIRE 8 UINT 0 2 0 "fire"\n'
+        "    STATE NO 0\n"
+        '    STATE YES 1 HAZARDOUS "Really fire?"\n'
+        "    STATE QUIET 2 DISABLE_MESSAGES\n"
+        '  APPEND_PARAMETER GAIN 16 UINT 0 1000 0 "gain"\n'
+        "    SEG_POLY_WRITE_CONVERSION 0 0 1\n"
+        "    SEG_POLY_WRITE_CONVERSION 10 5 2\n"
+        '  APPEND_PARAMETER NLEN 8 UINT 0 255 0 "name length"\n'
+        '  APPEND_PARAMETER NAME 0 STRING "" "name"\n'
+        "    VARIABLE_BIT_SIZE NLEN\n"
+        '  HAZARDOUS "Dangerous command"\n'
+        'COMMAND TGT1 RCMD BIG_ENDIAN "restricted cmd"\n'
+        '  APPEND_ID_PARAMETER OP 8 UINT 2 2 2 "op"\n'
+        "  RESTRICTED\n"
+    )
+
+    def export_xtce(self, config):
+        """Process a config, export it, check it against the schema and return its text."""
+        self.process_config(config)
+        output_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, output_dir)
+        XtceConverter.convert(self.pc.commands, self.pc.telemetry, output_dir)
+        xtce_file = os.path.join(output_dir, "TGT1", "cmd_tlm", "tgt1.xtce")
+        self.assert_schema_valid(xtce_file)
+        with open(xtce_file) as file:
+            return file.read()
+
+    def test_xtce_writes_cosmos_features_xtce_can_express(self):
+        """COSMOS features with an XTCE form are written as XTCE"""
+        xml = self.export_xtce(self.ROUND_TRIP_CONFIG)
+        self.assertIn(
+            '<xtce:DefaultSignificance consequenceLevel="critical" reasonForWarning="Dangerous command"/>', xml
+        )
+        self.assertIn('<xtce:DefaultSignificance consequenceLevel="vital"/>', xml)
+        self.assertIn('<xtce:EnumerationAlarm alarmLevel="critical" enumerationLabel="BAD"/>', xml)
+        self.assertIn('<xtce:DefaultAlarm minViolations="3">', xml)
+        self.assertIn('<xtce:DefaultAlarm disabled="true">', xml)
+        self.assertIn('comparisonOperator="&gt;=" value="100.0"/>', xml)
+        self.assertIn("<xtce:Epoch>UNIX</xtce:Epoch>", xml)
+        self.assertIn(
+            '<xtce:NumberFormat numberBase="Hexadecimal" minimumIntegerDigits="4" positivePrefix="0x" negativePrefix="0x-"/>',
+            xml,
+        )
+        self.assertIn('<xtce:NumberFormat minimumFractionDigits="3" maximumFractionDigits="3"/>', xml)
+        # Variable sizes come from the length item
+        self.assertIn('<xtce:LinearAdjustment slope="8" intercept="16"/>', xml)
+        self.assertIn('<xtce:Variable maxSizeInBits="524296">', xml)
+        self.assertIn('<xtce:ArgumentInstanceRef argumentRef="NLEN"/>', xml)
+        self.assertIn('<xtce:LinearAdjustment slope="1" intercept="-1"/>', xml)
+
+    def test_xtce_writes_cosmos_ancillary_data(self):
+        """COSMOS features XTCE can't express go in COSMOS AncillaryData"""
+        xml = self.export_xtce(self.ROUND_TRIP_CONFIG)
+        for line in [
+            "LIMITS DEFAULT 3 ENABLED 10.0 20.0 80.0 90.0 40.0 60.0",
+            "LIMITS COLD 3 ENABLED 0.0 5.0 50.0 60.0",
+            "FORMAT_STRING %0.2f",
+            'STATE YES 1 HAZARDOUS "Really fire?"',
+            "STATE QUIET 2 DISABLE_MESSAGES",
+            "SEG_POLY_WRITE_CONVERSION 10.0 5 2",
+        ]:
+            self.assertIn(f'<xtce:AncillaryData name="COSMOS">{line}</xtce:AncillaryData>', xml)
+        # A format string with a NumberFormat form isn't written twice
+        self.assertNotIn("FORMAT_STRING 0x%04x", xml)
+
+    def test_format_string_number_format(self):
+        """Format strings convert to NumberFormat attributes and back"""
+        for format_string, float_type, attrs in [
+            ("%0.2f", True, {"minimumFractionDigits": "2", "maximumFractionDigits": "2"}),
+            ("%08.3f", True, {"minimumFractionDigits": "3", "maximumFractionDigits": "3", "minimumIntegerDigits": "4"}),
+            ("%e", True, {"notation": "scientific"}),
+            ("%d", False, {}),
+            ("%04X", False, None),
+            (
+                "0x%04x",
+                False,
+                {
+                    "numberBase": "Hexadecimal",
+                    "minimumIntegerDigits": "4",
+                    "positivePrefix": "0x",
+                    "negativePrefix": "0x-",
+                },
+            ),
+            ("%5d", False, None),
+            ("%s", False, None),
+            (
+                "%.2f V",
+                True,
+                {
+                    "minimumFractionDigits": "2",
+                    "maximumFractionDigits": "2",
+                    "positiveSuffix": " V",
+                    "negativeSuffix": " V",
+                },
+            ),
+        ]:
+            self.assertEqual(
+                XtceConverter.format_string_to_number_format(format_string, float_type), attrs, format_string
+            )
+        self.assertEqual(
+            XtceConverter.number_format_to_format_string(
+                {"minimumFractionDigits": "2", "maximumFractionDigits": "2"}, True
+            ),
+            "%.2f",
+        )
+        self.assertEqual(XtceConverter.number_format_to_format_string({"numberBase": "Octal"}, False), "%o")
+        self.assertIsNone(XtceConverter.number_format_to_format_string({"showThousandsGrouping": "true"}, False))
+
+    def test_xtce_argument_types_are_per_command(self):
+        """Arguments with the same name in different commands get their own types"""
+        xml = self.export_xtce(
+            'COMMAND TGT1 CMD1 BIG_ENDIAN "one"\n'
+            '  APPEND_PARAMETER VALUE 8 UINT 0 10 0 "small"\n'
+            'COMMAND TGT1 CMD2 BIG_ENDIAN "two"\n'
+            '  APPEND_PARAMETER VALUE 32 FLOAT 0 1000 0 "big"\n'
+        )
+        self.assertIn('<xtce:IntegerArgumentType name="CMD1_VALUE_Type"', xml)
+        self.assertIn('<xtce:FloatArgumentType name="CMD2_VALUE_Type"', xml)
+        self.assertIn('<xtce:Argument name="VALUE" argumentTypeRef="CMD2_VALUE_Type"/>', xml)
+
+    def test_xtce_no_argument_type_set_for_id_only_commands(self):
+        """A command with only ID parameters has no arguments to give types"""
+        xml = self.export_xtce('COMMAND TGT1 PING BIG_ENDIAN "ping"\n  APPEND_ID_PARAMETER OP 8 UINT 3 3 3 "op"\n')
+        self.assertIn('argumentName="OP" argumentValue="3"', xml)
+
+    def test_xtce_leaves_out_items_with_no_binary_encoding(self):
+        """BOOL and OBJECT items have no binary encoding, so they aren't exported"""
+        xml = self.export_xtce(
+            'COMMAND TGT1 JCMD BIG_ENDIAN "json"\n'
+            '  APPEND_PARAMETER FLAG 8 BOOL true "flag"\n'
+            '  APPEND_PARAMETER DATA 0 OBJECT {} "data"\n'
+            '  APPEND_PARAMETER COUNT 8 UINT 0 10 0 "count"\n'
+        )
+        self.assertIn("<!-- COSMOS BOOL item FLAG has no binary encoding and is not exported -->", xml)
+        self.assertIn("<!-- COSMOS OBJECT item DATA has no binary encoding and is not exported -->", xml)
+        self.assertNotIn('name="FLAG"', xml)
+        self.assertIn('<xtce:Argument name="COUNT"', xml)
+
+    def test_xtce_renames_names_xtce_forbids(self):
+        """Names with characters XTCE forbids are written with underscores and a COSMOS alias"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT.ONE BIG_ENDIAN "dotted packet"\n'
+            '  APPEND_ID_ITEM HDR.ID 8 UINT 1 "id"\n'
+            '  APPEND_ITEM DATA/LEN 8 UINT "length"\n'
+            '  APPEND_ITEM DATA[0] 0 BLOCK "data"\n'
+            "    VARIABLE_BIT_SIZE DATA/LEN\n"
+            'COMMAND TGT1 CMD.ONE BIG_ENDIAN "dotted command"\n'
+            '  APPEND_ID_PARAMETER OP.CODE 8 UINT 1 1 1 "op"\n'
+            '  APPEND_PARAMETER A:B 8 UINT 0 255 0 "colon"\n'
+        )
+        for name, xtce_name in [("HDR.ID", "HDR_ID"), ("DATA/LEN", "DATA_LEN"), ("DATA[0]", "DATA_0_")]:
+            self.assertIn(f'<xtce:Parameter name="{xtce_name}" parameterTypeRef="{xtce_name}_Type">', xml)
+            self.assertIn(f'<xtce:Alias nameSpace="COSMOS" alias="{name}"/>', xml)
+        for name, xtce_name in [("OP.CODE", "OP_CODE"), ("A:B", "A_B")]:
+            self.assertIn(f'<xtce:Argument name="{xtce_name}" argumentTypeRef="CMD_ONE_{xtce_name}_Type">', xml)
+            self.assertIn(f'<xtce:Alias nameSpace="COSMOS" alias="{name}"/>', xml)
+        # References use the XTCE names
+        self.assertIn('<xtce:ParameterInstanceRef parameterRef="DATA_LEN"/>', xml)
+        self.assertIn('<xtce:Comparison parameterRef="HDR_ID" value="1"/>', xml)
+        self.assertIn('<xtce:ArgumentAssignment argumentName="OP_CODE" argumentValue="1"/>', xml)
+        self.assertIn('<xtce:SequenceContainer name="PKT_ONE" shortDescription="dotted packet">', xml)
+        self.assertIn('<xtce:BaseContainer containerRef="PKT_ONE_Base">', xml)
+        self.assertIn('<xtce:Alias nameSpace="COSMOS" alias="PKT.ONE"/>', xml)
+        self.assertIn('<xtce:MetaCommand name="CMD_ONE" shortDescription="dotted command">', xml)
+        self.assertIn('<xtce:BaseMetaCommand metaCommandRef="CMD_ONE_Base">', xml)
+        self.assertIn('<xtce:Alias nameSpace="COSMOS" alias="CMD.ONE"/>', xml)
+        # Names XTCE allows get no alias
+        self.assertNotIn('alias="TGT1"', xml)
+
+    def test_xtce_allow_short(self):
+        """ALLOW_SHORT is AncillaryData on the telemetry container"""
+        xml = self.export_xtce('TELEMETRY TGT1 PKT BIG_ENDIAN "short"\n  ALLOW_SHORT\n  APPEND_ITEM A 8 UINT "a"\n')
+        self.assertIn('<xtce:AncillaryData name="ALLOW_SHORT">true</xtce:AncillaryData>', xml)
 
 
 if __name__ == "__main__":

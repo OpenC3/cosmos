@@ -802,7 +802,7 @@ module OpenC3
           file.puts "  </xtce:AbsoluteTimeParameterType>"
           file.puts "  <xtce:RelativeTimeParameterType name=\"B_Type\">"
           file.puts "    <xtce:Encoding units=\"seconds\" scale=\"0.0\" offset=\"0.0\">"
-          file.puts "      <xtce:IntegerDataEncoding encoding=\"signed\" sizeInBits=\"56\"/>"
+          file.puts "      <xtce:IntegerDataEncoding encoding=\"twosComplement\" sizeInBits=\"56\"/>"
           file.puts "    </xtce:Encoding>"
           file.puts "    <ReferenceTime>"
           file.puts "      <Epoch>TAI</Epoch>"
@@ -948,7 +948,7 @@ module OpenC3
         tf.unlink
       end
 
-      it "warns of bad byteorderlist no zero xtce telemetry" do
+      it "rejects a ByteOrderList with no least significant byte" do
         tf = Tempfile.new(['unittest', '.xtce'])
         tf.puts XTCE_START
         tf.puts '<xtce:IntegerDataEncoding sizeInBits="32" encoding="unsigned">' + "\n"
@@ -962,17 +962,14 @@ module OpenC3
         tf.puts XTCE_END
         tf.close
 
-        @pc.process_file(tf.path, 'TEST')
-
-        packet = @pc.telemetry['TEST']['B']
-        expect(packet).to_not be_nil
-        expect(packet.get_item('A').endianness).to eql :BIG_ENDIAN
-        expect(@pc.warnings).to_not be_empty
+        # COSMOS reads big or little endian values. Any other byte order would be read
+        # wrong, so the import fails rather than warning.
+        expect { @pc.process_file(tf.path, 'TEST') }.to raise_error(RuntimeError, /COSMOS does not support the byte order 1,2,3,4/)
 
         tf.unlink
       end
 
-      it "warns of bad byteorderlist scrambled xtce telemetry" do
+      it "rejects a ByteOrderList that is neither big nor little endian" do
         tf = Tempfile.new(['unittest', '.xtce'])
         tf.puts XTCE_START
         tf.puts '<xtce:IntegerDataEncoding sizeInBits="32" encoding="unsigned">' + "\n"
@@ -986,12 +983,9 @@ module OpenC3
         tf.puts XTCE_END
         tf.close
 
-        @pc.process_file(tf.path, 'TEST')
-
-        packet = @pc.telemetry['TEST']['B']
-        expect(packet).to_not be_nil
-        expect(packet.get_item('A').endianness).to eql :LITTLE_ENDIAN
-        expect(@pc.warnings).to_not be_empty
+        # COSMOS reads big or little endian values. Any other byte order would be read
+        # wrong, so the import fails rather than warning.
+        expect { @pc.process_file(tf.path, 'TEST') }.to raise_error(RuntimeError, /COSMOS does not support the byte order 0,2,1,3/)
 
         tf.unlink
       end
@@ -1337,6 +1331,117 @@ module OpenC3
       end
     end
 
+    describe "XTCE 1.3 container BinaryEncoding" do
+      before(:each) do
+        @pc = PacketConfig.new
+      end
+
+      it "does not apply a container's size or error detection to a parameter type" do
+        # XTCE 1.3 moves error detection to the container's BinaryEncoding (the one on
+        # a DataEncoding is deprecated), which also holds the container SizeInBits.
+        # Neither describes a parameter type, so neither may change the last type parsed.
+        tf = Tempfile.new(['unittest', '.xtce'])
+        tf.puts <<~XTCE
+          <?xml version="1.0" encoding="UTF-8"?>
+          <xtce:SpaceSystem name="DEMO" xmlns:xtce="http://www.omg.org/spec/XTCE/20250214">
+            <xtce:TelemetryMetaData>
+              <xtce:ParameterTypeSet>
+                <xtce:IntegerParameterType name="U16_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>
+                </xtce:IntegerParameterType>
+                <xtce:FloatParameterType name="F32_Type" sizeInBits="32">
+                  <xtce:FloatDataEncoding sizeInBits="32"/>
+                </xtce:FloatParameterType>
+              </xtce:ParameterTypeSet>
+              <xtce:ParameterSet>
+                <xtce:Parameter name="CRC" parameterTypeRef="U16_Type"/>
+                <xtce:Parameter name="VALUE" parameterTypeRef="F32_Type"/>
+              </xtce:ParameterSet>
+              <xtce:ContainerSet>
+                <xtce:SequenceContainer name="STATUS">
+                  <xtce:BinaryEncoding>
+                    <xtce:ErrorDetectCorrect>
+                      <xtce:CRC width="16" parameterRef="CRC">
+                        <xtce:Polynomial>1021</xtce:Polynomial>
+                      </xtce:CRC>
+                    </xtce:ErrorDetectCorrect>
+                    <xtce:SizeInBits>
+                      <xtce:FixedValue>128</xtce:FixedValue>
+                    </xtce:SizeInBits>
+                  </xtce:BinaryEncoding>
+                  <xtce:EntryList>
+                    <xtce:ParameterRefEntry parameterRef="VALUE"/>
+                    <xtce:ParameterRefEntry parameterRef="CRC"/>
+                  </xtce:EntryList>
+                </xtce:SequenceContainer>
+              </xtce:ContainerSet>
+            </xtce:TelemetryMetaData>
+          </xtce:SpaceSystem>
+        XTCE
+        tf.close
+        expect(XtceConverter.schema_errors(tf.path)).to be_empty
+
+        @pc.process_file(tf.path, "DEMO")
+        packet = @pc.telemetry["DEMO"]["STATUS"]
+        expect(packet.get_item("VALUE").data_type).to eql :FLOAT
+        expect(packet.get_item("VALUE").bit_size).to eql 32
+        expect(packet.get_item("CRC").data_type).to eql :UINT
+        expect(packet.get_item("CRC").bit_offset).to eql 32
+        tf.unlink
+      end
+    end
+
+    describe "RelativeTimeArgumentType element" do
+      before(:each) do
+        @pc = PacketConfig.new
+      end
+
+      # XTCE 1.2 names the element RelativeTimeAgumentType and 1.3 corrects it to
+      # RelativeTimeArgumentType. Both spellings must define the same argument type.
+      {
+        "http://www.omg.org/spec/XTCE/20180204" => "RelativeTimeAgumentType",
+        "http://www.omg.org/spec/XTCE/20250214" => "RelativeTimeArgumentType",
+      }.each do |namespace, element|
+        it "imports an argument whose type is a #{element}" do
+          tf = Tempfile.new(['unittest', '.xtce'])
+          tf.puts <<~XTCE
+            <?xml version="1.0" encoding="UTF-8"?>
+            <xtce:SpaceSystem name="DEMO" xmlns:xtce="#{namespace}">
+              <xtce:CommandMetaData>
+                <xtce:ArgumentTypeSet>
+                  <xtce:#{element} name="DELAY_Type">
+                    <xtce:Encoding units="seconds">
+                      <xtce:IntegerDataEncoding sizeInBits="32"/>
+                    </xtce:Encoding>
+                  </xtce:#{element}>
+                </xtce:ArgumentTypeSet>
+                <xtce:MetaCommandSet>
+                  <xtce:MetaCommand name="WAIT">
+                    <xtce:ArgumentList>
+                      <xtce:Argument name="DELAY" argumentTypeRef="DELAY_Type"/>
+                    </xtce:ArgumentList>
+                    <xtce:CommandContainer name="WAIT_Container">
+                      <xtce:EntryList>
+                        <xtce:ArgumentRefEntry argumentRef="DELAY"/>
+                      </xtce:EntryList>
+                    </xtce:CommandContainer>
+                  </xtce:MetaCommand>
+                </xtce:MetaCommandSet>
+              </xtce:CommandMetaData>
+            </xtce:SpaceSystem>
+          XTCE
+          tf.close
+          expect(XtceConverter.schema_errors(tf.path)).to be_empty
+
+          @pc.process_file(tf.path, "DEMO")
+          item = @pc.commands["DEMO"]["WAIT"].get_item("DELAY")
+          expect(item.data_type).to eql :UINT
+          expect(item.bit_size).to eql 32
+          tf.unlink
+        end
+      end
+    end
+
     describe "Comparison on an enumerated parameter" do
       before(:each) do
         @pc = PacketConfig.new
@@ -1430,6 +1535,490 @@ module OpenC3
 
       it "raises a clear error for a value that is neither a label nor an integer" do
         expect { mode_id_value('<xtce:Comparison parameterRef="MODE" value="BOGUS"/>') }.to raise_error(ArgumentError, "Comparison value 'BOGUS' for MODE is not a state of MODE or an integer")
+      end
+    end
+
+    # XTCE 1.3 features COSMOS imports, and the ones it refuses rather than reading
+    # wrong. Every file is checked against the 1.3 schema first, so each test is about
+    # valid XTCE.
+    describe "XTCE 1.3 import" do
+      before(:each) do
+        @pc = PacketConfig.new
+      end
+
+      def import_xtce(body)
+        tf = Tempfile.new(['unittest', '.xtce'])
+        tf.puts '<?xml version="1.0" encoding="UTF-8"?>'
+        tf.puts '<xtce:SpaceSystem name="DEMO" xmlns:xtce="http://www.omg.org/spec/XTCE/20250214">'
+        tf.puts body
+        tf.puts '</xtce:SpaceSystem>'
+        tf.close
+        expect(XtceConverter.schema_errors(tf.path)).to be_empty
+        @pc.process_file(tf.path, 'DEMO')
+      ensure
+        tf.unlink
+      end
+
+      # Telemetry with one container, PKT, holding the given entries
+      def telemetry(types, parameters, entries, container: '')
+        <<~XTCE
+          <xtce:TelemetryMetaData>
+            <xtce:ParameterTypeSet>#{types}</xtce:ParameterTypeSet>
+            <xtce:ParameterSet>#{parameters}</xtce:ParameterSet>
+            <xtce:ContainerSet>
+              <xtce:SequenceContainer name="PKT">
+                #{container}
+                <xtce:EntryList>#{entries}</xtce:EntryList>
+              </xtce:SequenceContainer>
+            </xtce:ContainerSet>
+          </xtce:TelemetryMetaData>
+        XTCE
+      end
+
+      # One command, CMD, holding the given entries
+      def command(types, arguments, entries, significance: '')
+        argument_list = arguments.empty? ? '' : "<xtce:ArgumentList>#{arguments}</xtce:ArgumentList>"
+        <<~XTCE
+          <xtce:CommandMetaData>
+            <xtce:ArgumentTypeSet>#{types}</xtce:ArgumentTypeSet>
+            <xtce:MetaCommandSet>
+              <xtce:MetaCommand name="CMD">
+                #{argument_list}
+                <xtce:CommandContainer name="CMD_Container">
+                  <xtce:EntryList>#{entries}</xtce:EntryList>
+                </xtce:CommandContainer>
+                #{significance}
+              </xtce:MetaCommand>
+            </xtce:MetaCommandSet>
+          </xtce:CommandMetaData>
+        XTCE
+      end
+
+      def u8_type(name = 'U8_Type')
+        %(<xtce:IntegerParameterType name="#{name}" signed="false"><xtce:IntegerDataEncoding sizeInBits="8"/></xtce:IntegerParameterType>)
+      end
+
+      def parameter(name, type)
+        %(<xtce:Parameter name="#{name}" parameterTypeRef="#{type}"/>)
+      end
+
+      def entry(name, children = '')
+        %(<xtce:ParameterRefEntry parameterRef="#{name}">#{children}</xtce:ParameterRefEntry>)
+      end
+
+      # A single parameter VALUE of the given type, after an 8 bit LEN
+      def import_value(type, value_children = '')
+        import_xtce(telemetry(u8_type + type, parameter('LEN', 'U8_Type') + parameter('VALUE', 'VALUE_Type'),
+                              entry('LEN') + entry('VALUE', value_children)))
+        @pc.telemetry['DEMO']['PKT']
+      end
+
+      def int_type(encoding_attributes, children = '')
+        %(<xtce:IntegerParameterType name="VALUE_Type"><xtce:IntegerDataEncoding #{encoding_attributes}>#{children}</xtce:IntegerDataEncoding></xtce:IntegerParameterType>)
+      end
+
+      ['signMagnitude', 'onesComplement', 'BCD', 'packedBCD'].each do |encoding|
+        it "fails on #{encoding} integers, which COSMOS can't read" do
+          expect { import_value(int_type(%(sizeInBits="16" encoding="#{encoding}"))) }.to raise_error(RuntimeError, /COSMOS does not support #{encoding} integers/)
+        end
+      end
+
+      it "fails on floats COSMOS can't read" do
+        float = ->(attrs) { %(<xtce:FloatParameterType name="VALUE_Type"><xtce:FloatDataEncoding #{attrs}/></xtce:FloatParameterType>) }
+        expect { import_value(float.call('encoding="MILSTD_1750A" sizeInBits="32"')) }.to raise_error(RuntimeError, /MILSTD_1750A floats/)
+        expect { import_value(float.call('sizeInBits="128"')) }.to raise_error(RuntimeError, /128 bit floats/)
+      end
+
+      it "reads a FloatDataEncoding without a size as 32 bits, the schema default" do
+        packet = import_value(%(<xtce:FloatParameterType name="VALUE_Type"><xtce:FloatDataEncoding/></xtce:FloatParameterType>))
+        expect(packet.get_item('VALUE').bit_size).to eql 32
+      end
+
+      it "reads byte orders that are big or little endian and fails on the rest" do
+        packet = import_value(int_type('sizeInBits="32" byteOrder="0,1,2,3"'))
+        expect(packet.get_item('VALUE').endianness).to eql :LITTLE_ENDIAN
+        packet = import_value(int_type('sizeInBits="32" byteOrder="3,2,1,0"'))
+        expect(packet.get_item('VALUE').endianness).to eql :BIG_ENDIAN
+        expect { import_value(int_type('sizeInBits="32" byteOrder="2,3,0,1"')) }.to raise_error(RuntimeError, /byte order 2,3,0,1/)
+        expect { import_value(int_type('sizeInBits="32" bitOrder="leastSignificantBitFirst"')) }.to raise_error(RuntimeError, /least significant bit first/)
+      end
+
+      it "keeps a signed integer holding a checksum signed" do
+        checksum = '<xtce:ErrorDetectCorrect><xtce:Checksum name="sum16"/></xtce:ErrorDetectCorrect>'
+        packet = import_value(int_type('sizeInBits="16" encoding="twosComplement"', checksum))
+        expect(packet.get_item('VALUE').data_type).to eql :INT
+        expect(@pc.warnings.join).to include('COSMOS ignores XTCE ErrorDetectCorrect')
+      end
+
+      it "fails on entries that are only present when a condition is true" do
+        condition = '<xtce:IncludeCondition><xtce:Comparison parameterRef="LEN" value="1"/></xtce:IncludeCondition>'
+        expect { import_value(u8_type('VALUE_Type'), condition) }.to raise_error(RuntimeError, /only present when a condition is true/)
+      end
+
+      it "fails on item locations that come from another item" do
+        location = '<xtce:LocationInContainerInBits><xtce:DynamicValue><xtce:ParameterInstanceRef parameterRef="LEN"/></xtce:DynamicValue></xtce:LocationInContainerInBits>'
+        expect { import_value(u8_type('VALUE_Type'), location) }.to raise_error(RuntimeError, /locations that come from another item/)
+      end
+
+      it "reads a repeated entry as an array" do
+        packet = import_value(u8_type('VALUE_Type'), '<xtce:RepeatEntry><xtce:Count><xtce:FixedValue>3</xtce:FixedValue></xtce:Count></xtce:RepeatEntry>')
+        expect(packet.get_item('VALUE').array_size).to eql 24
+
+        count = '<xtce:Count><xtce:DynamicValue><xtce:ParameterInstanceRef parameterRef="LEN"/></xtce:DynamicValue></xtce:Count>'
+        packet = import_value(u8_type('VALUE_Type'), "<xtce:RepeatEntry>#{count}</xtce:RepeatEntry>")
+        expect(packet.get_item('VALUE').variable_bit_size).to eql({ 'length_item_name' => 'LEN', 'length_bits_per_count' => 8, 'length_value_bit_offset' => 0 })
+        packet.buffer = "\x02\x0A\x0B"
+        expect(packet.read('VALUE')).to eql [10, 11]
+
+        offset = '<xtce:Offset><xtce:FixedValue>8</xtce:FixedValue></xtce:Offset>'
+        expect { import_value(u8_type('VALUE_Type'), "<xtce:RepeatEntry><xtce:Count><xtce:FixedValue>3</xtce:FixedValue></xtce:Count>#{offset}</xtce:RepeatEntry>") }.to raise_error(RuntimeError, /space between them/)
+      end
+
+      it "reads a string sized by another parameter as VARIABLE_BIT_SIZE" do
+        string = <<~XTCE
+          <xtce:StringParameterType name="VALUE_Type">
+            <xtce:StringDataEncoding>
+              <xtce:Variable maxSizeInBits="2040">
+                <xtce:DynamicValue>
+                  <xtce:ParameterInstanceRef parameterRef="LEN"/>
+                  <xtce:LinearAdjustment slope="8"/>
+                </xtce:DynamicValue>
+                <xtce:TerminationChar>00</xtce:TerminationChar>
+              </xtce:Variable>
+            </xtce:StringDataEncoding>
+          </xtce:StringParameterType>
+        XTCE
+        import_xtce(telemetry(u8_type + string, parameter('LEN', 'U8_Type') + parameter('VALUE', 'VALUE_Type') + parameter('AFTER', 'U8_Type'),
+                              entry('LEN') + entry('VALUE') + entry('AFTER')))
+        packet = @pc.telemetry['DEMO']['PKT']
+        expect(packet.get_item('VALUE').variable_bit_size).to eql({ 'length_item_name' => 'LEN', 'length_bits_per_count' => 8, 'length_value_bit_offset' => 0 })
+        packet.buffer = "\x05HELLO\x2A"
+        expect(packet.read('VALUE')).to eql 'HELLO'
+        expect(packet.read('AFTER')).to eql 42
+      end
+
+      it "reads binary data sized by another parameter as VARIABLE_BIT_SIZE" do
+        binary = <<~XTCE
+          <xtce:BinaryParameterType name="VALUE_Type">
+            <xtce:BinaryDataEncoding>
+              <xtce:SizeInBits>
+                <xtce:DynamicValue>
+                  <xtce:ParameterInstanceRef parameterRef="LEN"/>
+                  <xtce:LinearAdjustment slope="8" intercept="16"/>
+                </xtce:DynamicValue>
+              </xtce:SizeInBits>
+            </xtce:BinaryDataEncoding>
+          </xtce:BinaryParameterType>
+        XTCE
+        packet = import_value(binary)
+        expect(packet.get_item('VALUE').data_type).to eql :BLOCK
+        expect(packet.get_item('VALUE').variable_bit_size).to eql({ 'length_item_name' => 'LEN', 'length_bits_per_count' => 8, 'length_value_bit_offset' => 16 })
+      end
+
+      it "reads a terminated string at the end of a container and fails on one anywhere else" do
+        string = <<~XTCE
+          <xtce:StringParameterType name="VALUE_Type">
+            <xtce:StringDataEncoding>
+              <xtce:Variable maxSizeInBits="800"><xtce:TerminationChar>00</xtce:TerminationChar></xtce:Variable>
+            </xtce:StringDataEncoding>
+          </xtce:StringParameterType>
+        XTCE
+        packet = import_value(string)
+        expect(packet.get_item('VALUE').bit_size).to eql 0
+        expect(packet.get_item('VALUE').data_type).to eql :STRING
+
+        expect do
+          import_xtce(telemetry(u8_type + string, parameter('LEN', 'U8_Type') + parameter('VALUE', 'VALUE_Type'), entry('VALUE') + entry('LEN')))
+        end.to raise_error(RuntimeError, /VALUE has no size, only a termination character/)
+      end
+
+      it "fails on strings COSMOS can't read" do
+        string = lambda do |encoding_attributes, size|
+          %(<xtce:StringParameterType name="VALUE_Type"><xtce:StringDataEncoding #{encoding_attributes}>#{size}</xtce:StringDataEncoding></xtce:StringParameterType>)
+        end
+        fixed = '<xtce:SizeInBits><xtce:Fixed><xtce:FixedValue>64</xtce:FixedValue></xtce:Fixed><xtce:TerminationChar>0A</xtce:TerminationChar></xtce:SizeInBits>'
+        expect { import_value(string.call('', fixed)) }.to raise_error(RuntimeError, /termination character other than 00 \(0A\)/)
+        leading = '<xtce:Variable maxSizeInBits="64"><xtce:LeadingSize sizeInBitsOfSizeTag="8"/></xtce:Variable>'
+        expect { import_value(string.call('', leading)) }.to raise_error(RuntimeError, /start with their own length/)
+        utf16 = '<xtce:SizeInBits><xtce:Fixed><xtce:FixedValue>64</xtce:FixedValue></xtce:Fixed></xtce:SizeInBits>'
+        expect { import_value(string.call('encoding="UTF-16"', utf16)) }.to raise_error(RuntimeError, /UTF-16 strings/)
+      end
+
+      it "reads an array's size from its type when the entry has no DimensionList" do
+        array = <<~XTCE
+          <xtce:ArrayParameterType name="VALUE_Type" arrayTypeRef="U8_Type">
+            <xtce:DimensionList>
+              <xtce:Dimension>
+                <xtce:StartingIndex><xtce:FixedValue>0</xtce:FixedValue></xtce:StartingIndex>
+                <xtce:EndingIndex><xtce:FixedValue>9</xtce:FixedValue></xtce:EndingIndex>
+              </xtce:Dimension>
+            </xtce:DimensionList>
+          </xtce:ArrayParameterType>
+        XTCE
+        import_xtce(telemetry(u8_type + array, parameter('A', 'VALUE_Type') + parameter('B', 'VALUE_Type'),
+                              '<xtce:ArrayParameterRefEntry parameterRef="A"/>' + entry('B')))
+        packet = @pc.telemetry['DEMO']['PKT']
+        expect(packet.get_item('A').array_size).to eql 80
+        # A plain ParameterRefEntry can reference an array parameter too
+        expect(packet.get_item('B').array_size).to eql 80
+        expect(packet.get_item('B').bit_offset).to eql 80
+      end
+
+      it "reads a spline of straight lines as a segmented polynomial" do
+        spline = <<~XTCE
+          <xtce:DefaultCalibrator>
+            <xtce:SplineCalibrator>
+              <xtce:SplinePoint raw="0" calibrated="0"/>
+              <xtce:SplinePoint raw="10" calibrated="100"/>
+              <xtce:SplinePoint raw="20" calibrated="150"/>
+            </xtce:SplineCalibrator>
+          </xtce:DefaultCalibrator>
+        XTCE
+        packet = import_value(int_type('sizeInBits="8"', spline))
+        expect(packet.get_item('VALUE').read_conversion).to be_a(SegmentedPolynomialConversion)
+        packet.buffer = "\x00\x05"
+        expect(packet.read('VALUE')).to eql 50.0
+        packet.buffer = "\x00\x0F"
+        expect(packet.read('VALUE')).to eql 125.0
+
+        expect { import_value(int_type('sizeInBits="8"', spline.sub('<xtce:SplineCalibrator>', '<xtce:SplineCalibrator order="2">'))) }.to raise_error(RuntimeError, /order 2 spline calibrators/)
+      end
+
+      it "fails on math operation calibrators" do
+        math = '<xtce:DefaultCalibrator><xtce:MathOperationCalibrator><xtce:ThisParameterOperand/><xtce:ValueOperand>2</xtce:ValueOperand><xtce:Operator>*</xtce:Operator></xtce:MathOperationCalibrator></xtce:DefaultCalibrator>'
+        expect { import_value(int_type('sizeInBits="8"', math)) }.to raise_error(RuntimeError, /math operation calibrators/)
+      end
+
+      describe "context calibrators" do
+        def context(parameter_ref, value, coefficient)
+          <<~XTCE
+            <xtce:ContextCalibrator>
+              <xtce:ContextMatch>
+                <xtce:Comparison parameterRef="#{parameter_ref}" useCalibratedValue="false" comparisonOperator="&gt;=" value="#{value}"/>
+              </xtce:ContextMatch>
+              <xtce:Calibrator>
+                <xtce:PolynomialCalibrator><xtce:Term coefficient="#{coefficient}" exponent="1"/></xtce:PolynomialCalibrator>
+              </xtce:Calibrator>
+            </xtce:ContextCalibrator>
+          XTCE
+        end
+
+        it "reads ones on the item's own raw value as a segmented polynomial" do
+          contexts = "<xtce:ContextCalibratorList>#{context('VALUE', 100, 2)}#{context('VALUE', 0, 1)}</xtce:ContextCalibratorList>"
+          packet = import_value(int_type('sizeInBits="8"', contexts))
+          packet.buffer = "\x00\x0A"
+          expect(packet.read('VALUE')).to eql 10.0
+          packet.buffer = "\x00\x96"
+          expect(packet.read('VALUE')).to eql 300.0
+        end
+
+        it "fails on ones that depend on another parameter" do
+          contexts = "<xtce:ContextCalibratorList>#{context('LEN', 1, 2)}</xtce:ContextCalibratorList>"
+          expect { import_value(int_type('sizeInBits="8"', contexts)) }.to raise_error(RuntimeError, /only supports context calibrators that compare VALUE's own raw value/)
+        end
+
+        it "fails clearly on one in a command rather than crashing" do
+          contexts = "<xtce:ContextCalibratorList>#{context('LEN', 1, 2)}</xtce:ContextCalibratorList>"
+          type = %(<xtce:IntegerArgumentType name="A_Type"><xtce:IntegerDataEncoding sizeInBits="8">#{contexts}</xtce:IntegerDataEncoding></xtce:IntegerArgumentType>)
+          expect do
+            import_xtce(command(type, '<xtce:Argument name="A" argumentTypeRef="A_Type"/>', '<xtce:ArgumentRefEntry argumentRef="A"/>'))
+          end.to raise_error(RuntimeError, /COSMOS does not support context calibrators on arguments/)
+        end
+      end
+
+      it "reads time units, scale and offset" do
+        time = <<~XTCE
+          <xtce:RelativeTimeParameterType name="VALUE_Type">
+            <xtce:Encoding units="milliseconds" scale="0.5" offset="10">
+              <xtce:IntegerDataEncoding sizeInBits="16"/>
+            </xtce:Encoding>
+          </xtce:RelativeTimeParameterType>
+        XTCE
+        packet = import_value(time)
+        item = packet.get_item('VALUE')
+        expect(item.units).to eql 'ms'
+        expect(item.units_full).to eql 'milliseconds'
+        packet.buffer = "\x00\x00\x64"
+        expect(packet.read('VALUE')).to eql 60.0
+      end
+
+      it "reads a UNIX absolute time as a COSMOS time and warns about other epochs" do
+        time = lambda do |epoch|
+          <<~XTCE
+            <xtce:AbsoluteTimeParameterType name="VALUE_Type">
+              <xtce:Encoding units="seconds"><xtce:IntegerDataEncoding sizeInBits="32"/></xtce:Encoding>
+              <xtce:ReferenceTime><xtce:Epoch>#{epoch}</xtce:Epoch></xtce:ReferenceTime>
+            </xtce:AbsoluteTimeParameterType>
+          XTCE
+        end
+        packet = import_value(time.call('UNIX'))
+        expect(packet.get_item('VALUE').read_conversion).to be_a(UnixTimeConversion)
+
+        packet = import_value(time.call('TAI'))
+        expect(packet.get_item('VALUE').read_conversion).to be_nil
+        expect(@pc.warnings.join).to include('as a number of seconds since the TAI epoch')
+      end
+
+      it "reads alarms as limits COSMOS checks" do
+        alarm = <<~XTCE
+          <xtce:DefaultAlarm minViolations="2">
+            <xtce:StaticAlarmRanges>
+              <xtce:WatchRange minInclusive="10" maxInclusive="90"/>
+              <xtce:CriticalRange minInclusive="0" maxInclusive="100"/>
+            </xtce:StaticAlarmRanges>
+          </xtce:DefaultAlarm>
+        XTCE
+        packet = import_value(%(<xtce:IntegerParameterType name="VALUE_Type"><xtce:IntegerDataEncoding sizeInBits="8"/>#{alarm}</xtce:IntegerParameterType>))
+        item = packet.get_item('VALUE')
+        # COSMOS has no watch level, so the watch range stands in for the warning range
+        expect(item.limits.values[:DEFAULT]).to eql [0.0, 10.0, 90.0, 100.0]
+        expect(item.limits.persistence_setting).to eql 2
+        expect(item.limits.enabled).to be true
+        expect(@pc.warnings.join).to include('WatchRange is used as yellow')
+        expect(packet.limits_items).to include(item)
+
+        disabled = import_value(%(<xtce:IntegerParameterType name="VALUE_Type"><xtce:IntegerDataEncoding sizeInBits="8"/>#{alarm.sub('minViolations="2"', 'disabled="true"')}</xtce:IntegerParameterType>))
+        expect(disabled.get_item('VALUE').limits.enabled).to be false
+      end
+
+      it "reads enumeration alarms as state colors COSMOS checks" do
+        enumerated = <<~XTCE
+          <xtce:EnumeratedParameterType name="VALUE_Type">
+            <xtce:IntegerDataEncoding sizeInBits="8"/>
+            <xtce:EnumerationList>
+              <xtce:Enumeration value="0" label="OK"/>
+              <xtce:Enumeration value="1" label="HOT"/>
+              <xtce:Enumeration value="2" label="FIRE"/>
+            </xtce:EnumerationList>
+            <xtce:DefaultAlarm>
+              <xtce:EnumerationAlarmList>
+                <xtce:EnumerationAlarm alarmLevel="normal" enumerationLabel="OK"/>
+                <xtce:EnumerationAlarm alarmLevel="warning" enumerationLabel="HOT"/>
+                <xtce:EnumerationAlarm alarmLevel="critical" enumerationLabel="FIRE"/>
+              </xtce:EnumerationAlarmList>
+            </xtce:DefaultAlarm>
+          </xtce:EnumeratedParameterType>
+        XTCE
+        packet = import_value(enumerated)
+        item = packet.get_item('VALUE')
+        expect(item.state_colors).to eql({ 'OK' => :GREEN, 'HOT' => :YELLOW, 'FIRE' => :RED })
+        packet.buffer = "\x00\x02"
+        packet.check_limits
+        expect(item.limits.state).to eql :RED
+      end
+
+      it "skips context alarms rather than letting them replace the default alarm" do
+        alarms = <<~XTCE
+          <xtce:DefaultAlarm>
+            <xtce:StaticAlarmRanges><xtce:WarningRange minInclusive="10" maxInclusive="90"/></xtce:StaticAlarmRanges>
+          </xtce:DefaultAlarm>
+          <xtce:ContextAlarmList>
+            <xtce:ContextAlarm>
+              <xtce:StaticAlarmRanges><xtce:WarningRange minInclusive="40" maxInclusive="50"/></xtce:StaticAlarmRanges>
+              <xtce:ContextMatch><xtce:Comparison parameterRef="LEN" value="1"/></xtce:ContextMatch>
+            </xtce:ContextAlarm>
+          </xtce:ContextAlarmList>
+        XTCE
+        packet = import_value(%(<xtce:IntegerParameterType name="VALUE_Type"><xtce:IntegerDataEncoding sizeInBits="8"/>#{alarms}</xtce:IntegerParameterType>))
+        expect(packet.get_item('VALUE').limits.values[:DEFAULT]).to eql [nil, 10.0, 90.0, nil]
+        expect(@pc.warnings.join).to include('COSMOS ignores XTCE ContextAlarmList')
+      end
+
+      it "reads a NumberFormat as a format string" do
+        format = '<xtce:ToString><xtce:NumberFormat minimumFractionDigits="2" maximumFractionDigits="2" positiveSuffix=" V" negativeSuffix=" V"/></xtce:ToString>'
+        packet = import_value(%(<xtce:FloatParameterType name="VALUE_Type"><xtce:FloatDataEncoding/>#{format}</xtce:FloatParameterType>))
+        expect(packet.get_item('VALUE').format_string).to eql '%.2f V'
+        format = '<xtce:ToString><xtce:NumberFormat numberBase="Hexadecimal" minimumIntegerDigits="4"/></xtce:ToString>'
+        packet = import_value(%(<xtce:IntegerParameterType name="VALUE_Type"><xtce:IntegerDataEncoding sizeInBits="16"/>#{format}</xtce:IntegerParameterType>))
+        expect(packet.get_item('VALUE').format_string).to eql '%04x'
+      end
+
+      it "reads a type's baseType" do
+        types = <<~XTCE
+          <xtce:IntegerParameterType name="BASE_Type">
+            <xtce:UnitSet><xtce:Unit description="Volts">V</xtce:Unit></xtce:UnitSet>
+            <xtce:IntegerDataEncoding sizeInBits="16" encoding="twosComplement" byteOrder="leastSignificantByteFirst"/>
+          </xtce:IntegerParameterType>
+          <xtce:IntegerParameterType name="VALUE_Type" baseType="BASE_Type">
+            <xtce:IntegerDataEncoding sizeInBits="32" encoding="twosComplement" byteOrder="leastSignificantByteFirst"/>
+          </xtce:IntegerParameterType>
+        XTCE
+        item = import_value(types).get_item('VALUE')
+        expect(item.units).to eql 'V'
+        expect(item.bit_size).to eql 32
+        expect(item.data_type).to eql :INT
+        expect(item.endianness).to eql :LITTLE_ENDIAN
+      end
+
+      it "reads ALLOW_SHORT AncillaryData on a container" do
+        container = '<xtce:AncillaryDataSet><xtce:AncillaryData name="ALLOW_SHORT">true</xtce:AncillaryData></xtce:AncillaryDataSet>'
+        import_xtce(telemetry(u8_type, parameter('LEN', 'U8_Type'), entry('LEN'), container: container))
+        expect(@pc.telemetry['DEMO']['PKT'].short_buffer_allowed).to be true
+      end
+
+      it "refuses COSMOS AncillaryData keywords that would load code" do
+        ancillary = '<xtce:AncillaryDataSet><xtce:AncillaryData name="COSMOS">READ_CONVERSION evil.rb</xtce:AncillaryData></xtce:AncillaryDataSet>'
+        type = %(<xtce:IntegerParameterType name="VALUE_Type">#{ancillary}<xtce:IntegerDataEncoding sizeInBits="8"/></xtce:IntegerParameterType>)
+        expect { import_value(type) }.to raise_error(RuntimeError, /AncillaryData keyword READ_CONVERSION is not supported/)
+      end
+
+      it "fails on identifying a container with anything but ==" do
+        types = u8_type
+        container = <<~XTCE
+          <xtce:SequenceContainer name="BASE" abstract="true">
+            <xtce:EntryList>#{entry('LEN')}</xtce:EntryList>
+          </xtce:SequenceContainer>
+          <xtce:SequenceContainer name="PKT">
+            <xtce:EntryList/>
+            <xtce:BaseContainer containerRef="BASE">
+              <xtce:RestrictionCriteria><xtce:Comparison parameterRef="LEN" value="1" comparisonOperator="&gt;"/></xtce:RestrictionCriteria>
+            </xtce:BaseContainer>
+          </xtce:SequenceContainer>
+        XTCE
+        body = <<~XTCE
+          <xtce:TelemetryMetaData>
+            <xtce:ParameterTypeSet>#{types}</xtce:ParameterTypeSet>
+            <xtce:ParameterSet>#{parameter('LEN', 'U8_Type')}</xtce:ParameterSet>
+            <xtce:ContainerSet>#{container}</xtce:ContainerSet>
+          </xtce:TelemetryMetaData>
+        XTCE
+        expect { import_xtce(body) }.to raise_error(RuntimeError, /identifying a container with a > comparison/)
+      end
+
+      describe "commands" do
+        def arg_type(name = 'A_Type', attributes = '')
+          %(<xtce:IntegerArgumentType name="#{name}" #{attributes}><xtce:IntegerDataEncoding sizeInBits="8"/></xtce:IntegerArgumentType>)
+        end
+
+        it "reads a FixedValueEntry as an argument that can only hold its value" do
+          import_xtce(command(arg_type, '<xtce:Argument name="A" argumentTypeRef="A_Type"/>',
+                              '<xtce:FixedValueEntry name="SYNC" binaryValue="1ACF" sizeInBits="16"/><xtce:ArgumentRefEntry argumentRef="A"/>'))
+          packet = @pc.commands['DEMO']['CMD']
+          sync = packet.get_item('SYNC')
+          expect(sync.bit_offset).to eql 0
+          expect(sync.bit_size).to eql 16
+          expect(sync.default).to eql 0x1ACF
+          expect(sync.range).to eql 0x1ACF..0x1ACF
+          expect(packet.get_item('A').bit_offset).to eql 16
+        end
+
+        it "reads DefaultSignificance as HAZARDOUS or RESTRICTED" do
+          import_xtce(command(arg_type, '', '', significance: '<xtce:DefaultSignificance consequenceLevel="critical" reasonForWarning="Fires the thruster"/>'))
+          packet = @pc.commands['DEMO']['CMD']
+          expect(packet.hazardous).to be true
+          expect(packet.hazardous_description).to eql 'Fires the thruster'
+
+          @pc = PacketConfig.new
+          import_xtce(command(arg_type, '', '', significance: '<xtce:DefaultSignificance consequenceLevel="vital"/>'))
+          expect(@pc.commands['DEMO']['CMD'].hazardous).to be_falsey
+          expect(@pc.commands['DEMO']['CMD'].restricted).to be true
+        end
+
+        it "uses an Argument's initialValue over its type's" do
+          import_xtce(command(arg_type('A_Type', 'initialValue="1"'), '<xtce:Argument name="A" argumentTypeRef="A_Type" initialValue="7"/>',
+                              '<xtce:ArgumentRefEntry argumentRef="A"/>'))
+          expect(@pc.commands['DEMO']['CMD'].get_item('A').default).to eql 7
+        end
       end
     end
   end

@@ -17,9 +17,21 @@
 
 require 'nokogiri'
 require 'ostruct'
+require 'openc3/config/config_parser'
+require 'openc3/conversions'
+require 'openc3/packets/parsers/format_string_parser'
+require 'openc3/packets/parsers/limits_parser'
+require 'openc3/packets/parsers/state_parser'
 
 module OpenC3
   class XtceParser
+    # AncillaryData name COSMOS writes its own configuration keywords under, for item
+    # settings XTCE has no element for. Only these keywords are read back. They are
+    # all declarative: a keyword that loads a class (READ_CONVERSION, LIMITS_RESPONSE)
+    # is refused, so importing a file can't run code.
+    COSMOS_ANCILLARY_DATA_NAME = 'COSMOS'
+    COSMOS_ANCILLARY_KEYWORDS = ['LIMITS', 'FORMAT_STRING', 'SEG_POLY_READ_CONVERSION', 'SEG_POLY_WRITE_CONVERSION', 'STATE'].freeze
+
     attr_accessor :current_target_name
 
     # The target the file defined, still readable after parsing finishes.
@@ -36,10 +48,11 @@ module OpenC3
     #   that were created while parsing the configuration
     # @param filename [String] The name of the configuration file
     # @param target_name [String] Override the target name found in the XTCE file
+    # @param limits_sets [Array<Symbol>] Limits sets the file defines are added here
     # @return [String] The target name the packets were added under. The caller
     #   needs this to build the ID lookup metadata for those packets.
-    def self.process(commands, telemetry, warnings, filename, target_name = nil)
-      XtceParser.new(commands, telemetry, warnings, filename, target_name).parsed_target_name
+    def self.process(commands, telemetry, warnings, filename, target_name = nil, limits_sets = nil)
+      XtceParser.new(commands, telemetry, warnings, filename, target_name, limits_sets).parsed_target_name
     end
 
     def self.reverse_packet_order(target_name, cmd_or_tlm_hash)
@@ -61,11 +74,13 @@ module OpenC3
 
     private
 
-    def initialize(commands, telemetry, warnings, filename, target_name = nil)
+    def initialize(commands, telemetry, warnings, filename, target_name = nil, limits_sets = nil)
       reset_processing_variables()
       @commands = commands
       @telemetry = telemetry
       @warnings = warnings
+      @limits_sets = limits_sets || []
+      @warned = {}
       @current_packet = nil
       parse(filename, target_name)
     end
@@ -104,7 +119,8 @@ module OpenC3
     # Add current packet into hash if it exists
     def finish_packet
       if @current_packet
-        @warnings += @current_packet.check_bit_offsets
+        # concat rather than += so the caller's array gets the warnings
+        @warnings.concat(@current_packet.check_bit_offsets)
         set_packet_endianness()
         if @current_cmd_or_tlm == PacketConfig::COMMAND
           PacketParser.check_item_data_types(@current_packet)
@@ -114,6 +130,7 @@ module OpenC3
         end
         @current_packet = nil
       end
+      @open_ended_item = nil
     end
 
     def set_packet_endianness
@@ -141,6 +158,7 @@ module OpenC3
       @current_meta_command = nil
       @current_parameter = nil
       @current_argument = nil
+      @open_ended_item = nil
       @parameter_types = {}
       @argument_types = {}
       @parameters = {}
@@ -148,27 +166,153 @@ module OpenC3
       @containers = {}
     end
 
-    def create_new_type(element)
-      current_type = OpenStruct.new
+    # 'Agument' matches the XTCE 1.2 schema's RelativeTimeAgumentType misspelling
+    def argument_element?(element)
+      /Ar?gument/.match?(element.name)
+    end
+
+    def create_new_type(element, defaults = {})
+      current_type = OpenStruct.new(defaults)
+      types = argument_element?(element) ? @argument_types : @parameter_types
+      if element['baseType']
+        # A type with a baseType starts as a copy of its base and overrides from there
+        base = types[element['baseType']] || types[element['baseType'].to_s.split('/')[-1]]
+        raise "#{element.name} #{element['name']}: baseType #{element['baseType']} not found. COSMOS needs a base type defined before the types that extend it." unless base
+
+        Marshal.load(Marshal.dump(base.to_h)).each do |key, value|
+          current_type[key] = value
+        end
+      end
       element.attributes.each do |att_name, att|
         current_type[att.name] = att.value
       end
-      if /Argument/.match?(element.name)
-        @argument_types[element["name"]] = current_type
-      else
-        @parameter_types[element["name"]] = current_type
-      end
+      types[element["name"]] = current_type
       current_type
     end
 
-    XTCE_IGNORED_ELEMENTS = ['text', 'Alias', 'Header']
+    # The encoding and size XTCE gives each kind of type when it doesn't give its own
+    def xtce_type_defaults(element)
+      defaults = { endianness: :BIG_ENDIAN }
+      case element.name
+      when /^Enumerated/
+        defaults[:xtce_encoding] = 'IntegerDataEncoding'
+        defaults[:sizeInBits] = 8 # This is undocumented but appears to be the design
+      when /^Integer/
+        defaults[:xtce_encoding] = 'IntegerDataEncoding'
+        defaults[:sizeInBits] = 32
+      when /^Float/
+        defaults[:xtce_encoding] = 'FloatDataEncoding'
+        defaults[:sizeInBits] = 32
+      when /^String/
+        defaults[:xtce_encoding] = 'StringDataEncoding'
+      when /^Binary/
+        defaults[:xtce_encoding] = 'BinaryDataEncoding'
+        defaults[:sizeInBits] = 8 # This is undocumented but appears to be the design
+      when /^Boolean/
+        defaults[:xtce_encoding] = 'StringDataEncoding'
+        defaults[:sizeInBits] = 8 # This is undocumented but appears to be the design
+      when /^AbsoluteTime/
+        defaults[:time_kind] = :absolute
+      when /^RelativeTime/
+        defaults[:time_kind] = :relative
+      end
+      defaults
+    end
+
+    # Elements skipped along with everything inside them. DefaultRateInStream,
+    # RateInStreamSet and BinaryEncoding only appear on a container. Their children
+    # (SizeInBits, ErrorDetectCorrect) share names with data encoding elements whose
+    # handlers would otherwise rewrite the last parameter type defined.
+    XTCE_IGNORED_ELEMENTS = ['text', 'Alias', 'Header', 'DefaultRateInStream', 'RateInStreamSet', 'BinaryEncoding']
+    private_constant :XTCE_IGNORED_ELEMENTS
+
+    # Elements COSMOS has nothing to put in. None of them changes where an item is or
+    # how its raw value is read, so they are skipped, with everything inside them,
+    # and reported once each. Skipping the whole element also keeps the Comparison,
+    # calibrator and alarm handlers from acting on what's inside.
+    XTCE_SKIPPED_ELEMENTS = {
+      'ContextAlarmList' => 'alarms that depend on other parameters',
+      'ContextSignificanceList' => 'command significance that depends on other parameters',
+      'TransmissionConstraintList' => 'command transmission constraints',
+      'Interlock' => 'command interlocks',
+      'VerifierSet' => 'command verifiers',
+      'ParameterToSetList' => 'parameters set by a command',
+      'ParametersToSuspendAlarmsOnSet' => 'alarms suspended by a command',
+      'CommandContainerSet' => 'command containers outside a MetaCommand',
+      'BlockMetaCommand' => 'command blocks',
+      'AlgorithmSet' => 'algorithms',
+      'StreamSet' => 'streams',
+      'ServiceSet' => 'services',
+      'MessageSet' => 'messages',
+      'FromBinaryTransformAlgorithm' => 'binary transform algorithms',
+      'ToBinaryTransformAlgorithm' => 'binary transform algorithms',
+      'ValidityCondition' => 'parameter validity conditions',
+      'SizeRangeInCharacters' => 'string length ranges',
+    }.freeze
+    private_constant :XTCE_SKIPPED_ELEMENTS
+
+    # Elements that change where items are or how their values are read, in ways
+    # COSMOS can't represent. Importing without them would decode values wrong with no
+    # error, so the import fails instead.
+    XTCE_UNSUPPORTED_ELEMENTS = {
+      'IncludeCondition' => 'entries that are only present when a condition is true',
+      'RepeatEntry' => 'repeating this kind of entry',
+      'IndirectParameterRefEntry' => 'entries located through another parameter',
+      'ParameterSegmentRefEntry' => 'parameter segments',
+      'ContainerSegmentRefEntry' => 'container segments',
+      'StreamSegmentEntry' => 'stream segments',
+      'DiscreteLookupList' => 'sizes, locations or counts from a lookup list',
+      'MathOperationCalibrator' => 'math operation calibrators',
+      'LeadingSize' => 'strings that start with their own length',
+      'BooleanExpression' => 'identifying a container with a boolean expression',
+      'NextContainer' => 'identifying a container by the container before it',
+    }.freeze
+    private_constant :XTCE_UNSUPPORTED_ELEMENTS
 
     # Namespace COSMOS writes its own item names into when the XTCE name had to differ
     COSMOS_ALIAS_NAMESPACE = 'COSMOS'
 
+    # Abbreviations for the time units of an XTCE time Encoding. XTCE 1.2 spelled
+    # picoseconds picoSeconds, so the lookup ignores case.
+    TIME_UNIT_ABBREVIATIONS = {
+      'seconds' => 's',
+      'milliseconds' => 'ms',
+      'microseconds' => 'us',
+      'nanoseconds' => 'ns',
+      'picoseconds' => 'ps',
+      'minutes' => 'min',
+      'hours' => 'h',
+      'days' => 'd',
+      'months' => 'mo',
+      'years' => 'yr',
+    }.freeze
+    private_constant :TIME_UNIT_ABBREVIATIONS
+
+    # XTCE has six alarm levels and COSMOS two colors past GREEN
+    ALARM_LEVEL_COLORS = {
+      'normal' => :GREEN,
+      'watch' => :YELLOW,
+      'warning' => :YELLOW,
+      'distress' => :RED,
+      'critical' => :RED,
+      'severe' => :RED,
+    }.freeze
+    private_constant :ALARM_LEVEL_COLORS
+
+    # Epochs that make an absolute time a UNIX time
+    UNIX_EPOCHS = ['UNIX', '1970-01-01', '1970-01-01T00:00:00', '1970-01-01T00:00:00Z'].freeze
+    private_constant :UNIX_EPOCHS
+
     def xtce_process_element(element)
       if XTCE_IGNORED_ELEMENTS.include?(element.name)
         return false
+      end
+      if XTCE_SKIPPED_ELEMENTS.key?(element.name)
+        xtce_skip(element, XTCE_SKIPPED_ELEMENTS[element.name])
+        return false
+      end
+      if XTCE_UNSUPPORTED_ELEMENTS.key?(element.name)
+        xtce_unsupported(element, XTCE_UNSUPPORTED_ELEMENTS[element.name])
       end
 
       case element.name
@@ -184,35 +328,11 @@ module OpenC3
         @current_cmd_or_tlm = PacketConfig::COMMAND
 
       when 'ParameterTypeSet', 'EnumerationList', 'ParameterSet', 'ContainerSet',
-        'EntryList', 'DefaultCalibrator', 'DefaultAlarm', 'RestrictionCriteria',
-        'ComparisonList', 'MetaCommandSet', 'ArgumentTypeSet', 'ArgumentList',
-        'ArgumentAssignmentList', 'LocationInContainerInBits', 'ReferenceTime',
-        'AncillaryDataSet', 'AncillaryData'
+        'EntryList', 'RestrictionCriteria', 'ComparisonList', 'MetaCommandSet',
+        'ArgumentTypeSet', 'ArgumentList', 'ArgumentAssignmentList',
+        'LocationInContainerInBits', 'ReferenceTime', 'AncillaryDataSet', 'ValidRangeSet',
+        'ToString'
         # Do Nothing
-
-      when 'ErrorDetectCorrect'
-        # TODO: Setup an algorithm to calculate the CRC
-        exponents = []
-        xtce_recurse_element(element) do |crc_element|
-          if crc_element.name == 'CRC'
-            xtce_recurse_element(crc_element) do |poly_element|
-              if poly_element['Polynomial']
-                xtce_recurse_element(poly_element) do |term_element|
-                  if term_element['Term']
-                    exponents << term_element['exponent'].to_i
-                  end
-                  true
-                end
-              end
-              true
-            end
-          end
-          true
-        end
-        @current_type.xtce_encoding = 'IntegerDataEncoding'
-        @current_type.signed = 'false'
-        @current_type.encoding = 'unsigned'
-        return false # Already recursed
 
       when 'EnumeratedParameterType', 'EnumeratedArgumentType',
         'IntegerParameterType', 'IntegerArgumentType',
@@ -221,28 +341,11 @@ module OpenC3
         'BinaryParameterType', 'BinaryArgumentType',
         'BooleanParameterType', 'BooleanArgumentType',
         'AbsoluteTimeParameterType', 'AbsoluteTimeArgumentType',
-        'RelativeTimeParameterType', 'RelativeTimeArgumentType'
-        @current_type = create_new_type(element)
-        @current_type.endianness = :BIG_ENDIAN
+        'RelativeTimeParameterType', 'RelativeTimeArgumentType',
+        'RelativeTimeAgumentType' # The XTCE 1.2 schema's misspelling, fixed in 1.3
+        @current_type = create_new_type(element, xtce_type_defaults(element))
 
-        case element.name
-        when 'EnumeratedParameterType', 'EnumeratedArgumentType'
-          @current_type.xtce_encoding = 'IntegerDataEncoding'
-          @current_type.sizeInBits = 8 # This is undocumented but appears to be the design
-        when 'IntegerParameterType', 'IntegerArgumentType'
-          @current_type.xtce_encoding = 'IntegerDataEncoding'
-          @current_type.sizeInBits = 32
-        when 'FloatParameterType', 'FloatArgumentType'
-          @current_type.xtce_encoding = 'FloatDataEncoding'
-          @current_type.sizeInBits = 32
-        when 'StringParameterType', 'StringArgumentType'
-          @current_type.xtce_encoding = 'StringDataEncoding'
-        when 'BinaryParameterType', 'BinaryArgumentType'
-          @current_type.xtce_encoding = 'BinaryDataEncoding'
-          @current_type.sizeInBits = 8 # This is undocumented but appears to be the design
-        when 'BooleanParameterType', 'BooleanArgumentType'
-          @current_type.xtce_encoding = 'StringDataEncoding'
-          @current_type.sizeInBits = 8 # This is undocumented but appears to be the design
+        if element.name.start_with?('Boolean')
           @current_type.states ||= {}
           if element.attributes['zeroStringValue'] && element.attributes['oneStringValue']
             @current_type.states[element.attributes['zeroStringValue'].value] = 0
@@ -251,13 +354,19 @@ module OpenC3
             @current_type.states['FALSE'] = 0
             @current_type.states['TRUE'] = 1
           end
-        # No defaults for the time types
-        # when 'AbsoluteTimeParameterType', 'AbsoluteTimeArgumentType',
-        # when'RelativeTimeParameterType', 'RelativeTimeArgumentType'
         end
 
       when 'ArrayParameterType', 'ArrayArgumentType'
-        @current_type = create_new_type(element)
+        @current_type = create_new_type(element, { array_type: true })
+        dimension_list = element.elements.find { |child| child.name == 'DimensionList' }
+        if dimension_list
+          @current_type.array_count, @current_type.array_dynamic = xtce_dimensions(dimension_list)
+        end
+        return false # Already processed the dimensions
+
+      when 'AggregateParameterType', 'AggregateArgumentType'
+        @current_type = create_new_type(element, { aggregate: true })
+        return false # Members are only reported if a container uses the type
 
       when 'ByteOrderList'
         byte_list = []
@@ -269,47 +378,15 @@ module OpenC3
           end
           true
         end
-        if byte_list[0] == 0
-          # Little endian will always start with 0 - Its ok if a single byte item is marked little endian
-          @current_type.endianness = :LITTLE_ENDIAN
-        end
-
-        # Verify ordering of byte list is supported
-        if byte_list[0] >= byte_list[-1]
-          ordered_byte_list = byte_list.reverse
-        else
-          ordered_byte_list = byte_list.clone
-        end
-        if ordered_byte_list[0] != 0
-          msg = "Invalid ByteOrderList detected: #{byte_list.join(", ")}"
-          Logger.instance.warn msg
-          @warnings << msg
-        else
-          previous_byte = nil
-          ordered_byte_list.each do |byte|
-            if previous_byte
-              if byte - previous_byte != 1
-                msg = "Invalid ByteOrderList detected: #{byte_list.join(", ")}"
-                Logger.instance.warn msg
-                @warnings << msg
-                break
-              end
-            end
-            previous_byte = byte
-          end
-        end
-
+        @current_type.endianness = xtce_endianness(element, byte_list.join(','))
         return false # Already recursed
 
       when 'SizeInBits'
-        xtce_recurse_element(element) do |block_element|
-          if block_element.name == 'FixedValue'
-            @current_type.sizeInBits = xtce_integer(block_element.text)
-            false
-          else
-            true
-          end
-        end
+        xtce_size_in_bits(element)
+        return false # Already recursed
+
+      when 'Variable'
+        xtce_variable_string(element)
         return false # Already recursed
 
       when 'UnitSet'
@@ -339,90 +416,74 @@ module OpenC3
         end
         return false # Already recursed
 
-      when 'PolynomialCalibrator'
-        xtce_recurse_element(element) do |block_element|
-          if block_element.name == 'Term'
-            exponent = Float(block_element['exponent']).to_i
-            @current_type.conversion ||= PolynomialConversion.new()
-            @current_type.conversion.coeffs[exponent] = Float(block_element['coefficient'])
-            @current_type.conversion.coeffs.each_with_index do |value, index|
-              @current_type.conversion.coeffs[index] = 0.0 if value.nil?
-            end
-          end
-          true
-        end
+      when 'DefaultCalibrator'
+        calibrator = element.elements.first
+        @current_type.conversion = xtce_calibrator(calibrator) if calibrator
+        return false # Already recursed
+
+      when 'PolynomialCalibrator', 'SplineCalibrator'
+        # Older XTCE files can hold a calibrator without a DefaultCalibrator
+        @current_type.conversion = xtce_calibrator(element)
+        return false # Already recursed
+
+      when 'ContextCalibratorList'
+        @current_type.context_calibrators = xtce_context_calibrators(element)
+        return false # Already recursed
+
+      when 'DefaultAlarm'
+        xtce_default_alarm(element)
         return false # Already recursed
 
       when 'StaticAlarmRanges'
-        # Limits missing from the ranges are left undefined (nil)
-        xtce_recurse_element(element) do |block_element|
-          if block_element.name == 'WarningRange'
-            @current_type.limits ||= [nil, nil, nil, nil]
-            @current_type.limits[1] = Float(block_element['minInclusive']) if block_element['minInclusive']
-            @current_type.limits[2] = Float(block_element['maxInclusive']) if block_element['maxInclusive']
-          elsif block_element.name == 'CriticalRange'
-            @current_type.limits ||= [nil, nil, nil, nil]
-            @current_type.limits[0] = Float(block_element['minInclusive']) if block_element['minInclusive']
-            @current_type.limits[3] = Float(block_element['maxInclusive']) if block_element['maxInclusive']
-          end
-          true
-        end
+        # Older XTCE files can hold alarm ranges without a DefaultAlarm
+        xtce_static_alarm_ranges(element)
         return false # Already recursed
 
       when "ValidRange"
         @current_type.minInclusive = element['minInclusive']
         @current_type.maxInclusive = element['maxInclusive']
+        @current_type.minExclusive = element['minExclusive']
+        @current_type.maxExclusive = element['maxExclusive']
 
       when 'Enumeration'
         @current_type.states ||= {}
         @current_type.states[element['label']] = xtce_integer(element['value'])
+        if element['maxValue'] && xtce_integer(element['maxValue']) != xtce_integer(element['value'])
+          message = "#{xtce_context(element)}: COSMOS states have a single value, so state #{element['label']} " \
+                    "is only #{element['value']} and not the values up to its maxValue #{element['maxValue']}"
+          xtce_warn_once("enumeration_range", message)
+        end
+
+      when 'NumberFormat'
+        @current_type.format_string = xtce_number_format(element)
 
       when 'Encoding'
-        if element.attributes['units']
-          @current_type.units_full = element.attributes['units'].value
-          # Could do a better job mapping units to abbreviations
-          @current_type.units = element.attributes['units'].value[0]
-        end
-        # TODO: Not sure if this is correct
-        # if @current_type.attributes['scale'] || @current_type.attributes['offset']
-        #   @current_type.conversion ||= PolynomialConversion.new()
-        #   if @current_type.attributes['offset']
-        #     @current_type.conversion.coeffs[0] = @current_type.attributes['offset']
-        #   end
-        #   if @current_type.attributes['scale']
-        #     @current_type.conversion.coeffs[1] = @current_type.attributes['scale']
-        #   end
-        # end
+        # The schema default for units is seconds
+        units = element['units'] || 'seconds'
+        @current_type.units_full = units
+        @current_type.units = TIME_UNIT_ABBREVIATIONS.fetch(units.downcase, units)
+        @current_type.time_scale = Float(element['scale']) if element['scale']
+        @current_type.time_offset = Float(element['offset']) if element['offset']
 
       when 'Epoch'
-        # TODO: How to handle this ... it affects the conversion applied
+        @current_type.epoch = element.text.to_s.strip
+
+      when 'OffsetFrom'
+        @current_type.offset_from = element['parameterRef']
 
       when 'IntegerDataEncoding', 'FloatDataEncoding', 'StringDataEncoding', 'BinaryDataEncoding'
-        @current_type.xtce_encoding = element.name
-        element.attributes.each do |att_name, att|
-          @current_type[att.name] = att.value
-        end
-        @current_type.sizeInBits = 8 unless element.attributes['sizeInBits']
-        # The XTCE schema default for IntegerDataEncoding/@encoding is 'unsigned'.
-        # The encoding describes the raw bits, which is what the COSMOS data type
-        # represents, so it decides INT vs UINT regardless of the type's signed attribute.
-        # StringDataEncoding also has an encoding attribute (e.g. UTF-8) so only
-        # apply this default to integers.
-        if element.name == 'IntegerDataEncoding' && !element.attributes['encoding']
+        xtce_data_encoding(element)
+
+      when 'ErrorDetectCorrect'
+        # The item holds a checksum, CRC or parity of the container. COSMOS reads the
+        # value but doesn't check it. Binary data holding one is read as an unsigned
+        # integer, which is how a checksum is compared.
+        if @current_type.xtce_encoding == 'BinaryDataEncoding'
+          @current_type.xtce_encoding = 'IntegerDataEncoding'
           @current_type.encoding = 'unsigned'
         end
-
-        case element.attributes['byteOrder'].to_s
-        when 'mostSignificantByteFirst'
-          @current_type.endianness = :BIG_ENDIAN
-        when 'leastSignificantByteFirst'
-          @current_type.endianness = :LITTLE_ENDIAN
-        end
-
-        # Ensure if the encoding is a string we convert state values to strings
-        if @current_type.xtce_encoding == 'StringDataEncoding' && @current_type.states
-          @current_type.states.transform_values!(&:to_s)
-        end
+        xtce_skip(element, 'checking checksums, CRCs and parity')
+        return false # Already recursed
 
       when 'Parameter'
         @current_parameter = OpenStruct.new
@@ -462,6 +523,9 @@ module OpenC3
           end
         end
 
+      when 'AncillaryData'
+        xtce_ancillary_data(element)
+
       when 'ParameterProperties'
         element.attributes.each do |att_name, att|
           @current_parameter[att.name] = att.value
@@ -486,6 +550,10 @@ module OpenC3
         process_ref_entry(element)
         return false # Already recursed
 
+      when 'FixedValueEntry'
+        process_fixed_value_entry(element)
+        return false # Already recursed
+
       when 'ContainerRefEntry'
         xtce_handle_base_container('ContainerRefEntry', element)
 
@@ -496,6 +564,16 @@ module OpenC3
         # Handled in MetaCommand
 
       when 'Comparison'
+        # Only a container's RestrictionCriteria sets ID values. Every other element
+        # holding a Comparison (context calibrators, alarms, significance, conditions)
+        # either handles it itself or is skipped, but older XTCE files can put one
+        # somewhere this parser doesn't know, and there it means nothing to COSMOS.
+        return false unless element.ancestors.any? { |ancestor| ancestor.name == 'RestrictionCriteria' }
+
+        operator = element['comparisonOperator'] || '=='
+        unless operator == '=='
+          xtce_unsupported(element, "identifying a container with a #{operator} comparison")
+        end
         # Need to set ID value for item. The reference is the XTCE name, which is not the
         # item's name when an alias restored the original.
         parameter = @parameters[element['parameterRef']]
@@ -514,6 +592,9 @@ module OpenC3
 
         # Need to check for a BaseContainer now because if we hit it later it will be too late
         xtce_handle_base_container('BaseMetaCommand', element)
+
+      when 'DefaultSignificance'
+        xtce_significance(element)
 
       when 'CommandContainer'
         @containers[element['name']] = @current_packet
@@ -541,6 +622,38 @@ module OpenC3
       end # case element.name
 
       return true # Recurse further
+    end
+
+    # Where an element is, by the nearest enclosing element with a name, for messages
+    def xtce_context(element)
+      named = ([element] + element.ancestors.to_a).find { |node| node.is_a?(Nokogiri::XML::Element) && node['name'] }
+      named ? "#{named.name} #{named['name']}" : element.name
+    end
+
+    # Fails the import for something COSMOS would otherwise read wrong
+    def xtce_unsupported(element, description)
+      raise "#{xtce_context(element)}: COSMOS does not support #{description} (XTCE #{element.name})"
+    end
+
+    def xtce_warn(message)
+      Logger.instance.warn(message)
+      @warnings << message
+    end
+
+    # Warns about a kind of problem once per file rather than once per element
+    def xtce_warn_once(key, message)
+      return if @warned[key]
+
+      @warned[key] = true
+      xtce_warn(message)
+    end
+
+    def xtce_skip(element, description)
+      xtce_warn_once("skip_#{element.name}", "COSMOS ignores XTCE #{element.name} (#{description}), first found in #{xtce_context(element)}")
+    end
+
+    def xtce_skip_attribute(element, attribute, description)
+      xtce_warn_once("skip_#{element.name}_#{attribute}", "COSMOS ignores XTCE #{element.name} #{attribute} (#{description}), first found in #{xtce_context(element)}")
     end
 
     # The raw ID value a Comparison sets. useCalibratedValue defaults to true, which makes
@@ -583,40 +696,670 @@ module OpenC3
       object.cosmos_name || object.name
     end
 
+    def xtce_data_encoding(element)
+      @current_type.xtce_encoding = element.name
+      element.attributes.each_value do |att|
+        @current_type[att.name] = att.value
+      end
+      case element.name
+      when 'IntegerDataEncoding'
+        @current_type.sizeInBits = 8 unless element['sizeInBits']
+        # The XTCE schema default for IntegerDataEncoding/@encoding is 'unsigned'.
+        # The encoding describes the raw bits, which is what the COSMOS data type
+        # represents, so it decides INT vs UINT regardless of the type's signed attribute.
+        @current_type.encoding = 'unsigned' unless element['encoding']
+        unless ['unsigned', 'twosComplement'].include?(@current_type.encoding)
+          xtce_unsupported(element, "#{@current_type.encoding} integers")
+        end
+      when 'FloatDataEncoding'
+        @current_type.sizeInBits = 32 unless element['sizeInBits']
+        encoding = element['encoding'] || 'IEEE754_1985'
+        unless ['IEEE754_1985', 'IEEE754'].include?(encoding)
+          xtce_unsupported(element, "#{encoding} floats")
+        end
+        unless [32, 64].include?(xtce_integer(@current_type.sizeInBits))
+          xtce_unsupported(element, "#{@current_type.sizeInBits} bit floats")
+        end
+      when 'StringDataEncoding'
+        # The encoding attribute is the character set here (default UTF-8). COSMOS
+        # strings are bytes ending at the first zero byte, which only works for
+        # character sets with single byte characters or UTF-8.
+        encoding = element['encoding'].to_s
+        if encoding.start_with?('UTF-16', 'UTF-32')
+          xtce_unsupported(element, "#{encoding} strings")
+        end
+      else
+        # BinaryDataEncoding's size comes from its SizeInBits element
+      end
+      if element['bitOrder'] == 'leastSignificantBitFirst'
+        xtce_unsupported(element, 'least significant bit first bit order')
+      end
+      if element['byteOrder']
+        @current_type.endianness = xtce_endianness(element, element['byteOrder'])
+      end
+
+      # Ensure if the encoding is a string we convert state values to strings
+      if @current_type.xtce_encoding == 'StringDataEncoding' && @current_type.states
+        @current_type.states.transform_values!(&:to_s)
+      end
+    end
+
+    # COSMOS items are big or little endian. XTCE also allows any byte order, written as
+    # the significance of each byte in the order it is sent ("0,1,2,3" is little endian).
+    def xtce_endianness(element, byte_order)
+      case byte_order
+      when 'mostSignificantByteFirst'
+        return :BIG_ENDIAN
+      when 'leastSignificantByteFirst'
+        return :LITTLE_ENDIAN
+      end
+
+      begin
+        significance = byte_order.to_s.split(',').map { |byte| xtce_integer(byte.strip) }
+      rescue ArgumentError
+        xtce_unsupported(element, "the byte order #{byte_order}")
+      end
+      ascending = (0...significance.length).to_a
+      # A single byte is the same either way. ByteOrderList has always reported it as
+      # little endian, which only matters for the packet's default endianness.
+      return :LITTLE_ENDIAN if significance == ascending
+      return :BIG_ENDIAN if significance == ascending.reverse
+
+      xtce_unsupported(element, "the byte order #{byte_order}")
+    end
+
+    # SizeInBits of a string (Fixed/FixedValue then an optional TerminationChar) or
+    # binary data (FixedValue or DynamicValue)
+    def xtce_size_in_bits(element)
+      xtce_recurse_element(element) do |block_element|
+        case block_element.name
+        when 'FixedValue'
+          @current_type.sizeInBits = xtce_integer(block_element.text)
+          false
+        when 'DynamicValue'
+          @current_type.dynamic_size = xtce_dynamic_value(block_element)
+          @current_type.sizeInBits = 0
+          false
+        when 'TerminationChar'
+          xtce_check_termination_char(block_element)
+          false
+        when 'LeadingSize', 'DiscreteLookupList'
+          xtce_unsupported(block_element, XTCE_UNSUPPORTED_ELEMENTS[block_element.name])
+        else
+          true
+        end
+      end
+    end
+
+    # A Variable string has a maximum size, maybe a size from another item, and ends at
+    # a termination character or after a leading size
+    def xtce_variable_string(element)
+      dynamic = nil
+      element.elements.each do |child|
+        case child.name
+        when 'DynamicValue'
+          dynamic = xtce_dynamic_value(child)
+        when 'TerminationChar'
+          xtce_check_termination_char(child)
+        when 'DiscreteLookupList', 'LeadingSize'
+          xtce_unsupported(child, XTCE_UNSUPPORTED_ELEMENTS[child.name])
+        end
+      end
+      @current_type.sizeInBits = 0
+      if dynamic
+        @current_type.dynamic_size = dynamic
+      else
+        # Ends at its termination character. COSMOS can read that only to the end of
+        # the packet, which xtce_define_item checks.
+        @current_type.open_ended = true
+      end
+    end
+
+    # COSMOS strings end at the first zero byte, so that's the one termination
+    # character it can read
+    def xtce_check_termination_char(element)
+      unless element.text.to_s.strip.match?(/\A(0x)?0+\z/i)
+        xtce_unsupported(element, "strings ending in a termination character other than 00 (#{element.text.strip})")
+      end
+    end
+
+    # A size or count from another item: DynamicValue holds the reference and an
+    # optional LinearAdjustment, value * slope + intercept
+    def xtce_dynamic_value(element)
+      reference = element.elements.find { |child| ['ParameterInstanceRef', 'ArgumentInstanceRef'].include?(child.name) }
+      xtce_unsupported(element, 'a dynamic value without a reference') unless reference
+      if reference['instance'] && xtce_integer(reference['instance']) != 0
+        xtce_unsupported(element, 'dynamic values from another instance of a parameter')
+      end
+      adjustment = element.elements.find { |child| child.name == 'LinearAdjustment' }
+      {
+        kind: (reference.name == 'ArgumentInstanceRef') ? :argument : :parameter,
+        ref: reference['parameterRef'] || reference['argumentRef'],
+        use_calibrated: reference['useCalibratedValue'].to_s.downcase != 'false',
+        slope: adjustment ? Float(adjustment['slope'] || 1) : 1.0,
+        intercept: adjustment ? Float(adjustment['intercept'] || 0) : 0.0,
+        extra: 0,
+        context: xtce_context(element),
+      }
+    end
+
+    # Converts a dynamic size to a COSMOS VARIABLE_BIT_SIZE, whose bit size is the
+    # length item's value * bits per count + a bit offset. unit_bits is the size of
+    # what is being counted: 1 for a size in bits, the element size for an array.
+    def xtce_variable_bit_size(dynamic, unit_bits)
+      bits_per_count = dynamic[:slope] * unit_bits
+      bit_offset = (dynamic[:intercept] + dynamic[:extra]) * unit_bits
+      unless bits_per_count == bits_per_count.round && bit_offset == bit_offset.round
+        raise "#{dynamic[:context]}: COSMOS needs a whole number of bits per count and bit offset, not #{bits_per_count} and #{bit_offset}"
+      end
+
+      object = (dynamic[:kind] == :argument) ? @arguments[dynamic[:ref]] : @parameters[dynamic[:ref]]
+      # An argument's size can come from a telemetry parameter in XTCE, never in COSMOS
+      if @current_cmd_or_tlm == PacketConfig::COMMAND && dynamic[:kind] == :parameter
+        object = @arguments[dynamic[:ref]] || object
+      end
+      name = object ? cosmos_item_name(object) : dynamic[:ref]
+      begin
+        length_item = @current_packet.get_item(name)
+      rescue
+        raise "#{dynamic[:context]}: the size comes from #{dynamic[:ref]}, which COSMOS needs in the same packet"
+      end
+      if !dynamic[:use_calibrated] && (length_item.read_conversion || length_item.write_conversion)
+        raise "#{dynamic[:context]}: COSMOS sizes items by the converted value of #{length_item.name}, not the raw value"
+      end
+
+      {
+        'length_item_name' => length_item.name,
+        'length_bits_per_count' => bits_per_count.round,
+        'length_value_bit_offset' => bit_offset.round,
+      }
+    end
+
+    # An array's element count from its DimensionList. COSMOS arrays have one
+    # dimension, so more than one is read as one long array.
+    def xtce_dimensions(dimension_list)
+      dimensions = dimension_list.elements.select { |child| child.name == 'Dimension' }
+      count = 1
+      dynamic = nil
+      dimensions.each do |dimension|
+        starting_index = 0
+        dimension.elements.each do |index|
+          value = index.elements.first
+          case index.name
+          when 'StartingIndex'
+            unless value&.name == 'FixedValue'
+              xtce_unsupported(index, 'array indexes that start anywhere but a fixed value')
+            end
+            starting_index = xtce_integer(value.text)
+          when 'EndingIndex'
+            case value&.name
+            when 'FixedValue'
+              count *= ((xtce_integer(value.text) - starting_index).abs + 1)
+            when 'DynamicValue'
+              if dimensions.length > 1
+                xtce_unsupported(index, 'multi-dimensional arrays with a dynamic size')
+              end
+              dynamic = xtce_dynamic_value(value)
+              # The count is the ending index + 1 - the starting index
+              dynamic[:extra] = 1 - starting_index
+            else
+              xtce_unsupported(value || index, XTCE_UNSUPPORTED_ELEMENTS['DiscreteLookupList'])
+            end
+          end
+        end
+      end
+      if dimensions.length > 1
+        xtce_warn_once("multi_dimension", "#{xtce_context(dimension_list)}: COSMOS arrays have one dimension, so multi-dimensional arrays are read as one array of all the elements")
+      end
+      [dynamic ? nil : count, dynamic]
+    end
+
+    def xtce_calibrator(element)
+      case element.name
+      when 'PolynomialCalibrator'
+        coeffs = []
+        element.elements.each do |term|
+          next unless term.name == 'Term'
+
+          coeffs[Float(term['exponent']).to_i] = Float(term['coefficient'])
+        end
+        PolynomialConversion.new(*coeffs.map { |coeff| coeff || 0.0 })
+      when 'SplineCalibrator'
+        xtce_spline_calibrator(element)
+      else
+        xtce_unsupported(element, XTCE_UNSUPPORTED_ELEMENTS[element.name] || 'this calibrator')
+      end
+    end
+
+    # A spline of order 0 (steps) or 1 (straight lines between points) is a COSMOS
+    # segmented polynomial with a segment starting at each point. COSMOS extends the
+    # first and last segments past the points whether or not extrapolate is set.
+    def xtce_spline_calibrator(element)
+      order = xtce_integer(element['order'] || 1)
+      unless [0, 1].include?(order)
+        xtce_unsupported(element, "order #{order} spline calibrators")
+      end
+      points = element.elements.select { |child| child.name == 'SplinePoint' }.map do |point|
+        if point['order'] && xtce_integer(point['order']) != order
+          xtce_unsupported(element, 'spline points of different orders')
+        end
+        [Float(point['raw']), Float(point['calibrated'])]
+      end
+      points.sort_by!(&:first)
+      if points.map(&:first).uniq.length != points.length
+        xtce_unsupported(element, 'spline calibrators with two points at the same raw value')
+      end
+
+      conversion = SegmentedPolynomialConversion.new
+      if order == 0
+        points.each { |raw, calibrated| conversion.add_segment(raw, calibrated) }
+      else
+        points.each_cons(2) do |(raw0, calibrated0), (raw1, calibrated1)|
+          slope = (calibrated1 - calibrated0) / (raw1 - raw0)
+          conversion.add_segment(raw0, calibrated0 - (slope * raw0), slope)
+        end
+      end
+      conversion
+    end
+
+    # A context calibrator COSMOS can represent is a segmented polynomial: each context
+    # compares the item's own raw value against a lower bound. The parameter isn't known
+    # yet, so the contexts are checked when a container uses the type.
+    def xtce_context_calibrators(element)
+      element.elements.select { |child| child.name == 'ContextCalibrator' }.map do |context|
+        match = context.elements.find { |child| child.name == 'ContextMatch' }
+        calibrator = context.elements.find { |child| child.name == 'Calibrator' }&.elements&.first
+        comparison = match&.elements&.first
+        unless comparison&.name == 'Comparison'
+          xtce_unsupported(context, 'context calibrators matched by anything but a single Comparison')
+        end
+        conversion = calibrator ? xtce_calibrator(calibrator) : nil
+        unless conversion.is_a?(PolynomialConversion)
+          xtce_unsupported(context, 'context calibrators that are not polynomials')
+        end
+        begin
+          value = Float(comparison['value'])
+        rescue ArgumentError, TypeError
+          xtce_unsupported(context, 'context calibrators compared with something other than a number')
+        end
+        {
+          ref: comparison['parameterRef'],
+          operator: comparison['comparisonOperator'] || '==',
+          use_calibrated: comparison['useCalibratedValue'].to_s.downcase != 'false',
+          value: value,
+          conversion: conversion,
+          context: xtce_context(context),
+        }
+      end
+    end
+
+    def xtce_context_conversion(item, object, type, default)
+      contexts = type.context_calibrators
+      return default if contexts.empty?
+
+      context = contexts[0][:context]
+      if @current_cmd_or_tlm == PacketConfig::COMMAND
+        raise "#{context}: COSMOS does not support context calibrators on arguments"
+      end
+
+      contexts.each do |calibrator|
+        unless calibrator[:ref] == object.name && !calibrator[:use_calibrated] && calibrator[:operator] == '>='
+          raise "#{context}: COSMOS only supports context calibrators that compare #{object.name}'s own raw value (useCalibratedValue=\"false\") with >="
+        end
+      end
+      # XTCE uses the first context that matches and COSMOS the segment with the
+      # highest lower bound at or below the value. They agree when the contexts go from
+      # the highest bound to the lowest.
+      unless contexts.each_cons(2).all? { |higher, lower| higher[:value] > lower[:value] }
+        raise "#{context}: COSMOS needs context calibrators ordered from the highest value to the lowest"
+      end
+      unless default.nil? || default.is_a?(PolynomialConversion)
+        raise "#{context}: COSMOS needs a polynomial DefaultCalibrator with context calibrators"
+      end
+
+      conversion = SegmentedPolynomialConversion.new
+      contexts.each { |calibrator| conversion.add_segment(calibrator[:value], *calibrator[:conversion].coeffs) }
+      # Below the lowest bound XTCE uses the default calibrator (or none) and COSMOS
+      # the lowest segment, so the default becomes a segment below everything else
+      default_coeffs = default ? default.coeffs : [0.0, 1.0]
+      if default_coeffs != contexts[-1][:conversion].coeffs
+        conversion.add_segment(-Float::MAX, *default_coeffs)
+      end
+      conversion
+    end
+
+    # A time Encoding's scale and offset apply after any calibrator
+    def xtce_scaled_conversion(conversion, scale, offset)
+      scale_coeffs = lambda do |coeffs|
+        coeffs.each_with_index.map { |coeff, index| (index == 0) ? ((coeff * scale) + offset) : (coeff * scale) }
+      end
+      case conversion
+      when nil
+        PolynomialConversion.new(offset, scale)
+      when PolynomialConversion
+        PolynomialConversion.new(*scale_coeffs.call(conversion.coeffs))
+      else
+        scaled = SegmentedPolynomialConversion.new
+        conversion.segments.each { |segment| scaled.add_segment(segment.lower_bound, *scale_coeffs.call(segment.coeffs)) }
+        scaled
+      end
+    end
+
+    def xtce_default_alarm(element)
+      @current_type.alarm_persistence = xtce_integer(element['minViolations']) if element['minViolations']
+      @current_type.alarm_disabled = (element['disabled'].to_s.downcase == 'true')
+      if element['minConformance'] && xtce_integer(element['minConformance']) != 1
+        xtce_skip_attribute(element, 'minConformance', 'samples back in limits before an alarm clears')
+      end
+      element.elements.each do |child|
+        case child.name
+        when 'StaticAlarmRanges'
+          xtce_static_alarm_ranges(child)
+        when 'EnumerationAlarmList'
+          xtce_enumeration_alarms(child, element['defaultAlarmLevel'])
+        when 'AlarmConditions', 'CustomAlarm', 'ChangeAlarmRanges', 'AlarmMultiRanges',
+          'StringAlarmList', 'BinaryAlarm', 'BooleanAlarm', 'AlarmList'
+          xtce_skip(child, 'this kind of alarm')
+        else
+          # LongDescription, AliasSet and AncillaryDataSet from NameDescriptionType
+        end
+      end
+    end
+
+    # COSMOS limits are a yellow and a red range. XTCE has watch, warning, distress,
+    # critical and severe ranges: warning is yellow and critical red, and the others
+    # stand in for them when they are missing.
+    def xtce_static_alarm_ranges(element)
+      if element['rangeForm'] == 'inside'
+        xtce_skip_attribute(element, 'rangeForm="inside"', 'alarms when the value is inside a range')
+        return
+      end
+      ranges = {}
+      element.elements.each do |range|
+        minimum = range['minInclusive'] || range['minExclusive']
+        maximum = range['maxInclusive'] || range['maxExclusive']
+        ranges[range.name] = [minimum ? Float(minimum) : nil, maximum ? Float(maximum) : nil]
+      end
+      yellow_name = ['WarningRange', 'WatchRange'].find { |name| ranges.key?(name) }
+      red_name = ['CriticalRange', 'DistressRange', 'SevereRange'].find { |name| ranges.key?(name) }
+      (ranges.keys - [yellow_name, red_name]).each do |name|
+        xtce_warn_once("alarm_#{name}", "#{xtce_context(element)}: COSMOS limits are yellow (WarningRange) and red (CriticalRange), so the #{name} is ignored")
+      end
+      [yellow_name, red_name].compact.each do |name|
+        next if ['WarningRange', 'CriticalRange'].include?(name)
+
+        xtce_warn_once("alarm_#{name}", "#{xtce_context(element)}: COSMOS limits are yellow (WarningRange) and red (CriticalRange), so the #{name} is used as #{(name == yellow_name) ? 'yellow' : 'red'}")
+      end
+      yellow = ranges[yellow_name]
+      red = ranges[red_name]
+      return unless yellow || red
+
+      @current_type.limits = [red&.first, yellow&.first, yellow&.last, red&.last]
+    end
+
+    def xtce_enumeration_alarms(element, default_level)
+      @current_type.state_colors = {}
+      element.elements.each do |alarm|
+        next unless alarm.name == 'EnumerationAlarm'
+
+        @current_type.state_colors[alarm['enumerationLabel']] = xtce_alarm_color(alarm, alarm['alarmLevel'])
+      end
+      # Only an explicit default colors the states the list leaves out
+      @current_type.default_state_color = xtce_alarm_color(element, default_level) if default_level
+    end
+
+    def xtce_alarm_color(element, level)
+      color = ALARM_LEVEL_COLORS[level]
+      raise "#{xtce_context(element)}: unknown alarm level #{level}" unless color
+
+      unless ['normal', 'warning', 'critical'].include?(level)
+        xtce_warn_once("alarm_level_#{level}", "#{xtce_context(element)}: COSMOS state colors are GREEN, YELLOW and RED, so alarm level #{level} is #{color}")
+      end
+      color
+    end
+
+    # COSMOS has two kinds of critical command: HAZARDOUS, which always asks the user to
+    # confirm, and RESTRICTED, which needs approval when critical commanding is on
+    def xtce_significance(element)
+      return unless @current_packet && element.parent&.name == 'MetaCommand'
+
+      level = element['consequenceLevel'] || 'normal'
+      case level
+      when 'critical', 'forbidden'
+        @current_packet.hazardous = true
+        @current_packet.hazardous_description = element['reasonForWarning'] if element['reasonForWarning']
+      when 'vital'
+        @current_packet.restricted = true
+      when 'normal'
+        # Nothing to mark
+      else
+        xtce_warn_once("significance_#{level}", "#{xtce_context(element)}: COSMOS has no consequence level #{level}, so it is ignored")
+      end
+    end
+
+    # NumberFormat as a COSMOS printf style format string
+    def xtce_number_format(element)
+      float = (@current_type.xtce_encoding == 'FloatDataEncoding') || @current_type.conversion ||
+              @current_type.context_calibrators || @current_type.time_kind
+      format = XtceConverter.number_format_to_format_string(element, float ? true : false)
+      unless format
+        xtce_warn_once("number_format", "#{xtce_context(element)}: COSMOS can't write this NumberFormat as a format string, so it is ignored")
+      end
+      format
+    end
+
+    def xtce_ancillary_data(element)
+      owner = element.parent&.parent
+      return unless owner
+
+      case element['name']
+      when 'ALLOW_SHORT'
+        if owner.name == 'SequenceContainer' && @current_packet && element.text.to_s.strip.casecmp?('true')
+          @current_packet.short_buffer_allowed = true
+        end
+      when COSMOS_ANCILLARY_DATA_NAME
+        if owner.name.end_with?('ParameterType', 'ArgumentType') && @current_type
+          @current_type.cosmos_lines ||= []
+          @current_type.cosmos_lines << element.text.to_s.strip
+        end
+      end
+    end
+
+    # Applies the COSMOS keywords an export put in AncillaryData. They are parsed by the
+    # same parsers as a COSMOS definition file, so they follow the same rules.
+    def apply_cosmos_lines(item, lines)
+      return unless lines
+
+      lines.each do |line|
+        tokens = line.scan(ConfigParser::PARSING_REGEX)
+        next if tokens.empty?
+
+        parser = ConfigParser.new("https://docs.openc3.com/docs")
+        parser.keyword = tokens[0].upcase
+        parser.parameters = tokens[1..].map(&:remove_quotes)
+        parser.line = line
+        parser.line_number = 0
+        parser.filename = "#{item.name} AncillaryData"
+        params = parser.parameters
+        unless COSMOS_ANCILLARY_KEYWORDS.include?(parser.keyword)
+          raise "#{item.name}: COSMOS AncillaryData keyword #{parser.keyword} is not supported. Supported: #{COSMOS_ANCILLARY_KEYWORDS.join(', ')}"
+        end
+
+        case parser.keyword
+        when 'LIMITS'
+          @limits_sets << LimitsParser.parse(parser, @current_packet, @current_cmd_or_tlm, item, @warnings)
+          @limits_sets.uniq!
+          @current_packet.update_limits_items_cache(item)
+        when 'FORMAT_STRING'
+          FormatStringParser.parse(parser, item)
+        when 'SEG_POLY_READ_CONVERSION', 'SEG_POLY_WRITE_CONVERSION'
+          parser.verify_num_parameters(2, nil, "#{parser.keyword} <Lower Bound> <C0> <C1> <C2> ...")
+          accessor = parser.keyword.include?('READ') ? :read_conversion : :write_conversion
+          unless item.public_send(accessor).is_a?(SegmentedPolynomialConversion)
+            item.public_send("#{accessor}=", SegmentedPolynomialConversion.new)
+          end
+          item.public_send(accessor).add_segment(params[0].to_f, *params[1..])
+        when 'STATE'
+          # The state is already defined by the enumeration, so it's replaced rather than
+          # reported as a duplicate. This line adds what XTCE couldn't hold.
+          item.states&.delete(params[0].to_s.upcase)
+          StateParser.parse(parser, @current_packet, @current_cmd_or_tlm, item, @warnings)
+        end
+      end
+    end
+
+    def xtce_format_attributes(element)
+      string = ''
+      element.attributes.each_value do |att|
+        string << "#{att.name}:#{att.value} "
+      end
+      if string.length > 0
+        string = '( ' + string + ')'
+      end
+      return string
+    end
+
+    def xtce_recurse_element(element, &)
+      return unless yield(element)
+
+      element.children.each do |child_element|
+        xtce_recurse_element(child_element, &)
+      end
+    end
+
+    # Entries handle their own children rather than recursing into them, so the
+    # children that would change the layout are checked here
+    def xtce_check_entry_children(element)
+      element.elements.each do |child|
+        if child.name == 'IncludeCondition'
+          xtce_unsupported(child, XTCE_UNSUPPORTED_ELEMENTS[child.name])
+        end
+      end
+    end
+
     def process_ref_entry(element)
+      xtce_check_entry_children(element)
       reference_location, bit_offset = xtce_handle_location_in_container_in_bits(element)
       object, type, data_type, array_type = get_object_types(element)
       item_name = cosmos_item_name(object)
       bit_size = xtce_integer(type.sizeInBits)
+      array_bit_size = nil # in define_item, nil indicates the item is not an array
+      array_dynamic = nil
       if array_type
-        array_bit_size = process_array_type(element, bit_size)
-      else
-        array_bit_size = nil # in define_item, nil indicates the item is not an array
+        array_bit_size, array_dynamic = process_array_type(element, array_type, bit_size)
+      end
+      repeat = element.elements.find { |child| child.name == 'RepeatEntry' }
+      if repeat
+        xtce_unsupported(repeat, 'repeating an array') if array_type
+        array_bit_size, array_dynamic = xtce_repeat(repeat, bit_size)
+      end
+      if array_bit_size && (type.dynamic_size || type.open_ended)
+        xtce_unsupported(element, 'arrays of variable sized values')
+      end
+
+      item = xtce_define_item(element, item_name, reference_location, bit_offset, bit_size, data_type, array_bit_size, type.endianness)
+      if array_dynamic
+        item.variable_bit_size = xtce_variable_bit_size(array_dynamic, bit_size)
+        @current_packet.set_item(item)
+      elsif type.dynamic_size
+        item.variable_bit_size = xtce_variable_bit_size(type.dynamic_size, 1)
+        @current_packet.set_item(item)
+      elsif type.open_ended
+        @open_ended_item = item
+      end
+
+      item.description = type.shortDescription if type.shortDescription
+      item.states = type.states if type.states
+      set_conversion(item, object, type)
+      # A time's units are those of the number the packet holds, which an item converted
+      # to a time no longer shows
+      set_units(item, type) unless item.read_conversion.is_a?(UnixTimeConversion)
+      set_min_max_default(item, object, type, data_type)
+      set_limits(item, type)
+      item.format_string = type.format_string if type.format_string
+      apply_cosmos_lines(item, type.cosmos_lines)
+    end
+
+    def xtce_define_item(element, item_name, reference_location, bit_offset, bit_size, data_type, array_bit_size, endianness)
+      if @open_ended_item && reference_location != 'containerEnd'
+        raise "#{xtce_context(element)}: #{@open_ended_item.name} has no size, only a termination character, which COSMOS can only read at the end of a packet"
       end
 
       if bit_offset
         case reference_location
         when 'containerStart'
-          item = @current_packet.define_item(item_name, bit_offset, bit_size, data_type, array_bit_size, type.endianness) # overflow = :ERROR, format_string = nil, read_conversion = nil, write_conversion = nil, id_value = nil)
+          @current_packet.define_item(item_name, bit_offset, bit_size, data_type, array_bit_size, endianness)
         when 'containerEnd'
-          item = @current_packet.define_item(item_name, -bit_offset, bit_size, data_type, array_bit_size, type.endianness) # overflow = :ERROR, format_string = nil, read_conversion = nil, write_conversion = nil, id_value = nil)
+          @current_packet.define_item(item_name, -bit_offset, bit_size, data_type, array_bit_size, endianness)
         when 'previousEntry', nil
           # Packet#length is bytes while the location is bits, so the offset is measured
           # from the end of what has been defined so far in bits
-          item = @current_packet.define_item(item_name, (@current_packet.length * 8) + bit_offset, bit_size, data_type, array_bit_size, type.endianness) # overflow = :ERROR, format_string = nil, read_conversion = nil, write_conversion = nil, id_value = nil)
+          @current_packet.define_item(item_name, (@current_packet.length * 8) + bit_offset, bit_size, data_type, array_bit_size, endianness)
         when 'nextEntry'
           raise 'nextEntry is not supported'
         end
       else
-        item = @current_packet.append_item(item_name, bit_size, data_type, array_bit_size, type.endianness) # overflow = :ERROR, format_string = nil, read_conversion = nil, write_conversion = nil, id_value = nil)
+        @current_packet.append_item(item_name, bit_size, data_type, array_bit_size, endianness)
+      end
+    end
+
+    # A RepeatEntry makes the entry an array of Count values, one after the other
+    def xtce_repeat(repeat, bit_size)
+      count = repeat.elements.find { |child| child.name == 'Count' }&.elements&.first
+      offset = repeat.elements.find { |child| child.name == 'Offset' }&.elements&.first
+      if offset && !(offset.name == 'FixedValue' && xtce_integer(offset.text) == 0)
+        xtce_unsupported(repeat, 'repeated entries with space between them')
+      end
+      case count&.name
+      when 'FixedValue'
+        [xtce_integer(count.text) * bit_size, nil]
+      when 'DynamicValue'
+        [0, xtce_dynamic_value(count)]
+      else
+        xtce_unsupported(count || repeat, XTCE_UNSUPPORTED_ELEMENTS['DiscreteLookupList'])
+      end
+    end
+
+    # A FixedValueEntry is a value in the command that isn't an argument, such as a
+    # sync pattern. COSMOS defines it as an argument whose only allowed value is that
+    # value, which is also its default.
+    def process_fixed_value_entry(element)
+      xtce_check_entry_children(element)
+      repeat = element.elements.find { |child| child.name == 'RepeatEntry' }
+      xtce_unsupported(repeat, 'repeating a FixedValueEntry') if repeat
+      reference_location, bit_offset = xtce_handle_location_in_container_in_bits(element)
+      bit_size = xtce_integer(element['sizeInBits'])
+      hex = element['binaryValue'].to_s.strip.sub(/\A0x/i, '')
+      begin
+        value = Integer(hex, 16)
+      rescue ArgumentError
+        raise "#{xtce_context(element)}: FixedValueEntry binaryValue #{element['binaryValue']} is not hex"
+      end
+      name = (element['name'] || 'FIXED_VALUE').upcase.tr(INVALID_CHARS, REPLACEMENT_CHAR)
+      unique_name = name
+      count = 1
+      while @current_packet.items[unique_name]
+        unique_name = "#{name}_#{count}"
+        count += 1
       end
 
-      item.description = type.shortDescription if type.shortDescription
-      item.states = type.states if type.states
-      set_units(item, type)
-      set_conversion(item, type, data_type)
-      set_min_max_default(item, type, data_type)
-      set_limits(item, type)
+      if bit_size <= 64
+        if value >= (2**bit_size)
+          raise "#{xtce_context(element)}: FixedValueEntry binaryValue #{element['binaryValue']} does not fit in #{bit_size} bits"
+        end
+
+        item = xtce_define_item(element, unique_name, reference_location, bit_offset, bit_size, :UINT, nil, :BIG_ENDIAN)
+        item.range = value..value
+      else
+        value = hex.hex_to_byte_string
+        unless bit_size == value.length * 8
+          raise "#{xtce_context(element)}: FixedValueEntry of #{bit_size} bits needs a binaryValue of #{bit_size / 8} bytes"
+        end
+
+        item = xtce_define_item(element, unique_name, reference_location, bit_offset, bit_size, :BLOCK, nil, :BIG_ENDIAN)
+      end
+      item.default = value
+      item.description = element['shortDescription'] if element['shortDescription']
     end
 
     def get_object_types(element)
@@ -629,12 +1372,12 @@ module OpenC3
         parameter_type = @parameter_types[parameter.parameterTypeRef]
         raise "parameterTypeRef #{parameter.parameterTypeRef} not found (parameter type lookup)" unless parameter_type
 
-        if element.name == 'ArrayParameterRefEntry'
+        if element.name == 'ArrayParameterRefEntry' || parameter_type.array_type
           array_type = parameter_type
           parameter_type = @parameter_types[array_type.arrayTypeRef]
-          raise "arrayTypeRef #{parameter.arrayTypeRef} not found (array parameter type)" unless parameter_type
+          raise "arrayTypeRef #{array_type.arrayTypeRef} not found (array parameter type)" unless parameter_type
         end
-        refName = 'parameterRef'
+        ref_name = 'parameterRef'
         object = parameter
         type = parameter_type
       else
@@ -643,65 +1386,51 @@ module OpenC3
           # XTCE 1.2 requires argumentRef on ArrayArgumentRefEntry. Older XTCE
           # (1.0/1.1) and files exported by prior COSMOS versions used parameterRef
           # here (a defect in those schemas), so accept it as a fallback.
-          refName = element['argumentRef'] ? 'argumentRef' : 'parameterRef'
-          argument = @arguments[element[refName]]
-          raise "#{refName} #{element[refName]} not found (array argument lookup)" unless argument
+          ref_name = element['argumentRef'] ? 'argumentRef' : 'parameterRef'
+        else
+          ref_name = 'argumentRef'
+        end
+        argument = @arguments[element[ref_name]]
+        raise "#{ref_name} #{element[ref_name]} not found (argument lookup)" unless argument
 
-          argument_type = @argument_types[argument.argumentTypeRef]
-          raise "argumentTypeRef #{argument.argumentTypeRef} not found (array argument type lookup)" unless argument_type
+        argument_type = @argument_types[argument.argumentTypeRef]
+        raise "argumentTypeRef #{argument.argumentTypeRef} not found (argument type lookup)" unless argument_type
 
+        if element.name == 'ArrayArgumentRefEntry' || argument_type.array_type
           array_type = argument_type
           argument_type = @argument_types[array_type.arrayTypeRef]
           raise "arrayTypeRef #{array_type.arrayTypeRef} not found (array argument element type)" unless argument_type
-        else
-          argument = @arguments[element['argumentRef']]
-          raise "argumentRef #{element['argumentRef']} not found (argument lookup)" unless argument
-
-          argument_type = @argument_types[argument.argumentTypeRef]
-          raise "argumentTypeRef #{argument.argumentTypeRef} not found (argument type lookup)" unless argument_type
-
-          refName = 'argumentRef'
         end
         object = argument
         type = argument_type
       end
 
+      if type.aggregate
+        raise "#{element[ref_name]}: COSMOS does not support aggregate types (#{type.name})"
+      end
+      if type.array_type
+        raise "#{element[ref_name]}: COSMOS does not support arrays of arrays (#{type.name})"
+      end
+
       data_type = get_data_type(type)
-      raise "Referenced Parameter/Argument has no xtce_encoding: #{element[refName]}" unless data_type
+      raise "Referenced Parameter/Argument has no xtce_encoding: #{element[ref_name]}" unless data_type
 
       return [object, type, data_type, array_type]
     end
 
-    def process_array_type(element, bit_size)
-      array_num_items = 1
-      # Need to determine dimensions
-      xtce_recurse_element(element) do |block_element|
-        if block_element.name == 'Dimension'
-          starting_index = 0
-          ending_index = 0
-          block_element.children.each do |child_element|
-            if child_element.name == 'StartingIndex'
-              child_element.children.each do |child_element2|
-                if child_element2.name == 'FixedValue'
-                  starting_index = child_element2.text.to_i
-                end
-              end
-            elsif child_element.name == 'EndingIndex'
-              child_element.children.each do |child_element2|
-                if child_element2.name == 'FixedValue'
-                  ending_index = child_element2.text.to_i
-                end
-              end
-              array_num_items *= ((ending_index - starting_index).abs + 1)
-            end
-            false # Don't recurse again
-          end
-          false # Don't recurse again
-        else
-          true # Keep recursing
-        end
+    # The array size in bits, from the entry's DimensionList or else the array type's
+    def process_array_type(element, array_type, bit_size)
+      dimension_list = element.elements.find { |child| child.name == 'DimensionList' }
+      if dimension_list
+        count, dynamic = xtce_dimensions(dimension_list)
+      else
+        count = array_type.array_count
+        dynamic = array_type.array_dynamic
       end
-      array_num_items * bit_size
+      return [0, dynamic] if dynamic
+      raise "#{xtce_context(element)}: array #{array_type.name} has no dimensions" unless count
+
+      [count * bit_size, nil]
     end
 
     def get_data_type(type)
@@ -736,75 +1465,101 @@ module OpenC3
       end
     end
 
-    def set_conversion(item, type, data_type)
-      if type.conversion && type.conversion.class == PolynomialConversion
-        if @current_cmd_or_tlm == PacketConfig::COMMAND
-          item.write_conversion = type.conversion
+    def set_conversion(item, object, type)
+      conversion = type.conversion
+      conversion = xtce_context_conversion(item, object, type, conversion) if type.context_calibrators
+      if type.time_scale || type.time_offset
+        conversion = xtce_scaled_conversion(conversion, type.time_scale || 1.0, type.time_offset || 0.0)
+      end
+      if type.time_kind == :absolute
+        # COSMOS reads a time as seconds since the UNIX epoch. Anything else is imported
+        # as the number the packet holds.
+        unix = UNIX_EPOCHS.include?(type.epoch)
+        if unix && !conversion && @current_cmd_or_tlm == PacketConfig::TELEMETRY && type.units_full == 'seconds'
+          conversion = UnixTimeConversion.new(item.name)
         else
-          item.read_conversion = type.conversion
+          reference = type.epoch ? "the #{type.epoch} epoch" : "parameter #{type.offset_from}"
+          xtce_warn("#{item.name}: COSMOS reads absolute time #{type.name} as a number of #{type.units_full || 'seconds'} " \
+                    "since #{reference}, not as a time. COSMOS times are UNIX seconds with no scale or offset.")
         end
+      end
+      return unless conversion
+
+      if @current_cmd_or_tlm == PacketConfig::COMMAND
+        item.write_conversion = conversion
+      else
+        item.read_conversion = conversion
       end
     end
 
-    def set_min_max_default(item, type, data_type)
+    def set_min_max_default(item, object, type, data_type)
       return unless @current_cmd_or_tlm == PacketConfig::COMMAND
 
+      # An Argument's initialValue overrides its type's
+      initial_value = object.initialValue || type.initialValue
       # Need to set min, max, and default
       if data_type == :INT || data_type == :UINT
         if data_type == :INT
-          item.range = (-(2**(xtce_integer(type.sizeInBits) - 1)))..((2**(xtce_integer(type.sizeInBits) - 1)) - 1)
+          minimum = -(2**(xtce_integer(type.sizeInBits) - 1))
+          maximum = (2**(xtce_integer(type.sizeInBits) - 1)) - 1
         else
-          item.range = 0..((2**xtce_integer(type.sizeInBits)) - 1)
+          minimum = 0
+          maximum = (2**xtce_integer(type.sizeInBits)) - 1
         end
-        if type.minInclusive && type.maxInclusive
-          item.range = xtce_integer(type.minInclusive)..xtce_integer(type.maxInclusive)
-        end
+        minimum = xtce_integer(type.minInclusive) if type.minInclusive
+        minimum = xtce_integer(type.minExclusive) + 1 if !type.minInclusive && type.minExclusive
+        maximum = xtce_integer(type.maxInclusive) if type.maxInclusive
+        maximum = xtce_integer(type.maxExclusive) - 1 if !type.maxInclusive && type.maxExclusive
+        item.range = minimum..maximum
         if item.array_size
           item.default = []
         else
           item.default = 0
-          if item.states && item.states[type.initialValue.to_s.upcase]
-            item.default = Integer(item.states[type.initialValue.to_s.upcase])
+          if item.states && item.states[initial_value.to_s.upcase]
+            item.default = Integer(item.states[initial_value.to_s.upcase])
           else
-            item.default = xtce_integer(type.initialValue) if type.initialValue
+            item.default = xtce_integer(initial_value) if initial_value
           end
         end
       elsif data_type == :FLOAT
         if xtce_integer(type.sizeInBits) == 32
-          item.range = -3.402823e38..3.402823e38
+          minimum = -3.402823e38
+          maximum = 3.402823e38
         else
-          item.range = -Float::MAX..Float::MAX
+          minimum = -Float::MAX
+          maximum = Float::MAX
         end
-        if type.minInclusive && type.maxInclusive
-          item.range = Float(type.minInclusive)..Float(type.maxInclusive)
-        end
+        # COSMOS ranges are inclusive. An exclusive bound on a float is used as is.
+        minimum = Float(type.minInclusive || type.minExclusive) if type.minInclusive || type.minExclusive
+        maximum = Float(type.maxInclusive || type.maxExclusive) if type.maxInclusive || type.maxExclusive
+        item.range = minimum..maximum
         if item.array_size
           item.default = []
         else
           item.default = 0.0
-          item.default = Float(type.initialValue) if type.initialValue
+          item.default = Float(initial_value) if initial_value
         end
       elsif data_type == :STRING || data_type == :BLOCK
         if item.array_size
           item.default = []
         else
-          if type.initialValue
+          if initial_value
             if data_type == :BLOCK
               # Binary initialValue is xs:hexBinary (raw hex, optional 0x prefix)
               begin
-                item.default = type.initialValue.hex_to_byte_string
+                item.default = initial_value.hex_to_byte_string
               rescue ArgumentError, TypeError => e
-                raise "#{item.name} initialValue '#{type.initialValue}' is not valid hexBinary (#{e.message})"
+                raise "#{item.name} initialValue '#{initial_value}' is not valid hexBinary (#{e.message})"
               end
-            elsif type.initialValue.upcase.start_with?("0X")
-              item.default = type.initialValue.hex_to_byte_string
+            elsif initial_value.upcase.start_with?("0X")
+              item.default = initial_value.hex_to_byte_string
             else
               # Strip the quotes COSMOS 7.2 and earlier wrote around string defaults.
               # Current exports write the value unquoted.
-              if type.initialValue[0] == '"' && type.initialValue[-1] == '"'
-                item.default = type.initialValue[1..-2]
+              if initial_value[0] == '"' && initial_value[-1] == '"'
+                item.default = initial_value[1..-2]
               else
-                item.default = type.initialValue
+                item.default = initial_value
               end
             end
           else
@@ -838,30 +1593,25 @@ module OpenC3
       return unless @current_cmd_or_tlm == PacketConfig::TELEMETRY
 
       if type.limits
-        item.limits.enabled = true
         values = {}
         values[:DEFAULT] = type.limits
         item.limits.values = values
       end
-    end
-
-    def xtce_format_attributes(element)
-      string = ''
-      element.attributes.each do |att_name, att|
-        string << "#{att.name}:#{att.value} "
+      if item.states && (type.state_colors || type.default_state_color)
+        colors = {}
+        item.states.each_key do |state|
+          color = type.state_colors&.[](state) || type.default_state_color
+          colors[state] = color if color
+        end
+        item.state_colors = colors unless colors.empty?
       end
-      if string.length > 0
-        string = '( ' + string + ')'
-      end
-      return string
-    end
+      return unless item.limits_values || item.state_colors
 
-    def xtce_recurse_element(element, &block)
-      return unless yield(element)
-
-      element.children.each do |child_element|
-        xtce_recurse_element(child_element, &block)
-      end
+      item.limits.enabled = !type.alarm_disabled
+      item.limits.persistence_setting = type.alarm_persistence if type.alarm_persistence
+      # The packet only checks the limits of items in its cache. define added this
+      # item to the cache before it had any limits, so it wasn't added.
+      @current_packet.update_limits_items_cache(item)
     end
 
     def xtce_handle_base_container(base_name, element)
@@ -906,8 +1656,11 @@ module OpenC3
       element.children.each do |child_element|
         if child_element.name == 'LocationInContainerInBits'
           child_element.children.each do |child_element2|
-            if child_element2.name == 'FixedValue'
+            case child_element2.name
+            when 'FixedValue'
               return [child_element['referenceLocation'], xtce_integer(child_element2.text)]
+            when 'DynamicValue', 'DiscreteLookupList'
+              xtce_unsupported(child_element, 'item locations that come from another item')
             end
           end
         end

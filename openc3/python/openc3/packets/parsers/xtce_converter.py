@@ -11,10 +11,14 @@
 
 import math
 import os
+import re
+from typing import Any
 
 from lxml import etree  # type: ignore[import]
 
 from openc3.conversions.polynomial_conversion import PolynomialConversion
+from openc3.conversions.segmented_polynomial_conversion import SegmentedPolynomialConversion
+from openc3.conversions.unix_time_conversion import UnixTimeConversion
 
 
 class XtceConverter:
@@ -24,11 +28,11 @@ class XtceConverter:
     # that get fetched, so these must stay http to match the namespaces OMG and W3C
     # defined. The schema location below is the only URL actually dereferenced and it
     # uses https.
-    # XTCE 1.2, matching the Ruby converter so both implementations emit the same version
-    XTCE_NAMESPACE = "http://www.omg.org/spec/XTCE/20180204"  # NOSONAR
+    # XTCE 1.3, matching the Ruby converter so both implementations emit the same version
+    XTCE_NAMESPACE = "http://www.omg.org/spec/XTCE/20250214"  # NOSONAR
     XSI_NAMESPACE = "http://www.w3.org/2001/XMLSchema-instance"  # NOSONAR
     SCHEMA_LOCATION = (
-        "http://www.omg.org/spec/XTCE/20180204 https://www.omg.org/spec/XTCE/20180204/SpaceSystem.xsd"  # NOSONAR
+        "http://www.omg.org/spec/XTCE/20250214 https://www.omg.org/spec/XTCE/20250214/SpaceSystem.xsd"  # NOSONAR
     )
 
     # IntegerRangeType declares minInclusive / maxInclusive as xs:long, so an integer
@@ -36,6 +40,163 @@ class XtceConverter:
     # FloatRangeType uses xs:double and needs no such clamp.
     XS_LONG_MIN = -9223372036854775808
     XS_LONG_MAX = 9223372036854775807
+
+    # Characters COSMOS allows in a name that XTCE's NameType forbids, and what the
+    # exporter writes in their place. The original name goes in an Alias in the COSMOS
+    # namespace, which the COSMOS importer restores.
+    INVALID_NAME_CHARS = "[]./: \t"
+    REPLACEMENT_CHAR = "_"
+    ALIAS_NAMESPACE = "COSMOS"
+    _NAME_TRANSLATION = str.maketrans(dict.fromkeys(INVALID_NAME_CHARS, REPLACEMENT_CHAR))
+
+    # The size given to a string whose length isn't known, matching the Ruby converter
+    DYNAMIC_STRING_LEN = 2048
+
+    # Data types only accessors like JSON and CBOR read. They have no binary encoding,
+    # so XTCE can't describe them and the export leaves them out.
+    NON_BINARY_DATA_TYPES = ("BOOL", "OBJECT", "ARRAY", "ANY")
+
+    # AncillaryData with this name holds a COSMOS keyword line that XTCE has no element
+    # for. The COSMOS XTCE importer applies it.
+    COSMOS_ANCILLARY_DATA_NAME = "COSMOS"
+
+    # XTCE alarm levels for the COSMOS state colors
+    STATE_COLOR_ALARM_LEVELS = {"GREEN": "normal", "YELLOW": "warning", "RED": "critical"}
+
+    NUMBER_FORMAT_BASES = {"d": "Decimal", "i": "Decimal", "u": "Decimal", "x": "Hexadecimal", "o": "Octal"}
+    NUMBER_FORMAT_NOTATIONS = {"f": "normal", "e": "scientific"}
+    FORMAT_STRING_REGEX = re.compile(r"\A([^%]*)%(0)?(\d+)?(?:\.(\d+))?([a-zA-Z])([^%]*)\Z")
+
+    @classmethod
+    def xtce_name(cls, name: str) -> str:
+        """The name XTCE allows for a COSMOS name.
+
+        Args:
+            name: A COSMOS packet or item name.
+
+        Returns:
+            The name with each character XTCE forbids replaced by an underscore.
+        """
+        return name.translate(cls._NAME_TRANSLATION)
+
+    def _to_xtce_alias(self, name: str, parent: etree._Element) -> None:
+        """Record a COSMOS name XTCE doesn't allow in an Alias in the COSMOS namespace.
+
+        The AliasSet comes before everything else the element holds.
+
+        Args:
+            name: The COSMOS name.
+            parent: The element the name belongs to.
+        """
+        if self.xtce_name(name) == name:
+            return
+        alias_set = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}AliasSet")
+        etree.SubElement(
+            alias_set, f"{{{self.XTCE_NAMESPACE}}}Alias", attrib={"nameSpace": self.ALIAS_NAMESPACE, "alias": name}
+        )
+
+    @classmethod
+    def format_string_to_number_format(cls, format_string: str, float_type: bool) -> dict[str, str] | None:
+        """The XTCE NumberFormat attributes for a COSMOS format string.
+
+        Args:
+            format_string: printf style format string, e.g. '%0.2f V'.
+            float_type: Whether the XTCE type is a float (True) or an integer (False).
+
+        Returns:
+            The NumberFormat attributes, or None if NumberFormat can't describe the
+            format string.
+        """
+        match = cls.FORMAT_STRING_REGEX.match(str(format_string))
+        if not match:
+            return None
+
+        prefix, zero, width, precision, conversion, suffix = match.groups()
+        attrs: dict[str, str] = {}
+        if float_type:
+            notation = cls.NUMBER_FORMAT_NOTATIONS.get(conversion)
+            if not notation:
+                return None
+            if notation != "normal":
+                attrs["notation"] = notation
+            if precision:
+                attrs["minimumFractionDigits"] = precision
+                attrs["maximumFractionDigits"] = precision
+            if zero and width:
+                integer_digits = int(width) - (int(precision) + 1 if precision else 0)
+                if integer_digits > 1:
+                    attrs["minimumIntegerDigits"] = str(integer_digits)
+        else:
+            base = cls.NUMBER_FORMAT_BASES.get(conversion)
+            if not base or precision is not None:
+                return None
+            # Space padding has no NumberFormat attribute
+            if width and not zero:
+                return None
+            if base != "Decimal":
+                attrs["numberBase"] = base
+            if width:
+                attrs["minimumIntegerDigits"] = width
+        if width and not zero:
+            return None
+
+        if prefix:
+            attrs["positivePrefix"] = prefix
+            attrs["negativePrefix"] = f"{prefix}-"
+        if suffix:
+            attrs["positiveSuffix"] = suffix
+            attrs["negativeSuffix"] = suffix
+        return attrs
+
+    @classmethod
+    def number_format_to_format_string(cls, number_format: dict[str, str], float_type: bool) -> str | None:
+        """The COSMOS format string for an XTCE NumberFormat.
+
+        Args:
+            number_format: The NumberFormat attributes by name.
+            float_type: Whether the XTCE type is a float (True) or an integer (False).
+
+        Returns:
+            The printf style format string, or None if there isn't one.
+        """
+        prefix = number_format.get("positivePrefix", "")
+        suffix = number_format.get("positiveSuffix", "")
+        # A format string has one prefix and suffix, for both signs
+        if number_format.get("negativePrefix", "-") != f"{prefix}-":
+            return None
+        if number_format.get("negativeSuffix", "") != suffix:
+            return None
+        if "%" in prefix or "%" in suffix:
+            return None
+        if str(number_format.get("showThousandsGrouping", "")) == "true":
+            return None
+        if number_format.get("maximumIntegerDigits"):
+            return None
+
+        integer_digits = int(number_format.get("minimumIntegerDigits", 1))
+        if float_type:
+            if number_format.get("numberBase", "Decimal") != "Decimal":
+                return None
+            notation = number_format.get("notation", "normal")
+            conversion = next((k for k, v in cls.NUMBER_FORMAT_NOTATIONS.items() if v == notation), None)
+            if not conversion:
+                return None
+            precision = number_format.get("maximumFractionDigits")
+            if precision is None and int(number_format.get("minimumFractionDigits", 0)) > 0:
+                precision = number_format.get("minimumFractionDigits")
+            spec = "%"
+            if integer_digits > 1:
+                spec += f"0{integer_digits + (int(precision) + 1 if precision else 0)}"
+            if precision:
+                spec += f".{precision}"
+            spec += conversion
+        else:
+            base = number_format.get("numberBase", "Decimal")
+            conversion = next((k for k, v in cls.NUMBER_FORMAT_BASES.items() if v == base), None)
+            if not conversion:
+                return None
+            spec = f"%0{integer_digits}{conversion}" if integer_digits > 1 else f"%{conversion}"
+        return f"{prefix}{spec}{suffix}"
 
     @classmethod
     def convert(cls, commands, telemetry, output_dir):
@@ -119,6 +280,13 @@ class XtceConverter:
             commands (dict): Command packets hash
             telemetry (dict): Telemetry packets hash
         """
+        # The packet each item is in, for finding a variable sized item's length item
+        self._item_packets: dict[int, Any] = {}
+        for packets in (commands.get(target_name, {}), telemetry.get(target_name, {})):
+            for packet in packets.values():
+                for item in packet.sorted_items:
+                    self._item_packets[id(item)] = packet
+
         # Create root element with namespaces
         nsmap = {
             "xtce": self.XTCE_NAMESPACE,
@@ -174,7 +342,8 @@ class XtceConverter:
         # ContainerSet
         container_set = etree.SubElement(tlm_meta, f"{{{self.XTCE_NAMESPACE}}}ContainerSet")
         for packet_name, packet in telemetry[target_name].items():
-            attrs = {"name": packet_name}
+            container_name = self.xtce_name(packet_name)
+            attrs = {"name": container_name}
             if packet.description:
                 attrs["shortDescription"] = packet.description
 
@@ -183,7 +352,7 @@ class XtceConverter:
             # items there is nothing to restrict, so emit a single container holding the
             # entries directly rather than an inheritance pair that says nothing.
             if packet.id_items and len(packet.id_items) > 0:
-                base_attrs = {"name": f"{packet_name}_Base", "abstract": "true"}
+                base_attrs = {"name": f"{container_name}_Base", "abstract": "true"}
                 base_container = etree.SubElement(
                     container_set,
                     f"{{{self.XTCE_NAMESPACE}}}SequenceContainer",
@@ -196,11 +365,12 @@ class XtceConverter:
                     f"{{{self.XTCE_NAMESPACE}}}SequenceContainer",
                     attrib=attrs,
                 )
+                self._to_xtce_container_header(packet_name, packet, container)
                 etree.SubElement(container, f"{{{self.XTCE_NAMESPACE}}}EntryList")
                 base_container_elem = etree.SubElement(
                     container,
                     f"{{{self.XTCE_NAMESPACE}}}BaseContainer",
-                    attrib={"containerRef": f"{packet_name}_Base"},
+                    attrib={"containerRef": f"{container_name}_Base"},
                 )
                 restriction = etree.SubElement(
                     base_container_elem,
@@ -208,7 +378,7 @@ class XtceConverter:
                 )
                 comparison_list = etree.SubElement(restriction, f"{{{self.XTCE_NAMESPACE}}}ComparisonList")
                 for item in packet.id_items:
-                    comparison_attrs = {"parameterRef": item.name, "value": str(item.id_value)}
+                    comparison_attrs = {"parameterRef": self.xtce_name(item.name), "value": str(item.id_value)}
                     # The value is the raw ID value. useCalibratedValue defaults to true, which
                     # makes the value a state name for an enumerated parameter.
                     if item.states:
@@ -224,7 +394,23 @@ class XtceConverter:
                     f"{{{self.XTCE_NAMESPACE}}}SequenceContainer",
                     attrib=attrs,
                 )
+                self._to_xtce_container_header(packet_name, packet, container)
                 self._process_entry_list(container, packet, "TELEMETRY")
+
+    def _to_xtce_container_header(self, packet_name: str, packet: Any, container: etree._Element) -> None:
+        """Add what comes before a telemetry container's entries: its alias and ALLOW_SHORT.
+
+        Args:
+            packet_name: The COSMOS packet name.
+            packet: The telemetry packet.
+            container: The SequenceContainer element.
+        """
+        self._to_xtce_alias(packet_name, container)
+        if packet.short_buffer_allowed:
+            data_set = etree.SubElement(container, f"{{{self.XTCE_NAMESPACE}}}AncillaryDataSet")
+            etree.SubElement(
+                data_set, f"{{{self.XTCE_NAMESPACE}}}AncillaryData", attrib={"name": "ALLOW_SHORT"}
+            ).text = "true"
 
     def _create_commands(self, root, commands, target_name):
         """Create command metadata in XTCE format
@@ -239,15 +425,24 @@ class XtceConverter:
 
         cmd_meta = etree.SubElement(root, f"{{{self.XTCE_NAMESPACE}}}CommandMetaData")
 
-        # ArgumentTypeSet
-        arg_type_set = etree.SubElement(cmd_meta, f"{{{self.XTCE_NAMESPACE}}}ArgumentTypeSet")
-        unique_items = self._get_unique(commands[target_name])
-        for _arg_name, arg in unique_items.items():
-            self._to_xtce_type(arg, "Argument", arg_type_set)
+        # ArgumentTypeSet. Each command gets its own argument types, named for the
+        # command like the Ruby converter does, since arguments with the same name in
+        # different commands needn't be alike. The schema requires at least one type.
+        arguments = [
+            (packet_name, item)
+            for packet_name, packet in commands[target_name].items()
+            for item in packet.sorted_items
+            if item.data_type != "DERIVED" and item.data_type not in self.NON_BINARY_DATA_TYPES
+        ]
+        if arguments:
+            arg_type_set = etree.SubElement(cmd_meta, f"{{{self.XTCE_NAMESPACE}}}ArgumentTypeSet")
+            for packet_name, arg in arguments:
+                self._to_xtce_type(arg, "Argument", arg_type_set, prefix=f"{self.xtce_name(packet_name)}_")
 
         # MetaCommandSet
         meta_cmd_set = etree.SubElement(cmd_meta, f"{{{self.XTCE_NAMESPACE}}}MetaCommandSet")
         for packet_name, packet in commands[target_name].items():
+            command_name = self.xtce_name(packet_name)
             has_id_items = bool(packet.id_items)
 
             # The ID values are ArgumentAssignments on a BaseMetaCommand, so a packet
@@ -258,44 +453,51 @@ class XtceConverter:
                 arg_and_container_parent = etree.SubElement(
                     meta_cmd_set,
                     f"{{{self.XTCE_NAMESPACE}}}MetaCommand",
-                    attrib={"name": f"{packet_name}_Base", "abstract": "true"},
+                    attrib={"name": f"{command_name}_Base", "abstract": "true"},
                 )
             else:
-                attrs = {"name": packet_name}
+                attrs = {"name": command_name}
                 if packet.description:
                     attrs["shortDescription"] = packet.description
                 arg_and_container_parent = etree.SubElement(
                     meta_cmd_set, f"{{{self.XTCE_NAMESPACE}}}MetaCommand", attrib=attrs
                 )
+                self._to_xtce_alias(packet_name, arg_and_container_parent)
 
             # ArgumentList. An empty one is not valid, so a packet of nothing but
             # DERIVED items gets none.
-            arg_items = [item for item in packet.sorted_items if item.data_type != "DERIVED"]
+            arg_items = [
+                item
+                for item in packet.sorted_items
+                if item.data_type != "DERIVED" and item.data_type not in self.NON_BINARY_DATA_TYPES
+            ]
             if arg_items:
                 arg_list = etree.SubElement(arg_and_container_parent, f"{{{self.XTCE_NAMESPACE}}}ArgumentList")
                 for item in arg_items:
-                    self._to_xtce_item(item, "Argument", arg_list)
+                    self._to_xtce_item(item, "Argument", arg_list, prefix=f"{command_name}_")
 
             # CommandContainer
             cmd_container = etree.SubElement(
                 arg_and_container_parent,
                 f"{{{self.XTCE_NAMESPACE}}}CommandContainer",
-                attrib={"name": f"{target_name}_{packet_name}_CommandContainer"},
+                attrib={"name": f"{self.xtce_name(target_name)}_{command_name}_CommandContainer"},
             )
             self._process_entry_list(cmd_container, packet, "COMMAND")
 
             if not has_id_items:
+                self._to_xtce_significance(packet, arg_and_container_parent)
                 continue
 
             # Actual MetaCommand
-            attrs = {"name": packet_name}
+            attrs = {"name": command_name}
             if packet.description:
                 attrs["shortDescription"] = packet.description
             meta_cmd = etree.SubElement(meta_cmd_set, f"{{{self.XTCE_NAMESPACE}}}MetaCommand", attrib=attrs)
+            self._to_xtce_alias(packet_name, meta_cmd)
             base_meta_cmd = etree.SubElement(
                 meta_cmd,
                 f"{{{self.XTCE_NAMESPACE}}}BaseMetaCommand",
-                attrib={"metaCommandRef": f"{packet_name}_Base"},
+                attrib={"metaCommandRef": f"{command_name}_Base"},
             )
             arg_assign_list = etree.SubElement(base_meta_cmd, f"{{{self.XTCE_NAMESPACE}}}ArgumentAssignmentList")
             for item in packet.id_items:
@@ -303,10 +505,31 @@ class XtceConverter:
                     arg_assign_list,
                     f"{{{self.XTCE_NAMESPACE}}}ArgumentAssignment",
                     attrib={
-                        "argumentName": item.name,
+                        "argumentName": self.xtce_name(item.name),
                         "argumentValue": str(item.id_value),
                     },
                 )
+            self._to_xtce_significance(packet, meta_cmd)
+
+    def _to_xtce_significance(self, packet: Any, meta_command: etree._Element) -> None:
+        """Add a command's COSMOS HAZARDOUS or RESTRICTED flag as its DefaultSignificance.
+
+        HAZARDOUS commands are XTCE critical. RESTRICTED commands, which need approval
+        when critical commanding is on, are vital.
+
+        Args:
+            packet: The command packet.
+            meta_command: The MetaCommand element, whose last child it becomes.
+        """
+        if packet.hazardous:
+            attrs = {"consequenceLevel": "critical"}
+            if packet.hazardous_description:
+                attrs["reasonForWarning"] = packet.hazardous_description
+        elif packet.restricted:
+            attrs = {"consequenceLevel": "vital"}
+        else:
+            return
+        etree.SubElement(meta_command, f"{{{self.XTCE_NAMESPACE}}}DefaultSignificance", attrib=attrs)
 
     def _get_unique(self, packets):
         """Get unique items from packets
@@ -320,7 +543,7 @@ class XtceConverter:
         unique = {}
         for _packet_name, packet in packets.items():
             for item in packet.sorted_items:
-                if item.data_type == "DERIVED":
+                if item.data_type == "DERIVED" or item.data_type in self.NON_BINARY_DATA_TYPES:
                     continue
 
                 if item.name not in unique:
@@ -354,30 +577,30 @@ class XtceConverter:
         for item in packet.sorted_items:
             if item.data_type == "DERIVED":
                 continue
+            if item.data_type in self.NON_BINARY_DATA_TYPES:
+                entry_list.append(
+                    etree.Comment(
+                        f" COSMOS {item.data_type} item {item.name} has no binary encoding and is not exported "
+                    )
+                )
+                continue
 
             # Handle arrays
-            if item.array_size:
+            if item.array_size is not None:
                 # XTCE 1.2 gives Array{Argument,Parameter}RefEntry a dedicated
                 # argumentRef / parameterRef attribute, so derive it from the type.
                 array_ref = etree.SubElement(
                     entry_list,
                     f"{{{self.XTCE_NAMESPACE}}}Array{type_name}RefEntry",
-                    attrib={f"{type_name.lower()}Ref": item.name},
+                    attrib={f"{type_name.lower()}Ref": self.xtce_name(item.name)},
                 )
                 if not packed:
                     self._set_fixed_value(array_ref, item)
 
-                dim_list = etree.SubElement(array_ref, f"{{{self.XTCE_NAMESPACE}}}DimensionList")
-                dimension = etree.SubElement(dim_list, f"{{{self.XTCE_NAMESPACE}}}Dimension")
-                start_idx = etree.SubElement(dimension, f"{{{self.XTCE_NAMESPACE}}}StartingIndex")
-                etree.SubElement(start_idx, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = "0"
-                end_idx = etree.SubElement(dimension, f"{{{self.XTCE_NAMESPACE}}}EndingIndex")
-                etree.SubElement(end_idx, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = str(
-                    self._array_ending_index(item)
-                )
+                self._to_xtce_dimension_list(item, type_name, array_ref)
             else:
                 # Regular item
-                ref_attrs = {f"{type_name.lower()}Ref": item.name}
+                ref_attrs = {f"{type_name.lower()}Ref": self.xtce_name(item.name)}
                 if packed:
                     etree.SubElement(
                         entry_list,
@@ -431,57 +654,80 @@ class XtceConverter:
             return 0
         return (item.array_size // item.bit_size) - 1
 
-    def _to_xtce_type(self, item, param_or_arg, parent):
-        """Convert item to XTCE type definition
+    def _to_xtce_dimension_list(self, item: Any, param_or_arg: str, parent: etree._Element) -> None:
+        """Add an array's single dimension.
+
+        OpenC3 only supports one-dimensional arrays, so there is one Dimension, and its
+        indices give its length. A variable sized array's ending index comes from its
+        length item: the element count - 1.
 
         Args:
-            item: Packet item
-            param_or_arg (str): "Parameter" or "Argument"
-            parent: Parent XML element
+            item: Packet item with an array_size.
+            param_or_arg: "Parameter" or "Argument".
+            parent: The array type or array entry element.
+        """
+        dim_list = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}DimensionList")
+        dimension = etree.SubElement(dim_list, f"{{{self.XTCE_NAMESPACE}}}Dimension")
+        start_idx = etree.SubElement(dimension, f"{{{self.XTCE_NAMESPACE}}}StartingIndex")
+        etree.SubElement(start_idx, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = "0"
+        end_idx = etree.SubElement(dimension, f"{{{self.XTCE_NAMESPACE}}}EndingIndex")
+        if item.variable_bit_size:
+            self._to_xtce_dynamic_value(item, param_or_arg, end_idx, item.bit_size, -1)
+        else:
+            etree.SubElement(end_idx, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = str(self._array_ending_index(item))
+
+    def _to_xtce_type(self, item: Any, param_or_arg: str, parent: etree._Element, prefix: str = "") -> None:
+        """Convert item to XTCE type definition.
+
+        Args:
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+            parent: Parent XML element.
+            prefix: Prefix for the type name, the command name for arguments.
+
+        Raises:
+            ValueError: If the item is DERIVED, which has no XTCE type.
         """
         # Convert based on data type
+        if self._unix_time(item, param_or_arg):
+            self._to_xtce_time(item, param_or_arg, parent, prefix)
+            return
         if item.data_type in ["INT", "UINT"]:
-            self._to_xtce_int(item, param_or_arg, parent)
+            self._to_xtce_int(item, param_or_arg, parent, prefix)
         elif item.data_type == "FLOAT":
-            self._to_xtce_float(item, param_or_arg, parent)
+            self._to_xtce_float(item, param_or_arg, parent, prefix)
         elif item.data_type == "STRING":
-            self._to_xtce_string(item, param_or_arg, parent, "String")
+            self._to_xtce_string(item, param_or_arg, parent, "String", prefix)
         elif item.data_type == "BLOCK":
-            self._to_xtce_string(item, param_or_arg, parent, "Binary")
+            self._to_xtce_string(item, param_or_arg, parent, "Binary", prefix)
         elif item.data_type == "DERIVED":
             raise ValueError("DERIVED data type not supported in XTCE")
 
         # Handle arrays
-        if item.array_size:
-            attrs = {"name": f"{item.name}_ArrayType"}
+        if item.array_size is not None:
+            attrs = {"name": f"{prefix}{self.xtce_name(item.name)}_ArrayType"}
             if item.description:
                 attrs["shortDescription"] = item.description
-            attrs["arrayTypeRef"] = f"{item.name}_Type"
+            attrs["arrayTypeRef"] = f"{prefix}{self.xtce_name(item.name)}_Type"
             # XTCE 1.2 replaced the numberOfDimensions attribute with a required
-            # DimensionList. OpenC3 only supports one-dimensional arrays, which is a
-            # single Dimension; the indices give that dimension's length, not the
-            # number of dimensions.
+            # DimensionList
             array_type = etree.SubElement(
                 parent,
                 f"{{{self.XTCE_NAMESPACE}}}Array{param_or_arg}Type",
                 attrib=attrs,
             )
-            dim_list = etree.SubElement(array_type, f"{{{self.XTCE_NAMESPACE}}}DimensionList")
-            dimension = etree.SubElement(dim_list, f"{{{self.XTCE_NAMESPACE}}}Dimension")
-            start_idx = etree.SubElement(dimension, f"{{{self.XTCE_NAMESPACE}}}StartingIndex")
-            etree.SubElement(start_idx, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = "0"
-            end_idx = etree.SubElement(dimension, f"{{{self.XTCE_NAMESPACE}}}EndingIndex")
-            etree.SubElement(end_idx, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = str(self._array_ending_index(item))
+            self._to_xtce_dimension_list(item, param_or_arg, array_type)
 
-    def _to_xtce_int(self, item, param_or_arg, parent):
-        """Convert integer item to XTCE
+    def _to_xtce_int(self, item: Any, param_or_arg: str, parent: etree._Element, prefix: str = "") -> None:
+        """Convert integer item to XTCE.
 
         Args:
-            item: Packet item
-            param_or_arg (str): "Parameter" or "Argument"
-            parent: Parent XML element
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+            parent: Parent XML element.
+            prefix: Prefix for the type name, the command name for arguments.
         """
-        attrs = {"name": f"{item.name}_Type"}
+        attrs = {"name": f"{prefix}{self.xtce_name(item.name)}_Type"}
         if item.default and item.array_size is None:
             attrs["initialValue"] = str(item.default)
         if item.description:
@@ -505,6 +751,7 @@ class XtceConverter:
                 f"{{{self.XTCE_NAMESPACE}}}Enumerated{param_or_arg}Type",
                 attrib=attrs,
             )
+            self._to_xtce_ancillary_data(item, param_or_arg, enum_type)
             self._to_xtce_units(item, enum_type)
             enum_encoding = etree.SubElement(
                 enum_type,
@@ -521,19 +768,23 @@ class XtceConverter:
                     f"{{{self.XTCE_NAMESPACE}}}Enumeration",
                     attrib={"value": str(state_value), "label": state_name},
                 )
+            if param_or_arg == "Parameter":
+                self._to_xtce_state_alarms(item, enum_type)
         else:
-            # Check for polynomial conversion
-            has_poly_conversion = (item.read_conversion and isinstance(item.read_conversion, PolynomialConversion)) or (
-                item.write_conversion and isinstance(item.write_conversion, PolynomialConversion)
-            )
+            has_poly_conversion = self._native_calibrator(item, param_or_arg) is not None
 
             if has_poly_conversion:
                 type_string = f"Float{param_or_arg}Type"
             else:
                 type_string = f"Integer{param_or_arg}Type"
                 attrs["signed"] = "true" if signed else "false"
+                # An integer initialValue is an xs:long (for arguments too since XTCE 1.3),
+                # so a 64-bit unsigned default above XS_LONG_MAX cannot be written
+                if isinstance(item.default, int) and not self.XS_LONG_MIN <= item.default <= self.XS_LONG_MAX:
+                    attrs.pop("initialValue", None)
 
             int_type = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}{type_string}", attrib=attrs)
+            self._to_xtce_ancillary_data(item, param_or_arg, int_type)
             self._to_xtce_units(item, int_type)
 
             encoding_elem = etree.SubElement(
@@ -542,35 +793,34 @@ class XtceConverter:
                 attrib={"sizeInBits": str(item.bit_size), "encoding": encoding},
             )
             self._to_xtce_endianness(item, encoding_elem)
-            if has_poly_conversion:
-                self._to_xtce_conversion(item, encoding_elem)
+            self._to_xtce_conversion(item, param_or_arg, encoding_elem)
 
-            # ValidRange comes first: it's on IntegerDataType while DefaultAlarm is on
-            # the extending Integer{Parameter,Argument}Type, and the XSD requires the
-            # base type's elements before the extension's.
+            # ToString and ValidRange come first: they're on IntegerDataType while
+            # DefaultAlarm is on the extending Integer{Parameter,Argument}Type, and the
+            # XSD requires the base type's elements before the extension's.
+            self._to_xtce_number_format(item, param_or_arg, int_type)
             self._to_xtce_valid_range(item, param_or_arg, int_type)
-            self._to_xtce_limits(item, int_type)
+            if param_or_arg == "Parameter":
+                self._to_xtce_limits(item, int_type)
 
-    def _to_xtce_float(self, item, param_or_arg, parent):
-        """Convert float item to XTCE
+    def _to_xtce_float(self, item: Any, param_or_arg: str, parent: etree._Element, prefix: str = "") -> None:
+        """Convert float item to XTCE.
 
         Args:
-            item: Packet item
-            param_or_arg (str): "Parameter" or "Argument"
-            parent: Parent XML element
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+            parent: Parent XML element.
+            prefix: Prefix for the type name, the command name for arguments.
         """
-        attrs = {"name": f"{item.name}_Type", "sizeInBits": str(item.bit_size)}
+        attrs = {"name": f"{prefix}{self.xtce_name(item.name)}_Type", "sizeInBits": str(item.bit_size)}
         if item.default and item.array_size is None:
             attrs["initialValue"] = str(item.default)
         if item.description:
             attrs["shortDescription"] = item.description
 
         float_type = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}Float{param_or_arg}Type", attrib=attrs)
+        self._to_xtce_ancillary_data(item, param_or_arg, float_type)
         self._to_xtce_units(item, float_type)
-
-        has_poly_conversion = (item.read_conversion and isinstance(item.read_conversion, PolynomialConversion)) or (
-            item.write_conversion and isinstance(item.write_conversion, PolynomialConversion)
-        )
 
         encoding_elem = etree.SubElement(
             float_type,
@@ -578,23 +828,62 @@ class XtceConverter:
             attrib={"sizeInBits": str(item.bit_size), "encoding": "IEEE754_1985"},
         )
         self._to_xtce_endianness(item, encoding_elem)
-        if has_poly_conversion:
-            self._to_xtce_conversion(item, encoding_elem)
+        self._to_xtce_conversion(item, param_or_arg, encoding_elem)
 
-        # ValidRange before DefaultAlarm, same base / extension ordering as the int type
+        # ToString and ValidRange before DefaultAlarm, same base / extension ordering
+        # as the int type
+        self._to_xtce_number_format(item, param_or_arg, float_type)
         self._to_xtce_valid_range(item, param_or_arg, float_type)
-        self._to_xtce_limits(item, float_type)
+        if param_or_arg == "Parameter":
+            self._to_xtce_limits(item, float_type)
 
-    def _to_xtce_string(self, item, param_or_arg, parent, string_or_binary):
-        """Convert string/binary item to XTCE
+    def _to_xtce_time(self, item: Any, param_or_arg: str, parent: etree._Element, prefix: str = "") -> None:
+        """Convert an item holding UNIX seconds, converted to a time, to an XTCE absolute time.
 
         Args:
-            item: Packet item
-            param_or_arg (str): "Parameter" or "Argument"
-            parent: Parent XML element
-            string_or_binary (str): "String" or "Binary"
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+            parent: Parent XML element.
+            prefix: Prefix for the type name, the command name for arguments.
         """
-        attrs = {"name": f"{item.name}_Type"}
+        attrs = {"name": f"{prefix}{self.xtce_name(item.name)}_Type"}
+        if item.description:
+            attrs["shortDescription"] = item.description
+        time_type = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}AbsoluteTime{param_or_arg}Type", attrib=attrs)
+        self._to_xtce_ancillary_data(item, param_or_arg, time_type)
+        encoding = etree.SubElement(time_type, f"{{{self.XTCE_NAMESPACE}}}Encoding", attrib={"units": "seconds"})
+        if item.data_type == "FLOAT":
+            data_encoding = etree.SubElement(
+                encoding,
+                f"{{{self.XTCE_NAMESPACE}}}FloatDataEncoding",
+                attrib={"sizeInBits": str(item.bit_size), "encoding": "IEEE754_1985"},
+            )
+        else:
+            data_encoding = etree.SubElement(
+                encoding,
+                f"{{{self.XTCE_NAMESPACE}}}IntegerDataEncoding",
+                attrib={
+                    "sizeInBits": str(item.bit_size),
+                    "encoding": "twosComplement" if item.data_type == "INT" else "unsigned",
+                },
+            )
+        self._to_xtce_endianness(item, data_encoding)
+        reference_time = etree.SubElement(time_type, f"{{{self.XTCE_NAMESPACE}}}ReferenceTime")
+        etree.SubElement(reference_time, f"{{{self.XTCE_NAMESPACE}}}Epoch").text = "UNIX"
+
+    def _to_xtce_string(
+        self, item: Any, param_or_arg: str, parent: etree._Element, string_or_binary: str, prefix: str = ""
+    ) -> None:
+        """Convert string/binary item to XTCE.
+
+        Args:
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+            parent: Parent XML element.
+            string_or_binary: "String" or "Binary".
+            prefix: Prefix for the type name, the command name for arguments.
+        """
+        attrs = {"name": f"{prefix}{self.xtce_name(item.name)}_Type"}
         if string_or_binary == "String":
             attrs["characterWidth"] = "8"
 
@@ -634,36 +923,58 @@ class XtceConverter:
             f"{{{self.XTCE_NAMESPACE}}}{string_or_binary}{param_or_arg}Type",
             attrib=attrs,
         )
+        self._to_xtce_ancillary_data(item, param_or_arg, str_type)
         self._to_xtce_units(item, str_type)
 
+        # An array's elements are fixed size: the array itself is what varies
+        variable = item.variable_bit_size and item.array_size is None
         if string_or_binary == "String":
             encoding_elem = etree.SubElement(
                 str_type,
                 f"{{{self.XTCE_NAMESPACE}}}StringDataEncoding",
                 attrib={"encoding": "UTF-8"},
             )
-            size_in_bits = etree.SubElement(encoding_elem, f"{{{self.XTCE_NAMESPACE}}}SizeInBits")
-            fixed = etree.SubElement(size_in_bits, f"{{{self.XTCE_NAMESPACE}}}Fixed")
-            etree.SubElement(fixed, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = str(item.bit_size)
+            if variable:
+                # The length item gives the size and the string ends at its first zero byte
+                variable_elem = etree.SubElement(
+                    encoding_elem,
+                    f"{{{self.XTCE_NAMESPACE}}}Variable",
+                    attrib={"maxSizeInBits": str(self._variable_string_max_bits(item))},
+                )
+                self._to_xtce_dynamic_value(item, param_or_arg, variable_elem, 1)
+                etree.SubElement(variable_elem, f"{{{self.XTCE_NAMESPACE}}}TerminationChar").text = "00"
+            else:
+                size_in_bits = etree.SubElement(encoding_elem, f"{{{self.XTCE_NAMESPACE}}}SizeInBits")
+                fixed = etree.SubElement(size_in_bits, f"{{{self.XTCE_NAMESPACE}}}Fixed")
+                etree.SubElement(fixed, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = str(item.bit_size)
         else:
             encoding_elem = etree.SubElement(str_type, f"{{{self.XTCE_NAMESPACE}}}BinaryDataEncoding")
             size_in_bits = etree.SubElement(encoding_elem, f"{{{self.XTCE_NAMESPACE}}}SizeInBits")
-            etree.SubElement(size_in_bits, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = str(item.bit_size)
+            if variable:
+                self._to_xtce_dynamic_value(item, param_or_arg, size_in_bits, 1)
+            else:
+                etree.SubElement(size_in_bits, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = str(item.bit_size)
 
-    def _to_xtce_item(self, item, param_or_arg, parent):
-        """Create XTCE item reference
+    def _to_xtce_item(self, item: Any, param_or_arg: str, parent: etree._Element, prefix: str = "") -> None:
+        """Create XTCE item reference.
 
         Args:
-            item: Packet item
-            param_or_arg (str): "Parameter" or "Argument"
-            parent: Parent XML element
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+            parent: Parent XML element.
+            prefix: Prefix of the item's type name, the command name for arguments.
         """
-        type_ref = f"{item.name}_ArrayType" if item.array_size else f"{item.name}_Type"
-        etree.SubElement(
+        type_ref = (
+            f"{prefix}{self.xtce_name(item.name)}_ArrayType"
+            if item.array_size is not None
+            else f"{prefix}{self.xtce_name(item.name)}_Type"
+        )
+        element = etree.SubElement(
             parent,
             f"{{{self.XTCE_NAMESPACE}}}{param_or_arg}",
-            attrib={"name": item.name, f"{param_or_arg.lower()}TypeRef": type_ref},
+            attrib={"name": self.xtce_name(item.name), f"{param_or_arg.lower()}TypeRef": type_ref},
         )
+        self._to_xtce_alias(item.name, element)
 
     def _to_xtce_units(self, item, parent):
         """Add units to XTCE type
@@ -693,23 +1004,81 @@ class XtceConverter:
         if item.endianness == "LITTLE_ENDIAN" and item.bit_size > 8:
             encoding.set("byteOrder", "leastSignificantByteFirst")
 
-    def _to_xtce_conversion(self, item, parent):
-        """Add conversion to XTCE type
+    def _native_calibrator(self, item: Any, param_or_arg: str) -> Any:
+        """The conversion XTCE can hold as the item's calibrator.
+
+        That is a polynomial, or for a parameter a segmented polynomial, which becomes
+        context calibrators that compare the parameter's own raw value.
 
         Args:
-            item: Packet item
-            parent: Parent XML element
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+
+        Returns:
+            The PolynomialConversion or SegmentedPolynomialConversion, or None.
         """
-        conversion = item.read_conversion if item.read_conversion else item.write_conversion
-        if conversion and isinstance(conversion, PolynomialConversion):
+        conversion = item.read_conversion or item.write_conversion
+        if type(conversion) is PolynomialConversion:
+            return conversion
+        if (
+            type(conversion) is SegmentedPolynomialConversion
+            and param_or_arg == "Parameter"
+            and item.read_conversion is conversion
+        ):
+            return conversion
+        return None
+
+    def _to_xtce_polynomial(self, coeffs: Any, parent: etree._Element) -> None:
+        """Add a PolynomialCalibrator.
+
+        Args:
+            coeffs: The coefficients, lowest exponent first.
+            parent: The element to hold the calibrator.
+        """
+        poly_cal = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}PolynomialCalibrator")
+        for index, coeff in enumerate(coeffs):
+            etree.SubElement(
+                poly_cal,
+                f"{{{self.XTCE_NAMESPACE}}}Term",
+                attrib={"coefficient": str(float(coeff)), "exponent": str(index)},
+            )
+
+    def _to_xtce_conversion(self, item: Any, param_or_arg: str, parent: etree._Element) -> None:
+        """Add the item's calibrator to its DataEncoding.
+
+        Args:
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+            parent: The DataEncoding element.
+        """
+        conversion = self._native_calibrator(item, param_or_arg)
+        if type(conversion) is PolynomialConversion:
             calibrator = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}DefaultCalibrator")
-            poly_cal = etree.SubElement(calibrator, f"{{{self.XTCE_NAMESPACE}}}PolynomialCalibrator")
-            for index, coeff in enumerate(conversion.coeffs):
+            self._to_xtce_polynomial(conversion.coeffs, calibrator)
+        elif type(conversion) is SegmentedPolynomialConversion:
+            # COSMOS uses the segment with the highest lower bound at or below the raw
+            # value and the lowest segment below them all. XTCE uses the first context
+            # that matches, so the contexts go from the highest bound down, and the
+            # default calibrator is the lowest segment.
+            segments = sorted(conversion.segments, key=lambda segment: -segment.lower_bound)
+            calibrator = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}DefaultCalibrator")
+            self._to_xtce_polynomial(segments[-1].coeffs, calibrator)
+            context_list = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}ContextCalibratorList")
+            for segment in segments:
+                context = etree.SubElement(context_list, f"{{{self.XTCE_NAMESPACE}}}ContextCalibrator")
+                match = etree.SubElement(context, f"{{{self.XTCE_NAMESPACE}}}ContextMatch")
                 etree.SubElement(
-                    poly_cal,
-                    f"{{{self.XTCE_NAMESPACE}}}Term",
-                    attrib={"coefficient": str(coeff), "exponent": str(index)},
+                    match,
+                    f"{{{self.XTCE_NAMESPACE}}}Comparison",
+                    attrib={
+                        "parameterRef": self.xtce_name(item.name),
+                        "useCalibratedValue": "false",
+                        "comparisonOperator": ">=",
+                        "value": str(float(segment.lower_bound)),
+                    },
                 )
+                segment_calibrator = etree.SubElement(context, f"{{{self.XTCE_NAMESPACE}}}Calibrator")
+                self._to_xtce_polynomial(segment.coeffs, segment_calibrator)
 
     def _to_xtce_valid_range(self, item, param_or_arg, parent):
         """Add the item minimum / maximum as an XTCE ValidRange
@@ -740,29 +1109,286 @@ class XtceConverter:
             range_set = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}ValidRangeSet")
             etree.SubElement(range_set, f"{{{self.XTCE_NAMESPACE}}}ValidRange", attrib=attrs)
 
-    def _to_xtce_limits(self, item, parent):
-        """Add limits to XTCE type
+    def _alarm_attributes(self, item: Any) -> dict[str, str]:
+        """The DefaultAlarm attributes for an item's persistence and enabled flag.
 
         Args:
-            item: Packet item
-            parent: Parent XML element
+            item: Packet item.
+
+        Returns:
+            The attributes, minViolations and disabled, that differ from the defaults.
         """
-        if not item.limits or not item.limits.values:
+        attrs = {}
+        persistence = item.limits.persistence_setting
+        if persistence and persistence != 1:
+            attrs["minViolations"] = str(persistence)
+        if not item.limits.enabled:
+            attrs["disabled"] = "true"
+        return attrs
+
+    def _to_xtce_limits(self, item: Any, parent: etree._Element) -> None:
+        """Add the DEFAULT limits set as static alarm ranges.
+
+        COSMOS's operational (green) range and other limits sets have no XTCE form, so
+        they go in COSMOS AncillaryData.
+
+        Args:
+            item: Packet item.
+            parent: Parent XML element.
+        """
+        limits_values = (item.limits_values or {}).get("DEFAULT")
+        if not limits_values:
             return
 
-        for limits_set, limits_values in item.limits.values.items():
-            if limits_set == "DEFAULT":
-                alarm = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}DefaultAlarm")
-                ranges = etree.SubElement(alarm, f"{{{self.XTCE_NAMESPACE}}}StaticAlarmRanges")
-                # Undefined (None) limits are left out to create one sided ranges
-                for range_name, low, high in [
-                    ("WarningRange", limits_values[1], limits_values[2]),
-                    ("CriticalRange", limits_values[0], limits_values[3]),
-                ]:
-                    attrib = {}
-                    if low is not None:
-                        attrib["minInclusive"] = str(low)
-                    if high is not None:
-                        attrib["maxInclusive"] = str(high)
-                    if attrib:
-                        etree.SubElement(ranges, f"{{{self.XTCE_NAMESPACE}}}{range_name}", attrib=attrib)
+        alarm = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}DefaultAlarm", attrib=self._alarm_attributes(item))
+        ranges = etree.SubElement(alarm, f"{{{self.XTCE_NAMESPACE}}}StaticAlarmRanges")
+        # Undefined (None) limits are left out to create one sided ranges
+        for range_name, low, high in [
+            ("WarningRange", limits_values[1], limits_values[2]),
+            ("CriticalRange", limits_values[0], limits_values[3]),
+        ]:
+            attrib = {}
+            if low is not None:
+                attrib["minInclusive"] = str(low)
+            if high is not None:
+                attrib["maxInclusive"] = str(high)
+            if attrib:
+                etree.SubElement(ranges, f"{{{self.XTCE_NAMESPACE}}}{range_name}", attrib=attrib)
+
+    def _to_xtce_state_alarms(self, item: Any, parent: etree._Element) -> None:
+        """Add an item's state colors as an enumeration alarm.
+
+        Args:
+            item: Packet item.
+            parent: The EnumeratedParameterType element.
+        """
+        if not item.state_colors:
+            return
+        alarm = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}DefaultAlarm", attrib=self._alarm_attributes(item))
+        alarm_list = etree.SubElement(alarm, f"{{{self.XTCE_NAMESPACE}}}EnumerationAlarmList")
+        for state_name, color in item.state_colors.items():
+            etree.SubElement(
+                alarm_list,
+                f"{{{self.XTCE_NAMESPACE}}}EnumerationAlarm",
+                attrib={"alarmLevel": self.STATE_COLOR_ALARM_LEVELS[color], "enumerationLabel": state_name},
+            )
+
+    def _unix_time(self, item: Any, param_or_arg: str) -> bool:
+        """Whether a parameter converts its own raw seconds to a UNIX time.
+
+        Args:
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+
+        Returns:
+            True if the item is an XTCE absolute time with the UNIX epoch.
+        """
+        conversion = item.read_conversion
+        return (
+            param_or_arg == "Parameter"
+            and type(conversion) is UnixTimeConversion
+            and str(conversion.seconds_item_name).upper() == item.name
+            and conversion.microseconds_item_name is None
+            and conversion.seconds_type == "RAW"
+            and item.data_type in ("INT", "UINT", "FLOAT")
+            and item.array_size is None
+        )
+
+    def _xtce_float_type(self, item: Any, param_or_arg: str) -> bool:
+        """Whether the item's XTCE type is a float, which decides its NumberFormat.
+
+        Args:
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+
+        Returns:
+            True for a float type.
+        """
+        return item.data_type == "FLOAT" or self._native_calibrator(item, param_or_arg) is not None
+
+    def _exact_number_format(self, item: Any, param_or_arg: str) -> bool:
+        """Whether the item's format string reads back the same from an XTCE NumberFormat.
+
+        Args:
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+
+        Returns:
+            True if the NumberFormat holds the whole format string.
+        """
+        if not item.format_string:
+            return False
+        # Only Integer and Float types have a ToString
+        if item.states or self._unix_time(item, param_or_arg) or item.data_type not in ("INT", "UINT", "FLOAT"):
+            return False
+        float_type = self._xtce_float_type(item, param_or_arg)
+        attrs = self.format_string_to_number_format(item.format_string, float_type)
+        return attrs is not None and self.number_format_to_format_string(attrs, float_type) == item.format_string
+
+    def _to_xtce_number_format(self, item: Any, param_or_arg: str, parent: etree._Element) -> None:
+        """Add the item's format string as a ToString NumberFormat, where it has one.
+
+        Args:
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+            parent: The Integer or Float type element.
+        """
+        if not item.format_string or item.states or item.data_type not in ("INT", "UINT", "FLOAT"):
+            return
+        attrs = self.format_string_to_number_format(item.format_string, self._xtce_float_type(item, param_or_arg))
+        if attrs is None:
+            return
+        to_string = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}ToString")
+        etree.SubElement(to_string, f"{{{self.XTCE_NAMESPACE}}}NumberFormat", attrib=attrs)
+
+    @staticmethod
+    def _config_quote(value: Any) -> str:
+        """Quote a COSMOS configuration parameter if it needs it.
+
+        Args:
+            value: The parameter.
+
+        Returns:
+            The parameter as it goes in a configuration line.
+        """
+        value = str(value)
+        if value and not re.search(r"[\s\"'#]", value):
+            return value
+        return f"'{value}'" if '"' in value else f'"{value}"'
+
+    def _cosmos_lines(self, item: Any, param_or_arg: str) -> list[str]:
+        """COSMOS keyword lines for the item settings XTCE has no element for.
+
+        Args:
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+
+        Returns:
+            The keyword lines, for COSMOS AncillaryData.
+        """
+        lines = []
+        if param_or_arg == "Parameter" and item.limits_values:
+            persistence = item.limits.persistence_setting or 1
+            enabled = "ENABLED" if item.limits.enabled else "DISABLED"
+            for limits_set, values in item.limits_values.items():
+                # The DEFAULT set is an XTCE alarm unless it has an operational (green) range
+                if limits_set == "DEFAULT" and len([v for v in values if v is not None]) <= 4:
+                    continue
+                lines.append(f"LIMITS {limits_set} {persistence} {enabled} {' '.join(str(v) for v in values)}")
+        if item.format_string and not self._exact_number_format(item, param_or_arg):
+            lines.append(f"FORMAT_STRING {self._config_quote(item.format_string)}")
+        native = self._native_calibrator(item, param_or_arg)
+        for conversion, read_or_write in [(item.read_conversion, "READ"), (item.write_conversion, "WRITE")]:
+            if type(conversion) is not SegmentedPolynomialConversion or native is conversion:
+                continue
+            for segment in conversion.segments:
+                coeffs = " ".join(str(coeff) for coeff in segment.coeffs)
+                lines.append(f"SEG_POLY_{read_or_write}_CONVERSION {segment.lower_bound} {coeffs}")
+        if item.states and (item.hazardous or item.messages_disabled):
+            for state_name, state_value in item.states.items():
+                if item.hazardous and state_name in item.hazardous:
+                    line = f"STATE {self._config_quote(state_name)} {self._config_quote(state_value)} HAZARDOUS"
+                    description = item.hazardous[state_name]
+                    if description:
+                        line += f" {self._config_quote(description)}"
+                    lines.append(line)
+                elif item.messages_disabled and item.messages_disabled.get(state_name):
+                    lines.append(
+                        f"STATE {self._config_quote(state_name)} {self._config_quote(state_value)} DISABLE_MESSAGES"
+                    )
+        return lines
+
+    def _to_xtce_ancillary_data(self, item: Any, param_or_arg: str, parent: etree._Element) -> None:
+        """Add COSMOS AncillaryData, which comes before everything else a type holds.
+
+        Args:
+            item: Packet item.
+            param_or_arg: "Parameter" or "Argument".
+            parent: The type element.
+        """
+        lines = self._cosmos_lines(item, param_or_arg)
+        if not lines:
+            return
+        data_set = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}AncillaryDataSet")
+        for line in lines:
+            etree.SubElement(
+                data_set, f"{{{self.XTCE_NAMESPACE}}}AncillaryData", attrib={"name": self.COSMOS_ANCILLARY_DATA_NAME}
+            ).text = line
+
+    @staticmethod
+    def _xtce_number(value: float) -> str:
+        """Write a number without a fractional part as an integer.
+
+        Args:
+            value: The number.
+
+        Returns:
+            Its XML text.
+        """
+        return str(int(value)) if value == int(value) else str(value)
+
+    def _to_xtce_dynamic_value(
+        self, item: Any, param_or_arg: str, parent: etree._Element, unit_bits: int, intercept_adjust: int = 0
+    ) -> None:
+        """Add the size of a variable sized item from its length item.
+
+        The DynamicValue's LinearAdjustment turns the length into a count of
+        unit_bits sized units.
+
+        Args:
+            item: Packet item with a variable_bit_size.
+            param_or_arg: "Parameter" or "Argument".
+            parent: The element to hold the DynamicValue.
+            unit_bits: Bits in one unit of the size.
+            intercept_adjust: Added to the intercept, -1 for an array's ending index.
+        """
+        variable = item.variable_bit_size
+        slope = self._xtce_number(variable["length_bits_per_count"] / unit_bits)
+        intercept = self._xtce_number(variable["length_value_bit_offset"] / unit_bits + intercept_adjust)
+        dynamic = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}DynamicValue")
+        if param_or_arg == "Argument":
+            etree.SubElement(
+                dynamic,
+                f"{{{self.XTCE_NAMESPACE}}}ArgumentInstanceRef",
+                attrib={"argumentRef": self.xtce_name(variable["length_item_name"])},
+            )
+        else:
+            etree.SubElement(
+                dynamic,
+                f"{{{self.XTCE_NAMESPACE}}}ParameterInstanceRef",
+                attrib={"parameterRef": self.xtce_name(variable["length_item_name"])},
+            )
+        if slope != "1" or intercept != "0":
+            etree.SubElement(
+                dynamic,
+                f"{{{self.XTCE_NAMESPACE}}}LinearAdjustment",
+                attrib={"slope": slope, "intercept": intercept},
+            )
+
+    def _variable_string_max_bits(self, item: Any) -> int:
+        """The most bits a variable sized string can have.
+
+        Args:
+            item: Packet item with a variable_bit_size.
+
+        Returns:
+            The size from the largest value its length item holds, or
+            DYNAMIC_STRING_LEN if that isn't known.
+        """
+        variable = item.variable_bit_size
+        packet = self._item_packets.get(id(item))
+        length_item = packet.items.get(variable["length_item_name"]) if packet else None
+        if (
+            length_item is not None
+            and length_item.data_type in ("INT", "UINT")
+            and not length_item.read_conversion
+            and length_item.bit_size > 0
+        ):
+            if length_item.data_type == "UINT":
+                max_count = 2**length_item.bit_size - 1
+            else:
+                max_count = 2 ** (length_item.bit_size - 1) - 1
+            bits = max_count * variable["length_bits_per_count"] + variable["length_value_bit_offset"]
+            if 0 < bits <= self.XS_LONG_MAX:
+                return bits
+        return self.DYNAMIC_STRING_LEN

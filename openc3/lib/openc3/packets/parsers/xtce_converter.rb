@@ -20,7 +20,10 @@ require 'openc3/packets/parsers/xtce_parser'
 require 'fileutils'
 
 DYNAMIC_STRING_LEN = 2048
-INVALID_CHARS = '[]./'
+# Characters the XTCE NameType does not allow: the '/', '.', '[' and ']' path syntax,
+# ':' (reserved for alias namespaces) and space, which XTCE 1.2 already forbids, plus
+# tab, which XTCE 1.3 adds.
+INVALID_CHARS = "[]./: \t"
 REPLACEMENT_CHAR = '_'
 ALIAS_NAMESPACE = 'COSMOS'
 
@@ -30,17 +33,29 @@ ALIAS_NAMESPACE = 'COSMOS'
 XS_LONG_MIN = -9223372036854775808
 XS_LONG_MAX = 9223372036854775807
 COSMOS_NATIVE_DERIVED_ITEMS = ['PACKET_TIMESECONDS', 'PACKET_TIMEFORMATTED', 'RECEIVED_TIMESECONDS', 'RECEIVED_TIMEFORMATTED', 'RECEIVED_COUNT']
+# Data types only accessors like JSON and CBOR read. They have no binary encoding, so
+# XTCE can't describe them and the export leaves them out.
+XTCE_NON_BINARY_DATA_TYPES = [:BOOL, :OBJECT, :ARRAY, :ANY]
 
 module OpenC3
   class XtceConverter
     attr_accessor :current_target_name
 
-    # The namespace COSMOS exports. Files declaring an older namespace still import.
     XTCE_1_2_NAMESPACE = 'http://www.omg.org/spec/XTCE/20180204'
+    XTCE_1_3_NAMESPACE = 'http://www.omg.org/spec/XTCE/20250214'
+    # The namespace COSMOS exports. Files declaring an older namespace still import.
+    XTCE_NAMESPACE = XTCE_1_3_NAMESPACE
+    SCHEMA_LOCATION = "#{XTCE_NAMESPACE} https://www.omg.org/spec/XTCE/20250214/SpaceSystem.xsd"
     # The OMG schemas are vendored here and validation reads them from disk, so it works
     # air gapped. The omg.org URL the files declare in schemaLocation is never fetched.
     SCHEMA_DIR = File.join(PATH, 'data', 'xtce_schemas')
-    SCHEMA_FILE = File.join(SCHEMA_DIR, 'SpaceSystem_20180204.xsd')
+    # The XTCE versions COSMOS can validate, keyed by the namespace a file declares
+    XTCE_VERSIONS = {
+      XTCE_1_2_NAMESPACE => { version: '1.2', schema_file: File.join(SCHEMA_DIR, 'SpaceSystem_20180204.xsd') },
+      XTCE_1_3_NAMESPACE => { version: '1.3', schema_file: File.join(SCHEMA_DIR, 'SpaceSystem_20250214.xsd') },
+    }.freeze
+    # The schema of the version COSMOS exports
+    SCHEMA_FILE = XTCE_VERSIONS[XTCE_NAMESPACE][:schema_file]
 
     # The XTCE namespace an existing .xtce file declares on its root element
     #
@@ -50,18 +65,31 @@ module OpenC3
       Nokogiri::XML(File.read(filename)).root&.namespace&.href
     end
 
-    # Validate an .xtce file against the vendored OMG XTCE 1.2 schema
+    # The XTCE version a namespace stands for
     #
-    # Only meaningful for files declaring XTCE_1_2_NAMESPACE. XTCE 1.0 / 1.1 files
-    # import fine but report errors against this schema, so check xtce_namespace first.
+    # @param namespace [String, nil] An XTCE namespace, as returned by xtce_namespace
+    # @return [String, nil] The version (e.g. '1.3'), or nil if COSMOS has no schema for it
+    def self.xtce_version(namespace)
+      XTCE_VERSIONS.dig(namespace, :version)
+    end
+
+    # Validate an .xtce file against the vendored OMG schema for the XTCE version it
+    # declares: 1.2 files against the 1.2 schema and 1.3 files against the 1.3 schema.
+    #
+    # Files declaring any other namespace are measured against the schema COSMOS exports
+    # and so report errors. XTCE 1.0 / 1.1 files import fine regardless, so check
+    # xtce_version first.
     #
     # @param filename [String] Path to a .xtce file
     # @return [Array<String>] Validation error messages, empty when the file is valid
     def self.schema_errors(filename)
+      doc = Nokogiri::XML(File.read(filename))
+      schema_file = XTCE_VERSIONS.dig(doc.root&.namespace&.href, :schema_file) || SCHEMA_FILE
+      @schemas ||= {}
       # File.open, not File.read: the schema imports xml.xsd relative to itself, which
       # Nokogiri can only resolve from the IO's path
-      @schema ||= File.open(SCHEMA_FILE) { |f| Nokogiri::XML::Schema(f) }
-      @schema.validate(Nokogiri::XML(File.read(filename))).map(&:message)
+      @schemas[schema_file] ||= File.open(schema_file) { |f| Nokogiri::XML::Schema(f) }
+      @schemas[schema_file].validate(doc).map(&:message)
     end
 
     # Output a previously parsed definition file into the XTCE format
@@ -75,6 +103,98 @@ module OpenC3
     #   the XTCE files. A file is generated for each target.
     def self.convert(commands, telemetry, output_dir, time_association_name)
       XtceConverter.new(commands, telemetry, output_dir, time_association_name)
+    end
+
+    # printf conversions an XTCE NumberFormat can describe, by whether the value is a
+    # float. Integers take a base and floats a notation.
+    NUMBER_FORMAT_BASES = { 'd' => 'Decimal', 'i' => 'Decimal', 'u' => 'Decimal', 'x' => 'Hexadecimal', 'o' => 'Octal' }.freeze
+    NUMBER_FORMAT_NOTATIONS = { 'f' => 'normal', 'e' => 'scientific' }.freeze
+    FORMAT_STRING_REGEX = /\A([^%]*)%(0)?(\d+)?(?:\.(\d+))?([a-zA-Z])([^%]*)\z/
+
+    # The XTCE NumberFormat attributes for a COSMOS format string
+    #
+    # @param format_string [String] printf style format string, e.g. '%0.2f V'
+    # @param float [Boolean] Whether the XTCE type is a float (true) or integer (false)
+    # @return [Hash<String=>String>, nil] NumberFormat attributes, or nil if NumberFormat
+    #   can't describe the format string
+    def self.format_string_to_number_format(format_string, float)
+      match = FORMAT_STRING_REGEX.match(format_string.to_s)
+      return nil unless match
+
+      prefix, zero, width, precision, conversion, suffix = match.captures
+      attrs = {}
+      if float
+        notation = NUMBER_FORMAT_NOTATIONS[conversion]
+        return nil unless notation
+
+        attrs['notation'] = notation if notation != 'normal'
+        if precision
+          attrs['minimumFractionDigits'] = precision
+          attrs['maximumFractionDigits'] = precision
+        end
+        if zero && width
+          integer_digits = width.to_i - (precision ? precision.to_i + 1 : 0)
+          attrs['minimumIntegerDigits'] = integer_digits.to_s if integer_digits > 1
+        end
+      else
+        base = NUMBER_FORMAT_BASES[conversion]
+        return nil unless base && precision.nil?
+        # Space padding has no NumberFormat attribute
+        return nil if width && !zero
+
+        attrs['numberBase'] = base if base != 'Decimal'
+        attrs['minimumIntegerDigits'] = width if width
+      end
+      return nil if width && !zero
+
+      unless prefix.empty?
+        attrs['positivePrefix'] = prefix
+        attrs['negativePrefix'] = "#{prefix}-"
+      end
+      unless suffix.empty?
+        attrs['positiveSuffix'] = suffix
+        attrs['negativeSuffix'] = suffix
+      end
+      attrs
+    end
+
+    # The COSMOS format string for an XTCE NumberFormat
+    #
+    # @param number_format [#[]] NumberFormat attributes by name (an XML element or a Hash)
+    # @param float [Boolean] Whether the XTCE type is a float (true) or integer (false)
+    # @return [String, nil] printf style format string, or nil if there isn't one
+    def self.number_format_to_format_string(number_format, float)
+      prefix = number_format['positivePrefix'] || ''
+      suffix = number_format['positiveSuffix'] || ''
+      # A format string has one prefix and suffix, for both signs
+      return nil unless (number_format['negativePrefix'] || '-') == "#{prefix}-"
+      return nil unless (number_format['negativeSuffix'] || '') == suffix
+      return nil if prefix.include?('%') || suffix.include?('%')
+      return nil if number_format['showThousandsGrouping'].to_s == 'true'
+      return nil if number_format['maximumIntegerDigits']
+
+      integer_digits = (number_format['minimumIntegerDigits'] || 1).to_i
+      if float
+        return nil unless (number_format['numberBase'] || 'Decimal') == 'Decimal'
+
+        conversion = NUMBER_FORMAT_NOTATIONS.key(number_format['notation'] || 'normal')
+        return nil unless conversion
+
+        precision = number_format['maximumFractionDigits']
+        precision ||= number_format['minimumFractionDigits'] if number_format['minimumFractionDigits'].to_i > 0
+        spec = '%'
+        if integer_digits > 1
+          spec << "0#{integer_digits + (precision ? precision.to_i + 1 : 0)}"
+        end
+        spec << ".#{precision}" if precision
+        spec << conversion
+      else
+        conversion = NUMBER_FORMAT_BASES.key(number_format['numberBase'] || 'Decimal')
+        return nil unless conversion
+
+        spec = (integer_digits > 1) ? "%0#{integer_digits}#{conversion}" : "%#{conversion}"
+      end
+      "#{prefix}#{spec}#{suffix}"
     end
 
     def self.combine_output_xtce(output_dir, root_target_name = nil)
@@ -107,10 +227,10 @@ module OpenC3
           file_basename += File.basename(file_path, ".*")
         end
         root_builder = Nokogiri::XML::Builder.new(:encoding => 'UTF-8') do |xml|
-          xml['xtce'].SpaceSystem("xmlns:xtce" => "http://www.omg.org/spec/XTCE/20180204",
+          xml['xtce'].SpaceSystem("xmlns:xtce" => XTCE_NAMESPACE,
                                   "xmlns:xsi" => "http://www.w3.org/2001/XMLSchema-instance",
                                   "name" => root_target_name ? root_target_name : "root",
-                                  "xsi:schemaLocation" => "http://www.omg.org/spec/XTCE/20180204 https://www.omg.org/spec/XTCE/20180204/SpaceSystem.xsd")
+                                  "xsi:schemaLocation" => SCHEMA_LOCATION)
         end
         new_doc = root_builder.doc
         new_root = new_doc.root
@@ -158,6 +278,15 @@ module OpenC3
         XtceParser.reverse_packet_order(target_name, commands)
         XtceParser.reverse_packet_order(target_name, telemetry)
 
+        # Types are written per item, but a variable sized item's maximum size depends on
+        # its length item, which is in the same packet
+        @item_packets = {}.compare_by_identity
+        [telemetry[target_name], commands[target_name]].compact.each do |packets|
+          packets.each_value do |packet|
+            packet.sorted_items.each { |item| @item_packets[item] = packet }
+          end
+        end
+
         FileUtils.mkdir_p(File.join(output_dir, target_name, 'cmd_tlm'))
         filename = File.join(output_dir, target_name, 'cmd_tlm', target_name.downcase + '.xtce')
         begin
@@ -168,10 +297,10 @@ module OpenC3
 
         # Create the xtce file for this target
         builder = Nokogiri::XML::Builder.new(:encoding => 'UTF-8') do |xml|
-          xml['xtce'].SpaceSystem("xmlns:xtce" => "http://www.omg.org/spec/XTCE/20180204",
+          xml['xtce'].SpaceSystem("xmlns:xtce" => XTCE_NAMESPACE,
                                   "xmlns:xsi" => "http://www.w3.org/2001/XMLSchema-instance",
                                   "name" => target_name,
-                                  "xsi:schemaLocation" => "http://www.omg.org/spec/XTCE/20180204 https://www.omg.org/spec/XTCE/20180204/SpaceSystem.xsd") do
+                                  "xsi:schemaLocation" => SCHEMA_LOCATION) do
             create_telemetry(xml, telemetry, target_name)
             # Get the Telemetry items to avoid clashing parameters
             if telemetry[target_name]
@@ -317,6 +446,17 @@ module OpenC3
 
       xml['xtce'].CommandMetaData do
         unique_id_items = get_unique_id_items(commands[target_name])
+        # Commands sharing an ID item share its Parameter, so its ValidRange has to hold
+        # every command's ID value
+        @valid_range_overrides = {}.compare_by_identity
+        unique_id_items.each do |item_name, item|
+          ranges = commands[target_name].values.filter_map do |packet|
+            packet.id_items.find { |id_item| id_item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) == item_name }&.range
+          end
+          next if ranges.length <= 1
+
+          @valid_range_overrides[item] = ranges.map(&:first).min..ranges.map(&:last).max
+        end
         # Create Parameters for any ID item so it can be used in a comparison.
         if unique_id_items.size > 0
           xml['xtce'].ParameterTypeSet do
@@ -332,11 +472,18 @@ module OpenC3
             end
           end
         end
-        xml['xtce'].ArgumentTypeSet do
-          commands[target_name].each do |packet_name, packet|
-            packet.items.each do |arg_name, arg|
-              next if arg.data_type == :DERIVED
-              next if unique_id_items.key?(arg_name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
+        arguments = commands[target_name].flat_map do |packet_name, packet|
+          packet.items.filter_map do |arg_name, arg|
+            next if arg.data_type == :DERIVED || XTCE_NON_BINARY_DATA_TYPES.include?(arg.data_type)
+            next if unique_id_items.key?(arg_name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
+
+            [packet_name, arg]
+          end
+        end
+        # The schema requires at least one type in an ArgumentTypeSet
+        unless arguments.empty?
+          xml['xtce'].ArgumentTypeSet do
+            arguments.each do |packet_name, arg|
               to_xtce_type(arg, 'Argument', xml, prefix: packet_name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + "_")
             end
           end
@@ -403,6 +550,8 @@ module OpenC3
                   process_entry_list(xml, packet, :COMMAND, unique_tlm_params)
                 end # If id items
               end # Command Container
+              significance = significance_attributes(packet)
+              xml['xtce'].DefaultSignificance(significance) if significance
             end # MetaCommand
           end # each command packet
         end # MetaCommandSet
@@ -471,6 +620,8 @@ module OpenC3
       unique = {}
       items.each do |packet_name, packet|
         packet.sorted_items.each do |item|
+          next if XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type)
+
           unique[item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)] ||= []
           unique[item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)] << item
         end
@@ -488,7 +639,7 @@ module OpenC3
     def get_sorted_non_id_items(items)
       sorted_items = []
       items.each do |item|
-        next if item.data_type == :DERIVED
+        next if item.data_type == :DERIVED || XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type)
         next if item.id_value
         sorted_items.push(item)
       end
@@ -499,7 +650,8 @@ module OpenC3
       unique = {}
       items.each do |packet_name, packet|
         packet.id_items.each do |item|
-          next if item.data_type == :DERIVED
+          next if item.data_type == :DERIVED || XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type)
+
           unique[item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)] ||= []
           unique[item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)] << item
         end
@@ -528,6 +680,10 @@ module OpenC3
         packed = packet.packed?
         packet.sorted_items.each do |item|
           next if item.data_type == :DERIVED
+          if XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type)
+            xml.comment " COSMOS #{item.data_type} item #{item.name} has no binary encoding and is not exported "
+            next
+          end
           temp_type = item.id_value ? "Parameter" : type
           # Only ID items become Parameters in CommandMetaData, where a name shared with
           # a telemetry parameter is a real collision and gets a CMD_ prefix. Arguments
@@ -540,16 +696,7 @@ module OpenC3
             reference_symbol = "#{temp_type.downcase}Ref".to_sym
             xml['xtce'].public_send("Array#{temp_type}RefEntry".intern, reference_symbol => prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)) do
               set_fixed_value(xml, item) if !packed
-              xml['xtce'].DimensionList do
-                xml['xtce'].Dimension do
-                  xml['xtce'].StartingIndex do
-                    xml['xtce'].FixedValue(0)
-                  end
-                  xml['xtce'].EndingIndex do
-                    xml['xtce'].FixedValue(array_ending_index(item))
-                  end
-                end
-              end
+              to_xtce_dimension_list(item, temp_type, xml)
             end
           else
             if packed
@@ -577,6 +724,11 @@ module OpenC3
     end
 
     def to_xtce_type(item, param_or_arg, xml, prefix: "")
+      if unix_time?(item, param_or_arg)
+        to_xtce_time(item, param_or_arg, xml, prefix: prefix)
+        return
+      end
+
       case item.data_type
       when :INT, :UINT
         to_xtce_int(item, param_or_arg, xml, prefix:prefix)
@@ -600,38 +752,226 @@ module OpenC3
         attrs[:shortDescription] = item.description if item.description
         attrs[:arrayTypeRef] = (prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + '_Type')
         xml['xtce'].public_send('Array' + param_or_arg + 'Type', attrs) do
-          xml['xtce'].DimensionList do
-            xml['xtce'].Dimension do
-              xml['xtce'].StartingIndex do
-                xml['xtce'].FixedValue do
-                  xml['xtce'].text 0
-                end # FixedValue
-              end # StartingIndex
-              xml['xtce'].EndingIndex do
-                xml['xtce'].FixedValue do
-                  # OpenC3 only supports one-dimensional arrays, which is the single
-                  # Dimension above. The indices give that dimension's length.
-                  xml['xtce'].text array_ending_index(item)
-                end # FixedValue
-              end # EndingIndex
-            end # Dimension
-          end # DimensionList
+          to_xtce_dimension_list(item, param_or_arg, xml)
         end # Array<param_or_arg>Type
       end
     end
 
-    def to_xtce_limits(item, xml)
-      return unless item.limits && item.limits.values
+    # COSMOS HAZARDOUS commands are XTCE critical. RESTRICTED commands, which need
+    # approval when critical commanding is on, are vital.
+    def significance_attributes(packet)
+      if packet.hazardous
+        attrs = { :consequenceLevel => 'critical' }
+        description = packet.hazardous_description.to_s
+        attrs[:reasonForWarning] = description unless description.empty?
+        attrs
+      elsif packet.restricted
+        { :consequenceLevel => 'vital' }
+      end
+    end
 
-      item.limits.values.each do |limits_set, limits_values|
-        if limits_set == :DEFAULT
-          xml['xtce'].DefaultAlarm do
-            xml['xtce'].StaticAlarmRanges do
-              # Undefined (nil) limits are left out to create one sided ranges
-              warning = { :minInclusive => limits_values[1], :maxInclusive => limits_values[2] }.compact
-              critical = { :minInclusive => limits_values[0], :maxInclusive => limits_values[3] }.compact
-              xml['xtce'].WarningRange(warning) unless warning.empty?
-              xml['xtce'].CriticalRange(critical) unless critical.empty?
+    # Persistence and the enabled flag are on the item, for every limits set
+    def alarm_attributes(item)
+      attrs = {}
+      persistence = item.limits.persistence_setting
+      attrs[:minViolations] = persistence if persistence && persistence != 1
+      attrs[:disabled] = 'true' unless item.limits.enabled
+      attrs
+    end
+
+    # XTCE alarm levels for the COSMOS state colors
+    STATE_COLOR_ALARM_LEVELS = { :GREEN => 'normal', :YELLOW => 'warning', :RED => 'critical' }.freeze
+    private_constant :STATE_COLOR_ALARM_LEVELS
+
+    # The DEFAULT limits set as static alarm ranges. COSMOS's operational (green)
+    # range and other limits sets have no XTCE form, so cosmos_lines carries them.
+    def to_xtce_limits(item, xml)
+      limits_values = item.limits_values&.[](:DEFAULT)
+      return unless limits_values
+
+      xml['xtce'].DefaultAlarm(alarm_attributes(item)) do
+        xml['xtce'].StaticAlarmRanges do
+          # Undefined (nil) limits are left out to create one sided ranges
+          warning = { :minInclusive => limits_values[1], :maxInclusive => limits_values[2] }.compact
+          critical = { :minInclusive => limits_values[0], :maxInclusive => limits_values[3] }.compact
+          xml['xtce'].WarningRange(warning) unless warning.empty?
+          xml['xtce'].CriticalRange(critical) unless critical.empty?
+        end
+      end
+    end
+
+    # State colors as an enumeration alarm
+    def to_xtce_state_alarms(item, xml)
+      return unless item.state_colors && !item.state_colors.empty?
+
+      xml['xtce'].DefaultAlarm(alarm_attributes(item)) do
+        xml['xtce'].EnumerationAlarmList do
+          item.state_colors.each do |state_name, color|
+            xml['xtce'].EnumerationAlarm(:alarmLevel => STATE_COLOR_ALARM_LEVELS[color], :enumerationLabel => state_name)
+          end
+        end
+      end
+    end
+
+    # Quotes a COSMOS configuration parameter if it needs it
+    def config_quote(value)
+      value = value.to_s
+      return value if !value.empty? && !value.match?(/[\s"'#]/)
+
+      value.include?('"') ? "'#{value}'" : "\"#{value}\""
+    end
+
+    # The calibrator XTCE can hold for an item: a polynomial, or for a parameter a
+    # segmented polynomial, which becomes context calibrators that compare the
+    # parameter's own raw value
+    def native_calibrator(item, param_or_arg)
+      conversion = item.read_conversion || item.write_conversion
+      return conversion if conversion.class == PolynomialConversion
+      return conversion if conversion.class == SegmentedPolynomialConversion && param_or_arg == 'Parameter' && item.read_conversion.equal?(conversion)
+
+      nil
+    end
+
+    # Whether the item's XTCE type is a float, which is what decides its NumberFormat
+    def xtce_float_type?(item, param_or_arg)
+      item.data_type == :FLOAT || !native_calibrator(item, param_or_arg).nil?
+    end
+
+    # Whether the item's format string can be written as an XTCE NumberFormat that
+    # reads back as the same format string
+    def exact_number_format?(item, param_or_arg)
+      return false unless item.format_string
+      # Only Integer and Float types have a ToString
+      return false if item.states || unix_time?(item, param_or_arg) || ![:INT, :UINT, :FLOAT].include?(item.data_type)
+
+      float = xtce_float_type?(item, param_or_arg)
+      attrs = XtceConverter.format_string_to_number_format(item.format_string, float)
+      attrs && XtceConverter.number_format_to_format_string(attrs, float) == item.format_string
+    end
+
+    def to_xtce_number_format(item, param_or_arg, xml)
+      return unless item.format_string
+      return if item.states || ![:INT, :UINT, :FLOAT].include?(item.data_type)
+
+      attrs = XtceConverter.format_string_to_number_format(item.format_string, xtce_float_type?(item, param_or_arg))
+      return unless attrs
+
+      xml['xtce'].ToString do
+        xml['xtce'].NumberFormat(attrs)
+      end
+    end
+
+    # COSMOS keywords for the item settings XTCE has no element for, written as
+    # AncillaryData for the COSMOS importer to apply
+    def cosmos_lines(item, param_or_arg)
+      lines = []
+      if param_or_arg == 'Parameter' && item.limits_values
+        persistence = item.limits.persistence_setting || 1
+        enabled = item.limits.enabled ? 'ENABLED' : 'DISABLED'
+        item.limits_values.each do |limits_set, values|
+          # The DEFAULT set is an XTCE alarm unless it has an operational (green) range
+          next if limits_set == :DEFAULT && values.compact.length <= 4
+
+          lines << "LIMITS #{limits_set} #{persistence} #{enabled} #{values.join(' ')}"
+        end
+      end
+      if item.format_string && !exact_number_format?(item, param_or_arg)
+        lines << "FORMAT_STRING #{config_quote(item.format_string)}"
+      end
+      [[item.read_conversion, 'READ'], [item.write_conversion, 'WRITE']].each do |conversion, read_or_write|
+        next unless conversion.class == SegmentedPolynomialConversion
+        next if native_calibrator(item, param_or_arg).equal?(conversion)
+
+        lines.concat(conversion.to_config(read_or_write).lines.map(&:strip))
+      end
+      if item.states && (item.hazardous || item.messages_disabled)
+        item.states.each do |state_name, state_value|
+          if item.hazardous&.key?(state_name)
+            description = item.hazardous[state_name].to_s
+            line = "STATE #{config_quote(state_name)} #{config_quote(state_value)} HAZARDOUS"
+            line << " #{config_quote(description)}" unless description.empty?
+            lines << line
+          elsif item.messages_disabled&.[](state_name)
+            lines << "STATE #{config_quote(state_name)} #{config_quote(state_value)} DISABLE_MESSAGES"
+          end
+        end
+      end
+      lines
+    end
+
+    # AncillaryDataSet comes before everything else a type holds
+    def to_xtce_ancillary_data(item, param_or_arg, xml)
+      lines = cosmos_lines(item, param_or_arg)
+      return if lines.empty?
+
+      xml['xtce'].AncillaryDataSet do
+        lines.each do |line|
+          xml['xtce'].AncillaryData(line, :name => XtceParser::COSMOS_ANCILLARY_DATA_NAME)
+        end
+      end
+    end
+
+    # A UNIX time conversion of the item's own raw seconds is an XTCE absolute time
+    def unix_time?(item, param_or_arg)
+      return false unless param_or_arg == 'Parameter'
+
+      conversion = item.read_conversion
+      return false unless conversion.class == UnixTimeConversion
+
+      params = conversion.params
+      params[0].to_s.upcase == item.name && params[1].nil? && params.length == 2 &&
+        [:INT, :UINT, :FLOAT].include?(item.data_type) && !item.array_size
+    end
+
+    def xtce_number(value)
+      (value == value.to_i) ? value.to_i : value
+    end
+
+    # The size of a variable sized item from its length item: a DynamicValue whose
+    # LinearAdjustment turns the length into a count of unit_bits sized units
+    def to_xtce_dynamic_value(item, param_or_arg, xml, unit_bits, intercept_adjust = 0)
+      variable = item.variable_bit_size
+      slope = xtce_number(variable['length_bits_per_count'].to_f / unit_bits)
+      intercept = xtce_number((variable['length_value_bit_offset'].to_f / unit_bits) + intercept_adjust)
+      length_name = variable['length_item_name'].tr(INVALID_CHARS, REPLACEMENT_CHAR)
+      xml['xtce'].DynamicValue do
+        if param_or_arg == 'Argument'
+          xml['xtce'].ArgumentInstanceRef(:argumentRef => length_name)
+        else
+          xml['xtce'].ParameterInstanceRef(:parameterRef => length_name)
+        end
+        xml['xtce'].LinearAdjustment(:slope => slope, :intercept => intercept) unless slope == 1 && intercept == 0
+      end
+    end
+
+    # The most bits a variable sized string can have, from the largest value its
+    # length item holds
+    def variable_string_max_bits(item)
+      variable = item.variable_bit_size
+      length_item = @item_packets[item]&.items&.[](variable['length_item_name'])
+      if length_item && [:INT, :UINT].include?(length_item.data_type) && !length_item.read_conversion && length_item.bit_size > 0
+        max_count = (length_item.data_type == :UINT) ? (2**length_item.bit_size) - 1 : (2**(length_item.bit_size - 1)) - 1
+        bits = (max_count * variable['length_bits_per_count']) + variable['length_value_bit_offset']
+        return bits if bits > 0 && bits <= XS_LONG_MAX
+      end
+      DYNAMIC_STRING_LEN
+    end
+
+    # An array's single dimension. A variable sized array's ending index comes from its
+    # length item: the element count - 1.
+    def to_xtce_dimension_list(item, param_or_arg, xml)
+      xml['xtce'].DimensionList do
+        xml['xtce'].Dimension do
+          xml['xtce'].StartingIndex do
+            xml['xtce'].FixedValue(0)
+          end
+          xml['xtce'].EndingIndex do
+            if item.variable_bit_size
+              to_xtce_dynamic_value(item, param_or_arg, xml, item.bit_size, -1)
+            else
+              # OpenC3 only supports one-dimensional arrays, which is the single
+              # Dimension above. The indices give that dimension's length.
+              xml['xtce'].FixedValue(array_ending_index(item))
             end
           end
         end
@@ -655,6 +995,7 @@ module OpenC3
         signed = 'false'
         encoding = 'unsigned'
       end
+      encoding_attrs = { :sizeInBits => item.bit_size, :encoding => encoding }
       if item.states
         # Invert hash so we can get the initial value. If not found remove the initial value.
         inverted_enum_states = item.states.invert
@@ -663,13 +1004,11 @@ module OpenC3
         else
           attrs.delete(:initialValue)
         end
+        encoding_attrs[:byteOrder] = "leastSignificantByteFirst" if item.endianness == :LITTLE_ENDIAN and item.bit_size > 8
         xml['xtce'].public_send('Enumerated' + param_or_arg + 'Type', attrs) do
+          to_xtce_ancillary_data(item, param_or_arg, xml)
           to_xtce_units(item, xml)
-          if item.endianness == :LITTLE_ENDIAN and item.bit_size > 8
-            xml['xtce'].IntegerDataEncoding(:sizeInBits => item.bit_size, :encoding => encoding, :byteOrder => "leastSignificantByteFirst")
-          else
-            xml['xtce'].IntegerDataEncoding(:sizeInBits => item.bit_size, :encoding => encoding)
-          end
+          xml['xtce'].IntegerDataEncoding(encoding_attrs)
           xml['xtce'].EnumerationList do
             item.states.each do |state_name, state_value|
               # Skip the special OpenC3 'ANY' enumerated state
@@ -678,37 +1017,33 @@ module OpenC3
               xml['xtce'].Enumeration(:value => state_value, :label => state_name)
             end
           end
+          to_xtce_state_alarms(item, xml) if param_or_arg == 'Parameter'
         end
       else
-        if (item.read_conversion and item.read_conversion.class == PolynomialConversion) or (item.write_conversion and item.write_conversion.class == PolynomialConversion)
+        if native_calibrator(item, param_or_arg)
           type_string = 'Float' + param_or_arg + 'Type'
         else
           type_string = 'Integer' + param_or_arg + 'Type'
           attrs[:signed] = signed
-        end
-        xml['xtce'].public_send(type_string, attrs) do
-          to_xtce_units(item, xml)
-          if (item.read_conversion and item.read_conversion.class == PolynomialConversion) or (item.write_conversion and item.write_conversion.class == PolynomialConversion)
-            if item.endianness == :LITTLE_ENDIAN and item.bit_size >= 8
-              xml['xtce'].IntegerDataEncoding(:sizeInBits => item.bit_size, :encoding => encoding, :byteOrder => "leastSignificantByteFirst") do
-                to_xtce_conversion(item, xml)
-              end
-            else
-              xml['xtce'].IntegerDataEncoding(:sizeInBits => item.bit_size, :encoding => encoding) do
-                to_xtce_conversion(item, xml)
-              end
-            end
-          else
-            if item.endianness == :LITTLE_ENDIAN and item.bit_size >= 8
-              xml['xtce'].IntegerDataEncoding(:sizeInBits => item.bit_size, :encoding => encoding, :byteOrder => "leastSignificantByteFirst")
-            else
-              xml['xtce'].IntegerDataEncoding(:sizeInBits => item.bit_size, :encoding => encoding)
-            end
+          # An integer initialValue is an xs:long (for arguments too since XTCE 1.3), so
+          # a 64-bit unsigned default above XS_LONG_MAX cannot be written
+          initial_value = attrs[:initialValue]
+          if initial_value.is_a?(Integer) and (initial_value < XS_LONG_MIN or initial_value > XS_LONG_MAX)
+            attrs.delete(:initialValue)
           end
-          # ValidRange comes from IntegerDataType and DefaultAlarm from
-          # IntegerParameterType, which extends it, so ValidRange must be emitted first.
+        end
+        encoding_attrs[:byteOrder] = "leastSignificantByteFirst" if item.endianness == :LITTLE_ENDIAN and item.bit_size >= 8
+        xml['xtce'].public_send(type_string, attrs) do
+          to_xtce_ancillary_data(item, param_or_arg, xml)
+          to_xtce_units(item, xml)
+          xml['xtce'].IntegerDataEncoding(encoding_attrs) do
+            to_xtce_conversion(item, param_or_arg, xml, prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
+          end
+          # ToString and ValidRange come from IntegerDataType (or FloatDataType) and
+          # DefaultAlarm from the parameter type, which extends it, so this order holds.
+          to_xtce_number_format(item, param_or_arg, xml)
           to_xtce_valid_range(item, param_or_arg, xml)
-          to_xtce_limits(item, xml)
+          to_xtce_limits(item, xml) if param_or_arg == 'Parameter'
         end # Type
       end # if item.states
     end
@@ -717,39 +1052,51 @@ module OpenC3
       attrs = { :name => (prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + '_Type'), :sizeInBits => item.bit_size }
       attrs[:initialValue] = item.default if item.default and !item.array_size
       attrs[:shortDescription] = item.description if item.description
+      encoding_attrs = { :sizeInBits => item.bit_size, :encoding => 'IEEE754_1985' }
+      encoding_attrs[:byteOrder] = "leastSignificantByteFirst" if item.endianness == :LITTLE_ENDIAN and item.bit_size >= 8
       xml['xtce'].public_send('Float' + param_or_arg + 'Type', attrs) do
+        to_xtce_ancillary_data(item, param_or_arg, xml)
         to_xtce_units(item, xml)
-        if (item.read_conversion and item.read_conversion.class == PolynomialConversion) or (item.write_conversion and item.write_conversion.class == PolynomialConversion)
-          if item.endianness == :LITTLE_ENDIAN and item.bit_size >= 8
-            xml['xtce'].FloatDataEncoding(:sizeInBits => item.bit_size, :encoding => 'IEEE754_1985', :byteOrder => "leastSignificantByteFirst") do
-            to_xtce_conversion(item, xml)
-          end
+        xml['xtce'].FloatDataEncoding(encoding_attrs) do
+          to_xtce_conversion(item, param_or_arg, xml, prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
+        end
+        # ToString and ValidRange come from FloatDataType and DefaultAlarm from
+        # FloatParameterType, which extends it, so this order holds.
+        to_xtce_number_format(item, param_or_arg, xml)
+        to_xtce_valid_range(item, param_or_arg, xml)
+        to_xtce_limits(item, xml) if param_or_arg == 'Parameter'
+      end
+    end
+
+    # An item holding UNIX seconds, converted to a time, is an XTCE absolute time
+    def to_xtce_time(item, param_or_arg, xml, prefix: "")
+      attrs = { :name => (prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + '_Type') }
+      attrs[:shortDescription] = item.description if item.description
+      encoding_attrs = { :sizeInBits => item.bit_size }
+      encoding_attrs[:byteOrder] = "leastSignificantByteFirst" if item.endianness == :LITTLE_ENDIAN and item.bit_size >= 8
+      xml['xtce'].public_send('AbsoluteTime' + param_or_arg + 'Type', attrs) do
+        to_xtce_ancillary_data(item, param_or_arg, xml)
+        xml['xtce'].Encoding(:units => 'seconds') do
+          if item.data_type == :FLOAT
+            xml['xtce'].FloatDataEncoding(encoding_attrs.merge(:encoding => 'IEEE754_1985'))
           else
-            xml['xtce'].FloatDataEncoding(:sizeInBits => item.bit_size, :encoding => 'IEEE754_1985') do
-              to_xtce_conversion(item, xml)
-            end
-          end
-        else
-          if item.endianness == :LITTLE_ENDIAN and item.bit_size >= 8
-            xml['xtce'].FloatDataEncoding(:sizeInBits => item.bit_size, :encoding => 'IEEE754_1985', :byteOrder => "leastSignificantByteFirst")
-          else
-            xml['xtce'].FloatDataEncoding(:sizeInBits => item.bit_size, :encoding => 'IEEE754_1985')
+            xml['xtce'].IntegerDataEncoding(encoding_attrs.merge(:encoding => (item.data_type == :INT) ? 'twosComplement' : 'unsigned'))
           end
         end
-        # ValidRange comes from FloatDataType and DefaultAlarm from FloatParameterType,
-        # which extends it, so ValidRange must be emitted first.
-        to_xtce_valid_range(item, param_or_arg, xml)
-        to_xtce_limits(item, xml)
+        xml['xtce'].ReferenceTime do
+          xml['xtce'].Epoch('UNIX')
+        end
       end
     end
 
     # Emit the item minimum / maximum as an XTCE ValidRange. Arguments wrap it in a
     # ValidRangeSet; parameters use a bare ValidRange.
     def to_xtce_valid_range(item, param_or_arg, xml)
-      return unless item.range
+      range = @valid_range_overrides&.[](item) || item.range
+      return unless range
 
-      minimum = item.range.first
-      maximum = item.range.last
+      minimum = range.first
+      maximum = range.last
       if item.data_type == :INT or item.data_type == :UINT
         # IntegerRangeType is xs:long, so a wider range (a full 64 bit UINT, for
         # example) can't be expressed and is dropped rather than emitted invalid.
@@ -775,26 +1122,41 @@ module OpenC3
       initial_value = get_string_or_block_initial_value(item, string_or_binary)
       attrs[:initialValue] = initial_value if initial_value
       attrs[:shortDescription] = item.description if item.description
+      # An array's elements are fixed size: the array itself is what varies
+      variable = item.variable_bit_size && !item.array_size
       xml['xtce'].public_send(string_or_binary + param_or_arg + 'Type', attrs) do
+        to_xtce_ancillary_data(item, param_or_arg, xml)
         # Strings and Blocks don't get a byteOrder
         to_xtce_units(item, xml)
         if string_or_binary == 'String'
           xml['xtce'].StringDataEncoding(:encoding => 'UTF-8') do
-            xml['xtce'].SizeInBits do
-              xml['xtce'].Fixed do
-                if item.bit_size != 0
-                  xml['xtce'].FixedValue(item.bit_size.to_s)
-                else
-                  xml['xtce'].FixedValue(DYNAMIC_STRING_LEN)
-                end # if statement
-              end # </Fixed>
-              xml['xtce'].TerminationChar("00")
-            end # </SizeInBits>
+            if variable
+              # The length item gives the size and the string ends at its first zero byte
+              xml['xtce'].Variable(:maxSizeInBits => variable_string_max_bits(item)) do
+                to_xtce_dynamic_value(item, param_or_arg, xml, 1)
+                xml['xtce'].TerminationChar("00")
+              end
+            else
+              xml['xtce'].SizeInBits do
+                xml['xtce'].Fixed do
+                  if item.bit_size != 0
+                    xml['xtce'].FixedValue(item.bit_size.to_s)
+                  else
+                    xml['xtce'].FixedValue(DYNAMIC_STRING_LEN)
+                  end # if statement
+                end # </Fixed>
+                xml['xtce'].TerminationChar("00")
+              end # </SizeInBits>
+            end
           end # </StringDataEncoding>
         else
           xml['xtce'].BinaryDataEncoding do
             xml['xtce'].SizeInBits do
-              xml['xtce'].FixedValue(item.bit_size.to_s)
+              if variable
+                to_xtce_dynamic_value(item, param_or_arg, xml, 1)
+              else
+                xml['xtce'].FixedValue(item.bit_size.to_s)
+              end
             end
           end
         end
@@ -884,21 +1246,43 @@ module OpenC3
       end
     end
 
-    def to_xtce_conversion(item, xml)
-      if item.read_conversion
-        conversion = item.read_conversion
-      else
-        conversion = item.write_conversion
-      end
-      if conversion && conversion.class == PolynomialConversion
+    def to_xtce_conversion(item, param_or_arg, xml, parameter_ref)
+      conversion = native_calibrator(item, param_or_arg)
+      if conversion.class == PolynomialConversion
         xml['xtce'].DefaultCalibrator do
-          xml['xtce'].PolynomialCalibrator do
-            conversion.coeffs.each_with_index do |coeff, index|
-              xml['xtce'].Term(:coefficient => coeff, :exponent => index)
-            end # for each loop
-          end # </PolynomialCalibrator>
-        end # </DefaultCalibrator>
-      end # if PolynomialConversion
+          to_xtce_polynomial(conversion.coeffs, xml)
+        end
+      elsif conversion.class == SegmentedPolynomialConversion
+        # COSMOS uses the segment with the highest lower bound at or below the raw value
+        # and the lowest segment below them all. XTCE uses the first context that
+        # matches, so the contexts go from the highest bound down, and the default
+        # calibrator is the lowest segment.
+        segments = conversion.segments.sort_by { |segment| -segment.lower_bound }
+        xml['xtce'].DefaultCalibrator do
+          to_xtce_polynomial(segments[-1].coeffs, xml)
+        end
+        xml['xtce'].ContextCalibratorList do
+          segments.each do |segment|
+            xml['xtce'].ContextCalibrator do
+              xml['xtce'].ContextMatch do
+                xml['xtce'].Comparison(:parameterRef => parameter_ref, :useCalibratedValue => 'false',
+                                       :comparisonOperator => '>=', :value => segment.lower_bound)
+              end
+              xml['xtce'].Calibrator do
+                to_xtce_polynomial(segment.coeffs, xml)
+              end
+            end
+          end
+        end
+      end
+    end
+
+    def to_xtce_polynomial(coeffs, xml)
+      xml['xtce'].PolynomialCalibrator do
+        coeffs.each_with_index do |coeff, index|
+          xml['xtce'].Term(:coefficient => Float(coeff), :exponent => index)
+        end
+      end
     end
   end
 end
