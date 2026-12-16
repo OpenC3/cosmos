@@ -47,16 +47,17 @@
 </template>
 
 <script>
+import { DEFAULT_THEME } from '@/tools/base/ThemeSwitcher.vue'
 import Settings from './settings.js'
 const settingName = 'theme'
 export default {
   mixins: [Settings],
   data() {
     return {
-      selectedTheme: 'cosmosDark',
+      selectedTheme: DEFAULT_THEME,
       themeOptions: [
-        { label: 'Astro (Default)', value: 'cosmosDark' },
-        { label: 'Dark Cobalt', value: 'cosmosDarkCobalt' },
+        { label: 'Dark Cobalt (Default)', value: 'cosmosDarkCobalt' },
+        { label: 'Astro', value: 'cosmosDarkAstro' },
         { label: 'Dark Indigo', value: 'cosmosDarkIndigo' },
         { label: 'Dark Slate', value: 'cosmosDarkSlate' },
         { label: 'Dark Emerald', value: 'cosmosDarkEmerald' },
@@ -72,7 +73,8 @@ export default {
     },
     parseSetting(response) {
       if (response) {
-        this.selectedTheme = response
+        const known = this.themeOptions.some((o) => o.value === response)
+        this.selectedTheme = known ? response : 'cosmosDarkAstro'
       }
     },
   },

@@ -113,8 +113,9 @@ module OpenC3
       # Fixed choice strings
       'time_zone' => { type: :string, values: ['local', 'UTC'] },
       'time_format' => { type: :string, values: ['ampm', '24hr'] },
-      'theme' => { type: :string, values: ['cosmosDark', 'cosmosDarkCobalt', 'cosmosDarkIndigo',
-                                           'cosmosDarkSlate', 'cosmosDarkEmerald'] },
+      # cosmosDark is the deprecated name for cosmosDarkAstro, kept for existing settings
+      'theme' => { type: :string, values: ['cosmosDarkAstro', 'cosmosDarkCobalt', 'cosmosDarkIndigo',
+                                           'cosmosDarkSlate', 'cosmosDarkEmerald', 'cosmosDark'] },
       # Free text
       'subtitle' => { type: :string, values: nil },
       'source_url' => { type: :string, values: nil },
