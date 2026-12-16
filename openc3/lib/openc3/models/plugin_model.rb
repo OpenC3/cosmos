@@ -608,9 +608,12 @@ module OpenC3
         FileUtils.mkdir_p(gem_path)
         pkg = Gem::Package.new(gem_file_path)
         pkg.extract_files(gem_path)
-        Dir[File.join(gem_path, '**/screens/*.txt')].each do |filename|
-          if File.basename(filename) != File.basename(filename).downcase
-            raise "Invalid screen filename: #{filename}. Screen filenames must be lowercase."
+        # Screens are found without regard to case so any case works, but
+        # lowercase screen filenames and subdirectories are recommended
+        Dir[File.join(gem_path, '**/screens/**/*.txt')].each do |filename|
+          screen_name = filename.delete_prefix(gem_path).split('/screens/', 2)[1]
+          if screen_name != screen_name.downcase
+            Logger.warn("Screen #{screen_name} is not lowercase. Lowercase screen filenames and subdirectories are recommended.", scope: scope)
           end
         end
 

@@ -96,6 +96,11 @@ export default {
       type: Object,
       default: null,
     },
+    // The current limits set, named in the tooltip when the bar has no limits
+    limitsSet: {
+      type: String,
+      default: null,
+    },
     // Hide the built-in tooltip (used when parent provides a TOOLTIP setting)
     hideTooltip: {
       type: Boolean,
@@ -107,7 +112,7 @@ export default {
       return this.greenLow !== null && this.greenHigh !== null
     },
     limitsTooltip() {
-      return limitsDescription([
+      const description = limitsDescription([
         this.redLow,
         this.yellowLow,
         this.yellowHigh,
@@ -115,6 +120,10 @@ export default {
         this.greenLow,
         this.greenHigh,
       ])
+      if (description || !this.limitsSet) {
+        return description
+      }
+      return `No ${this.limitsSet} limits`
     },
     // Undefined limits filled in so the bar can be drawn
     barLimits() {
@@ -275,6 +284,8 @@ export default {
   background-color: rgb(0, 153, 255);
 }
 .limitsbar__line {
+  /* BarColumn hides the marker when the item has no limits in the current set */
+  display: var(--marker-display, block);
   position: absolute;
   left: var(--position);
   width: 1px;
@@ -283,6 +294,7 @@ export default {
 }
 $arrow-size: 5px;
 .limitsbar__arrow {
+  display: var(--marker-display, block);
   position: absolute;
   top: -$arrow-size;
   left: var(--position);

@@ -69,6 +69,13 @@ module OpenC3
       TargetModel.set_packet("INST", "HEALTH_STATUS", packet, scope: "DEFAULT")
     end
 
+    def add_custom_limits(item_name, limits_set)
+      packet = TargetModel.packet("INST", "HEALTH_STATUS", scope: "DEFAULT")
+      item = packet['items'].find { |packet_item| packet_item['name'] == item_name }
+      item['limits'][limits_set] = { 'custom' => 'TempRiseLimits', 'filename' => 'temp_rise_limits.rb', 'params' => ['4.0'] }
+      TargetModel.set_packet("INST", "HEALTH_STATUS", packet, scope: "DEFAULT")
+    end
+
     describe "get_limits" do
       it "complains about non-existent targets" do
         expect { @api.get_limits("BLAH", "HEALTH_STATUS", "TEMP1") }.to raise_error(RuntimeError, "Packet definition 'BLAH HEALTH_STATUS' does not exist")
@@ -90,6 +97,11 @@ module OpenC3
       it "skips change limits which have no numeric values" do
         add_change_limits("TEMP1")
         expect(@api.get_limits("INST", "HEALTH_STATUS", "TEMP1")).to eql({})
+      end
+
+      it "skips custom limits which have no numeric values" do
+        add_custom_limits("TEMP1", 'TVAC')
+        expect(@api.get_limits("INST", "HEALTH_STATUS", "TEMP1")).to eql({ 'DEFAULT' => [-80.0, -70.0, 60.0, 80.0, -20.0, 20.0] })
       end
 
       it "gets limits for a LATEST item" do
@@ -157,10 +169,38 @@ module OpenC3
         expect(@api.get_limits("INST", "HEALTH_STATUS", "TEMP1")['CUSTOM']).to eql([0.0, 10.0, 20.0, 30.0])
       end
 
+      it "logs the limits with their names" do
+        messages = []
+        allow(Logger).to receive(:info) { |message, **| messages << message }
+        @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0)
+        @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 1.0, 4.0, 5.0, 2.0, 3.0, 'DEFAULT', 10, false)
+        expected = [
+          "Setting 'INST HEALTH_STATUS TEMP1' limits to red_low: 0.0, yellow_low: 10.0, yellow_high: 20.0, red_high: 30.0 " \
+          "in set CUSTOM with persistence  as enabled true",
+          "Setting 'INST HEALTH_STATUS TEMP1' limits to red_low: 0.0, yellow_low: 1.0, yellow_high: 4.0, red_high: 5.0, " \
+          "green_low: 2.0, green_high: 3.0 in set DEFAULT with persistence 10 as enabled false",
+        ]
+        expect(messages).to eql(expected)
+      end
+
       it "complains about items with change limits" do
         add_change_limits("TEMP1")
         expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0) }.to \
           raise_error(RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with SEQUENCE limits")
+      end
+
+      it "complains about a limits set with custom limits" do
+        add_custom_limits("TEMP1", 'TVAC')
+        expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, nil, nil, 'TVAC') }.to \
+          raise_error(RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with custom limits in TVAC")
+        # Other limits sets can still be set
+        @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, nil, nil, 'DEFAULT')
+      end
+
+      it "complains about a lower case limits set with custom limits" do
+        add_custom_limits("TEMP1", 'TVAC')
+        expect { @api.set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, nil, nil, 'tvac') }.to \
+          raise_error(RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with custom limits in tvac")
       end
 
       it "complains about invalid limits" do
@@ -177,7 +217,7 @@ module OpenC3
         expect(event['red_low']).to be_nil
         expect(event['yellow_low']).to be_nil
         expect(event['yellow_high']).to eql 20.0
-        expect(event['message']).to include("limits to nil nil 20.0 30.0 0.0 10.0")
+        expect(event['message']).to include("limits to red_low: nil, yellow_low: nil, yellow_high: 20.0, red_high: 30.0, green_low: 0.0, green_high: 10.0")
       end
 
       it "complains if all the red and yellow limits are nil" do

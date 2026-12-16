@@ -13,8 +13,10 @@ import json
 import unittest
 from unittest.mock import *
 
+from openc3.packets.custom_limits import CustomLimits
 from openc3.topics.limits_event_topic import LimitsEventTopic
 from openc3.topics.topic import Topic
+from openc3.utilities.logger import Logger
 from test.test_helper import *
 
 
@@ -628,8 +630,75 @@ class TestLimitsEventTopic(unittest.TestCase):
 
     def test_process_event_updates_the_limits_set(self):
         self.assertEqual(System.limits_set(), "DEFAULT")
+        Store.hset("DEFAULT__limits_sets", mapping={"DEFAULT": "false", "TVAC": "true"})
         LimitsEventTopic.process_event({"type": "LIMITS_SET", "set": "TVAC"}, "DEFAULT")
         self.assertEqual(System.limits_set(), "TVAC")
+
+    def test_process_event_applies_the_current_limits_set_rather_than_an_older_events_set(self):
+        Store.hset("DEFAULT__limits_sets", mapping={"DEFAULT": "true", "TVAC": "false"})
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        temp1 = packet.get_item("TEMP1")
+        original = temp1.limits.values
+        self.addCleanup(setattr, temp1.limits, "values", original)
+        temp1.limits.values = {"DEFAULT": [-80.0, -70.0, 60.0, 80.0]}
+        temp1.limits.state = "RED_HIGH"
+        self.addCleanup(setattr, temp1.limits, "state", None)
+        # A delayed reader processing an old switch to TVAC after the switch back to DEFAULT
+        LimitsEventTopic.process_event({"type": "LIMITS_SET", "set": "TVAC"}, "DEFAULT")
+        self.assertEqual(System.limits_set(), "DEFAULT")
+        self.assertEqual(temp1.limits.state, "RED_HIGH")
+
+    def test_process_event_resets_custom_limits_based_on_each_queued_limits_set_events_set(self):
+        class Resetter(CustomLimits):
+            def __init__(self):
+                super().__init__()
+                self.resets = 0
+
+            def call(self, value, packet, item, limits_set):
+                return "GREEN"
+
+            def reset(self):
+                self.resets += 1
+
+        default_limits = Resetter()
+        tvac_limits = Resetter()
+        temp1 = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1")
+        self.addCleanup(setattr, temp1.limits, "custom", None)
+        temp1.limits.set_custom("DEFAULT", default_limits, "resetter.py", [])
+        temp1.limits.set_custom("TVAC", tvac_limits, "resetter.py", [])
+        # TVAC was current, then changed to DEFAULT and back to TVAC before decom read either event
+        Store.hset("DEFAULT__limits_sets", mapping={"DEFAULT": "false", "TVAC": "true"})
+        LimitsEventTopic.process_event({"type": "LIMITS_SET", "set": "DEFAULT"}, "DEFAULT")
+        LimitsEventTopic.process_event({"type": "LIMITS_SET", "set": "TVAC"}, "DEFAULT")
+        self.assertEqual(System.limits_set(), "TVAC")
+        # TVAC wasn't current while DEFAULT was so it starts without its old history
+        self.assertEqual(tvac_limits.resets, 1)
+        self.assertEqual(default_limits.resets, 1)
+
+    def test_process_event_clears_the_state_of_items_without_limits_in_the_new_set(self):
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        temp1 = packet.get_item("TEMP1")
+        temp2 = packet.get_item("TEMP2")
+        original = temp1.limits.values
+        self.addCleanup(setattr, temp1.limits, "values", original)
+        temp1.limits.values = {"TVAC": [-80.0, -70.0, 60.0, 80.0]}
+        temp1.limits.state = "RED_HIGH"
+        temp2.limits.state = "RED_HIGH"  # Falls back to DEFAULT
+        calls = []
+        packet.limits_change_callback = lambda _p, item, old_state, _value, log_change: calls.append(
+            (item.name, old_state, log_change)
+        )
+        self.addCleanup(setattr, packet, "limits_change_callback", None)
+        Store.hset("DEFAULT__limits_sets", mapping={"DEFAULT": "false", "TVAC": "true"})
+        LimitsEventTopic.process_event({"type": "LIMITS_SET", "set": "TVAC"}, "DEFAULT")
+        self.assertEqual(calls, [])
+        self.assertEqual(temp1.limits.state, "RED_HIGH")
+
+        Store.hset("DEFAULT__limits_sets", mapping={"DEFAULT": "true", "TVAC": "false"})
+        LimitsEventTopic.process_event({"type": "LIMITS_SET", "set": "DEFAULT"}, "DEFAULT")
+        self.assertEqual(calls, [("TEMP1", "RED_HIGH", False)])
+        self.assertIsNone(temp1.limits.state)
+        self.assertEqual(temp2.limits.state, "RED_HIGH")
 
     def test_resync_system_reloads_item_settings_from_the_store(self):
         Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1", json.dumps({"enabled": False}))
@@ -708,6 +777,56 @@ class TestLimitsEventTopic(unittest.TestCase):
         self.assertFalse(Store.hexists("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP2"))
         self.assertEqual(Store.hget("DEFAULT__current_limits", "INST__HEALTH_STATUS__TEMP3"), b"RED_HIGH")
         self.assertEqual(LimitsEventTopic.out_of_limits("DEFAULT"), [["INST", "HEALTH_STATUS", "TEMP3", "RED_HIGH"]])
+
+    def test_resync_system_ignores_saved_numeric_settings_for_limits_sets_with_custom_limits(self):
+        limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
+        custom = CustomLimits()
+        limits.custom = {"CUSTOM": custom}
+        try:
+            numeric = {"red_low": -50.0, "yellow_low": -40.0, "yellow_high": 40.0, "red_high": 50.0}
+            Store.hset(
+                "DEFAULT__current_limits_settings",
+                "INST__HEALTH_STATUS__TEMP1",
+                json.dumps({"CUSTOM": numeric, "TVAC": numeric, "persistence_setting": 1, "enabled": True}),
+            )
+            with patch.object(Logger.instance(), "warn") as warn:
+                LimitsEventTopic.resync_system("DEFAULT")
+            messages = [call[0][0] for call in warn.call_args_list]
+            self.assertIn(
+                "Ignoring saved CUSTOM limits settings for INST HEALTH_STATUS TEMP1 which has custom limits", messages
+            )
+            self.assertIs(limits.custom["CUSTOM"], custom)
+            self.assertNotIn("CUSTOM", limits.values)
+            self.assertEqual(limits.values["TVAC"][0:4], [-50.0, -40.0, 40.0, 50.0])
+        finally:
+            limits.custom = None
+
+    def test_resync_system_ignores_saved_lower_case_settings_for_custom_limits_sets_but_keeps_the_persistence(self):
+        limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
+        values = dict(limits.values)
+        persistence = limits.persistence_setting
+        custom = CustomLimits()
+        limits.custom = {"TVAC": custom}
+        try:
+            numeric = {"red_low": -50.0, "yellow_low": -40.0, "yellow_high": 40.0, "red_high": 50.0}
+            Store.hset(
+                "DEFAULT__current_limits_settings",
+                "INST__HEALTH_STATUS__TEMP1",
+                json.dumps({"tvac": numeric, "persistence_setting": 3, "enabled": True}),
+            )
+            with patch.object(Logger.instance(), "warn") as warn:
+                LimitsEventTopic.resync_system("DEFAULT")
+            messages = [call[0][0] for call in warn.call_args_list]
+            self.assertIn(
+                "Ignoring saved tvac limits settings for INST HEALTH_STATUS TEMP1 which has custom limits", messages
+            )
+            self.assertIs(limits.custom["TVAC"], custom)
+            # Persistence belongs to the item so it still applies to the custom limits
+            self.assertEqual(limits.persistence_setting, 3)
+        finally:
+            limits.custom = None
+            limits.values = values
+            limits.persistence_setting = persistence
 
     def test_resync_system_ignores_saved_numeric_settings_for_items_with_change_limits(self):
         limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits

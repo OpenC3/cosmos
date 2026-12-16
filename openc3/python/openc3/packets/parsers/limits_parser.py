@@ -9,8 +9,13 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+from typing import Any
+
+from openc3.packets.custom_limits import CustomLimits
 from openc3.packets.packet_item_limits import PacketItemLimits
+from openc3.top_level import get_class_from_module
 from openc3.utilities.logger import Logger
+from openc3.utilities.string import filename_to_class_name, filename_to_module
 
 
 class LimitsParser:
@@ -32,20 +37,45 @@ class LimitsParser:
     def __init__(self, parser):
         self.parser = parser
 
-    # self.param cmd_or_tlm [String] Whether this is a command or telemetry packet
-    def verify_parameters(self, cmd_or_tlm):
+    def verify_parameters(self, cmd_or_tlm: str) -> None:
+        """Verify the number of LIMITS parameters for the kind of limits defined.
+
+        Args:
+            cmd_or_tlm: Whether this is a Command or Telemetry packet.
+
+        Raises:
+            ConfigParser.Error: If this is a command or the number of parameters is wrong.
+        """
         if cmd_or_tlm == "Command":
             raise self.parser.error("LIMITS only applies to telemetry items")
 
-        if self._change_limits():
+        if self._custom_limits():
+            self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> CUSTOM <CUSTOM LIMITS FILENAME> <CUSTOM LIMITS SPECIFIC OPTIONS>"
+            self.parser.verify_num_parameters(5, None, self.usage)
+        elif self._change_limits():
             self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <SEQUENCE/CHANGE/STATIC> <RED/YELLOW> <SEQUENCE STEP (Optional)>"
             self.parser.verify_num_parameters(5, 6, self.usage)
         else:
             self.usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <RED LOW LIMIT or NONE> <YELLOW LOW LIMIT or NONE> <YELLOW HIGH LIMIT or NONE> <RED HIGH LIMIT or NONE> <GREEN LOW LIMIT (Optional)> <GREEN HIGH LIMIT (Optional)>"
             self.parser.verify_num_parameters(7, 9, self.usage)
 
-    # self.param packet [Packet] The packet the item should be added to
-    def create_limits(self, packet, item, warnings):
+    def create_limits(self, packet: Any, item: Any, warnings: list[str]) -> str:
+        """Create custom, change, or numeric limits on the item from the LIMITS line.
+
+        Args:
+            packet: The packet the item belongs to.
+            item: The packet item to create limits on.
+            warnings: Appended with any warnings found while parsing.
+
+        Returns:
+            The name of the limits set the limits were defined in.
+
+        Raises:
+            ConfigParser.Error: If the limits are invalid or conflict with the
+                item's existing limits.
+        """
+        if self._custom_limits():
+            return self._create_custom_limits(packet, item, warnings)
         if self._change_limits():
             return self._create_change_limits(packet, item)
 
@@ -61,11 +91,22 @@ class LimitsParser:
         enabled = self._get_enabled()
         persistence = self._get_persistence()
 
-        first_set = item.limits.values is None
+        # Custom limits win over numeric limits in the same limits set
+        if item.limits.custom and limits_set in item.limits.custom:
+            warnings.append(
+                f"TELEMETRY Item {packet.target_name} {packet.packet_name} {item.name} {limits_set} numeric limits ignored because custom limits are defined"
+            )
+            Logger.warn(warnings[-1])
+            return limits_set
+
+        first_set = item.limits.values is None and item.limits.custom is None
         self._initialize_limits_values(item)
         if not first_set:
-            self._ensure_consistency_with_default(packet, item, warnings)
+            self._ensure_consistency_with_previous_set(packet, item, warnings)
 
+        # Remove first so a redefined set moves to the end, keeping the sets in
+        # the order they were last defined (see _ensure_consistency_with_previous_set)
+        item.limits.values.pop(limits_set, None)
         item.limits.values[limits_set] = values
         item.limits.enabled = enabled
         item.limits.persistence_setting = persistence
@@ -74,18 +115,112 @@ class LimitsParser:
         packet.update_limits_items_cache(item)
         return limits_set
 
+    def _custom_limits(self) -> bool:
+        """Return whether the LIMITS keyword defines custom limits.
+
+        Returns:
+            True if the fourth parameter is CUSTOM (followed by a Ruby or Python filename)
+            rather than a limits value.
+        """
+        params = self.parser.parameters
+        return len(params) > 3 and params[3].upper() == "CUSTOM"
+
+    def _create_custom_limits(self, packet: Any, item: Any, warnings: list[str]) -> str:
+        """Add custom limits for the limits set to the item.
+
+        Custom limits replace numeric limits in the same limits set.
+
+        Args:
+            packet: The packet containing the item.
+            item: The packet item getting limits.
+            warnings: List of warnings to append to.
+
+        Returns:
+            The limits set.
+
+        Raises:
+            ConfigParser.Error: If the item has change limits or the class can't be loaded.
+        """
+        if item.limits.change_type:
+            raise self.parser.error(
+                f"Item {item.name} already has {item.limits.change_type} limits and can't also define custom LIMITS",
+                self.usage,
+            )
+
+        # Parse everything before changing the item so an error doesn't leave it partially updated
+        limits_set = self._get_limits_set()
+        enabled = self._get_enabled()
+        persistence = self._get_persistence()
+        custom = self._load_custom_limits()
+
+        first_set = item.limits.values is None and item.limits.custom is None
+        if not first_set:
+            self._ensure_consistency_with_previous_set(packet, item, warnings)
+
+        # Custom limits win over numeric limits in the same limits set
+        if item.limits.values and limits_set in item.limits.values:
+            warnings.append(
+                f"TELEMETRY Item {packet.target_name} {packet.packet_name} {item.name} {limits_set} custom limits replace numeric limits"
+            )
+            Logger.warn(warnings[-1])
+            values = {name: value for name, value in item.limits.values.items() if name != limits_set}
+            item.limits.values = values or None
+
+        item.limits.set_custom(limits_set, custom, self.parser.parameters[4], list(self.parser.parameters[5:]))
+        item.limits.enabled = enabled
+        item.limits.persistence_setting = persistence
+        item.limits.persistence_count = 0
+
+        packet.update_limits_items_cache(item)
+        return limits_set
+
+    def _load_custom_limits(self) -> CustomLimits:
+        """Create the custom limits object named in the LIMITS keyword.
+
+        Returns:
+            The custom limits object.
+
+        Raises:
+            ConfigParser.Error: If the class can't be loaded or isn't a CustomLimits.
+        """
+        filename = self.parser.parameters[4]
+        params = self.parser.parameters[5:]
+        try:
+            klass = get_class_from_module(filename_to_module(filename), filename_to_class_name(filename))
+            custom = klass(*params)
+        except Exception as error:
+            raise self.parser.error(f"Unable to load custom limits {filename}: {error}", self.usage) from error
+        if not isinstance(custom, CustomLimits):
+            raise self.parser.error(
+                f"Custom limits {filename} must be a CustomLimits but is a {custom.__class__.__name__}", self.usage
+            )
+        return custom
+
     # Whether the LIMITS keyword defines change limits (SEQUENCE, CHANGE, or STATIC)
     # rather than numeric limits
     def _change_limits(self):
         params = self.parser.parameters
         return len(params) > 3 and params[3].upper() in PacketItemLimits.CHANGE_TYPES
 
-    def _create_change_limits(self, packet, item):
+    def _create_change_limits(self, packet: Any, item: Any) -> str:
+        """Create SEQUENCE, CHANGE, or STATIC limits on the item.
+
+        Args:
+            packet: The packet the item belongs to.
+            item: The packet item to create limits on.
+
+        Returns:
+            The limits set, which is always DEFAULT.
+
+        Raises:
+            ConfigParser.Error: If the limits aren't in DEFAULT, the item already
+                has limits, or the item or color isn't valid for the change type.
+        """
         limits_set = self._get_limits_set()
         change_type = self.parser.parameters[3].upper()
         if limits_set != "DEFAULT":
             raise self.parser.error(f"{change_type} limits can only be defined in the DEFAULT limits set", self.usage)
-        if item.limits.values is not None or item.limits.change_type:
+        if item.limits.values is not None or item.limits.change_type or item.limits.custom:
             raise self.parser.error(f"Item {item.name} already has LIMITS defined", self.usage)
 
         if change_type == "SEQUENCE" and item.array_size is not None:
@@ -125,26 +260,38 @@ class LimitsParser:
             raise self.parser.error("SEQUENCE step can't be zero", self.usage)
         return step
 
-    def _initialize_limits_values(self, item):
-        # Values must be initialized with a 'DEFAULT' key. Other limits sets can be
-        # defined before DEFAULT so DEFAULT starts as None until it is defined.
-        # PacketConfig.finish_item verifies DEFAULT was defined.
+    def _initialize_limits_values(self, item: Any) -> None:
+        """Initialize the item's limits values if this is its first limits set.
+
+        An item doesn't have to define the DEFAULT limits set. An item without
+        limits for the current limits set (or DEFAULT) has no limits state.
+
+        Args:
+            item: The packet item getting limits
+        """
         if item.limits.values is None:
-            item.limits.values = {"DEFAULT": None}
+            item.limits.values = {}
 
-    def _ensure_consistency_with_default(self, packet, item, warnings):
+    def _ensure_consistency_with_previous_set(self, packet: Any, item: Any, warnings: list[str]) -> None:
+        """Warn if this limits set's enable or persistence differs from the previous set's.
+
+        Every LIMITS line sets the item's single enabled and persistence setting, so
+        the current settings came from the most recently defined limits set.
+
+        Args:
+            packet: The packet containing the item
+            item: The packet item getting limits
+            warnings: List of warnings to append to
+        """
         limits_set = self._get_limits_set()
-        if limits_set == "DEFAULT":
-            # Compare DEFAULT against the limits sets defined before it
-            other_sets = [name for name in item.limits.values if name != "DEFAULT"]
-            if not other_sets:
-                return
-            limits_set = ", ".join(other_sets)
-        elif item.limits.values["DEFAULT"] is None:
-            # DEFAULT isn't defined yet so it is compared when it is
+        other_sets = [
+            name for name in list(item.limits.values or {}) + list(item.limits.custom or {}) if name != limits_set
+        ]
+        if not other_sets:
             return
+        previous_set = other_sets[-1]
 
-        msg = f"TELEMETRY Item {packet.target_name} {packet.packet_name} {item.name} {limits_set} limits _TYPE_ setting conflict with DEFAULT"
+        msg = f"TELEMETRY Item {packet.target_name} {packet.packet_name} {item.name} {limits_set} limits _TYPE_ setting conflict with {previous_set}"
         # XOR our setting with the items current setting
         # If it returns True then we have a mismatch and log the error
         if self._get_enabled() ^ item.limits.enabled:

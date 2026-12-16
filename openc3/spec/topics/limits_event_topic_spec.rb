@@ -407,6 +407,45 @@ module OpenC3
         expect(System.limits.enabled?("INST", "HEALTH_STATUS", "TEMP1")).to be false
       end
 
+      it "ignores saved numeric settings for limits sets with custom limits" do
+        limits = nil
+        limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
+        custom = CustomLimits.new
+        limits.custom = { CUSTOM: custom }
+        numeric = { 'red_low' => -50.0, 'yellow_low' => -40.0, 'yellow_high' => 40.0, 'red_high' => 50.0 }
+        settings = JSON.generate({ 'CUSTOM' => numeric, 'TVAC' => numeric, 'persistence_setting' => 1, 'enabled' => true })
+        Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1", settings)
+        expect(Logger).to receive(:warn).with(/Ignoring saved CUSTOM limits settings for INST HEALTH_STATUS TEMP1 which has custom limits/)
+        allow(Logger).to receive(:warn)
+        LimitsEventTopic.resync_system(scope: "DEFAULT")
+        expect(limits.custom[:CUSTOM]).to be custom
+        expect(limits.values).not_to have_key(:CUSTOM)
+        expect(limits.values[:TVAC]).to eql [-50.0, -40.0, 40.0, 50.0]
+      ensure
+        limits&.custom = nil
+      end
+
+      it "ignores saved lower case numeric settings for limits sets with custom limits but keeps the persistence" do
+        limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
+        values = limits.values.dup
+        persistence = limits.persistence_setting
+        custom = CustomLimits.new
+        limits.custom = { TVAC: custom }
+        numeric = { 'red_low' => -50.0, 'yellow_low' => -40.0, 'yellow_high' => 40.0, 'red_high' => 50.0 }
+        settings = JSON.generate({ 'tvac' => numeric, 'persistence_setting' => 3, 'enabled' => true })
+        Store.hset("DEFAULT__current_limits_settings", "INST__HEALTH_STATUS__TEMP1", settings)
+        expect(Logger).to receive(:warn).with(/Ignoring saved tvac limits settings for INST HEALTH_STATUS TEMP1 which has custom limits/)
+        allow(Logger).to receive(:warn)
+        LimitsEventTopic.resync_system(scope: "DEFAULT")
+        expect(limits.custom[:TVAC]).to be custom
+        # Persistence belongs to the item so it still applies to the custom limits
+        expect(limits.persistence_setting).to eql 3
+      ensure
+        limits&.custom = nil
+        limits&.values = values
+        limits&.persistence_setting = persistence if persistence
+      end
+
       it "ignores saved numeric settings for items with change limits" do
         limits = nil
         limits = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1").limits
@@ -543,6 +582,67 @@ module OpenC3
         # A delayed reader processing an old switch to TVAC after the switch back to DEFAULT
         LimitsEventTopic.process_event({ 'type' => 'LIMITS_SET', 'set' => 'TVAC' }, scope: "DEFAULT")
         expect(System.limits_set).to eql :DEFAULT
+      end
+
+      it "resets custom limits based on each queued LIMITS_SET event's set" do
+        resetter = Class.new(CustomLimits) do
+          attr_reader :resets
+
+          def initialize
+            super()
+            @resets = 0
+          end
+
+          def call(_value, _packet, _item, _limits_set)
+            :GREEN
+          end
+
+          def reset
+            @resets += 1
+          end
+        end
+        default_limits = resetter.new
+        tvac_limits = resetter.new
+        temp1 = System.telemetry.packet("INST", "HEALTH_STATUS").get_item("TEMP1")
+        temp1.limits.set_custom(:DEFAULT, default_limits, 'resetter.rb', [])
+        temp1.limits.set_custom(:TVAC, tvac_limits, 'resetter.rb', [])
+        # TVAC was current, then changed to DEFAULT and back to TVAC before decom read either event
+        Store.hset("DEFAULT__limits_sets", "DEFAULT", "false")
+        Store.hset("DEFAULT__limits_sets", "TVAC", "true")
+        System.limits_set = :TVAC
+        LimitsEventTopic.process_event({ 'type' => 'LIMITS_SET', 'set' => 'DEFAULT' }, scope: "DEFAULT")
+        LimitsEventTopic.process_event({ 'type' => 'LIMITS_SET', 'set' => 'TVAC' }, scope: "DEFAULT")
+        expect(System.limits_set).to eql :TVAC
+        # TVAC wasn't current while DEFAULT was so it starts without its old history
+        expect(tvac_limits.resets).to eql 1
+        expect(default_limits.resets).to eql 1
+      end
+
+      it "clears the limits state of items without limits in the new limits set" do
+        Store.hset("DEFAULT__limits_sets", "DEFAULT", "false")
+        Store.hset("DEFAULT__limits_sets", "TVAC", "true")
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        temp1 = packet.get_item("TEMP1")
+        temp2 = packet.get_item("TEMP2")
+        temp1.limits.values = { TVAC: [-80.0, -70.0, 60.0, 80.0] }
+        temp1.limits.state = :RED_HIGH
+        temp2.limits.state = :RED_HIGH # Falls back to DEFAULT
+        calls = []
+        packet.limits_change_callback = ->(_packet, item, old_state, _value, log_change) { calls << [item.name, old_state, log_change] }
+        System.limits_set = :TVAC
+        LimitsEventTopic.process_event({ 'type' => 'LIMITS_SET', 'set' => 'TVAC' }, scope: "DEFAULT")
+        expect(calls).to be_empty
+        expect(temp1.limits.state).to eql :RED_HIGH
+
+        Store.hset("DEFAULT__limits_sets", "DEFAULT", "true")
+        Store.hset("DEFAULT__limits_sets", "TVAC", "false")
+        LimitsEventTopic.process_event({ 'type' => 'LIMITS_SET', 'set' => 'DEFAULT' }, scope: "DEFAULT")
+        expect(System.limits_set).to eql :DEFAULT
+        expect(calls).to eql [["TEMP1", :RED_HIGH, false]]
+        expect(temp1.limits.state).to be_nil
+        expect(temp2.limits.state).to eql :RED_HIGH
+      ensure
+        packet&.limits_change_callback = nil
       end
     end
 

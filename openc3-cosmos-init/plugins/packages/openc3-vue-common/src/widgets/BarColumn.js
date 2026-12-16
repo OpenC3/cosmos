@@ -13,7 +13,13 @@
 
 import Widget from './Widget'
 import { OpenC3Api } from '@openc3/js-common/services'
-import { fillLimitsForBar, LIMITS_COLORS } from '../util/limitsDisplay'
+import {
+  customLimitsSets,
+  numericLimitsSettings,
+  fillLimitsForBar,
+  LIMITS_COLORS,
+} from '../util/limitsDisplay'
+import { useCurrentLimitsSet } from '../composables/useCurrentLimitsSet'
 
 export default {
   mixins: [Widget],
@@ -36,8 +42,10 @@ export default {
       limitsSettings: {
         DEFAULT: [],
       },
-      currentLimitsSet: 'DEFAULT',
-      currentSetRefreshInterval: null,
+      // Limits sets which use custom limits code. They have no values to draw.
+      customSets: [],
+      // Holds the shared current limits set (see useCurrentLimitsSet)
+      limitsSet: null,
     }
   },
   computed: {
@@ -46,15 +54,16 @@ export default {
         return {}
       }
       let value = this.screenValues[this.valueId][0]
-      let limits = this.modifyLimits(
-        this.limitsSettings[this.selectedLimitsSet],
-      )
+      let limits = this.modifyLimits(this.selectedLimits)
       this.calcLimits(limits)
       return {
         '--height': this.height + 'px',
         '--width': this.width + 'px',
         '--container-height': this.height - 5 + 'px',
-        '--position': this.calcPosition(value, limits) + '%',
+        // Without limits in the current set the bar is drawn empty (white)
+        // and doesn't mark the value
+        '--position': limits ? this.calcPosition(value, limits) + '%' : '0%',
+        '--marker-display': limits ? 'block' : 'none',
         '--redlow-width': this.redLow + '%',
         '--redhigh-width': this.redHigh + '%',
         '--yellowlow-width': this.yellowLow + '%',
@@ -65,6 +74,25 @@ export default {
         '--redlow-color': this.lowEdgeColor,
         '--redhigh-color': this.highEdgeColor,
       }
+    },
+    currentLimitsSet: function () {
+      // limitsSet is reactive so its ref is unwrapped and tracked here
+      return this.limitsSet?.currentLimitsSet ?? 'DEFAULT'
+    },
+    // Limits values for the current limits set, or undefined when the current
+    // set uses custom limits code which has no values to draw
+    selectedLimits: function () {
+      if (this.customSets.includes(this.currentLimitsSet)) {
+        return undefined
+      }
+      return this.limitsSettings[this.selectedLimitsSet]
+    },
+    // Whether the item has any limits, numeric or custom
+    hasLimits: function () {
+      return (
+        Object.keys(this.limitsSettings).length > 0 ||
+        this.customSets.length > 0
+      )
     },
     selectedLimitsSet: function () {
       return this.limitsSettings.hasOwnProperty(this.currentLimitsSet)
@@ -78,16 +106,15 @@ export default {
     const parsed = this.parseItemName(this.parameters[2])
     this.parameters[2] = parsed.name
 
-    this.api
-      .get_limits(this.parameters[0], this.parameters[1], parsed.name)
-      .then((data) => {
-        this.limitsSettings = data
+    // get_item has both the numeric and the custom limits sets. If it fails
+    // no limits are drawn.
+    void this.api
+      .get_item(this.parameters[0], this.parameters[1], parsed.name)
+      .then((item) => {
+        this.customSets = customLimitsSets(item?.limits)
+        this.limitsSettings = numericLimitsSettings(item?.limits)
       })
-    this.getCurrentLimitsSet()
-    this.currentSetRefreshInterval = setInterval(
-      this.getCurrentLimitsSet,
-      60 * 1000,
-    )
+    this.limitsSet = useCurrentLimitsSet()
 
     this.appliedSettings.forEach((setting) => {
       if (setting[0] === 'MIN_VALUE') {
@@ -105,11 +132,21 @@ export default {
     this.$emit('addItem', this.valueId)
   },
   unmounted() {
-    clearInterval(this.currentSetRefreshInterval)
+    this.limitsSet.release()
   },
   methods: {
     modifyLimits(limitsSettings) {
       if (!limitsSettings) {
+        // Items don't have to define the DEFAULT limits set so an item can have
+        // no limits in the current limits set. Clear the zones so the previous
+        // limits set's zones aren't left drawn.
+        this.redLow = 0
+        this.yellowLow = 0
+        this.greenLow = 0
+        this.greenHigh = 0
+        this.yellowHigh = 0
+        this.redHigh = 0
+        this.blue = 0
         return
       }
       // Fill in undefined (null) limits. This returns a copy so the
@@ -252,11 +289,6 @@ export default {
         this.greenHigh = 0
         this.blue = 0
       }
-    },
-    getCurrentLimitsSet: function () {
-      this.api.get_limits_set().then((result) => {
-        this.currentLimitsSet = result
-      })
     },
   },
 }

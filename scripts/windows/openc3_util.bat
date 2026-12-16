@@ -236,7 +236,10 @@ GOTO :EOF
 GOTO :EOF
 
 :hostenter
-  docker run -it --rm --privileged --pid=host !OPENC3_DEPENDENCY_REGISTRY!/alpine:!ALPINE_VERSION!.!ALPINE_BUILD! nsenter -t 1 -m -u -n -i sh
+  REM Same image as hostenter in scripts/linux/openc3_util.sh. DEBIAN_RELEASE
+  REM comes from .env; default to trixie like the Linux script when unset.
+  if not defined DEBIAN_RELEASE set "DEBIAN_RELEASE=trixie"
+  docker run -it --rm --privileged --pid=host !OPENC3_DEPENDENCY_REGISTRY!/debian:!DEBIAN_RELEASE!-slim nsenter -t 1 -m -u -n -i sh
 GOTO :EOF
 
 :usage

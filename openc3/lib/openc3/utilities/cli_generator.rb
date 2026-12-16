@@ -16,11 +16,11 @@ require 'json'
 
 module OpenC3
   class CliGenerator
-    GENERATORS = %w(plugin target microservice widget panel conversion processor limits_response tool tool_vue command_validator)
+    GENERATORS = %w(plugin target microservice widget panel conversion processor limits_response custom_limits tool tool_vue command_validator)
     TEMPLATES_DIR = "#{File.dirname(__FILE__)}/../../../templates"
 
     # Generators that derive language from the target's target.txt
-    TARGET_DERIVED_GENERATORS = %w(conversion processor limits_response command_validator).freeze
+    TARGET_DERIVED_GENERATORS = %w(conversion processor limits_response custom_limits command_validator).freeze
     # Generators that are JavaScript-only and ignore language flags
     JS_ONLY_GENERATORS = %w(widget panel tool tool_vue).freeze
     # Generators that require an explicit language (or env/plugin default)
@@ -42,6 +42,7 @@ module OpenC3
         puts "  conversion            Create a new conversion class for a target (language inherited from target)"
         puts "  processor             Create a new processor for a target (language inherited from target)"
         puts "  limits_response       Create a new limits response for a target (language inherited from target)"
+        puts "  custom_limits         Create new custom limits for a target (language inherited from target)"
         puts "  command_validator     Create a new command validator for a target (language inherited from target)"
         puts "  tool                  Create a new tool, Vue.js by default (JavaScript only)"
         puts "  tool_vue              Create a new Vue.js tool (JavaScript only)"
@@ -899,6 +900,22 @@ module OpenC3
         docs: 'https://docs.openc3.com/docs/configuration/telemetry#limits_response',
         help_example: 'CUSTOM',
       })
+    end
+
+    def self.generate_custom_limits(args)
+      config = {
+        suffix: 'CUSTOM_LIMITS',
+        kind: 'Custom limits',
+        kind_plural: 'Custom limits',
+        template: 'custom_limits',
+        template_source: 'custom_limits',
+        class_var: 'custom_limits_class',
+        usage_intro: 'To use the custom limits add the following to a telemetry item:',
+        usage_directive: 'LIMITS <LIMITS SET> 1 ENABLED CUSTOM %{basename} <PARAMS...>',
+        docs: 'https://docs.openc3.com/docs/configuration/telemetry#limits',
+        help_example: 'TEMP_RISE',
+      }
+      generate_target_artifact(args, config)
     end
 
     def self.generate_command_validator(args)

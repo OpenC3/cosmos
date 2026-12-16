@@ -23,6 +23,7 @@ from openc3.microservices.decom_microservice import DecomMicroservice
 from openc3.microservices.interface_decom_common import handle_inject_tlm_with_ack
 from openc3.models.microservice_model import MicroserviceModel
 from openc3.models.target_model import TargetModel
+from openc3.packets.custom_limits import CustomLimits
 from openc3.packets.limits_response import LimitsResponse
 from openc3.processors.processor import Processor
 from openc3.system.system import System
@@ -237,6 +238,30 @@ class TestDecomMicroservice(unittest.TestCase):
             item.limits.change_type = None
             item.limits.state = None
 
+    def test_limits_change_includes_the_custom_limits_class_name(self):
+        class TempRiseLimits(CustomLimits):
+            pass
+
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        packet.received_time = datetime.now(timezone.utc)
+        item = packet.get_item("TEMP1")
+        original = item.limits.values
+        item.limits.custom = {"DEFAULT": TempRiseLimits()}
+        item.limits.values = {"TVAC": [-80.0, -30.0, 30.0, 80.0]}
+        item.limits.state = "RED"
+        try:
+            for stdout in capture_io():
+                self.dm.limits_change_callback(packet, item, "GREEN", 5, True)
+                self.assertIn("INST HEALTH_STATUS TEMP1 = 5 is RED (TempRiseLimits)", stdout.getvalue())
+            item.limits.state = None
+            self.dm.limits_change_callback(packet, item, "RED", None, False)
+            events = LimitsEventTopic.read(0, scope="DEFAULT")
+            self.assertEqual(events[-1][1]["message"], "INST HEALTH_STATUS TEMP1 has no TempRiseLimits limits state")
+        finally:
+            item.limits.custom = None
+            item.limits.values = original
+            item.limits.state = None
+
     @patch("openc3.microservices.decom_microservice.System.limits_set")
     def test_falls_back_to_default_limits_set_when_selected_set_is_not_defined(self, mock_limits_set):
         """When the system limits set (e.g. TVAC) is not defined for an item,
@@ -268,6 +293,25 @@ class TestDecomMicroservice(unittest.TestCase):
                 "INST HEALTH_STATUS TEMP1 = -100.0 is RED_LOW (-80.0)",
                 stdout.getvalue(),
             )
+
+    def test_reports_an_item_without_limits_in_the_current_limits_set(self):
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        packet.received_time = datetime.now(timezone.utc)
+        temp4 = packet.get_item("TEMP4")
+        original = temp4.limits.values
+        try:
+            temp4.limits.values = {"TVAC": [-80.0, -70.0, 60.0, 80.0]}
+            temp4.limits.enabled = True
+            temp4.limits.state = None
+            events = LimitsEventTopic.read(scope="DEFAULT")
+            offset = events[-1][0] if events else "0-0"
+            self.dm.limits_change_callback(packet, temp4, "RED_LOW", None, False)
+            events = LimitsEventTopic.read(offset, scope="DEFAULT")
+            self.assertEqual(events[-1][1]["old_limits_state"], "RED_LOW")
+            self.assertEqual(events[-1][1]["new_limits_state"], "")
+            self.assertEqual(events[-1][1]["message"], "INST HEALTH_STATUS TEMP4 has no DEFAULT limits")
+        finally:
+            temp4.limits.values = original
 
     def test_shows_the_green_range_of_undefined_none_limits(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")

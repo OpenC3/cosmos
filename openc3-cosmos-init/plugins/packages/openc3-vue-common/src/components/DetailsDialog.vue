@@ -241,7 +241,10 @@
 <script>
 import { OpenC3Api } from '@openc3/js-common/services'
 import LimitsBar from './LimitsBar.vue'
-import { limitsDescription } from '../util/limitsDisplay'
+import {
+  customLimitsDescription,
+  limitsDescription,
+} from '../util/limitsDisplay'
 import { limitsColor, astroStatus } from '../widgets/LimitsColor'
 
 const TIME_ITEMS = [
@@ -411,13 +414,17 @@ export default {
   methods: {
     // This check is necessary because COSMOS 5.20 was setting limits.enabled to false
     // even if the item did not have limits. While the backend changed we still need to
-    // support the old results. Thus we check if the item has limits by checking if the
-    // limits.DEFAULT key exists or if any of the states have a color.
+    // support the old results. Thus we check if the item has limits by checking if any
+    // limits set is defined (DEFAULT is optional) or if any of the states have a color.
     hasLimits(details) {
-      let result = false
-      if (details.limits.DEFAULT) {
-        result = true
-      }
+      let result = Object.values(details.limits).some(
+        (limit) =>
+          limit !== null &&
+          typeof limit === 'object' &&
+          (limit.red_low !== undefined ||
+            limit.change_type !== undefined ||
+            limit.custom !== undefined),
+      )
       if (details.states) {
         Object.getOwnPropertyNames(details.states).forEach((state) => {
           if (details.states[state].color) {
@@ -520,6 +527,8 @@ export default {
           text += ' STEP ' + limit.sequence_step
         }
         return text
+      } else if (limit.hasOwnProperty('custom')) {
+        return customLimitsDescription(limit)
       } else if (limit.hasOwnProperty('red_low')) {
         // Undefined (null) limits are left out
         return limitsDescription([

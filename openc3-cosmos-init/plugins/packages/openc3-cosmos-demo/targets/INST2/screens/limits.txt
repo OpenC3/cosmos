@@ -3,44 +3,40 @@ SCREEN AUTO AUTO 1.0
 TITLE "<%= target_name %> Instrument Limits"
 
 HORIZONTAL
-  VERTICALBOX "Limits Bars"
-    LIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
-    VALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
-      SUBSETTING 0 WIDTH 130
-    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
-    # The TEMP1 limits are defined as follow:
-    # LIMITS DEFAULT 1 ENABLED -80.0 -70.0 60.0 80.0 -20.0 20.0
-    # Thus the following are examples of limiting the limitsbar
-    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
-      SUBSETTING 1 WIDTH 130
-      SUBSETTING 2 MIN_VALUE -80
-      SUBSETTING 2 MAX_VALUE 80
-    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
-      SUBSETTING 1 WIDTH 130
-      SUBSETTING 2 MIN_VALUE -75
-      SUBSETTING 2 MAX_VALUE 70
-    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
-      SUBSETTING 1 WIDTH 130
-      SUBSETTING 2 MIN_VALUE -70
-      SUBSETTING 2 MAX_VALUE 60
-    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
-      SUBSETTING 1 WIDTH 130
-      SUBSETTING 2 MIN_VALUE -50
-      SUBSETTING 2 MAX_VALUE 50
-    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
-      SUBSETTING 0 TEXTCOLOR grey
-      SUBSETTING 1 WIDTH 130
-      SUBSETTING 1 BORDERCOLOR grey
-      SUBSETTING 2 MIN_VALUE -20
-      SUBSETTING 2 MAX_VALUE 20
-    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS ZERO
-  END
   VERTICAL
-    VERTICALBOX "Range Bars 0-100"
-      RANGEBAR <%= target_name %> HEALTH_STATUS TEMP2 0 100
-      VALUERANGEBAR <%= target_name %> HEALTH_STATUS TEMP2 0 100
-      LABELVALUERANGEBAR <%= target_name %> HEALTH_STATUS TEMP2 0 100
+    VERTICALBOX "Limits Bars"
+      LIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
+      VALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
+        SUBSETTING 0 WIDTH 130
+      LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
+      # The TEMP1 limits are defined as follow:
+      # LIMITS DEFAULT 1 ENABLED -80.0 -70.0 60.0 80.0 -20.0 20.0
+      # Thus the following are examples of limiting the limitsbar
+      LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
+        SUBSETTING 1 WIDTH 130
+        SUBSETTING 2 MIN_VALUE -80
+        SUBSETTING 2 MAX_VALUE 80
+      LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
+        SUBSETTING 1 WIDTH 130
+        SUBSETTING 2 MIN_VALUE -75
+        SUBSETTING 2 MAX_VALUE 70
+      LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
+        SUBSETTING 1 WIDTH 130
+        SUBSETTING 2 MIN_VALUE -70
+        SUBSETTING 2 MAX_VALUE 60
+      LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
+        SUBSETTING 1 WIDTH 130
+        SUBSETTING 2 MIN_VALUE -50
+        SUBSETTING 2 MAX_VALUE 50
+      LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TEMP1
+        SUBSETTING 0 TEXTCOLOR grey
+        SUBSETTING 1 WIDTH 130
+        SUBSETTING 1 BORDERCOLOR grey
+        SUBSETTING 2 MIN_VALUE -20
+        SUBSETTING 2 MAX_VALUE 20
+      LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS ZERO
     END
+
     VERTICALBOX "Limits Colors"
       HORIZONTAL
         LIMITSCOLOR <%= target_name %> HEALTH_STATUS TEMP1 CONVERTED 10 NIL # No label
@@ -49,6 +45,7 @@ HORIZONTAL
       LIMITSCOLOR <%= target_name %> HEALTH_STATUS TEMP2 # Default is label with just item name
       LIMITSCOLOR <%= target_name %> HEALTH_STATUS TEMP3 CONVERTED 20 TRUE # Full TGT/PKT/ITEM label
     END
+
     VERTICALBOX "Astro Limits Colors"
       HORIZONTAL
         LIMITSCOLOR <%= target_name %> HEALTH_STATUS TEMP1 CONVERTED 15 NIL
@@ -61,69 +58,99 @@ HORIZONTAL
         SETTING ASTRO TRUE
     END
   END
-END
 
-HORIZONTAL
-  VERTICALBOX "Limits Columns"
-    HORIZONTAL
-      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS TEMP3
-        SETTING HEIGHT 200
-      VALUELIMITSCOLUMN <%= target_name %> HEALTH_STATUS TEMP3
-        SUBSETTING 0 WIDTH 130
-      LABELVALUELIMITSCOLUMN <%= target_name %> HEALTH_STATUS TEMP3
-        SUBSETTING 1 WIDTH 130
-      # The TEMP3 limits are defined as follow: RL/-25 YL/-10 YH/50 RH/55
-      # Thus the following are examples of limiting the limitscolumn
-      LABELVALUELIMITSCOLUMN <%= target_name %> HEALTH_STATUS TEMP3
-        SUBSETTING 1 WIDTH 130
-        SUBSETTING 2 MIN_VALUE -25
-        SUBSETTING 2 MAX_VALUE 55
-      LABELVALUELIMITSCOLUMN <%= target_name %> HEALTH_STATUS TEMP3
-        SUBSETTING 1 WIDTH 130
-        SUBSETTING 2 MIN_VALUE -10
-        SUBSETTING 2 MAX_VALUE 50
-      LABELVALUELIMITSCOLUMN <%= target_name %> HEALTH_STATUS ZERO
+  VERTICAL
+    VERTICALBOX "Limits Columns"
+      HORIZONTAL
+        LIMITSCOLUMN <%= target_name %> HEALTH_STATUS TEMP3
+          SETTING HEIGHT 200
+        VALUELIMITSCOLUMN <%= target_name %> HEALTH_STATUS TEMP3
+          SUBSETTING 0 WIDTH 130
+        LABELVALUELIMITSCOLUMN <%= target_name %> HEALTH_STATUS TEMP3
+          SUBSETTING 1 WIDTH 130
+        # The TEMP3 limits are defined as follow: RL/-25 YL/-10 YH/50 RH/55
+        # Thus the following are examples of limiting the limitscolumn
+        LABELVALUELIMITSCOLUMN <%= target_name %> HEALTH_STATUS TEMP3
+          SUBSETTING 1 WIDTH 130
+          SUBSETTING 2 MIN_VALUE -25
+          SUBSETTING 2 MAX_VALUE 55
+        LABELVALUELIMITSCOLUMN <%= target_name %> HEALTH_STATUS TEMP3
+          SUBSETTING 1 WIDTH 130
+          SUBSETTING 2 MIN_VALUE -10
+          SUBSETTING 2 MAX_VALUE 50
+        LABELVALUELIMITSCOLUMN <%= target_name %> HEALTH_STATUS ZERO
+      END
     END
-  END
 
-  # Rolled up limits state of the groups in cmd_tlm/limits_groups.txt.
-  # PAYLOAD nests TEMPS and GROUND.
-  VERTICALBOX "Limits Groups"
-    MATRIXBYCOLUMNS 2
-      LIMITSCOLOR <%= target_name %> LIMITS_GROUP PAYLOAD
-      VALUE <%= target_name %> LIMITS_GROUP PAYLOAD_ENABLED
-      LIMITSCOLOR <%= target_name %> LIMITS_GROUP TEMPS
-      VALUE <%= target_name %> LIMITS_GROUP TEMPS_ENABLED
-      LIMITSCOLOR <%= target_name %> LIMITS_GROUP GROUND
-      VALUE <%= target_name %> LIMITS_GROUP GROUND_ENABLED
-    END
-  END
-
-  # Items with only some limits defined (see YELLOW_ONLY, LOW_ONLY,
-  # HIGH_ONLY and RED_ONLY in cmd_tlm/inst_tlm.txt). They all read TEMP3.
-  VERTICALBOX "Partial Limits"
-    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS YELLOW_ONLY
-      SUBSETTING 1 WIDTH 130
-    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS LOW_ONLY
-      SUBSETTING 1 WIDTH 130
-    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS HIGH_ONLY
-      SUBSETTING 1 WIDTH 130
-    LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS RED_ONLY
-      SUBSETTING 1 WIDTH 130
     HORIZONTAL
-      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS YELLOW_ONLY
-        SETTING HEIGHT 100
-      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS LOW_ONLY
-        SETTING HEIGHT 100
-      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS HIGH_ONLY
-        SETTING HEIGHT 100
-      LIMITSCOLUMN <%= target_name %> HEALTH_STATUS RED_ONLY
-        SETTING HEIGHT 100
-      VERTICAL
-        LIMITSCOLOR <%= target_name %> HEALTH_STATUS YELLOW_ONLY
-        LIMITSCOLOR <%= target_name %> HEALTH_STATUS LOW_ONLY
-        LIMITSCOLOR <%= target_name %> HEALTH_STATUS HIGH_ONLY
-        LIMITSCOLOR <%= target_name %> HEALTH_STATUS RED_ONLY
+      VERTICALBOX "Range Bars 0-100"
+        RANGEBAR <%= target_name %> HEALTH_STATUS TEMP2 0 100
+        VALUERANGEBAR <%= target_name %> HEALTH_STATUS TEMP2 0 100
+        LABELVALUERANGEBAR <%= target_name %> HEALTH_STATUS TEMP2 0 100
+      END
+
+      # Rolled up limits state of the groups in cmd_tlm/limits_groups.txt.
+      # PAYLOAD nests TEMPS and GROUND.
+      VERTICALBOX "Limits Groups"
+        MATRIXBYCOLUMNS 2
+          LIMITSCOLOR <%= target_name %> LIMITS_GROUP PAYLOAD
+          VALUE <%= target_name %> LIMITS_GROUP PAYLOAD_ENABLED
+          LIMITSCOLOR <%= target_name %> LIMITS_GROUP TEMPS
+          VALUE <%= target_name %> LIMITS_GROUP TEMPS_ENABLED
+          LIMITSCOLOR <%= target_name %> LIMITS_GROUP GROUND
+          VALUE <%= target_name %> LIMITS_GROUP GROUND_ENABLED
+        END
+      END
+    END
+
+    HORIZONTAL
+      # Items with only some limits defined (see YELLOW_ONLY, LOW_ONLY,
+      # HIGH_ONLY and RED_ONLY in cmd_tlm/inst_tlm.txt). They all read TEMP3.
+      VERTICALBOX "Partial Limits"
+        LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS YELLOW_ONLY
+          SUBSETTING 1 WIDTH 130
+        LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS LOW_ONLY
+          SUBSETTING 1 WIDTH 130
+        LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS HIGH_ONLY
+          SUBSETTING 1 WIDTH 130
+        LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS RED_ONLY
+          SUBSETTING 1 WIDTH 130
+        HORIZONTAL
+          LIMITSCOLUMN <%= target_name %> HEALTH_STATUS YELLOW_ONLY
+            SETTING HEIGHT 100
+          LIMITSCOLUMN <%= target_name %> HEALTH_STATUS LOW_ONLY
+            SETTING HEIGHT 100
+          LIMITSCOLUMN <%= target_name %> HEALTH_STATUS HIGH_ONLY
+            SETTING HEIGHT 100
+          LIMITSCOLUMN <%= target_name %> HEALTH_STATUS RED_ONLY
+            SETTING HEIGHT 100
+          VERTICAL
+            LIMITSCOLOR <%= target_name %> HEALTH_STATUS YELLOW_ONLY
+            LIMITSCOLOR <%= target_name %> HEALTH_STATUS LOW_ONLY
+            LIMITSCOLOR <%= target_name %> HEALTH_STATUS HIGH_ONLY
+            LIMITSCOLOR <%= target_name %> HEALTH_STATUS RED_ONLY
+          END
+        END
+      END
+
+      # Items with limits only in the TVAC limits set (see TVAC_ONLY and
+      # TVAC_HIGH_ONLY in cmd_tlm/inst_tlm.txt). They have no limits (aren't
+      # colored) until TVAC is the current limits set. They both read TEMP3.
+      VERTICALBOX "TVAC Only Limits"
+        LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TVAC_ONLY
+          SUBSETTING 1 WIDTH 130
+        LABELVALUELIMITSBAR <%= target_name %> HEALTH_STATUS TVAC_HIGH_ONLY
+          SUBSETTING 1 WIDTH 130
+        HORIZONTAL
+          LIMITSCOLUMN <%= target_name %> HEALTH_STATUS TVAC_ONLY
+            SETTING HEIGHT 100
+          LIMITSCOLUMN <%= target_name %> HEALTH_STATUS TVAC_HIGH_ONLY
+            SETTING HEIGHT 100
+          VERTICAL
+            LIMITSCOLOR <%= target_name %> HEALTH_STATUS TVAC_ONLY
+            LIMITSCOLOR <%= target_name %> HEALTH_STATUS TVAC_HIGH_ONLY
+          END
+        END
       END
     END
   END

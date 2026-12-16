@@ -207,9 +207,12 @@ Rails.application.routes.draw do
     delete '/tables/*name', to: 'tables#destroy', format: false
 
     get "/screens", to: "screens#index"
-    get "/screen/:target/:screen", to: "screens#show"
+    # Glob the screen so it can include subdirectories of TARGET/screens/
+    # like SUB/FOO. format: false keeps a '.' in the name instead of treating
+    # it as a format extension.
+    get "/screen/:target/*screen", to: "screens#show", format: false
     post "/screen", to: "screens#create"
-    delete '/screen/:target/:screen', to: 'screens#destroy'
+    delete '/screen/:target/*screen', to: 'screens#destroy', format: false
 
     # Custom panel types from plugins (PANEL)
     get "/panels", to: "panels#index"

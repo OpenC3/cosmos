@@ -41,31 +41,23 @@ module OpenC3
       @tlws = {}
       @error_count = 0
       @metric.set(name: 'text_log_total', value: @count, type: 'counter')
-      @metric.set(name: 'text_error_total', value: @error_count, type: 'counter')
+      @metric.set(name: 'text_log_error_total', value: @error_count, type: 'counter')
     end
 
     def run
       setup_tlws()
 
-      individual_topics = []
-      @topics.each do |topic|
-        individual_topics << [topic]
-      end
-
       while true
         break if @cancel_thread
 
-        # Read each topic separately to support multiple redis db_shards
-        individual_topics.each do |individual_topic|
+        # Read every topic in one call so an empty topic (usually NOSCOPE) doesn't
+        # block for the whole timeout between reads of a busy one. Topic.read_topics
+        # splits the read across db_shards itself if the topics are on different ones.
+        # 500ms timeout so shutdown completes within 1 second
+        Topic.read_topics(@topics, nil, 500) do |topic, msg_id, msg_hash, redis|
           break if @cancel_thread
-          # 500ms timeout - To support completing within 1 second with two topics (DEFAULT and NOSCOPE)
-          Topic.read_topics(individual_topic, nil, 500) do |topic, msg_id, msg_hash, redis|
-            break if @cancel_thread
 
-            log_data(topic, msg_id, msg_hash, redis)
-            @count += 1
-            @metric.set(name: 'text_log_total', value: @count, type: 'counter')
-          end
+          log_data(topic, msg_id, msg_hash, redis)
         end
       end
     end
@@ -83,11 +75,20 @@ module OpenC3
 
     def log_data(topic, msg_id, msg_hash, redis)
       update_topic_lag(topic, msg_id, metric_name: 'text_log_topic_delta_seconds', help: 'Delta time between data written to stream and text log start')
-      @tlws[topic].write(msg_hash["time"].to_i, msg_hash.as_json(allow_nan: true).to_json(allow_nan: true), topic, msg_id)
-      @count += 1
+      # TextLogWriter#write logs and rescues its own write errors, so count from its result
+      if @tlws[topic].write(msg_hash["time"].to_i, msg_hash.as_json(allow_nan: true).to_json(allow_nan: true), topic, msg_id)
+        @count += 1
+        @metric.set(name: 'text_log_total', value: @count, type: 'counter')
+      else
+        count_error()
+      end
     rescue => err
       @error = err
       @logger.error("#{@name} error: #{err.formatted}")
+      count_error()
+    end
+
+    def count_error
       @error_count += 1
       @metric.set(name: 'text_log_error_total', value: @error_count, type: 'counter')
     end

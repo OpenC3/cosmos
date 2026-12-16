@@ -761,11 +761,31 @@ module OpenC3
     end
 
     describe "get_tlm_available" do
+      it "treats items with only custom limits as having limits" do
+        custom = { 'enabled' => true, 'TVAC' => { 'custom' => 'MyLimits', 'filename' => 'my_limits.rb', 'params' => [] } }
+        expect(@api.send(:_tlm_limits_values?, { 'limits' => custom })).to be true
+        expect(@api.send(:_tlm_limits_values?, { 'limits' => { 'enabled' => true } })).to be false
+      end
+
       it "returns the best value type and limits of any LATEST packet" do
         allow(TargetModel).to receive(:get_item_to_packet_map).and_return({ 'TEMP1' => ['PARAMS', 'HEALTH_STATUS'] })
         allow(CvtModel).to receive(:determine_latest_packets_for_items).and_return({ 'TEMP1' => 'PARAMS' })
         stub_params_temp1({ 'name' => 'TEMP1', 'data_type' => 'UINT', 'limits' => {} })
         expect(@api.get_tlm_available(['INST__LATEST__TEMP1__FORMATTED'])).to eql(['INST__LATEST__TEMP1__FORMATTED__LIMITS'])
+      end
+
+      it "flags limits for items without DEFAULT limits" do
+        allow(TargetModel).to receive(:get_item_to_packet_map).and_return({ 'TEMP1' => ['PARAMS'] })
+        allow(CvtModel).to receive(:determine_latest_packets_for_items).and_return({ 'TEMP1' => 'PARAMS' })
+        tvac = { 'red_low' => -80.0, 'yellow_low' => -70.0, 'yellow_high' => 60.0, 'red_high' => 80.0 }
+        stub_params_temp1({ 'name' => 'TEMP1', 'data_type' => 'UINT', 'limits' => { 'enabled' => true, 'TVAC' => tvac } })
+        expect(@api.get_tlm_available(['INST__PARAMS__TEMP1__RAW', 'INST__LATEST__TEMP1__RAW'])).to eql(['INST__PARAMS__TEMP1__RAW__LIMITS', 'INST__LATEST__TEMP1__RAW__LIMITS'])
+      end
+
+      it "doesn't flag limits for items with only limits settings" do
+        allow(TargetModel).to receive(:get_item_to_packet_map).and_return({ 'TEMP1' => ['PARAMS'] })
+        stub_params_temp1({ 'name' => 'TEMP1', 'data_type' => 'UINT', 'limits' => { 'enabled' => false, 'persistence_setting' => 1 } })
+        expect(@api.get_tlm_available(['INST__PARAMS__TEMP1__RAW'])).to eql(['INST__PARAMS__TEMP1__RAW'])
       end
 
       it "authorizes every LATEST packet before reading its definition" do
