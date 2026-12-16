@@ -258,8 +258,10 @@ module OpenC3
         expect(Topic.trimmed_past?('TOPIC', '11-0', db_shard: 1)).to be false
         # Reading from the start never misses anything
         expect(Topic.trimmed_past?('TOPIC', '0-0', db_shard: 1)).to be false
-        # The topic is empty on db_shard 0
-        expect(Topic.trimmed_past?('TOPIC', '9-5')).to be false
+        # The topic is empty on db_shard 0. Entries after offset were read once,
+        # so an empty topic was trimmed past them.
+        expect(Topic.trimmed_past?('TOPIC', '10-0')).to be true
+        expect(Topic.trimmed_past?('TOPIC', '0-0')).to be false
       end
 
       it "clears, trims and deletes a topic on the given db_shard only" do

@@ -177,6 +177,21 @@ RSpec.describe RunningScriptChannel, type: :channel do
       expect(replayed[1..]).to eq(events[3..])
     end
 
+    it 'counts every output line as not shown when the newest event is over the size cap' do
+      stub_const('RunningScriptChannel::MAX_REPLAY_BYTES', 100)
+      counted_backlog(
+        [{ 'type' => 'output', 'line' => "one\n" }, 0, 1],
+        [{ 'type' => 'output', 'line' => "two\n" }, 1, 2],
+        [{ 'type' => 'file', 'text' => 'x' * 200 }, 2, 2],
+      )
+
+      subscribe id: '42'
+
+      replayed = transmissions.flatten
+      expect(replayed.length).to eq(1)
+      expect(replayed[0]['line']).to include('2 earlier lines of output not shown')
+    end
+
     it 'says nothing when every output line is in the backlog' do
       counted_backlog([{ 'type' => 'output', 'line' => "one\n" }, 0, 1])
       subscribe id: '42'

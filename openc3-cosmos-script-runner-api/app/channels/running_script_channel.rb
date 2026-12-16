@@ -108,8 +108,9 @@ class RunningScriptChannel < ApplicationCable::Channel
 
       events = []
       # Output lines published before the oldest entry replayed, whether MAXLEN
-      # trimmed them or the size cap left them out
-      earlier_lines = backlog.empty? ? 0 : backlog.last.last.to_i
+      # trimmed them or the size cap left them out. With nothing replayed that's
+      # every line up to the newest entry.
+      earlier_lines = backlog.empty? ? output_lines.to_i : backlog.last.last.to_i
       if earlier_lines > 0
         events << RunningScriptReplayThread.output_notice("#{RunningScriptReplayThread.lines_text(earlier_lines, 'earlier')} of output not shown. The script's message log has the full output")
       elsif omitted > 0

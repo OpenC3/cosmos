@@ -443,6 +443,8 @@ class Topic(metaclass=TopicMeta):
         Trimming drops the oldest entries first, so this is true when the oldest
         entry left is newer than offset. That doesn't prove anything was lost:
         the trim might only have dropped offset itself and entries before it.
+        An empty topic was trimmed past any offset, so a reader that checks after
+        reading entries still gets True if a later trim removed every entry.
 
         Args:
             topic: Topic name.
@@ -450,15 +452,15 @@ class Topic(metaclass=TopicMeta):
             db_shard: Explicit db_shard or None to route by the topic name.
 
         Returns:
-            True if the oldest entry is newer than offset. False when offset is
-            "0-0" or the topic is empty.
+            True if the oldest entry is newer than offset or the topic is empty.
+            False when offset is "0-0".
         """
         offset_id = cls.parse_stream_id(offset)
         if offset_id is None or offset_id == (0, 0):
             return False
         oldest = cls.get_oldest_message(topic, db_shard)
         if not oldest:
-            return False
+            return True
         oldest_id = cls.parse_stream_id(oldest[0])
         if oldest_id is None:
             return False

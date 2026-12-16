@@ -1632,8 +1632,6 @@ class TestTlmApi(unittest.TestCase):
         self.assertIn("RECEIVED_COUNT", items)
 
 
-# INST is installed on db_shard 1 while SYSTEM stays on db_shard 0. Data is
-# written straight to each db_shard so only the API reads are under test.
 class TestGetPacketsMissed(unittest.TestCase):
     TOPIC = "DEFAULT__DECOM__{INST}__HEALTH_STATUS"
 
@@ -1721,7 +1719,31 @@ class TestGetPacketsMissed(unittest.TestCase):
         self.assertEqual([packet["COUNT"] for packet in packets], [4])
         self.assertIn("get_packets missed 1 INST HEALTH_STATUS packets", self.missed_warnings()[0].args[0])
 
+    def test_checks_for_trimming_after_releasing_the_read_connection(self):
+        # The read holds a pool connection while it yields entries, and the pool
+        # isn't reentrant, so checking inside the read would take a second one.
+        # With every connection held by a reader that would deadlock.
+        self.write_entry(1)
+        id = subscribe_packets([["INST", "HEALTH_STATUS"]])
+        for count in range(2, 5):
+            self.write_entry(count)
+        self.trim_to(1)
+        pool = EphemeralStore.instance().redis_pool
+        checked_out = []
+        trimmed_past = Topic.trimmed_past
 
+        def record_checked_out(*args, **kwargs):
+            checked_out.append(pool.count - pool.pool.qsize())
+            return trimmed_past(*args, **kwargs)
+
+        with patch.object(Topic, "trimmed_past", side_effect=record_checked_out):
+            get_packets(id)
+        self.assertEqual(checked_out, [0])
+        self.assertEqual(len(self.missed_warnings()), 1)
+
+
+# INST is installed on db_shard 1 while SYSTEM stays on db_shard 0. Data is
+# written straight to each db_shard so only the API reads are under test.
 class TestTlmApiMultipleDbShards(unittest.TestCase):
     def setUp(self):
         mock_redis(self)

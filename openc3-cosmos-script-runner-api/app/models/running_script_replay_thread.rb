@@ -91,7 +91,7 @@ class RunningScriptReplayThread
             @offsets[0] = msg_id
             skipped = skipped_output_lines(msg_hash)
             if skipped > 0
-              events << self.class.output_notice("#{self.class.lines_text(skipped)} of output skipped because the script printed faster than Script Runner could show it. The script's message log has the full output")
+              events << self.class.output_notice("#{self.class.lines_text(skipped)} of output skipped. The script's message log has the full output")
             end
             data = msg_hash['data']
             if data
@@ -130,10 +130,11 @@ class RunningScriptReplayThread
 
   private
 
-  # Output lines trimmed from the stream between the last entry read and this
+  # Output lines missing from the stream between the last entry read and this
   # one. MAXLEN trims entries before they're read when a fast script writes more
-  # than MAXLEN entries in one queue flush. Returns 0 when nothing was trimmed
-  # or the writer is an older script process that doesn't record counts.
+  # than MAXLEN entries in one queue flush, and a failed flush drops entries
+  # without resetting the writer's count. Returns 0 when nothing is missing or
+  # the writer is an older script process that doesn't record counts.
   def skipped_output_lines(msg_hash)
     lines_before = msg_hash['lines_before']
     lines_after = msg_hash['lines_after']

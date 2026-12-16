@@ -225,8 +225,10 @@ class TestTopicDbShardRouting(unittest.TestCase):
         self.assertFalse(Topic.trimmed_past("TOPIC", "11-0", db_shard=1))
         # Reading from the start never misses anything
         self.assertFalse(Topic.trimmed_past("TOPIC", "0-0", db_shard=1))
-        # The topic is empty on db_shard 0
-        self.assertFalse(Topic.trimmed_past("TOPIC", "9-5"))
+        # The topic is empty on db_shard 0. Entries after offset were read once,
+        # so an empty topic was trimmed past them.
+        self.assertTrue(Topic.trimmed_past("TOPIC", "10-0"))
+        self.assertFalse(Topic.trimmed_past("TOPIC", "0-0"))
 
     def test_clears_and_trims_a_topic_on_the_given_db_shard_only(self):
         for index in range(3):

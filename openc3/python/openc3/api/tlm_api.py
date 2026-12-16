@@ -796,19 +796,23 @@ def get_packets(id: str, count: int = 1000, scope: str = OPENC3_SCOPE) -> tuple[
         offsets[topic] = offset
         received_counts[topic] = received_count or None
     packets = []
-    checked = set()
+    # The first entry read from each topic, checked for missed packets after the
+    # read. The read holds a pool connection until it finishes and the pool isn't
+    # reentrant, so checking during the read would take a second connection.
+    first_entries: dict[str, tuple[str, str | None, dict[str, str]]] = {}
     # Topic reads each topic from its target's db_shard. Always don't block.
     for topic, topic_id, msg_hash, _ in Topic.read_topics(list(offsets.keys()), list(offsets.values()), None, count):
         # decode the binary string keys and values to strings
         msg_hash = {k.decode(): v.decode() for (k, v) in msg_hash.items()}
-        if topic not in checked:
-            checked.add(topic)
-            _packets_check_missed(topic, offsets[topic], received_counts[topic], msg_hash, scope)
+        if topic not in first_entries:
+            first_entries[topic] = (offsets[topic], received_counts[topic], dict(msg_hash))
         offsets[topic] = topic_id.decode() if isinstance(topic_id, bytes) else topic_id  # save the new ID
         received_counts[topic] = msg_hash.get("received_count")
         json_hash = json.loads(msg_hash["json_data"])
         msg_hash.pop("json_data")
         packets.append(msg_hash | json_hash)
+    for topic, (offset, saved_count, msg_hash) in first_entries.items():
+        _packets_check_missed(topic, offset, saved_count, msg_hash, scope)
     mylist = []
     for topic, offset in offsets.items():
         mylist += [topic, _packets_offset(offset, received_counts[topic])]

@@ -294,16 +294,20 @@ module OpenC3
     # Whether entries after offset may have been trimmed from topic. Trimming
     # drops the oldest entries first, so this is true when the oldest entry left
     # is newer than offset. That doesn't prove anything was lost: the trim might
-    # only have dropped offset itself and entries before it.
+    # only have dropped offset itself and entries before it. An empty topic was
+    # trimmed past any offset, so a reader that checks after reading entries
+    # still gets true if a later trim removed every entry.
     #
     # @param topic [String] Topic name
     # @param offset [String] Stream ID the reader last read, e.g. '1700000000000-0'
-    # @return [Boolean] false when offset is '0-0' or the topic is empty
+    # @return [Boolean] false when offset is '0-0'
     def self.trimmed_past?(topic, offset, db_shard: nil)
       offset_id = parse_stream_id(offset)
       return false if offset_id.nil? || offset_id == [0, 0]
 
       oldest_id, = get_oldest_message(topic, db_shard: db_shard)
+      return true if oldest_id.nil?
+
       oldest_id = parse_stream_id(oldest_id)
       return false if oldest_id.nil?
 
