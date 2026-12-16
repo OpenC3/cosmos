@@ -540,7 +540,7 @@ const dialog = inject('dialog')
 const gridRef = useTemplateRef('grid')
 const healthStripRef = useTemplateRef('healthStrip')
 
-const title = 'Dashboards (Beta)'
+const title = 'Dashboards'
 // Services: markRaw keeps Vue from proxying their internals; the parts
 // panels watch (poller.values, itemInfo.state) are reactive already
 const poller = markRaw(new TlmPoller())
