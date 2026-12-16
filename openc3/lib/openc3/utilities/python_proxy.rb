@@ -34,6 +34,11 @@ module OpenC3
       return @class_name
     end
 
+    # @return [String] The filename given for the Python class
+    def filename
+      return @class_name
+    end
+
     def as_json(*args, **kw_args)
       case @type
       when "Processor"

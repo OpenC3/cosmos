@@ -241,7 +241,10 @@
 <script>
 import { OpenC3Api } from '@openc3/js-common/services'
 import LimitsBar from './LimitsBar.vue'
-import { limitsDescription } from '../util/limitsDisplay'
+import {
+  customLimitsDescription,
+  limitsDescription,
+} from '../util/limitsDisplay'
 import { limitsColor, astroStatus } from '../widgets/LimitsColor'
 
 const TIME_ITEMS = [
@@ -418,7 +421,9 @@ export default {
         (limit) =>
           limit !== null &&
           typeof limit === 'object' &&
-          (limit.red_low !== undefined || limit.change_type !== undefined),
+          (limit.red_low !== undefined ||
+            limit.change_type !== undefined ||
+            limit.custom !== undefined),
       )
       if (details.states) {
         Object.getOwnPropertyNames(details.states).forEach((state) => {
@@ -522,6 +527,8 @@ export default {
           text += ' STEP ' + limit.sequence_step
         }
         return text
+      } else if (limit.hasOwnProperty('custom')) {
+        return customLimitsDescription(limit)
       } else if (limit.hasOwnProperty('red_low')) {
         // Undefined (null) limits are left out
         return limitsDescription([
