@@ -401,6 +401,49 @@ test('Acknowledge All acks every alert and clears their toasts', async ({
   ).toHaveCount(0)
 })
 
+test('up to three alerts toast; a fourth collapses them into one summary toast', async ({
+  page,
+  utils,
+}) => {
+  const alertText = 'Playwright alert flood'
+  const alertToasts = page.locator('[data-test=toast]', { hasText: alertText })
+  const summary = page.locator('[data-test=toast]', {
+    hasText: 'unacknowledged alerts',
+  })
+  const emit = (from: number, to: number) =>
+    runLog(
+      page,
+      `(${from}..${to}).each do |i|
+        OpenC3::Logger.error("${alertText} #{i}", type: OpenC3::Logger::ALERT)
+      end`,
+    )
+
+  await emit(1, 3)
+  await expect(alertToasts).toHaveCount(3, { timeout: 20000 })
+  await expect(summary).toHaveCount(0)
+
+  await emit(4, 10)
+  await expect(summary).toContainText('10 unacknowledged alerts', {
+    timeout: 20000,
+  })
+  await expect(alertToasts).toHaveCount(0)
+
+  // The menu only renders rows in view, so count via the summary
+  await summary.getByRole('button', { name: 'View Alerts' }).click()
+  const acks = menuRow(page, alertText).locator('[data-test=ack-notification]')
+  for (let remaining = 9; remaining >= 4; remaining--) {
+    await acks.first().click()
+    await expect(summary).toContainText(`${remaining} unacknowledged alerts`)
+  }
+
+  await acks.first().click()
+  await expect(summary).toHaveCount(0)
+  await expect(alertToasts).toHaveCount(3)
+
+  await page.locator('[data-test=ack-all-notifications]').click()
+  await expect(alertToasts).toHaveCount(0)
+})
+
 test('Clear Read removes read notifications but keeps un-acked alerts', async ({
   page,
   utils,

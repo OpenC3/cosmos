@@ -506,6 +506,8 @@ def get_tlm_values(
     Raises:
         TypeError: If items is not a non-empty list of strings.
         ValueError: If an item is not formatted as TGT__PKT__ITEM__TYPE.
+        RuntimeError: If a packet or item doesn't exist, or with start_time if the time
+            series database query fails.
     """
     if not isinstance(items, list) or len(items) == 0:
         raise TypeError("items must be array of strings: ['TGT__PKT__ITEM__TYPE', ...]")
@@ -1017,7 +1019,8 @@ def _tlm_limits_values(item_config: dict[str, Any]) -> bool:
     """
     limits = item_config.get("limits") or {}
     return any(
-        isinstance(values, dict) and ("red_low" in values or "change_type" in values) for values in limits.values()
+        isinstance(values, dict) and ("red_low" in values or "change_type" in values or "custom" in values)
+        for values in limits.values()
     )
 
 

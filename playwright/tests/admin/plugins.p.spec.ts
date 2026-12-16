@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 */
 
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import * as fs from 'fs'
 import { loadAsync } from 'jszip'
 import { pickBy, values } from 'lodash'
@@ -281,6 +281,9 @@ test.describe(() => {
   }
 
   test.afterEach('delete the installed plugin', async ({ page }) => {
+    await page.goto('/tools/admin/plugins')
+    await expect(page.locator('.v-app-bar')).toContainText('Administrator')
+    await page.locator('[data-test="nav-drawer-toggle"]').click()
     // The test can fail before the upgrade, leaving the original gem installed
     const row = page
       .locator('[data-test=plugin-list-item]')
@@ -339,15 +342,13 @@ test.describe(() => {
     await page.locator('.v-dialog >> button:has-text("Ok")').click()
   })
 
-  async function checkForSaveNewFile(
-    page: Page,
-    downloadTrigger: () => Promise<void>,
-  ) {
+  async function checkForSaveNewFile(page: Page, downloadLink: Locator) {
+    await expect(downloadLink).toBeVisible()
     const [download] = await Promise.all([
       // Start waiting for the download
       page.waitForEvent('download'),
       // Download the modified plugin
-      downloadTrigger(),
+      downloadLink.click(),
     ])
     // Wait for the download process to complete
     const path = await download.path()
@@ -432,18 +433,26 @@ test.describe(() => {
     const prepend = await page
       .locator('[data-test=file-open-save-filename] input')
       .inputValue()
+    const saveNew = `${prepend}/save_new.rb`
     await page
       .locator('[data-test=file-open-save-filename] input')
-      .fill(`${prepend}/save_new.rb`)
-    await page.locator('[data-test=file-open-save-submit-btn]').click()
-    if (
-      await page.locator('[data-test=confirm-dialog-overwrite]').isVisible()
-    ) {
-      await page.locator('[data-test=confirm-dialog-overwrite]').click()
-    }
-    await expect(page.locator('#sr-controls')).toContainText(
-      'PW_TEST/procedures/save_new.rb',
+      .fill(saveNew)
+    const saved = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === `/script-api/scripts/${saveNew}` &&
+        response.request().method() === 'POST',
     )
+    await page.locator('[data-test=file-open-save-submit-btn]').click()
+    const overwrite = page.locator('[data-test=confirm-dialog-overwrite]')
+    const savedFilename = page
+      .locator('#sr-controls')
+      .filter({ hasText: 'PW_TEST/procedures/save_new.rb' })
+    await expect(overwrite.or(savedFilename)).toBeVisible()
+    if (await overwrite.isVisible()) {
+      await overwrite.click()
+    }
+    expect((await saved).ok()).toBe(true)
+    await expect(savedFilename).toBeVisible()
 
     // Download the changes
     await page.goto('/tools/admin/plugins')
@@ -455,23 +464,27 @@ test.describe(() => {
       page.locator('[data-test=plugin-list-item]').filter({ hasText: plugin }),
     ).toHaveCount(1)
 
-    await checkForSaveNewFile(page, () => page
-          .locator('[data-test=plugin-list-item]')
-          .filter({ hasText: plugin })
-          .locator('a')
-          .click())
+    await checkForSaveNewFile(
+      page,
+      page
+        .locator('[data-test=plugin-list-item]')
+        .filter({ hasText: plugin })
+        .locator('a'),
+    )
 
     // Download the changes from the targets tab
     await page.goto('/tools/admin/targets')
     await expect(page.locator('.v-app-bar')).toContainText('Administrator')
     await page.locator('[data-test="nav-drawer-toggle"]').click()
 
-    await checkForSaveNewFile(page, () => page
+    await checkForSaveNewFile(
+      page,
+      page
         .locator('.v-list-item')
         .filter({ hasText: 'PW_TEST' })
         .getByRole('button')
-        .nth(0)
-        .click())
+        .nth(0),
+    )
 
     await page.goto('/tools/admin/plugins')
     await expect(page.locator('.v-app-bar')).toContainText('Administrator')

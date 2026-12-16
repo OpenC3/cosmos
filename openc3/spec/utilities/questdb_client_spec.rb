@@ -39,6 +39,46 @@ module OpenC3
         expect(QuestDBClient).to have_received(:tsdb_lookup_single_db_shard).with(anything, hash_including(flatten: false))
       end
 
+      it "raises for an item which doesn't exist without querying" do
+        allow(QuestDBClient).to receive(:db_shard_for_target).and_return(0)
+        allow(QuestDBClient).to receive(:fetch_packet_def).and_return({ 'items' => [{ 'name' => 'TEMP1' }] })
+        expect(QuestDBClient).not_to receive(:query_with_retry)
+        items = [["INST", "HEALTH_STATUS", "TEMP1", "CONVERTED", nil], ["INST", "HEALTH_STATUS", "TEMP1X", "CONVERTED", nil]]
+        expect { QuestDBClient.tsdb_lookup(items, start_time: "2026-09-13T00:00:00Z") }.to raise_error(RuntimeError, "Item 'INST HEALTH_STATUS TEMP1X' does not exist")
+      end
+
+      it "raises for a packet which doesn't exist without querying" do
+        allow(QuestDBClient).to receive(:db_shard_for_target).and_return(0)
+        allow(TargetModel).to receive(:packet).and_raise(RuntimeError, "Packet definition 'INST BOGUS' does not exist")
+        expect(QuestDBClient).not_to receive(:query_with_retry)
+        items = [["INST", "BOGUS", "TEMP1", "CONVERTED", nil]]
+        expect { QuestDBClient.tsdb_lookup(items, start_time: "2026-09-13T00:00:00Z") }.to raise_error(RuntimeError, "Packet 'INST BOGUS' does not exist")
+      end
+
+      # Stored and calculated timestamp items are handled separately from other items
+      ["PACKET_TIMESECONDS", "RECEIVED_TIMEFORMATTED"].each do |item_name|
+        it "raises for a packet which doesn't exist with #{item_name} without querying" do
+          allow(QuestDBClient).to receive(:db_shard_for_target).and_return(0)
+          allow(TargetModel).to receive(:packet).and_raise(RuntimeError, "Packet definition 'INST BOGUS' does not exist")
+          expect(QuestDBClient).not_to receive(:query_with_retry)
+          items = [["INST", "BOGUS", item_name, "RAW", nil]]
+          expect { QuestDBClient.tsdb_lookup(items, start_time: "2026-09-13T00:00:00Z") }.to raise_error(RuntimeError, "Packet 'INST BOGUS' does not exist")
+        end
+      end
+
+      it "queries the items which exist and the timestamp items" do
+        allow(QuestDBClient).to receive(:db_shard_for_target).and_return(0)
+        allow(QuestDBClient).to receive(:fetch_packet_def).and_return({ 'items' => [{ 'name' => 'TEMP1' }] })
+        allow(QuestDBClient).to receive(:query_with_retry).and_return(double("PG::Result", ntuples: 0))
+        items = [
+          ["INST", "HEALTH_STATUS", "TEMP1", "CONVERTED", nil],
+          ["INST", "HEALTH_STATUS", "PACKET_TIMESECONDS", "RAW", nil],
+          ["INST", "HEALTH_STATUS", "RECEIVED_TIMEFORMATTED", "RAW", nil],
+        ]
+        expect(QuestDBClient.tsdb_lookup(items, start_time: "2026-09-13T00:00:00Z")).to eq({})
+        expect(QuestDBClient).to have_received(:query_with_retry).with(include('"T0.TEMP1__C"'), params: ["2026-09-13T00:00:00Z"], label: "tsdb_lookup", db_shard: 0)
+      end
+
       context "with items across db_shards" do
         # Base time for the db_shard tests. Table times are in seconds after it.
         let(:base_ns) { 1_789_257_600_000_000_000 } # 2026-09-13T00:00:00Z
@@ -189,6 +229,47 @@ module OpenC3
           expect(lookup(["INST HEALTH_STATUS TEMP1", "INST2 HEALTH_STATUS TEMP1", "INST2 LATER"], 25, 35)).to eq([[3, nil], [30, nil], [nil, nil]])
           expect(@queries).not_to include([1, ["LATER"]])
         end
+      end
+    end
+
+    describe "query_with_retry" do
+      let(:conn) { double("PG::Connection") }
+
+      before(:each) do
+        allow(QuestDBClient).to receive(:connection).and_return(conn)
+        allow(QuestDBClient).to receive(:disconnect)
+        allow(QuestDBClient).to receive(:sleep)
+      end
+
+      it "reconnects and retries a connection error" do
+        calls = 0
+        allow(conn).to receive(:exec) do
+          calls += 1
+          raise PG::ConnectionBad, "server closed the connection unexpectedly" if calls == 1
+
+          "result"
+        end
+        expect(QuestDBClient.query_with_retry("SELECT 1", db_shard: 2)).to eq("result")
+        expect(QuestDBClient).to have_received(:connection).with(db_shard: 2).twice
+        expect(QuestDBClient).to have_received(:disconnect).once.with(db_shard: 2)
+      end
+
+      it "raises a connection error after the last retry" do
+        allow(conn).to receive(:exec).and_raise(PG::UnableToSend, "no connection to the server")
+        expect { QuestDBClient.query_with_retry("SELECT 1", max_retries: 3, label: "test", db_shard: 2) }.to raise_error(QuestDBClient::QuestDBError, "Error querying TSDB (test): no connection to the server")
+        expect(conn).to have_received(:exec).exactly(3).times
+        # The broken connection is dropped after the last attempt too
+        expect(QuestDBClient).to have_received(:disconnect).exactly(3).times.with(db_shard: 2)
+      end
+
+      it "raises a query error without retrying" do
+        # QuestDB rejects an unknown column with a server error
+        allow(conn).to receive(:exec_params).and_raise(PG::ServerError, "Invalid column: T0.TEMP1X__C")
+        expect(Logger).not_to receive(:warn)
+        expect { QuestDBClient.query_with_retry("SELECT T0.TEMP1X__C", params: [1], label: "tsdb_lookup", db_shard: 2) }.to raise_error(QuestDBClient::QuestDBError, "Error querying TSDB (tsdb_lookup): Invalid column: T0.TEMP1X__C")
+        expect(conn).to have_received(:exec_params).once
+        expect(QuestDBClient).to have_received(:disconnect).once.with(db_shard: 2)
+        expect(QuestDBClient).not_to have_received(:sleep)
       end
     end
 

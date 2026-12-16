@@ -10,6 +10,7 @@
 # if purchased from OpenC3, Inc.
 
 import sys
+from typing import Any
 
 from openc3.packets.packet_item import PacketItem
 from openc3.utilities.extract import convert_to_value
@@ -20,15 +21,22 @@ class StateParser:
     COMMAND = "Command"
     TELEMETRY = "Telemetry"
 
-    # self.param parser [ConfigParser] Configuration parser
-    # self.param packet [Packet] The current packet
-    # self.param cmd_or_tlm [String] Whether this is a command or telemetry packet
-    # self.param item [PacketItem] The packet item to create states on
-    # self.param warnings [Array<String>] Array of string warnings which will be
-    #   appended with any warnings found case parsing the limits:
     @classmethod
-    def parse(cls, parser, packet, cmd_or_tlm, item, warnings):
-        if item.limits_values or item.limits_change_type:
+    def parse(cls, parser: Any, packet: Any, cmd_or_tlm: str, item: PacketItem, warnings: list[str]) -> None:
+        """Parse a STATE keyword and add the state to the item.
+
+        Args:
+            parser: The configuration parser.
+            packet: The current packet.
+            cmd_or_tlm: Whether this is a Command or Telemetry packet.
+            item: The packet item to create the state on.
+            warnings: Appended with any warnings found while parsing.
+
+        Raises:
+            ConfigParser.Error: If the item has LIMITS (including custom limits)
+                or UNITS, or the STATE parameters are invalid.
+        """
+        if item.limits_values or item.limits_change_type or item.limits_custom:
             raise parser.error("Items with LIMITS can't define STATE")
         if item.units:
             raise parser.error("Items with UNITS can't define STATE")

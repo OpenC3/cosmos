@@ -110,6 +110,11 @@ module OpenC3
       @limits ? @limits.change_type : nil
     end
 
+    # @return [Hash, nil] The custom limits by limits set without creating PacketItemLimits
+    def limits_custom
+      @limits ? @limits.custom : nil
+    end
+
     # @return [Hash, nil] The state colors by limits set without creating PacketItemLimits
     def limits_state_colors
       @limits ? @limits.state_colors : nil
@@ -457,6 +462,13 @@ module OpenC3
           end
         end
       end
+      if @limits && @limits.custom
+        @limits.custom.each_key do |limits_set|
+          config << "    LIMITS #{limits_set.to_s.quote_if_necessary} #{@limits.persistence_setting} #{@limits.enabled ? 'ENABLED' : 'DISABLED'} CUSTOM #{quote_custom_value(@limits.custom_filename(limits_set).to_s)}"
+          @limits.custom_params(limits_set).each { |param| config << " #{quote_custom_value(param.to_s)}" }
+          config << "\n"
+        end
+      end
       config << @limits.response.to_config if @limits && @limits.response
 
       if @meta
@@ -504,12 +516,12 @@ module OpenC3
       config['limits'] ||= {}
       if @limits && @limits.enabled
         config['limits']['enabled'] = true
-      elsif limits_values || limits_change_type || limits_state_colors || (self.state_colors && self.state_colors.length > 0)
+      elsif limits_values || limits_change_type || limits_custom || limits_state_colors || (self.state_colors && self.state_colors.length > 0)
         # Only set to false if there are limits or state colors
         # to avoid items without limits acting like they can be enabled
         config['limits']['enabled'] = false
       end
-      if limits_values || limits_change_type || limits_state_colors
+      if limits_values || limits_change_type || limits_custom || limits_state_colors
         # Only set these if there are limits because persistence_setting has a default
         # and we don't want keys on the 'limits' hash if there aren't any limits
         config['limits']['persistence_setting'] = @limits.persistence_setting if @limits.persistence_setting
@@ -532,9 +544,14 @@ module OpenC3
 
             config['limits'][limits_set] = { 'state_colors' => colors.transform_values(&:to_s) }
           end
-        else
+        elsif limits_change_type
           config['limits']['DEFAULT'] = { 'change_type' => @limits.change_type.to_s, 'change_color' => @limits.change_color.to_s }
           config['limits']['DEFAULT']['sequence_step'] = @limits.sequence_step if @limits.change_type == :SEQUENCE
+        end
+        if limits_custom
+          limits_custom.each do |limits_set, custom|
+            config['limits'][limits_set] = { 'custom' => PacketItemLimits.custom_name(custom), 'filename' => @limits.custom_filename(limits_set), 'params' => @limits.custom_params(limits_set) }
+          end
         end
       end
 
@@ -589,6 +606,18 @@ module OpenC3
       end
     rescue
       raise ArgumentError, "#{@name}: Invalid value: #{value} for data type: #{data_type}"
+    end
+
+    private
+
+    # Quote a custom limits filename or parameter if the config parser would
+    # otherwise split it (whitespace), drop it (empty), read it as a comment
+    # (leading #), or strip its own quotes (leading quote). The parser doesn't
+    # unescape, so a value containing double quotes is put in single quotes.
+    def quote_custom_value(value)
+      return value unless value.empty? || value.match?(/\s/) || value.start_with?('#', '"', "'")
+
+      value.include?('"') ? "'#{value}'" : "\"#{value}\""
     end
   end
 end

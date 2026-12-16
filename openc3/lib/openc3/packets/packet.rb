@@ -605,6 +605,8 @@ module OpenC3
         cloned_item.name = "#{item.name}.#{cloned_item.name}"
         cloned_item.parent_item = item.name
         cloned_item.bit_offset = item.bit_offset
+        # Each copy of the structure gets its own custom limits history
+        cloned_item.limits.renew_custom if cloned_item.limits_custom
         if sorted_item.bit_size <= 0
           cloned_item.bit_size = item.bit_size
         end
@@ -994,6 +996,7 @@ module OpenC3
       # Forget the previous values so change limits restart cleanly when re-enabled
       item.limits.last_value = nil
       item.limits.last_stored_value = nil
+      reset_custom_limits(item)
       # Only report an actual change. Disabling an item that is already disabled
       # (nil) must not fire the callback, because sync_system re-disables every
       # persisted-disabled item and each callback publishes a limits event.
@@ -1008,8 +1011,17 @@ module OpenC3
     # with STATE is cleared when its current state has no color in the limits
     # set or DEFAULT.
     #
+    # Also resets the custom limits of every limits set which isn't active for
+    # the item, so custom limits which become active again start without
+    # history from before the change.
+    #
     # @param limits_set [Symbol] The new current limits set
-    def clear_limits_states_without_set(limits_set)
+    # @param changed_to [Symbol] The limits set the change being handled switched
+    #   to. When several changes are queued, an older change can be handled after
+    #   the current limits set has moved on. Its custom limits are reset based on
+    #   the set it switched to, so a set that was left and became current again
+    #   still loses its history. Defaults to limits_set.
+    def clear_limits_states_without_set(limits_set, changed_to: limits_set)
       # The limits change callback treats changes while a stored packet is being
       # processed as historical (e.g. decom doesn't update the current limits) but
       # this clear comes from the limits set change, not the last packet
@@ -1017,14 +1029,18 @@ module OpenC3
       return unless @limits_items
 
       limits_set = limits_set.to_s.upcase.intern
+      changed_to = changed_to.to_s.upcase.intern
       @stored = false
       @limits_items.each do |item|
         if item.states
           next unless state_limits_cleared_by_set?(item, limits_set)
         else
           values = item.limits.values
-          next unless values
-          next if values[limits_set] || values[:DEFAULT]
+          custom = item.limits.custom
+          reset_custom_limits(item, except: item.limits.resolve_set(changed_to)) if custom
+          next unless values || custom
+          next if values && (values[limits_set] || values[:DEFAULT])
+          next if custom && (custom[limits_set] || custom[:DEFAULT])
         end
 
         clear_limits_state(item)
@@ -1038,7 +1054,7 @@ module OpenC3
     # This is an optimization so we don't have to iterate through all the items when
     # checking for limits.
     def update_limits_items_cache(item)
-      if item.limits_values || item.limits_change_type || item.state_colors || item.limits_state_colors
+      if item.limits_values || item.limits_change_type || item.limits_custom || item.state_colors || item.limits_state_colors
         @limits_items ||= []
         @limits_items_hash ||= {}
         unless @limits_items_hash[item]
@@ -1104,8 +1120,13 @@ module OpenC3
             handle_limits_states(item, value, limits_set, ignore_persistence)
           elsif item.limits.change_type
             handle_limits_change(item, value, ignore_persistence)
+          elsif (custom = item.limits.custom_for(limits_set))
+            handle_limits_custom(item, value, custom, item.limits.resolve_set(limits_set), ignore_persistence)
           elsif item.limits.values
             handle_limits_values(item, value, limits_set, ignore_persistence)
+          else
+            # Custom limits in other limits sets but none for this one
+            clear_limits_state(item)
           end
         end
       end
@@ -1582,6 +1603,59 @@ module OpenC3
       update_limits_state(item, value, limits_state, ignore_persistence)
     end
 
+    # Determine the limits state of an item with custom limits by calling the
+    # custom limits code. Errors and invalid states clear the limits state and
+    # are logged at most once a minute per item so a broken class doesn't
+    # flood the log.
+    def handle_limits_custom(item, value, custom, limits_set, ignore_persistence)
+      begin
+        limits_state = custom.call(value, self, item, limits_set)
+        # Accept 'RED' or :red as well as :RED
+        limits_state = limits_state.to_s.upcase.intern if String === limits_state || Symbol === limits_state
+        unless PacketItemLimits::CUSTOM_STATES.include?(limits_state)
+          log_custom_limits_error(item, "#{PacketItemLimits.custom_name(custom)} returned invalid limits state #{limits_state.inspect}")
+          limits_state = nil
+        end
+      rescue StandardError, ScriptError => e
+        log_custom_limits_error(item, "#{PacketItemLimits.custom_name(custom)} failed: #{e.message}")
+        limits_state = nil
+      end
+
+      if limits_state.nil?
+        clear_limits_state(item)
+      else
+        update_limits_state(item, value, limits_state, ignore_persistence)
+      end
+    end
+
+    CUSTOM_LIMITS_ERROR_LOG_PERIOD = 60
+
+    def log_custom_limits_error(item, message)
+      @custom_limits_error_times ||= {}
+      now = Time.now
+      last = @custom_limits_error_times[item.name]
+      return if last && (now - last) < CUSTOM_LIMITS_ERROR_LOG_PERIOD
+
+      @custom_limits_error_times[item.name] = now
+      Logger.error("#{@target_name} #{@packet_name} #{item.name} custom limits #{message}")
+    end
+
+    # Call reset on the custom limits objects of an item
+    # @param except [Symbol, nil] Limits set whose custom limits are left alone
+    def reset_custom_limits(item, except: nil)
+      return unless item.limits.custom
+
+      item.limits.custom.each do |limits_set, custom|
+        next if limits_set == except
+        # Python custom limits only run in Python processes
+        next if OpenC3::PythonProxy === custom
+
+        custom.reset
+      rescue StandardError, ScriptError => e
+        Logger.error("#{@target_name} #{@packet_name} #{item.name} custom limits reset failed: #{e.message}")
+      end
+    end
+
     # Determine the limits state of an item with change limits (SEQUENCE,
     # CHANGE, or STATIC) by comparing the value to the previous value.
     # Stored packets are compared against the previous stored value so a
@@ -1639,6 +1713,9 @@ module OpenC3
       # item restarts persistence when it is re-enabled
       item.limits.persistence_count = 0
       old_limits_state = item.limits.state
+      # Restart persistence even if the state is already nil so an interrupted
+      # run of out of limits values doesn't count toward persistence
+      item.limits.persistence_count = 0
       return if old_limits_state.nil?
 
       item.limits.state = nil

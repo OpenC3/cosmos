@@ -58,6 +58,77 @@ RSpec.describe Script, type: :model do
       Script.unlock("DEFAULT", name)
       expect(Script.locked?("DEFAULT", name)).to be false
     end
+
+    it "lock takes the lock from another holder" do
+      Script.lock("DEFAULT", "script.rb", "user1", lock_id: "tab1")
+      Script.lock("DEFAULT", "script.rb", "user2", lock_id: "tab2")
+      expect(Script.locked?("DEFAULT", "script.rb")).to eq "user2"
+    end
+
+    it "ignores locks stored as a bare username" do
+      # Locks were once stored as just the username and taken on every open,
+      # so most of those left behind are stale
+      OpenC3::Store.hset("DEFAULT__script-locks", "script.rb", "user1")
+      expect(Script.locked?("DEFAULT", "script.rb")).to be false
+      expect(Script.try_lock("DEFAULT", "script.rb", "user2", lock_id: "tab2")).to be true
+      expect(Script.locked?("DEFAULT", "script.rb")).to eq "user2"
+    end
+  end
+
+  describe "self.try_lock" do
+    it "takes an unlocked script" do
+      expect(Script.try_lock("DEFAULT", "script.rb*", "user1", lock_id: "tab1")).to be true
+      expect(Script.locked?("DEFAULT", "script.rb")).to eq "user1"
+    end
+
+    it "succeeds again for the tab holding the lock" do
+      Script.try_lock("DEFAULT", "script.rb", "user1", lock_id: "tab1")
+      expect(Script.try_lock("DEFAULT", "script.rb", "user1", lock_id: "tab1")).to be true
+    end
+
+    it "returns the holder when another user holds the lock" do
+      Script.try_lock("DEFAULT", "script.rb", "user1", lock_id: "tab1")
+      expect(Script.try_lock("DEFAULT", "script.rb", "user2", lock_id: "tab2")).to eq "user1"
+      expect(Script.locked?("DEFAULT", "script.rb")).to eq "user1"
+    end
+
+    it "returns the holder when another tab of the same user holds the lock" do
+      # COSMOS Core users all share one username
+      Script.try_lock("DEFAULT", "script.rb", "anonymous", lock_id: "tab1")
+      expect(Script.try_lock("DEFAULT", "script.rb", "anonymous", lock_id: "tab2")).to eq "anonymous"
+    end
+  end
+
+  describe "self.unlock" do
+    it "releases the lock held by the tab" do
+      Script.try_lock("DEFAULT", "script.rb", "user1", lock_id: "tab1")
+      expect(Script.unlock("DEFAULT", "script.rb", username: "user1", lock_id: "tab1")).to be true
+      expect(Script.locked?("DEFAULT", "script.rb")).to be false
+    end
+
+    it "does not release the lock another tab of the same user holds" do
+      Script.try_lock("DEFAULT", "script.rb", "anonymous", lock_id: "tab1")
+      expect(Script.unlock("DEFAULT", "script.rb", username: "anonymous", lock_id: "tab2")).to be false
+      expect(Script.locked?("DEFAULT", "script.rb")).to eq "anonymous"
+    end
+
+    it "does not release the lock another user holds" do
+      Script.try_lock("DEFAULT", "script.rb", "user1", lock_id: "tab1")
+      expect(Script.unlock("DEFAULT", "script.rb", username: "user2")).to be false
+      expect(Script.locked?("DEFAULT", "script.rb")).to eq "user1"
+    end
+
+    it "releases any lock the user holds without a lock_id" do
+      # script_unlock has no lock_id
+      Script.try_lock("DEFAULT", "script.rb", "user1", lock_id: "tab1")
+      expect(Script.unlock("DEFAULT", "script.rb", username: "user1")).to be true
+      expect(Script.locked?("DEFAULT", "script.rb")).to be false
+    end
+
+    it "returns false when the script is not locked" do
+      expect(Script.unlock("DEFAULT", "script.rb", username: "user1", lock_id: "tab1")).to be false
+      expect(Script.unlock("DEFAULT", "script.rb")).to be false
+    end
   end
 
   describe "self.get_breakpoints" do
@@ -194,6 +265,17 @@ RSpec.describe Script, type: :model do
 
       # Verify breakpoints were removed
       expect(OpenC3::Store.hget("DEFAULT__script-breakpoints", name)).to be_nil
+    end
+
+    it "releases the script's lock" do
+      allow(OpenC3::TargetFile).to receive(:destroy)
+      Script.try_lock("DEFAULT", "INST/procedures/locked.rb", "user1", lock_id: "tab-1")
+      Script.try_lock("DEFAULT", "INST/procedures/other.rb", "user1", lock_id: "tab-1")
+
+      Script.destroy("DEFAULT", "INST/procedures/locked.rb")
+
+      expect(Script.locked?("DEFAULT", "INST/procedures/locked.rb")).to be false
+      expect(Script.locked?("DEFAULT", "INST/procedures/other.rb")).to eql "user1"
     end
   end
 

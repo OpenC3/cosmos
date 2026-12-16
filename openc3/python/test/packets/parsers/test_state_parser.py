@@ -54,6 +54,16 @@ class TestStateParser(unittest.TestCase):
             self.pc.process_file(tf.name, "TGT1")
         tf.close()
 
+    def test_complains_if_custom_limits_defined(self):
+        with tempfile.NamedTemporaryFile(mode="w") as tf:
+            tf.write('TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"\n')
+            tf.write('  ITEM myitem 0 8 UINT "Test Item"\n')
+            tf.write("    LIMITS TVAC 1 ENABLED CUSTOM test/packets/parsers/my_custom_limits.py\n")
+            tf.write("    STATE ONE 1 GREEN\n")
+            tf.seek(0)
+            with self.assertRaisesRegex(ConfigParser.Error, "Items with LIMITS can't define STATE"):
+                self.pc.process_file(tf.name, "TGT1")
+
     def test_complains_if_units_defined(self):
         tf = tempfile.NamedTemporaryFile(mode="w")
         tf.write('TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"\n')

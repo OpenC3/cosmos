@@ -23,9 +23,10 @@ module OpenC3
     # @param item [PacketItem] The packet item to create limits on
     # @param warnings [Array<String>] Array of string warnings which will be
     #   appended with any warnings found when parsing the limits
+    # @param language [String] Language of the target ('ruby' or 'python')
     # @return [Symbol] The limits set
-    def self.parse(parser, packet, cmd_or_tlm, item, warnings)
-      parser = LimitsParser.new(parser)
+    def self.parse(parser, packet, cmd_or_tlm, item, warnings, language = 'ruby')
+      parser = LimitsParser.new(parser, language)
       if item.states
         parser.verify_state_parameters(cmd_or_tlm)
         parser.create_state_limits(packet, item, warnings)
@@ -71,8 +72,9 @@ module OpenC3
       end
     end
 
-    def initialize(parser)
+    def initialize(parser, language = 'ruby')
       @parser = parser
+      @language = language
     end
 
     # @param cmd_or_tlm [String] Whether this is a command or telemetry packet
@@ -81,7 +83,10 @@ module OpenC3
         raise @parser.error("LIMITS only applies to telemetry items")
       end
 
-      if change_limits?
+      if custom_limits?
+        @usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> CUSTOM <CUSTOM LIMITS FILENAME> <CUSTOM LIMITS SPECIFIC OPTIONS>"
+        @parser.verify_num_parameters(5, nil, @usage)
+      elsif change_limits?
         @usage = "LIMITS <LIMITS SET> <PERSISTENCE> <ENABLED/DISABLED> <SEQUENCE/CHANGE/STATIC> <RED/YELLOW> <SEQUENCE STEP (Optional)>"
         @parser.verify_num_parameters(5, 6, @usage)
       else
@@ -135,6 +140,7 @@ module OpenC3
 
     # @param packet [Packet] The packet the item should be added to
     def create_limits(packet, item, warnings)
+      return create_custom_limits(packet, item, warnings) if custom_limits?
       return create_change_limits(packet, item) if change_limits?
 
       if item.limits.change_type
@@ -147,7 +153,14 @@ module OpenC3
       enabled = get_enabled()
       persistence = get_persistence()
 
-      first_set = item.limits.values.nil?
+      # Custom limits win over numeric limits in the same limits set
+      if item.limits.custom && item.limits.custom[limits_set]
+        warnings << "TELEMETRY Item #{packet.target_name} #{packet.packet_name} #{item.name} #{limits_set} numeric limits ignored because custom limits are defined"
+        Logger.instance.warn warnings[-1]
+        return limits_set
+      end
+
+      first_set = item.limits.values.nil? && item.limits.custom.nil?
       initialize_limits_values(item)
       ensure_consistency_with_previous_set(packet, item, warnings) unless first_set
 
@@ -165,6 +178,63 @@ module OpenC3
 
     private
 
+    # @return [Boolean] Whether the LIMITS keyword defines custom limits
+    #   (CUSTOM followed by a Ruby or Python filename) rather than limits values
+    def custom_limits?
+      type = @parser.parameters[3]
+      type && type.upcase == 'CUSTOM' ? true : false
+    end
+
+    def create_custom_limits(packet, item, warnings)
+      if item.limits.change_type
+        raise @parser.error("Item #{item.name} already has #{item.limits.change_type} limits and can't also define custom LIMITS", @usage)
+      end
+
+      # Parse everything before changing the item so an error doesn't leave it partially updated
+      limits_set = get_limits_set()
+      enabled = get_enabled()
+      persistence = get_persistence()
+      custom = load_custom_limits()
+
+      first_set = item.limits.values.nil? && item.limits.custom.nil?
+      ensure_consistency_with_previous_set(packet, item, warnings) unless first_set
+
+      # Custom limits win over numeric limits in the same limits set
+      if item.limits.values && item.limits.values[limits_set]
+        warnings << "TELEMETRY Item #{packet.target_name} #{packet.packet_name} #{item.name} #{limits_set} custom limits replace numeric limits"
+        Logger.instance.warn warnings[-1]
+        values = item.limits.values.reject { |set, _| set == limits_set }
+        item.limits.values = values.empty? ? nil : values
+      end
+
+      item.limits.set_custom(limits_set, custom, @parser.parameters[4], @parser.parameters[5..-1])
+      item.limits.enabled = enabled
+      item.limits.persistence_setting = persistence
+      item.limits.persistence_count = 0
+
+      packet.update_limits_items_cache(item)
+      limits_set
+    end
+
+    # @return [CustomLimits, PythonProxy] The custom limits object
+    def load_custom_limits
+      filename = @parser.parameters[4]
+      params = @parser.parameters[5..-1]
+      if @language == 'ruby'
+        begin
+          custom = OpenC3.require_class(filename).new(*params)
+        rescue StandardError, ScriptError => e
+          raise @parser.error("Unable to load custom limits #{filename}: #{e.message}", @usage)
+        end
+        unless OpenC3::CustomLimits === custom
+          raise @parser.error("Custom limits #{filename} must be a OpenC3::CustomLimits but is a #{custom.class}", @usage)
+        end
+      else
+        custom = PythonProxy.new('CustomLimits', filename, *params)
+      end
+      custom
+    end
+
     # @return [Boolean] Whether the LIMITS keyword defines change limits
     #   (SEQUENCE, CHANGE, or STATIC) rather than numeric limits
     def change_limits?
@@ -177,7 +247,7 @@ module OpenC3
       if limits_set != :DEFAULT
         raise @parser.error("#{@parser.parameters[3].upcase} limits can only be defined in the DEFAULT limits set", @usage)
       end
-      if item.limits.values || item.limits.change_type
+      if item.limits.values || item.limits.change_type || item.limits.custom
         raise @parser.error("Item #{item.name} already has LIMITS defined", @usage)
       end
 
@@ -232,7 +302,7 @@ module OpenC3
     # Warn if this limits set would change them.
     def ensure_consistency_with_previous_set(packet, item, warnings)
       limits_set = get_limits_set()
-      previous_set = (item.limits.values.keys - [limits_set]).last
+      previous_set = ((item.limits.values&.keys || []) + (item.limits.custom&.keys || []) - [limits_set]).last
       return unless previous_set
 
       msg = "TELEMETRY Item #{packet.target_name} #{packet.packet_name} #{item.name} #{limits_set} limits _TYPE_ setting conflict with #{previous_set}"

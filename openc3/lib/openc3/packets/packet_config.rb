@@ -956,7 +956,7 @@ module OpenC3
 
       # Define a set of limits for the current telemetry item
       when 'LIMITS'
-        limits_set = LimitsParser.parse(parser, @current_packet, @current_cmd_or_tlm, @current_item, @warnings)
+        limits_set = LimitsParser.parse(parser, @current_packet, @current_cmd_or_tlm, @current_item, @warnings, @language)
         @limits_sets << limits_set
         @limits_sets.uniq!
         # LIMITS_STATE keywords that follow set the state colors in this limits set
