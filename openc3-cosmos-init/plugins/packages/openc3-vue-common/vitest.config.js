@@ -11,14 +11,25 @@
 # if purchased from OpenC3, Inc.
 */
 
+import { fileURLToPath } from 'node:url'
+import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vitest/config'
 
-// Unit tests for the pure modules (e.g. the command string parser), run in
-// Node. Components need a browser and a running COSMOS: the Playwright tests
-// cover them.
+// Unit tests run in Node, mostly for the pure modules (e.g. the command string
+// parser). The vue plugin lets a spec import a simple component, but anything
+// that needs a browser or a running COSMOS belongs in the Playwright tests.
 export default defineConfig({
+  plugins: [vue()],
+  resolve: {
+    alias: {
+      // Use the source so the tests don't need js-common built first
+      '@openc3/js-common/services': fileURLToPath(
+        new URL('../openc3-js-common/src/services/index.js', import.meta.url),
+      ),
+    },
+  },
   test: {
-    environment: 'node',
+    environment: './tests/vueClientEnvironment.js',
     include: ['src/**/__tests__/**/*.spec.js'],
   },
 })
