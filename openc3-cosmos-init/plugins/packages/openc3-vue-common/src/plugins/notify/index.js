@@ -125,6 +125,11 @@ class Notify {
     )
   }
 
+  showAlerts(alerts, viewAlerts) {
+    if (alerts.length) this.mount()
+    this.$root?.showAlerts(alerts, viewAlerts)
+  }
+
   // The level convenience methods below all take the same `options` object as
   // open() (minus `method`/`level`, which they set). See open()'s @param docs
   // for the accepted fields (title, body, message, duration, type,

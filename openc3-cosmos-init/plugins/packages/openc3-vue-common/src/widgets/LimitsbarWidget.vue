@@ -44,10 +44,10 @@ export default {
   },
   computed: {
     limits() {
-      let values = this.limitsSettings[this.selectedLimitsSet]
+      let values = this.selectedLimits
       if (values) {
         return values
-      } else if (Object.keys(this.limitsSettings).length > 0) {
+      } else if (this.hasLimits) {
         // Items don't have to define the DEFAULT limits set. Keep drawing the
         // bar, empty, so the layout doesn't change with the limits set.
         return null
