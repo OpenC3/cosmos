@@ -465,18 +465,18 @@ class Topic(metaclass=TopicMeta):
         return oldest_id > offset_id
 
     @staticmethod
-    def parse_stream_id(id: str | bytes | None) -> tuple[int, int] | None:
+    def parse_stream_id(stream_id: str | bytes | None) -> tuple[int, int] | None:
         """Split a stream ID into numbers that compare in stream order.
 
         Args:
-            id: Stream ID such as "1700000000000-0", or just the milliseconds.
+            stream_id: Stream ID such as "1700000000000-0", or just the milliseconds.
 
         Returns:
-            (milliseconds, sequence), or None if id isn't a stream ID.
+            (milliseconds, sequence), or None if stream_id isn't a stream ID.
         """
-        if isinstance(id, bytes):
-            id = id.decode()
-        match = re.fullmatch(r"(\d+)(?:-(\d+))?", str(id))
+        if isinstance(stream_id, bytes):
+            stream_id = stream_id.decode()
+        match = re.fullmatch(r"(\d+)(?:-(\d+))?", str(stream_id))
         if not match:
             return None
         return (int(match[1]), int(match[2] or 0))

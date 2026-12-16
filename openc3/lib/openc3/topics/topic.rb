@@ -303,7 +303,7 @@ module OpenC3
       offset_id = parse_stream_id(offset)
       return false if offset_id.nil? || offset_id == [0, 0]
 
-      oldest_id, _ = get_oldest_message(topic, db_shard: db_shard)
+      oldest_id, = get_oldest_message(topic, db_shard: db_shard)
       oldest_id = parse_stream_id(oldest_id)
       return false if oldest_id.nil?
 
@@ -311,8 +311,8 @@ module OpenC3
     end
 
     # @return [Array<Integer>, nil] [milliseconds, sequence] or nil if not a stream ID
-    def self.parse_stream_id(id)
-      match = /\A(\d+)(?:-(\d+))?\z/.match(id.to_s)
+    def self.parse_stream_id(stream_id)
+      match = /\A(\d+)(?:-(\d+))?\z/.match(stream_id.to_s)
       return nil unless match
 
       return [match[1].to_i, match[2].to_i]
