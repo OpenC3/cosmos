@@ -409,7 +409,7 @@ function startHold(event) {
   holding.value = true
   holdTimer = setTimeout(() => {
     holding.value = false
-    send(hazardous.value)
+    void send(hazardous.value)
   }, holdMs.value)
 }
 
@@ -435,7 +435,7 @@ async function clickSend() {
       return
     }
   }
-  send(hazardous.value)
+  void send(hazardous.value)
 }
 
 function send(confirmedHazardous) {

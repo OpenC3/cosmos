@@ -778,7 +778,7 @@ export default {
     processItems: function () {
       // Check for a process in progress
       if (this.processButtonText === 'Cancel') {
-        this.finished()
+        void this.finished()
         return
       }
       // Check for an empty time period
@@ -926,10 +926,10 @@ export default {
         let delimiterOverhead = this.columnHeaders.length * this.packetsReceived
         let estimatedSize = delimiterOverhead + this.itemsReceived * 8 // Assume average of 8 bytes per item
         if (estimatedSize > 100000000) {
-          this.createFile()
+          void this.createFile()
         }
       } else {
-        this.finished()
+        void this.finished()
       }
       data = null
     },
