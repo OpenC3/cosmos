@@ -10,6 +10,7 @@
 # if purchased from OpenC3, Inc.
 
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import unittest
 
 from lxml import etree
 
+from openc3.config.config_parser import ConfigParser
 from openc3.packets.packet_config import PacketConfig
 from openc3.packets.parsers.xtce_converter import XtceConverter
 
@@ -477,6 +479,11 @@ class TestXtceConverter(unittest.TestCase):
             self.assertIsNone(big.get("initialValue"))
             small = tree.find('.//xtce:IntegerArgumentType[@name="CMDPKT_SMALL_Type"]', namespaces=nsmap)
             self.assertEqual(small.get("initialValue"), "5")
+            # The Argument's initialValue is a string in XTCE 1.3, so it keeps the default
+            big_argument = tree.find('.//xtce:Argument[@name="BIG"]', namespaces=nsmap)
+            self.assertEqual(big_argument.get("initialValue"), "18446744073709551615")
+            small_argument = tree.find('.//xtce:Argument[@name="SMALL"]', namespaces=nsmap)
+            self.assertEqual(small_argument.get("initialValue"), "5")
             self.assert_schema_valid(xtce_file)
 
     def test_xtce_little_endian_byte_order(self):
@@ -694,7 +701,7 @@ class TestXtceConverter(unittest.TestCase):
         root = etree.Element("root")
 
         with self.assertRaisesRegex(ValueError, "DERIVED data type not supported in XTCE"):
-            converter._to_xtce_type(derived, "Parameter", root)
+            converter._to_xtce_type(derived, "Parameter", root, "DERIVED_ITEM")
 
     def test_xtce_enumerated_initial_value_and_any_state(self):
         """Enumerated defaults use the state name and the special ANY state is skipped"""
@@ -834,7 +841,7 @@ class TestXtceConverter(unittest.TestCase):
 
         converter = XtceConverter({}, {}, tempfile.mkdtemp())
         root = etree.Element("root")
-        converter._to_xtce_string(item, "Argument", root, "String")
+        converter._to_xtce_string(item, "Argument", root, "String", "CMD_ITEM")
 
         self.assertIsNone(root[0].get("initialValue"))
 
@@ -1198,12 +1205,49 @@ class TestXtceConverter(unittest.TestCase):
         )
         self.assertIn('<xtce:IntegerArgumentType name="CMD1_VALUE_Type"', xml)
         self.assertIn('<xtce:FloatArgumentType name="CMD2_VALUE_Type"', xml)
-        self.assertIn('<xtce:Argument name="VALUE" argumentTypeRef="CMD2_VALUE_Type"/>', xml)
+        # Each command's VALUE argument uses its own command's type
+        self.assertEqual(self.argument_type_refs(xml, "CMD1"), {"VALUE": "CMD1_VALUE_Type"})
+        self.assertEqual(self.argument_type_refs(xml, "CMD2"), {"VALUE": "CMD2_VALUE_Type"})
 
-    def test_xtce_no_argument_type_set_for_id_only_commands(self):
-        """A command with only ID parameters has no arguments to give types"""
+    def argument_type_refs(self, xml, command_name):
+        """The argumentTypeRef of each Argument a MetaCommand declares, by argument name."""
+        root = etree.fromstring(xml.encode())
+        nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
+        arguments = root.findall(
+            f'.//xtce:MetaCommand[@name="{command_name}"]/xtce:ArgumentList/xtce:Argument', namespaces=nsmap
+        )
+        return {argument.get("name"): argument.get("argumentTypeRef") for argument in arguments}
+
+    def test_xtce_id_only_command_declares_id_argument(self):
+        """An ID-only command declares its ID items as arguments of its abstract base"""
         xml = self.export_xtce('COMMAND TGT1 PING BIG_ENDIAN "ping"\n  APPEND_ID_PARAMETER OP 8 UINT 3 3 3 "op"\n')
         self.assertIn('argumentName="OP" argumentValue="3"', xml)
+        self.assertEqual(self.argument_type_refs(xml, "PING_Base"), {"OP": "PING_OP_Type"})
+        self.assertIn('<xtce:IntegerArgumentType name="PING_OP_Type"', xml)
+
+    def test_xtce_argument_type_names_stay_distinct(self):
+        """Command A's argument B_C and command A_B's argument C don't share a type name"""
+        xml = self.export_xtce(
+            'COMMAND TGT1 A BIG_ENDIAN "a"\n'
+            '  APPEND_PARAMETER B_C 8 UINT 0 10 0 "small"\n'
+            'COMMAND TGT1 A_B BIG_ENDIAN "a_b"\n'
+            '  APPEND_PARAMETER C 16 UINT 0 1000 0 "big"\n'
+        )
+        # The commands are written in reverse order, so A_B's C gets the name first
+        refs = self.argument_type_refs(xml, "A") | self.argument_type_refs(xml, "A_B")
+        self.assertEqual(refs, {"C": "A_B_C_Type", "B_C": "A_B_C_2_Type"})
+        self.assertEqual(xml.count('<xtce:IntegerArgumentType name="A_B_C_Type"'), 1)
+        self.assertIn('<xtce:IntegerDataEncoding sizeInBits="8"', xml.split('name="A_B_C_2_Type"')[1])
+
+    def test_xtce_argument_names_that_become_the_same_stay_distinct(self):
+        """Arguments A:B and A_B in one command get distinct names and keep their own"""
+        xml = self.export_xtce(
+            'COMMAND TGT1 CMD BIG_ENDIAN "cmd"\n'
+            '  APPEND_PARAMETER A:B 8 UINT 0 10 0 "colon"\n'
+            '  APPEND_PARAMETER A_B 16 UINT 0 1000 0 "underscore"\n'
+        )
+        self.assertEqual(self.argument_type_refs(xml, "CMD"), {"A_B_2": "CMD_A_B_2_Type", "A_B": "CMD_A_B_Type"})
+        self.assertIn('<xtce:Alias nameSpace="COSMOS" alias="A:B"/>', xml)
 
     def test_xtce_leaves_out_items_with_no_binary_encoding(self):
         """BOOL and OBJECT items have no binary encoding, so they aren't exported"""
@@ -1234,7 +1278,7 @@ class TestXtceConverter(unittest.TestCase):
             self.assertIn(f'<xtce:Parameter name="{xtce_name}" parameterTypeRef="{xtce_name}_Type">', xml)
             self.assertIn(f'<xtce:Alias nameSpace="COSMOS" alias="{name}"/>', xml)
         for name, xtce_name in [("OP.CODE", "OP_CODE"), ("A:B", "A_B")]:
-            self.assertIn(f'<xtce:Argument name="{xtce_name}" argumentTypeRef="CMD_ONE_{xtce_name}_Type">', xml)
+            self.assertIn(f'<xtce:Argument name="{xtce_name}" argumentTypeRef="CMD_ONE_{xtce_name}_Type"', xml)
             self.assertIn(f'<xtce:Alias nameSpace="COSMOS" alias="{name}"/>', xml)
         # References use the XTCE names
         self.assertIn('<xtce:ParameterInstanceRef parameterRef="DATA_LEN"/>', xml)
@@ -1249,16 +1293,50 @@ class TestXtceConverter(unittest.TestCase):
         # Names XTCE allows get no alias
         self.assertNotIn('alias="TGT1"', xml)
 
-    def test_xtce_names_that_become_the_same_are_written_once(self):
-        """Items whose XTCE names are the same are one Parameter, as in Ruby"""
+    def test_xtce_names_that_become_the_same_stay_distinct(self):
+        """Distinct items whose XTCE names would be the same get their own Parameters"""
         xml = self.export_xtce(
             'TELEMETRY TGT1 PKT1 BIG_ENDIAN "one"\n'
             '  APPEND_ITEM A.B 8 UINT "dotted"\n'
             'TELEMETRY TGT1 PKT2 BIG_ENDIAN "two"\n'
-            '  APPEND_ITEM A_B 8 UINT "underscored"\n'
+            '  APPEND_ITEM A_B 16 UINT "underscored"\n'
         )
-        self.assertEqual(xml.count('<xtce:Parameter name="A_B"'), 1)
-        self.assertEqual(xml.count('<xtce:IntegerParameterType name="A_B_Type"'), 1)
+        # The name XTCE already allows keeps it, and the changed name gets a number
+        self.assertIn('<xtce:Parameter name="A_B" parameterTypeRef="A_B_Type"/>', xml)
+        self.assertIn('<xtce:Parameter name="A_B_2" parameterTypeRef="A_B_2_Type">', xml)
+        self.assertIn('<xtce:Alias nameSpace="COSMOS" alias="A.B"/>', xml)
+        self.assertIn('<xtce:ParameterRefEntry parameterRef="A_B_2"/>', xml)
+        self.assertIn('<xtce:ParameterRefEntry parameterRef="A_B"/>', xml)
+
+    def test_xtce_shares_a_parameter_only_when_defined_the_same_way(self):
+        """Variable sized items sized by different length items get their own Parameters"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT1 BIG_ENDIAN "one"\n'
+            '  APPEND_ITEM LEN_A 8 UINT "length"\n'
+            '  APPEND_ITEM DATA 0 BLOCK "data"\n'
+            "    VARIABLE_BIT_SIZE LEN_A\n"
+            '  APPEND_ITEM SAME 8 UINT "same"\n'
+            'TELEMETRY TGT1 PKT2 BIG_ENDIAN "two"\n'
+            '  APPEND_ITEM LEN_B 8 UINT "length"\n'
+            '  APPEND_ITEM DATA 0 BLOCK "data"\n'
+            "    VARIABLE_BIT_SIZE LEN_B\n"
+            '  APPEND_ITEM SAME 8 UINT "same"\n'
+        )
+        root = etree.fromstring(xml.encode())
+        nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
+
+        def length_ref(type_name):
+            return root.find(
+                f'.//xtce:BinaryParameterType[@name="{type_name}"]//xtce:ParameterInstanceRef', namespaces=nsmap
+            ).get("parameterRef")
+
+        # The packets are written in reverse order
+        self.assertEqual(length_ref("DATA_Type"), "LEN_B")
+        self.assertEqual(length_ref("DATA_2_Type"), "LEN_A")
+        self.assertIn('<xtce:Alias nameSpace="COSMOS" alias="DATA"/>', xml)
+        # Items defined the same way still share one
+        self.assertEqual(xml.count('<xtce:Parameter name="SAME"'), 1)
+        self.assertNotIn("SAME_2", xml)
 
     def test_xtce_keeps_undefined_limits_in_place(self):
         """Undefined (NONE) limits are written as NONE, and a DEFAULT set with a green range is kept"""
@@ -1280,6 +1358,101 @@ class TestXtceConverter(unittest.TestCase):
         """ALLOW_SHORT is AncillaryData on the telemetry container"""
         xml = self.export_xtce('TELEMETRY TGT1 PKT BIG_ENDIAN "short"\n  ALLOW_SHORT\n  APPEND_ITEM A 8 UINT "a"\n')
         self.assertIn('<xtce:AncillaryData name="ALLOW_SHORT">true</xtce:AncillaryData>', xml)
+
+    def test_xtce_variable_string_max_size_is_never_too_small(self):
+        """A string whose length item has no bound XTCE can hold gets the largest maxSizeInBits"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "strings"\n'
+            '  APPEND_ITEM WIDE 64 UINT "64 bit byte count"\n'
+            '  APPEND_ITEM WSTR 0 STRING "string"\n'
+            "    VARIABLE_BIT_SIZE WIDE\n"
+            '  APPEND_ITEM CONV 8 UINT "converted byte count"\n'
+            "    POLY_READ_CONVERSION 0 2\n"
+            '  APPEND_ITEM CSTR 0 STRING "string"\n'
+            "    VARIABLE_BIT_SIZE CONV\n"
+        )
+        self.assertEqual(xml.count('<xtce:Variable maxSizeInBits="9223372036854775807">'), 2)
+        self.assertNotIn('maxSizeInBits="2048"', xml)
+
+    def test_format_string_number_format_bounds(self):
+        """Fraction digits with no maximum, zero precision and scientific widths"""
+        # A minimum alone allows more digits than a printf precision would show
+        self.assertIsNone(XtceConverter.number_format_to_format_string({"minimumFractionDigits": "2"}, True))
+        self.assertEqual(
+            XtceConverter.number_format_to_format_string(
+                {"minimumFractionDigits": "2", "maximumFractionDigits": "2"}, True
+            ),
+            "%.2f",
+        )
+        # No decimal point is printed with no fraction digits
+        attrs = XtceConverter.format_string_to_number_format("%06.0f", True)
+        self.assertEqual(
+            attrs, {"minimumFractionDigits": "0", "maximumFractionDigits": "0", "minimumIntegerDigits": "6"}
+        )
+        assert attrs is not None
+        self.assertEqual(XtceConverter.number_format_to_format_string(attrs, True), "%06.0f")
+        # A scientific width counts the exponent
+        self.assertIsNone(XtceConverter.format_string_to_number_format("%012.3e", True))
+
+    def test_xtce_quotes_ancillary_values_with_both_quote_characters(self):
+        """A value with both quote characters stays one parameter of its keyword line"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n'
+            '  APPEND_ITEM TEXT 64 STRING "text"\n'
+            # An unquoted parameter is the only way a definition file holds both quotes
+            "    FORMAT_STRING %s'ok'\"q\"\n"
+        )
+        root = etree.fromstring(xml.encode())
+        nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
+        line = root.find('.//xtce:AncillaryData[@name="COSMOS"]', namespaces=nsmap).text
+        self.assertEqual(line, 'FORMAT_STRING "%s\'ok\'\\"q\\""')
+        tokens = re.findall(ConfigParser.PARSING_REGEX, line, re.VERBOSE)
+        self.assertEqual(len(tokens), 2)
+
+    def test_xtce_keeps_segmented_conversion_of_enumerated_items(self):
+        """An enumerated type has no calibrator, so its segmented conversion is AncillaryData"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n'
+            '  APPEND_ITEM MODE 8 UINT "mode"\n'
+            "    STATE SAFE 0\n"
+            "    STATE ARMED 1\n"
+            "    SEG_POLY_READ_CONVERSION 0 0 1\n"
+            "    SEG_POLY_READ_CONVERSION 10 5 2\n"
+        )
+        self.assertIn('<xtce:AncillaryData name="COSMOS">SEG_POLY_READ_CONVERSION 0.0 0 1</xtce:AncillaryData>', xml)
+        self.assertIn('<xtce:AncillaryData name="COSMOS">SEG_POLY_READ_CONVERSION 10.0 5 2</xtce:AncillaryData>', xml)
+        self.assertNotIn("ContextCalibratorList", xml)
+
+    def test_xtce_command_id_segmented_conversion_is_ancillary_data(self):
+        """A command ID item is an argument, which has no context calibrators"""
+        xml = self.export_xtce(
+            'COMMAND TGT1 CMD BIG_ENDIAN "cmd"\n'
+            '  APPEND_ID_PARAMETER OP 8 UINT 0 255 1 "op"\n'
+            "    SEG_POLY_READ_CONVERSION 0 0 1\n"
+            "    SEG_POLY_READ_CONVERSION 10 5 2\n"
+        )
+        self.assertNotIn("ContextCalibratorList", xml)
+        self.assertIn('<xtce:AncillaryData name="COSMOS">SEG_POLY_READ_CONVERSION 10.0 5 2</xtce:AncillaryData>', xml)
+
+    def test_xtce_keeps_default_limits_of_types_with_no_alarm(self):
+        """An absolute time type has no DefaultAlarm, so its DEFAULT limits are AncillaryData"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n'
+            '  APPEND_ITEM SECS 32 UINT "time"\n'
+            "    READ_CONVERSION openc3/conversions/unix_time_conversion.py SECS\n"
+            "    LIMITS DEFAULT 1 ENABLED 0 10 90 100\n"
+        )
+        self.assertIn("<xtce:AbsoluteTimeParameterType", xml)
+        self.assertIn(
+            '<xtce:AncillaryData name="COSMOS">LIMITS DEFAULT 1 ENABLED 0.0 10.0 90.0 100.0</xtce:AncillaryData>', xml
+        )
+
+    def test_converter_records_the_files_it_writes(self):
+        """The files an export writes are recorded, so the CLI can combine only those"""
+        XtceConverter.written_files.clear()
+        self.export_xtce('TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n  APPEND_ITEM A 8 UINT "a"\n')
+        self.assertEqual(len(XtceConverter.written_files), 1)
+        self.assertTrue(XtceConverter.written_files[0].endswith(os.path.join("TGT1", "cmd_tlm", "tgt1.xtce")))
 
 
 if __name__ == "__main__":

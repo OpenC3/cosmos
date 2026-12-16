@@ -89,7 +89,58 @@ module OpenC3
       # File.open, not File.read: the schema imports xml.xsd relative to itself, which
       # Nokogiri can only resolve from the IO's path
       @schemas[schema_file] ||= File.open(schema_file) { |f| Nokogiri::XML::Schema(f) }
-      @schemas[schema_file].validate(doc).map(&:message)
+      # Nokogiri recovers from malformed XML, so a truncated file can still give a tree
+      # the schema accepts. Report what the parser had to recover from as well.
+      parse_errors = doc.errors.select { |error| error.error? || error.fatal? }.map(&:message)
+      parse_errors + @schemas[schema_file].validate(doc).map(&:message)
+    end
+
+    # The .xtce files written by exports in this process, in the order they were
+    # written. The CLI clears it before an export, so it can combine and validate only
+    # the files that export wrote.
+    #
+    # @return [Array<String>] Paths of the written files
+    def self.written_files
+      @written_files ||= []
+    end
+
+    # The name XTCE allows for a COSMOS name
+    #
+    # @param name [String] A COSMOS packet or item name
+    # @return [String] The name with each character XTCE forbids replaced by an underscore
+    def self.xtce_name(name)
+      name.tr(INVALID_CHARS, REPLACEMENT_CHAR)
+    end
+
+    # Hands out XTCE names that stay distinct. A COSMOS name XTCE already allows keeps
+    # it. A name that had to change, or that is taken, gets a numbered suffix.
+    class NameAllocator
+      # @param cosmos_names [Array<String>] The COSMOS names to allocate for. Those XTCE
+      #   already allows are reserved for themselves.
+      def initialize(cosmos_names)
+        @reserved = cosmos_names.select { |name| XtceConverter.xtce_name(name) == name }.to_set
+        @used = Set.new
+      end
+
+      # @param cosmos_name [String, nil] The COSMOS name the XTCE name is for
+      # @param base [String] The name to use if it is free
+      # @return [String] An XTCE name no earlier call returned
+      def allocate(cosmos_name, base = XtceConverter.xtce_name(cosmos_name))
+        name = base
+        index = 1
+        while @used.include?(name) || (name != cosmos_name && @reserved.include?(name))
+          index += 1
+          name = "#{base}_#{index}"
+        end
+        @used << name
+        name
+      end
+
+      # @param name [String] An XTCE name
+      # @return [Boolean] Whether an earlier call returned it
+      def used?(name)
+        @used.include?(name)
+      end
     end
 
     # Output a previously parsed definition file into the XTCE format
@@ -133,7 +184,12 @@ module OpenC3
           attrs['maximumFractionDigits'] = precision
         end
         if zero && width
-          integer_digits = width.to_i - (precision ? precision.to_i + 1 : 0)
+          # A scientific width also counts the exponent, which has no NumberFormat
+          # attribute
+          return nil if notation != 'normal'
+
+          # The decimal point takes a position only when there are fraction digits
+          integer_digits = width.to_i - (precision.to_i > 0 ? precision.to_i + 1 : 0)
           attrs['minimumIntegerDigits'] = integer_digits.to_s if integer_digits > 1
         end
       else
@@ -181,10 +237,13 @@ module OpenC3
         return nil unless conversion
 
         precision = number_format['maximumFractionDigits']
-        precision ||= number_format['minimumFractionDigits'] if number_format['minimumFractionDigits'].to_i > 0
+        # A minimum with no maximum allows any number of fraction digits, which a printf
+        # precision would cut off
+        return nil if precision.nil? && number_format['minimumFractionDigits'].to_i > 0
+
         spec = '%'
         if integer_digits > 1
-          spec << "0#{integer_digits + (precision ? precision.to_i + 1 : 0)}"
+          spec << "0#{integer_digits + (precision.to_i > 0 ? precision.to_i + 1 : 0)}"
         end
         spec << ".#{precision}" if precision
         spec << conversion
@@ -197,15 +256,21 @@ module OpenC3
       "#{prefix}#{spec}#{suffix}"
     end
 
-    def self.combine_output_xtce(output_dir, root_target_name = nil)
+    # Combine the targets' .xtce files into one file with a SpaceSystem per target
+    #
+    # @param output_dir [String] The directory the targets' files were written to
+    # @param root_target_name [String, nil] The target whose SpaceSystem is the root
+    # @param files [Array<String>, nil] The files to combine. Defaults to every .xtce
+    #   file under output_dir, which includes files left by earlier exports.
+    # @return [String, nil] The combined file, if one was written
+    def self.combine_output_xtce(output_dir, root_target_name = nil, files = nil)
       combined_file_directory = File.join(output_dir, 'TARGETS_COMBINED', 'cmd_tlm')
       begin
         FileUtils.rm_rf(combined_file_directory)
       rescue
         # doesn't exist
       end
-      file_pattern = File.join(output_dir, "**", "*.xtce")
-      xml_files = Dir.glob(file_pattern)
+      xml_files = files || Dir.glob(File.join(output_dir, "**", "*.xtce"))
       if xml_files.empty?
           puts "No *.xtce files found to combine."
       elsif xml_files.length == 1
@@ -286,6 +351,11 @@ module OpenC3
             packet.sorted_items.each { |item| @item_packets[item] = packet }
           end
         end
+        @command_items = {}.compare_by_identity
+        commands[target_name]&.each_value do |packet|
+          packet.sorted_items.each { |item| @command_items[item] = true }
+        end
+        assign_names(telemetry[target_name], commands[target_name])
 
         FileUtils.mkdir_p(File.join(output_dir, target_name, 'cmd_tlm'))
         filename = File.join(output_dir, target_name, 'cmd_tlm', target_name.downcase + '.xtce')
@@ -302,20 +372,98 @@ module OpenC3
                                   "name" => target_name,
                                   "xsi:schemaLocation" => SCHEMA_LOCATION) do
             create_telemetry(xml, telemetry, target_name)
-            # Get the Telemetry items to avoid clashing parameters
-            if telemetry[target_name]
-              unique_tlm_params = telemetry[target_name] ? get_unique(telemetry[target_name]) : {}
-            else
-              unique_tlm_params = {}
-            end
-            create_commands(xml, commands, target_name, unique_tlm_params)
+            create_commands(xml, commands, target_name)
             create_algorithms(xml, telemetry, target_name)
           end # SpaceSystem
         end # builder
         File.open(filename, 'w') do |file|
           file.puts builder.to_xml
         end
+        XtceConverter.written_files << filename
       end
+    end
+
+    # Gives every item the XTCE name it is written with. Characters XTCE forbids are
+    # replaced, and distinct items that would get the same name get numbered names, so
+    # no two definitions share one. A name that differs from the item's gets a COSMOS
+    # alias, which the importer restores.
+    #
+    # Telemetry items with the same name share a Parameter only when they are written
+    # the same way. A variable sized DATA sized by LEN_A in one packet and by LEN_B in
+    # another needs two. Telemetry parameters and command ID parameters share the
+    # SpaceSystem's parameter names. Arguments are named within their command, and
+    # each gets its own type, named for the command.
+    def assign_names(telemetry_packets, command_packets)
+      telemetry_packets ||= {}
+      command_packets ||= {}
+      tlm_items = telemetry_packets.values.flat_map(&:sorted_items).reject { |item| XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type) }
+      id_items = command_packets.values.flat_map(&:id_items).reject do |item|
+        item.data_type == :DERIVED || XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type)
+      end
+      parameter_names = NameAllocator.new((tlm_items + id_items).map(&:name))
+
+      @param_names = {}.compare_by_identity
+      @parameters = {}
+      @first_param_names = {}
+      @signatures = {}.compare_by_identity
+      definitions = {}
+      tlm_items.each do |item|
+        choices = (definitions[item.name] ||= [])
+        match = choices.find { |choice| same_definition?(choice, item) }
+        if match
+          @param_names[item] = @param_names[match]
+        else
+          name = parameter_names.allocate(item.name)
+          @param_names[item] = name
+          @parameters[name] = item
+          @first_param_names[item.name] ||= name
+          choices << item
+        end
+      end
+
+      # Commands sharing an ID item share its Parameter. A name telemetry already has
+      # gets a CMD_ prefix.
+      @cmd_id_names = {}
+      @cmd_id_items = {}
+      id_items.each do |item|
+        next if @cmd_id_names.key?(item.name)
+
+        base = XtceConverter.xtce_name(item.name)
+        base = "CMD_#{base}" if parameter_names.used?(base)
+        name = parameter_names.allocate(item.name, base)
+        @cmd_id_names[item.name] = name
+        @cmd_id_items[name] = item
+      end
+
+      @arg_names = {}.compare_by_identity
+      @arg_type_names = {}.compare_by_identity
+      type_names = NameAllocator.new([])
+      command_packets.each do |packet_name, packet|
+        command_name = XtceConverter.xtce_name(packet_name)
+        arguments = get_sorted_non_id_items(packet.sorted_items)
+        argument_names = NameAllocator.new(arguments.map(&:name))
+        arguments.each do |item|
+          @arg_names[item] = argument_names.allocate(item.name)
+          @arg_type_names[item] = type_names.allocate(nil, "#{command_name}_#{@arg_names[item]}")
+        end
+      end
+    end
+
+    # Whether two telemetry items with the same name can share one Parameter: their
+    # types are written the same way
+    def same_definition?(item, other)
+      return item.data_type == other.data_type if item.data_type == :DERIVED || other.data_type == :DERIVED
+
+      (@signatures[item] ||= type_signature(item)) == (@signatures[other] ||= type_signature(other))
+    end
+
+    # The XML of an item's parameter type, under a placeholder name
+    def type_signature(item)
+      Nokogiri::XML::Builder.new do |xml|
+        xml['xtce'].ParameterTypeSet("xmlns:xtce" => XTCE_NAMESPACE) do
+          to_xtce_type(item, 'Parameter', xml, 'DEFINITION')
+        end
+      end.to_xml
     end
 
     def create_algorithms(xml, telemetry, target_name)
@@ -366,8 +514,8 @@ module OpenC3
       # Gather and make unique all the packet items
       return unless telemetry[target_name]
 
-      unique_items = get_unique(telemetry[target_name])
-      has_packet_time = unique_items.include?(@packet_time_string)
+      unique_items = @parameters
+      has_packet_time = @first_param_names.key?(@packet_time_string)
 
       xml['xtce'].TelemetryMetaData do
         # The schema requires at least one child in each set, so emit neither when the
@@ -375,14 +523,14 @@ module OpenC3
         # comment at most, never a ParameterType, so they don't count here.
         if unique_items.any? { |_item_name, item| item.data_type != :DERIVED }
           xml['xtce'].ParameterTypeSet do
-            unique_items.each do |item_name, item|
-              to_xtce_type(item, 'Parameter', xml)
+            unique_items.each do |name, item|
+              to_xtce_type(item, 'Parameter', xml, name)
             end
           end
 
           xml['xtce'].ParameterSet do
-            unique_items.each do |item_name, item|
-              to_xtce_item(item, 'Parameter', xml, has_packet_time: has_packet_time)
+            unique_items.each do |name, item|
+              to_xtce_item(item, 'Parameter', xml, name: name, has_packet_time: has_packet_time)
             end
           end
         end
@@ -426,7 +574,7 @@ module OpenC3
                     xml['xtce'].RestrictionCriteria do
                       xml['xtce'].ComparisonList do
                         packet.id_items.each do |item|
-                          xml['xtce'].Comparison(comparison_attributes(item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR), item))
+                          xml['xtce'].Comparison(comparison_attributes(@param_names[item], item))
                         end
                       end
                     end
@@ -441,17 +589,17 @@ module OpenC3
       end # TelemetryMetaData
     end
 
-    def create_commands(xml, commands, target_name, unique_tlm_params = {})
+    def create_commands(xml, commands, target_name)
       return unless commands[target_name]
 
       xml['xtce'].CommandMetaData do
-        unique_id_items = get_unique_id_items(commands[target_name])
+        unique_id_items = @cmd_id_items
         # Commands sharing an ID item share its Parameter, so its ValidRange has to hold
         # every command's ID value
         @valid_range_overrides = {}.compare_by_identity
-        unique_id_items.each do |item_name, item|
+        unique_id_items.each_value do |item|
           ranges = commands[target_name].values.filter_map do |packet|
-            packet.id_items.find { |id_item| id_item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) == item_name }&.range
+            packet.id_items.find { |id_item| id_item.name == item.name }&.range
           end
           next if ranges.length <= 1
 
@@ -460,31 +608,26 @@ module OpenC3
         # Create Parameters for any ID item so it can be used in a comparison.
         if unique_id_items.size > 0
           xml['xtce'].ParameterTypeSet do
-            unique_id_items.each do |item_name, item|
-              prefix = unique_tlm_params.include?(item_name) ? "CMD_" : ""
-              to_xtce_type(item, 'Parameter', xml, prefix: prefix)
+            unique_id_items.each do |name, item|
+              to_xtce_type(item, 'Parameter', xml, name)
             end
           end
           xml['xtce'].ParameterSet do
-            unique_id_items.each do |item_name, item|
-              prefix = unique_tlm_params.include?(item_name) ? "CMD_" : ""
-              to_xtce_item(item, 'Parameter', xml, prefix: prefix)
+            unique_id_items.each do |name, item|
+              to_xtce_item(item, 'Parameter', xml, name: name)
             end
           end
         end
-        arguments = commands[target_name].flat_map do |packet_name, packet|
-          packet.items.filter_map do |arg_name, arg|
-            next if arg.data_type == :DERIVED || XTCE_NON_BINARY_DATA_TYPES.include?(arg.data_type)
-            next if unique_id_items.key?(arg_name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
-
-            [packet_name, arg]
-          end
+        # An item is an ID only in its own command, so it is the command's ID items
+        # that become Parameters rather than arguments
+        arguments = commands[target_name].values.flat_map do |packet|
+          packet.items.values.select { |arg| @arg_names.key?(arg) }
         end
         # The schema requires at least one type in an ArgumentTypeSet
         unless arguments.empty?
           xml['xtce'].ArgumentTypeSet do
-            arguments.each do |packet_name, arg|
-              to_xtce_type(arg, 'Argument', xml, prefix: packet_name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + "_")
+            arguments.each do |arg|
+              to_xtce_type(arg, 'Argument', xml, @arg_type_names[arg])
             end
           end
         end
@@ -505,12 +648,12 @@ module OpenC3
                 if argument_list_sorted_items.size > 0
                   xml['xtce'].ArgumentList do
                     argument_list_sorted_items.each do |item|
-                      to_xtce_item(item, 'Argument', xml, prefix: command_name + "_")
+                      to_xtce_item(item, 'Argument', xml, name: @arg_names[item], type_name: @arg_type_names[item])
                     end
                   end # ArgumentList
                 end
                 xml['xtce'].CommandContainer(:name => "#{command_name}_CommandsBase") do
-                  process_entry_list(xml, packet, :COMMAND, unique_tlm_params)
+                  process_entry_list(xml, packet, :COMMAND)
                 end # Command Container
               end # MetaCommand
             end
@@ -526,7 +669,7 @@ module OpenC3
               elsif argument_list_sorted_items.size > 0
                 xml['xtce'].ArgumentList do
                   argument_list_sorted_items.each do |item|
-                    to_xtce_item(item, 'Argument', xml, prefix: command_name + "_")
+                    to_xtce_item(item, 'Argument', xml, name: @arg_names[item], type_name: @arg_type_names[item])
                   end
                 end # ArgumentList
               end # If Arguments List is greater than 0
@@ -540,14 +683,13 @@ module OpenC3
                     xml['xtce'].RestrictionCriteria do
                       xml['xtce'].ComparisonList do
                         packet.id_items.each do |item|
-                          item_prefix = unique_tlm_params.include?(item.name) ? "CMD_" : ""
-                          xml['xtce'].Comparison(comparison_attributes(item_prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR), item))
+                          xml['xtce'].Comparison(comparison_attributes(@cmd_id_names[item.name], item))
                         end
                       end
                     end # Restriction Criteria
                   end # Base Container
                 else
-                  process_entry_list(xml, packet, :COMMAND, unique_tlm_params)
+                  process_entry_list(xml, packet, :COMMAND)
                 end # If id items
               end # Command Container
               significance = significance_attributes(packet)
@@ -616,26 +758,6 @@ module OpenC3
       initial_value
     end
 
-    def get_unique(items)
-      unique = {}
-      items.each do |packet_name, packet|
-        packet.sorted_items.each do |item|
-          next if XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type)
-
-          unique[item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)] ||= []
-          unique[item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)] << item
-        end
-      end
-      unique.each do |item_name, unique_items|
-        if unique_items.length <= 1
-          unique[item_name] = unique_items[0]
-          next
-        end
-        unique[item_name] = unique_items[0]
-      end
-      unique
-    end
-
     def get_sorted_non_id_items(items)
       sorted_items = []
       items.each do |item|
@@ -646,36 +768,11 @@ module OpenC3
       sorted_items
     end
 
-    def get_unique_id_items(items)
-      unique = {}
-      items.each do |packet_name, packet|
-        packet.id_items.each do |item|
-          next if item.data_type == :DERIVED || XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type)
-
-          unique[item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)] ||= []
-          unique[item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)] << item
-        end
-      end
-      unique.each do |item_name, unique_items|
-        if unique_items.length <= 1
-          unique[item_name.tr(INVALID_CHARS, REPLACEMENT_CHAR)] = unique_items[0]
-          next
-        end
-        unique[item_name.tr(INVALID_CHARS, REPLACEMENT_CHAR)] = unique_items[0]
-      end
-      unique
-    end
-
     # This method is almost the same for commands and telemetry except for the
     # XML element name: [Array]ArgumentRefEntry vs [Array]ParameterRefEntry,
     # and XML reference: argumentRef vs parameterRef.
     # Thus we build the name and use send to dynamically dispatch.
-    def process_entry_list(xml, packet, cmd_vs_tlm, unique_tlm_params = {})
-      if cmd_vs_tlm == :COMMAND
-        type = "Argument"
-      else # :TELEMETRY
-        type = "Parameter"
-      end
+    def process_entry_list(xml, packet, _cmd_vs_tlm)
       xml['xtce'].EntryList do
         packed = packet.packed?
         packet.sorted_items.each do |item|
@@ -684,30 +781,38 @@ module OpenC3
             xml.comment " COSMOS #{item.data_type} item #{item.name} has no binary encoding and is not exported "
             next
           end
-          temp_type = item.id_value ? "Parameter" : type
-          # Only ID items become Parameters in CommandMetaData, where a name shared with
-          # a telemetry parameter is a real collision and gets a CMD_ prefix. Arguments
-          # are scoped to their MetaCommand and are declared unprefixed, so prefixing the
-          # reference here would point at an Argument that doesn't exist.
-          prefix = (temp_type == "Parameter" && cmd_vs_tlm == :COMMAND && unique_tlm_params.include?(item.name)) ? "CMD_" : ""
+          temp_type, reference = entry_reference(item)
           if item.array_size
             # XTCE 1.2 defines dedicated argumentRef/parameterRef attributes for
             # Array{Argument,Parameter}RefEntry, so derive the reference from the type.
             reference_symbol = "#{temp_type.downcase}Ref".to_sym
-            xml['xtce'].public_send("Array#{temp_type}RefEntry".intern, reference_symbol => prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)) do
+            xml['xtce'].public_send(:"Array#{temp_type}RefEntry", reference_symbol => reference) do
               set_fixed_value(xml, item) if !packed
               to_xtce_dimension_list(item, temp_type, xml)
             end
           else
             if packed
-              xml['xtce'].public_send("#{temp_type}RefEntry".intern, "#{temp_type.downcase}Ref".intern => prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
+              xml['xtce'].public_send(:"#{temp_type}RefEntry", :"#{temp_type.downcase}Ref" => reference)
             else
-              xml['xtce'].public_send("#{temp_type}RefEntry".intern, "#{temp_type.downcase}Ref".intern => prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)) do
+              xml['xtce'].public_send(:"#{temp_type}RefEntry", :"#{temp_type.downcase}Ref" => reference) do
                 set_fixed_value(xml, item)
               end
             end
           end
         end
+      end
+    end
+
+    # What declares an item, a Parameter or an Argument, and the name it is declared
+    # with. A command's ID items are Parameters in CommandMetaData, so they can be
+    # compared.
+    def entry_reference(item)
+      if @command_items.key?(item)
+        return ['Parameter', @cmd_id_names[item.name]] if item.id_value
+
+        ['Argument', @arg_names[item] || XtceConverter.xtce_name(item.name)]
+      else
+        ['Parameter', @param_names[item] || XtceConverter.xtce_name(item.name)]
       end
     end
 
@@ -723,24 +828,26 @@ module OpenC3
       end
     end
 
-    def to_xtce_type(item, param_or_arg, xml, prefix: "")
+    # Writes an item's type, named name + '_Type' (and name + '_ArrayType' for an
+    # array). For a parameter, name is also the parameter's name.
+    def to_xtce_type(item, param_or_arg, xml, name)
       if unix_time?(item, param_or_arg)
-        to_xtce_time(item, param_or_arg, xml, prefix: prefix)
+        to_xtce_time(item, param_or_arg, xml, name)
         return
       end
 
       case item.data_type
       when :INT, :UINT
-        to_xtce_int(item, param_or_arg, xml, prefix:prefix)
+        to_xtce_int(item, param_or_arg, xml, name)
       when :FLOAT
-        to_xtce_float(item, param_or_arg, xml, prefix: prefix)
+        to_xtce_float(item, param_or_arg, xml, name)
       when :STRING
-        to_xtce_string(item, param_or_arg, xml, 'String', prefix: prefix)
+        to_xtce_string(item, param_or_arg, xml, 'String', name)
       when :BLOCK
-        to_xtce_string(item, param_or_arg, xml, 'Binary', prefix: prefix)
+        to_xtce_string(item, param_or_arg, xml, 'Binary', name)
       when :DERIVED
         if !COSMOS_NATIVE_DERIVED_ITEMS.include?(item.name)
-          to_xtce_derived(item, param_or_arg, xml, prefix: prefix)
+          to_xtce_derived(item, param_or_arg, xml)
         end
       end
 
@@ -748,9 +855,9 @@ module OpenC3
       if item.array_size
         # The above will have created the type for the array entries.   Now we create the type for the actual array.
 
-        attrs = { :name => (prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + '_ArrayType') }
+        attrs = { :name => "#{name}_ArrayType" }
         attrs[:shortDescription] = item.description if item.description
-        attrs[:arrayTypeRef] = (prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + '_Type')
+        attrs[:arrayTypeRef] = "#{name}_Type"
         xml['xtce'].public_send('Array' + param_or_arg + 'Type', attrs) do
           to_xtce_dimension_list(item, param_or_arg, xml)
         end # Array<param_or_arg>Type
@@ -813,23 +920,45 @@ module OpenC3
       end
     end
 
-    # Quotes a COSMOS configuration parameter if it needs it
+    # Quotes a COSMOS configuration parameter if it needs it. A value holding both
+    # quote characters is double quoted with its double quotes and backslashes escaped
+    # by a backslash, so it stays one parameter. The importer undoes the escapes when
+    # the quoted text holds an escaped quote.
     def config_quote(value)
       value = value.to_s
       return value if !value.empty? && !value.match?(/[\s"'#]/)
+      return "\"#{value}\"" unless value.include?('"')
+      return "'#{value}'" unless value.include?("'")
 
-      value.include?('"') ? "'#{value}'" : "\"#{value}\""
+      escaped = value.gsub('\\') { '\\\\' }.gsub('"') { '\\"' }
+      "\"#{escaped}\""
     end
 
     # The calibrator XTCE can hold for an item: a polynomial, or for a parameter a
     # segmented polynomial, which becomes context calibrators that compare the
     # parameter's own raw value
+    #
+    # Only Integer and Float types write a calibrator, so an enumerated item has none.
+    # A command's ID items are Parameters, but they are arguments on import, which have
+    # no context calibrators, so a segmented polynomial is telemetry only.
     def native_calibrator(item, param_or_arg)
+      return nil if item.states || ![:INT, :UINT, :FLOAT].include?(item.data_type)
+
       conversion = item.read_conversion || item.write_conversion
       return conversion if conversion.class == PolynomialConversion
-      return conversion if conversion.class == SegmentedPolynomialConversion && param_or_arg == 'Parameter' && item.read_conversion.equal?(conversion)
+      if conversion.class == SegmentedPolynomialConversion && param_or_arg == 'Parameter' &&
+         item.read_conversion.equal?(conversion) && !@command_items.key?(item)
+        return conversion
+      end
 
       nil
+    end
+
+    # Whether the item's type writes its DEFAULT limits as a DefaultAlarm. Only
+    # Integer and Float parameter types do.
+    def writes_default_alarm?(item, param_or_arg)
+      param_or_arg == 'Parameter' && !item.states && [:INT, :UINT, :FLOAT].include?(item.data_type) &&
+        !unix_time?(item, param_or_arg)
     end
 
     # Whether the item's XTCE type is a float, which is what decides its NumberFormat
@@ -869,8 +998,9 @@ module OpenC3
         persistence = item.limits.persistence_setting || 1
         enabled = item.limits.enabled ? 'ENABLED' : 'DISABLED'
         item.limits_values.each do |limits_set, values|
-          # The DEFAULT set is an XTCE alarm unless it has an operational (green) range
-          next if limits_set == :DEFAULT && values.length <= 4
+          # The DEFAULT set is an XTCE alarm unless it has an operational (green) range,
+          # or the item's type has no alarm
+          next if limits_set == :DEFAULT && values.length <= 4 && writes_default_alarm?(item, param_or_arg)
 
           # NONE keeps an undefined limit's place
           lines << "LIMITS #{limits_set} #{persistence} #{enabled} #{values.map { |value| value.nil? ? 'NONE' : value }.join(' ')}"
@@ -934,9 +1064,12 @@ module OpenC3
       variable = item.variable_bit_size
       slope = xtce_number(variable['length_bits_per_count'].to_f / unit_bits)
       intercept = xtce_number((variable['length_value_bit_offset'].to_f / unit_bits) + intercept_adjust)
-      length_name = variable['length_item_name'].tr(INVALID_CHARS, REPLACEMENT_CHAR)
+      length_item = @item_packets[item]&.items&.[](variable['length_item_name'])
+      # The length item's own declaration decides the reference: a command's ID item is
+      # a Parameter even when the item it sizes is an argument
+      reference_type, length_name = length_item ? entry_reference(length_item) : [param_or_arg, XtceConverter.xtce_name(variable['length_item_name'])]
       xml['xtce'].DynamicValue do
-        if param_or_arg == 'Argument'
+        if reference_type == 'Argument'
           xml['xtce'].ArgumentInstanceRef(:argumentRef => length_name)
         else
           xml['xtce'].ParameterInstanceRef(:parameterRef => length_name)
@@ -946,7 +1079,8 @@ module OpenC3
     end
 
     # The most bits a variable sized string can have, from the largest value its
-    # length item holds
+    # length item holds. With no bound that fits maxSizeInBits, an xs:long, it is the
+    # largest value maxSizeInBits holds, which no string can exceed.
     def variable_string_max_bits(item)
       variable = item.variable_bit_size
       length_item = @item_packets[item]&.items&.[](variable['length_item_name'])
@@ -955,7 +1089,7 @@ module OpenC3
         bits = (max_count * variable['length_bits_per_count']) + variable['length_value_bit_offset']
         return bits if bits > 0 && bits <= XS_LONG_MAX
       end
-      DYNAMIC_STRING_LEN
+      XS_LONG_MAX
     end
 
     # An array's single dimension. A variable sized array's ending index comes from its
@@ -979,8 +1113,8 @@ module OpenC3
       end
     end
 
-    def to_xtce_int(item, param_or_arg, xml, prefix: "")
-      attrs = { :name => (prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + '_Type') }
+    def to_xtce_int(item, param_or_arg, xml, name)
+      attrs = { :name => "#{name}_Type" }
       attrs[:initialValue] = item.default if item.default and !item.array_size
       attrs[:shortDescription] = item.description if item.description
       if attrs[:initialValue] == "1970-01-01T00:00:00Z"
@@ -1038,7 +1172,7 @@ module OpenC3
           to_xtce_ancillary_data(item, param_or_arg, xml)
           to_xtce_units(item, xml)
           xml['xtce'].IntegerDataEncoding(encoding_attrs) do
-            to_xtce_conversion(item, param_or_arg, xml, prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
+            to_xtce_conversion(item, param_or_arg, xml, name)
           end
           # ToString and ValidRange come from IntegerDataType (or FloatDataType) and
           # DefaultAlarm from the parameter type, which extends it, so this order holds.
@@ -1049,8 +1183,8 @@ module OpenC3
       end # if item.states
     end
 
-    def to_xtce_float(item, param_or_arg, xml, prefix: "")
-      attrs = { :name => (prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + '_Type'), :sizeInBits => item.bit_size }
+    def to_xtce_float(item, param_or_arg, xml, name)
+      attrs = { :name => "#{name}_Type", :sizeInBits => item.bit_size }
       attrs[:initialValue] = item.default if item.default and !item.array_size
       attrs[:shortDescription] = item.description if item.description
       encoding_attrs = { :sizeInBits => item.bit_size, :encoding => 'IEEE754_1985' }
@@ -1059,7 +1193,7 @@ module OpenC3
         to_xtce_ancillary_data(item, param_or_arg, xml)
         to_xtce_units(item, xml)
         xml['xtce'].FloatDataEncoding(encoding_attrs) do
-          to_xtce_conversion(item, param_or_arg, xml, prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
+          to_xtce_conversion(item, param_or_arg, xml, name)
         end
         # ToString and ValidRange come from FloatDataType and DefaultAlarm from
         # FloatParameterType, which extends it, so this order holds.
@@ -1070,8 +1204,8 @@ module OpenC3
     end
 
     # An item holding UNIX seconds, converted to a time, is an XTCE absolute time
-    def to_xtce_time(item, param_or_arg, xml, prefix: "")
-      attrs = { :name => (prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + '_Type') }
+    def to_xtce_time(item, param_or_arg, xml, name)
+      attrs = { :name => "#{name}_Type" }
       attrs[:shortDescription] = item.description if item.description
       encoding_attrs = { :sizeInBits => item.bit_size }
       encoding_attrs[:byteOrder] = "leastSignificantByteFirst" if item.endianness == :LITTLE_ENDIAN and item.bit_size >= 8
@@ -1117,8 +1251,8 @@ module OpenC3
       end
     end
 
-    def to_xtce_string(item, param_or_arg, xml, string_or_binary, prefix: "")
-      attrs = { :name => (prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR) + '_Type') }
+    def to_xtce_string(item, param_or_arg, xml, string_or_binary, name)
+      attrs = { :name => "#{name}_Type" }
       attrs[:characterWidth] = 8 if string_or_binary == 'String'
       initial_value = get_string_or_block_initial_value(item, string_or_binary)
       attrs[:initialValue] = initial_value if initial_value
@@ -1164,7 +1298,7 @@ module OpenC3
       end
     end
 
-    def to_xtce_derived(item, param_or_arg, xml, prefix: "")
+    def to_xtce_derived(item, param_or_arg, xml)
       if item.name == @packet_time_string
         xml << "\n<!--TODO: \n" \
                "\t<xtce:AbsoluteTime#{param_or_arg}Type name=\"#{item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)}_Type\">\n" \
@@ -1179,21 +1313,17 @@ module OpenC3
       end
     end
 
-    def to_xtce_item(item, param_or_arg, xml, prefix: "", has_packet_time: false)
-      replaced_item_name = prefix + item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)
+    # Writes an item's Parameter or Argument, named name and referencing the type
+    # named type_name + '_Type' (or '_ArrayType'). A parameter's type has its name.
+    def to_xtce_item(item, param_or_arg, xml, name:, type_name: name, has_packet_time: false)
       if item.array_size
         type_suffix = "_ArrayType"
       else
         type_suffix = "_Type"
       end
-      attrs = {:name => replaced_item_name, "#{param_or_arg.downcase}TypeRef" => replaced_item_name + type_suffix}
-      needs_alias = item.name.count(INVALID_CHARS) > 0 || !prefix.empty?
+      attrs = { :name => name, "#{param_or_arg.downcase}TypeRef" => type_name + type_suffix }
+      needs_alias = name != item.name
       if param_or_arg.downcase == "argument"
-        # Set the name to just be the item name since ArgumentsTypes
-        # will use the packet name as a prefix but not in the actual argument name.
-        # Maintains the individual type between arguments with a shared name.
-        needs_alias = item.name.count(INVALID_CHARS) > 0
-        attrs[:name] = item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)
         initial_value = case item.data_type
         when :INT, :UINT, :FLOAT
           get_numerical_item_initial_value(item)
@@ -1202,7 +1332,7 @@ module OpenC3
         when :DERIVED
           nil
         end
-        attrs[:initialValue] = initial_value
+        attrs[:initialValue] = initial_value unless initial_value.nil?
       end
       if item.data_type == :DERIVED
         if COSMOS_NATIVE_DERIVED_ITEMS.include?(item.name)
@@ -1230,7 +1360,7 @@ module OpenC3
           # pointing it at itself says a parameter is its own timestamp.
           if has_packet_time && item.name != @packet_time_string
             xml['xtce'].ParameterProperties do
-              xml['xtce'].TimeAssociation(:parameterRef => @packet_time_string)
+              xml['xtce'].TimeAssociation(:parameterRef => @first_param_names[@packet_time_string])
             end
           end
         end

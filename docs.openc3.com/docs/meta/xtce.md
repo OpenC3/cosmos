@@ -60,25 +60,25 @@ An .xtce file that uses any of these features either fails to import or imports 
 
 A file fails to import when it uses a feature that changes where items are or how their values are read, and COSMOS can't represent that feature. Without the feature, COSMOS would decode the values wrong and report no error. The error message names the element and where it is in the file.
 
-| Feature                                       | XTCE                                                                                                                                                                                                      |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Integer encodings                             | `signMagnitude`, `onesComplement`, `BCD` and `packedBCD`. COSMOS reads `unsigned` and `twosComplement`.                                                                                                   |
-| Float encodings                               | `MILSTD_1750A`, `DEC`, `IBM`, `TI`, and IEEE floats other than 32 and 64 bits                                                                                                                             |
-| String encodings                              | `UTF-16` and `UTF-32`                                                                                                                                                                                     |
-| Bit and byte order                            | `bitOrder="leastSignificantBitFirst"`, and byte orders that are neither big nor little endian (`2,3,0,1`, for example)                                                                                    |
-| Strings                                       | `LeadingSize`, a `TerminationChar` other than `00`, and a string sized only by its termination character anywhere but the end of a container                                                              |
-| Conditional entries                           | `IncludeCondition`                                                                                                                                                                                        |
-| Other entry kinds                             | `IndirectParameterRefEntry`, `ParameterSegmentRefEntry`, `ContainerSegmentRefEntry` and `StreamSegmentEntry`                                                                                              |
-| Entry locations                               | A location from a `DynamicValue` or `DiscreteLookupList`, and `referenceLocation="nextEntry"`                                                                                                             |
-| Repeated entries                              | A `RepeatEntry` with an `Offset`, or on an array, a `FixedValueEntry` or a variable sized value                                                                                                           |
-| Sizes and counts from another item            | A `DynamicValue` that references an item in another container or another instance of an item, that doesn't come to a whole number of bits, or that uses the calibrated value of an item with a calibrator |
-| Sizes and counts from a lookup                | `DiscreteLookupList`                                                                                                                                                                                      |
-| Calibrators                                   | `MathOperationCalibrator`, and a `SplineCalibrator` of order 2 or more                                                                                                                                    |
-| Context calibrators                           | Any on an argument. On a parameter, any that doesn't compare the parameter's own raw value with `>=`, from the highest value to the lowest, with polynomial calibrators.                                  |
-| Types                                         | Aggregate types, arrays of arrays, and arrays whose indexes don't start at a fixed value                                                                                                                  |
-| Identifying containers                        | `BooleanExpression`, `NextContainer`, and a `Comparison` other than `==`                                                                                                                                  |
-| Base types                                    | A `baseType` defined after the types that extend it                                                                                                                                                       |
-| [COSMOS AncillaryData](#cosmos-ancillarydata) | A keyword other than the ones listed there                                                                                                                                                                |
+| Feature                                       | XTCE                                                                                                                                                                                                                              |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Integer encodings                             | `signMagnitude`, `onesComplement`, `BCD` and `packedBCD`. COSMOS reads `unsigned` and `twosComplement`.                                                                                                                           |
+| Float encodings                               | `MILSTD_1750A`, `DEC`, `IBM`, `TI`, and IEEE floats other than 32 and 64 bits                                                                                                                                                     |
+| String encodings                              | `UTF-16` and `UTF-32`                                                                                                                                                                                                             |
+| Bit and byte order                            | `bitOrder="leastSignificantBitFirst"`, and byte orders that are neither big nor little endian (`2,3,0,1`, for example)                                                                                                            |
+| Strings                                       | `LeadingSize`, a `TerminationChar` other than `00`, and a string sized only by its termination character anywhere but the end of a container                                                                                      |
+| Conditional entries                           | `IncludeCondition`                                                                                                                                                                                                                |
+| Other entry kinds                             | `IndirectParameterRefEntry`, `ParameterSegmentRefEntry`, `ContainerSegmentRefEntry` and `StreamSegmentEntry`                                                                                                                      |
+| Entry locations                               | A location from a `DynamicValue` or `DiscreteLookupList`, and `referenceLocation="nextEntry"`                                                                                                                                     |
+| Repeated entries                              | A `RepeatEntry` with an `Offset`, or on an array, a `FixedValueEntry` or a variable sized value                                                                                                                                   |
+| Sizes and counts from another item            | A `DynamicValue` that references an item in another container or another instance of an item, that doesn't come to a whole number of bits, or that uses the raw value (`useCalibratedValue="false"`) of an item with a conversion |
+| Sizes and counts from a lookup                | `DiscreteLookupList`                                                                                                                                                                                                              |
+| Calibrators                                   | `MathOperationCalibrator`, and a `SplineCalibrator` of order 2 or more                                                                                                                                                            |
+| Context calibrators                           | Any on an argument. On a parameter, any that doesn't compare the parameter's own raw value with `>=`, from the highest value to the lowest, with polynomial calibrators.                                                          |
+| Types                                         | Aggregate types, arrays of arrays, and arrays whose indexes don't start at a fixed value                                                                                                                                          |
+| Identifying containers                        | `BooleanExpression`, `NextContainer`, and a `Comparison` other than `==`                                                                                                                                                          |
+| Base types                                    | A `baseType` defined after the types that extend it                                                                                                                                                                               |
+| [COSMOS AncillaryData](#cosmos-ancillarydata) | A keyword other than the ones listed there                                                                                                                                                                                        |
 
 ### The Feature Is Skipped With a Warning
 
@@ -112,8 +112,8 @@ COSMOS writes everything it can as XTCE, and writes what XTCE can't hold as [COS
 
 - **Code.** XTCE can't hold Ruby or Python code. `DERIVED` items are written as XML comments, and conversions other than polynomials, segmented polynomials and UNIX times aren't exported. Processors and limits responses aren't exported either.
 - **Non-binary items.** `BOOL`, `OBJECT`, `ARRAY` and `ANY` items are read by accessors like JSON and CBOR, and have no binary encoding. They are left out, with an XML comment where they were.
-- **Ranges.** XTCE gives enumerated arguments no valid range, so they import with the full range of their encoding. XTCE integer ranges are 64 bit signed values, so a range outside that, like the full range of a 64 bit `UINT`, isn't exported. A 64 bit default above 9223372036854775807 isn't exported either.
-- **Shared names.** Telemetry items with the same name in different packets of a target share one XTCE parameter, so they must be defined the same way. Each command has its own argument types. Commands that share an ID item share one parameter, whose valid range covers every command's ID value.
+- **Ranges.** XTCE gives enumerated arguments no valid range, so they import with the full range of their encoding. XTCE integer ranges are 64 bit signed values, so a range outside that, like the full range of a 64 bit `UINT`, isn't exported. A 64 bit default above 9223372036854775807 isn't written to the integer type's `initialValue` either. Both exporters write a command argument's default to the `Argument`'s `initialValue`, which XTCE 1.3 types as a string, so a large default is kept there.
+- **Shared names.** Telemetry items with the same name in different packets of a target share one XTCE parameter when they are defined the same way. When they aren't, for example a variable sized item whose size comes from a different length item in each packet, each definition gets its own parameter (see [Item Name Round Trip](#item-name-round-trip)). Each command has its own argument types. Commands that share an ID item share one parameter, whose valid range covers every command's ID value.
 
 ## How COSMOS Maps to XTCE
 
@@ -145,24 +145,34 @@ COSMOS writes everything it can as XTCE, and writes what XTCE can't hold as [COS
 COSMOS item settings that XTCE has no element for are exported as `AncillaryData` named `COSMOS` on the item's type. Each one holds a COSMOS keyword line, and the COSMOS importer applies it as if it were in a COSMOS definition file:
 
 ```xml
-<xtce:AncillaryDataSet>
-  <xtce:AncillaryData name="COSMOS">LIMITS COLD 3 ENABLED 0.0 5.0 50.0 60.0</xtce:AncillaryData>
-  <xtce:AncillaryData name="COSMOS">STATE FIRE 1 HAZARDOUS "Fires the thruster"</xtce:AncillaryData>
-</xtce:AncillaryDataSet>
+<xtce:IntegerParameterType name="TEMP_Type" signed="false">
+  <xtce:AncillaryDataSet>
+    <xtce:AncillaryData name="COSMOS">LIMITS COLD 3 ENABLED 0.0 5.0 50.0 60.0</xtce:AncillaryData>
+  </xtce:AncillaryDataSet>
+  ...
+</xtce:IntegerParameterType>
+<xtce:EnumeratedArgumentType name="THRUST_FIRE_Type">
+  <xtce:AncillaryDataSet>
+    <xtce:AncillaryData name="COSMOS">STATE FIRE 1 HAZARDOUS "Fires the thruster"</xtce:AncillaryData>
+  </xtce:AncillaryDataSet>
+  ...
+</xtce:EnumeratedArgumentType>
 ```
 
 COSMOS writes these settings this way:
 
-- `LIMITS` for limits sets other than `DEFAULT`, and for a `DEFAULT` set with an operational (green) range
+- `LIMITS` for limits sets other than `DEFAULT`, for a `DEFAULT` set with an operational (green) range, and for a `DEFAULT` set on a type with no `DefaultAlarm`, such as an absolute time
 - `FORMAT_STRING` when no `NumberFormat` gives the same format string
-- `SEG_POLY_WRITE_CONVERSION`, and `SEG_POLY_READ_CONVERSION` on arguments
+- `SEG_POLY_WRITE_CONVERSION`, and `SEG_POLY_READ_CONVERSION` on arguments, command ID items and enumerated types
 - `STATE` lines for `HAZARDOUS` and `DISABLE_MESSAGES` states
+
+A parameter holding both quote characters is written in double quotes, with each double quote and backslash in it escaped by a backslash.
 
 The importer accepts only these keywords: `LIMITS`, `FORMAT_STRING`, `SEG_POLY_READ_CONVERSION`, `SEG_POLY_WRITE_CONVERSION` and `STATE`. They load no code, so importing an .xtce file can't run code. Any other keyword fails the import. Other ground systems ignore `AncillaryData`.
 
 ### Item Name Round Trip
 
-XTCE doesn't allow some characters that COSMOS allows in an item name: `/`, `.`, `[`, `]`, `:`, space and tab. The exporter replaces them with `_`. It also prefixes a command ID item with `CMD_` so it can't collide with a telemetry parameter of the same name. Whenever the exporter writes a different name, it records the original in an `Alias` in the `COSMOS` namespace, and the importer restores it. So `CMD_ID` comes back as `ID`, and `CMD_0__ATTRIBUTES_ID` as `CMD[0].ATTRIBUTES/ID`. COSMOS also writes aliases on `SequenceContainer`, `MetaCommand` and `SpaceSystem`, but the importer doesn't restore them, because a packet is registered under its name as soon as it is created.
+XTCE doesn't allow some characters that COSMOS allows in an item name: `/`, `.`, `[`, `]`, `:`, space and tab. The exporter replaces them with `_`. It also prefixes a command ID item with `CMD_` so it can't collide with a telemetry parameter of the same name. When two different items would still get the same name, like `A.B` and `A_B`, or two telemetry items named `DATA` that are defined differently, the second one gets a numbered name such as `A_B_2`. Whenever the exporter writes a different name, it records the original in an `Alias` in the `COSMOS` namespace, and the importer restores it. So `CMD_ID` comes back as `ID`, and `CMD_0__ATTRIBUTES_ID` as `CMD[0].ATTRIBUTES/ID`. COSMOS also writes aliases on `SequenceContainer`, `MetaCommand` and `SpaceSystem`, but the importer doesn't restore them, because a packet is registered under its name as soon as it is created.
 
 ### How Packets Are Structured on Export
 

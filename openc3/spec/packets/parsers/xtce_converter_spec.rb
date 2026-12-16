@@ -535,7 +535,7 @@ module OpenC3
       tf.puts "        <xtce:ArgumentList>"
       tf.puts "          <xtce:Argument name=\"CMD_UNSIGNED\" argumentTypeRef=\"CMD_PKT_CMD_UNSIGNED_Type\" initialValue=\"TRUE\"/>"
       tf.puts "          <xtce:Argument name=\"CMD_SIGNED\" argumentTypeRef=\"CMD_PKT_CMD_SIGNED_Type\" initialValue=\"0\"/>"
-      tf.puts "          <xtce:Argument name=\"CMD_ARRAY\" argumentTypeRef=\"CMD_PKT_CMD_ARRAY_ArrayType\" initialValue=\"\"/>"
+      tf.puts "          <xtce:Argument name=\"CMD_ARRAY\" argumentTypeRef=\"CMD_PKT_CMD_ARRAY_ArrayType\"/>"
       tf.puts "          <xtce:Argument name=\"CMD_FLOAT\" argumentTypeRef=\"CMD_PKT_CMD_FLOAT_Type\" initialValue=\"10.0\"/>"
       tf.puts "          <xtce:Argument name=\"CMD_DOUBLE\" argumentTypeRef=\"CMD_PKT_CMD_DOUBLE_Type\" initialValue=\"0.0\"/>"
       tf.puts "          <xtce:Argument name=\"CMD_STRING\" argumentTypeRef=\"CMD_PKT_CMD_STRING_Type\" initialValue=\"DEAD\"/>"
@@ -2042,6 +2042,51 @@ module OpenC3
         FileUtils.rm_rf File.join(spec_install, "TGT1")
       end
 
+      it "maps only the NumberFormat bounds a printf precision can hold" do
+        # A minimum alone allows more digits than a printf precision would show
+        expect(XtceConverter.number_format_to_format_string({ 'minimumFractionDigits' => '2' }, true)).to be_nil
+        expect(XtceConverter.number_format_to_format_string({ 'minimumFractionDigits' => '2', 'maximumFractionDigits' => '2' }, true)).to eql '%.2f'
+        # No decimal point is printed with no fraction digits
+        attrs = XtceConverter.format_string_to_number_format('%06.0f', true)
+        expect(attrs).to eql({ 'minimumFractionDigits' => '0', 'maximumFractionDigits' => '0', 'minimumIntegerDigits' => '6' })
+        expect(XtceConverter.number_format_to_format_string(attrs, true)).to eql '%06.0f'
+        # A scientific width counts the exponent
+        expect(XtceConverter.format_string_to_number_format('%012.3e', true)).to be_nil
+      end
+
+      it "reports a malformed file the schema would accept once recovered" do
+        tf = Tempfile.new(['unittest', '.xtce'])
+        tf.puts %(<?xml version="1.0" encoding="UTF-8"?>)
+        tf.puts %(<xtce:SpaceSystem xmlns:xtce="#{XtceConverter::XTCE_NAMESPACE}" name="TGT1">)
+        tf.puts %(  <xtce:TelemetryMetaData/>)
+        # Truncated: the root is never closed
+        tf.close
+        expect(XtceConverter.schema_errors(tf.path)).not_to be_empty
+        tf.unlink
+      end
+
+      it "combines only the files it is given" do
+        Dir.mktmpdir do |dir|
+          XtceConverter.written_files.clear
+          { 'TGT1' => 'A', 'TGT2' => 'B' }.each do |target_name, item_name|
+            tf = Tempfile.new('unittest')
+            tf.puts %(TELEMETRY #{target_name} PKT BIG_ENDIAN "packet"\n  APPEND_ITEM #{item_name} 8 UINT "item"\n)
+            tf.close
+            @pc.process_file(tf.path, target_name)
+            tf.unlink
+          end
+          # A file an earlier export left in the directory, which is not XTCE 1.3
+          FileUtils.mkdir_p(File.join(dir, 'OLD', 'cmd_tlm'))
+          File.write(File.join(dir, 'OLD', 'cmd_tlm', 'old.xtce'), %(<xtce:SpaceSystem xmlns:xtce="#{XtceConverter::XTCE_1_2_NAMESPACE}" name="OLD"/>))
+          @pc.to_xtce(dir, nil)
+          expect(XtceConverter.written_files.map { |file| File.basename(file) }).to contain_exactly('tgt1.xtce', 'tgt2.xtce')
+          combined = XtceConverter.combine_output_xtce(dir, nil, XtceConverter.written_files)
+          expect(File.basename(combined)).not_to include('old')
+          assert_xtce_schema_valid(combined)
+          expect(File.read(combined)).not_to include('name="OLD"')
+        end
+      end
+
       describe "round trip through XTCE" do
         let(:spec_install) { File.join("..", "..", "install") }
         let(:xml_path) { File.join(spec_install, "TGT1", "cmd_tlm", "tgt1.xtce") }
@@ -2178,13 +2223,163 @@ module OpenC3
           expect(imported.telemetry['TGT1']['LPKT'].get_item('PRESSURE').limits.values).to eql @pc.telemetry['TGT1']['LPKT'].get_item('PRESSURE').limits.values
         end
 
-        it "writes items whose XTCE names are the same as one Parameter" do
+        it "keeps distinct items whose XTCE names would be the same apart" do
           config = %(TELEMETRY TGT1 PKT1 BIG_ENDIAN "one"\n  APPEND_ITEM A.B 8 UINT "dotted"\n) +
-                   %(TELEMETRY TGT1 PKT2 BIG_ENDIAN "two"\n  APPEND_ITEM A_B 8 UINT "underscored"\n)
+                   %(TELEMETRY TGT1 PKT2 BIG_ENDIAN "two"\n  APPEND_ITEM A_B 16 UINT "underscored"\n)
+          imported = export_and_import(config)
+          xml = File.read(xml_path)
+          # The name XTCE already allows keeps it, and the changed name gets a number
+          expect(xml).to include('<xtce:Parameter name="A_B" parameterTypeRef="A_B_Type"/>')
+          expect(xml).to include('<xtce:Parameter name="A_B_2" parameterTypeRef="A_B_2_Type">')
+          expect(imported.telemetry['TGT1']['PKT1'].get_item('A.B').bit_size).to eql 8
+          expect(imported.telemetry['TGT1']['PKT2'].get_item('A_B').bit_size).to eql 16
+        end
+
+        it "shares a Parameter only between items written the same way" do
+          config = %(TELEMETRY TGT1 PKT1 BIG_ENDIAN "one"\n) +
+                   %(  APPEND_ITEM LEN_A 8 UINT "length"\n) +
+                   %(  APPEND_ITEM DATA 0 BLOCK "data"\n) +
+                   %(    VARIABLE_BIT_SIZE LEN_A\n) +
+                   %(  APPEND_ITEM SAME 8 UINT "same"\n) +
+                   %(TELEMETRY TGT1 PKT2 BIG_ENDIAN "two"\n) +
+                   %(  APPEND_ITEM LEN_B 8 UINT "length"\n) +
+                   %(  APPEND_ITEM DATA 0 BLOCK "data"\n) +
+                   %(    VARIABLE_BIT_SIZE LEN_B\n) +
+                   %(  APPEND_ITEM SAME 8 UINT "same"\n)
+          imported = export_and_import(config)
+          xml = File.read(xml_path)
+          expect(xml).to include('<xtce:Parameter name="DATA_2" parameterTypeRef="DATA_2_Type">')
+          expect(xml.scan('<xtce:Parameter name="SAME"').length).to eql 1
+          expect(xml).not_to include('SAME_2')
+          expect(imported.telemetry['TGT1']['PKT1'].get_item('DATA').variable_bit_size['length_item_name']).to eql 'LEN_A'
+          expect(imported.telemetry['TGT1']['PKT2'].get_item('DATA').variable_bit_size['length_item_name']).to eql 'LEN_B'
+        end
+
+        it "references a command ID parameter by the name it is declared with" do
+          config = %(TELEMETRY TGT1 TLM BIG_ENDIAN "tlm"\n  APPEND_ITEM A_B 8 UINT "telemetry"\n) +
+                   %(COMMAND TGT1 CMD BIG_ENDIAN "cmd"\n  APPEND_ID_PARAMETER A:B 16 UINT 0 1000 7 "id"\n)
+          imported = export_and_import(config)
+          xml = File.read(xml_path)
+          expect(xml).to include('<xtce:Parameter name="CMD_A_B" parameterTypeRef="CMD_A_B_Type">')
+          expect(xml).to include('<xtce:Comparison parameterRef="CMD_A_B" value="7"/>')
+          expect(xml).to include('<xtce:ParameterRefEntry parameterRef="CMD_A_B"/>')
+          item = imported.commands['TGT1']['CMD'].get_item('A:B')
+          expect(item.bit_size).to eql 16
+          expect(item.id_value).to eql 7
+        end
+
+        it "treats an item as an ID only in its own command" do
+          config = %(COMMAND TGT1 C1 BIG_ENDIAN "one"\n  APPEND_ID_PARAMETER A:B 8 UINT 1 1 1 "id"\n) +
+                   %(COMMAND TGT1 C2 BIG_ENDIAN "two"\n  APPEND_PARAMETER A_B 16 UINT 0 1000 5 "argument"\n)
+          imported = export_and_import(config)
+          expect(File.read(xml_path)).to include('<xtce:IntegerArgumentType name="C2_A_B_Type"')
+          item = imported.commands['TGT1']['C2'].get_item('A_B')
+          expect(item.bit_size).to eql 16
+          expect(item.default).to eql 5
+        end
+
+        it "gives every command argument its own type name" do
+          config = %(COMMAND TGT1 A BIG_ENDIAN "a"\n  APPEND_PARAMETER B_C 8 UINT 0 10 1 "small"\n) +
+                   %(COMMAND TGT1 A_B BIG_ENDIAN "a_b"\n  APPEND_PARAMETER C 16 UINT 0 1000 2 "big"\n)
+          imported = export_and_import(config)
+          xml = File.read(xml_path)
+          expect(xml.scan('<xtce:IntegerArgumentType name="A_B_C_Type"').length).to eql 1
+          expect(xml.scan('<xtce:IntegerArgumentType name="A_B_C_2_Type"').length).to eql 1
+          expect(imported.commands['TGT1']['A'].get_item('B_C').bit_size).to eql 8
+          expect(imported.commands['TGT1']['A_B'].get_item('C').bit_size).to eql 16
+        end
+
+        it "keeps distinct argument names in a command apart" do
+          config = %(COMMAND TGT1 CMD BIG_ENDIAN "cmd"\n) +
+                   %(  APPEND_PARAMETER A:B 8 UINT 0 10 1 "colon"\n) +
+                   %(  APPEND_PARAMETER A_B 16 UINT 0 1000 2 "underscore"\n)
+          imported = export_and_import(config)
+          command = imported.commands['TGT1']['CMD']
+          expect(command.get_item('A:B').bit_size).to eql 8
+          expect(command.get_item('A_B').bit_size).to eql 16
+        end
+
+        it "sizes an argument from a command ID item with a parameter reference" do
+          config = %(COMMAND TGT1 CMD BIG_ENDIAN "cmd"\n) +
+                   %(  APPEND_ID_PARAMETER LEN 8 UINT 0 255 3 "length and id"\n) +
+                   %(  APPEND_PARAMETER DATA 0 BLOCK "" "data"\n) +
+                   %(    VARIABLE_BIT_SIZE LEN\n)
+          imported = export_and_import(config)
+          xml = File.read(xml_path)
+          expect(xml).to include('<xtce:ParameterInstanceRef parameterRef="LEN"/>')
+          expect(xml).not_to include('ArgumentInstanceRef')
+          expect(imported.commands['TGT1']['CMD'].get_item('DATA').variable_bit_size['length_item_name']).to eql 'LEN'
+        end
+
+        it "never gives a variable string a maximum size below a valid one" do
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "strings"\n) +
+                   %(  APPEND_ITEM WIDE 64 UINT "64 bit byte count"\n) +
+                   %(  APPEND_ITEM WSTR 0 STRING "string"\n) +
+                   %(    VARIABLE_BIT_SIZE WIDE\n) +
+                   %(  APPEND_ITEM CONV 8 UINT "converted byte count"\n) +
+                   %(    POLY_READ_CONVERSION 0 2\n) +
+                   %(  APPEND_ITEM CSTR 0 STRING "string"\n) +
+                   %(    VARIABLE_BIT_SIZE CONV\n)
           export_and_import(config)
           xml = File.read(xml_path)
-          expect(xml.scan('<xtce:Parameter name="A_B"').length).to eql 1
-          expect(xml.scan('<xtce:IntegerParameterType name="A_B_Type"').length).to eql 1
+          expect(xml.scan('<xtce:Variable maxSizeInBits="9223372036854775807">').length).to eql 2
+          expect(xml).not_to include('maxSizeInBits="2048"')
+        end
+
+        it "keeps the segmented conversion of an enumerated item" do
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n) +
+                   %(  APPEND_ITEM MODE 8 UINT "mode"\n) +
+                   %(    STATE SAFE 0\n) +
+                   %(    STATE ARMED 1\n) +
+                   %(    SEG_POLY_READ_CONVERSION 0 0 1\n) +
+                   %(    SEG_POLY_READ_CONVERSION 10 5 2\n)
+          imported = export_and_import(config)
+          expect(File.read(xml_path)).not_to include('ContextCalibratorList')
+          conversion = imported.telemetry['TGT1']['PKT'].get_item('MODE').read_conversion
+          expect(conversion).to be_a SegmentedPolynomialConversion
+          expect(conversion.segments.map(&:lower_bound)).to contain_exactly(0.0, 10.0)
+        end
+
+        it "writes a command ID item's segmented conversion as AncillaryData" do
+          config = %(COMMAND TGT1 CMD BIG_ENDIAN "cmd"\n) +
+                   %(  APPEND_ID_PARAMETER OP 8 UINT 0 255 1 "op"\n) +
+                   %(    SEG_POLY_READ_CONVERSION 0 0 1\n) +
+                   %(    SEG_POLY_READ_CONVERSION 10 5 2\n)
+          imported = export_and_import(config)
+          expect(File.read(xml_path)).not_to include('ContextCalibratorList')
+          item = imported.commands['TGT1']['CMD'].get_item('OP')
+          expect(item.read_conversion).to be_a SegmentedPolynomialConversion
+          expect(item.id_value).to eql 1
+        end
+
+        it "keeps the DEFAULT limits of a type with no alarm" do
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n) +
+                   %(  APPEND_ITEM SECS 32 UINT "time"\n) +
+                   %(    READ_CONVERSION unix_time_conversion.rb SECS\n) +
+                   %(    LIMITS DEFAULT 1 ENABLED 0 10 90 100\n)
+          imported = export_and_import(config)
+          expect(File.read(xml_path)).to include('<xtce:AbsoluteTimeParameterType')
+          expect(imported.telemetry['TGT1']['PKT'].get_item('SECS').limits.values).to eql @pc.telemetry['TGT1']['PKT'].get_item('SECS').limits.values
+        end
+
+        it "keeps an AncillaryData value with both quote characters one parameter" do
+          # An unquoted parameter is the only way a definition file holds both quotes
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n  APPEND_ITEM TEXT 64 STRING "text"\n    FORMAT_STRING %s'ok'"q"\n)
+          tf = Tempfile.new('unittest')
+          tf.puts config
+          tf.close
+          @pc.process_file(tf.path, "TGT1")
+          tf.unlink
+          @pc.to_xtce(spec_install, "PACKET_TIME")
+          assert_xtce_schema_valid(xml_path)
+          doc = Nokogiri::XML(File.read(xml_path))
+          doc.remove_namespaces!
+          line = doc.at_xpath("//AncillaryData[@name='COSMOS']").text
+          expect(line).to eql %(FORMAT_STRING "%s'ok'\\"q\\"")
+          expect(line.scan(ConfigParser::PARSING_REGEX).length).to eql 2
+          imported = PacketConfig.new
+          imported.process_file(xml_path, "TGT1")
+          expect(imported.telemetry['TGT1']['PKT'].get_item('TEXT').format_string).to eql %(%s'ok'"q")
         end
 
         it "writes no ArgumentTypeSet for commands with only ID parameters" do
