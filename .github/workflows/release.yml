@@ -64,15 +64,14 @@ jobs:
         uses: ./.github/actions/setup-uv-python
         with:
           sync: "false"
-      - name: login to ironbank
-        # This `shell` line is required to get around a known issue: https://github.com/actions/runner/issues/241#issuecomment-745902718
-        shell: 'script -q -e -c "bash {0}"'
-        env:
-          # Create ENV variable for the IronBank registry CLI token, which is stored as a secret in GitHub
-          # This is done to avoid expanding secrets directly in a run block
-          # where they may be exposed in process lists, shell history, or files.
-          IRONBANK_REGISTRY_CLI: ${{ secrets.IRONBANK_REGISTRY_CLI }}
-        run: echo "$IRONBANK_REGISTRY_CLI" | docker login registry1.dso.mil -u jmthomas --password-stdin
+      # Registry1 robot account, not a personal login. Renewing it issues a new
+      # username as well as a new password, so update both.
+      - name: Login to Registry1 (Iron Bank)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: registry1.dso.mil
+          username: ${{ vars.REGISTRY1_USERNAME }}
+          password: ${{ secrets.REGISTRY1_PASSWORD }}
       - name: Login to DockerHub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
