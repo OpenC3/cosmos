@@ -145,15 +145,17 @@ COSMOS includes several built-in color themes that change the look and feel of t
 
 The available themes are:
 
-| Theme           | Description                                 |
-| --------------- | ------------------------------------------- |
-| Astro (Default) | Standard Astro dark theme with blue accents |
-| Dark Cobalt     | Neutral grey with cobalt blue accent        |
-| Dark Indigo     | Cool grey with indigo/purple accent         |
-| Dark Slate      | Blue-grey with teal/cyan accent             |
-| Dark Emerald    | Neutral grey with emerald green accent      |
+| Theme                 | Description                                 |
+| --------------------- | ------------------------------------------- |
+| Dark Cobalt (Default) | Neutral grey with cobalt blue accent        |
+| Astro                 | Standard Astro dark theme with blue accents |
+| Dark Indigo           | Cool grey with indigo/purple accent         |
+| Dark Slate            | Blue-grey with teal/cyan accent             |
+| Dark Emerald          | Neutral grey with emerald green accent      |
 
 The selected theme is a system-wide setting that applies to all users. After saving, each user must refresh their browser to see the updated theme.
+
+To use Astro, select it here, or set `OPENC3_SETTING_THEME=cosmosDark` on the `openc3-cosmos-init` service so new installs start with it. See [cli initsettings](../getting-started/cli.md#initsettings).
 
 #### PyPI URL
 

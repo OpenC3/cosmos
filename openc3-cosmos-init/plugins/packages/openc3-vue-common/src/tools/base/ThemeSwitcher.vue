@@ -13,37 +13,39 @@
 <script>
 import { getCachedSetting } from '@/util'
 
-const VALID_THEMES = new Set([
-  'cosmosDark',
-  'cosmosDarkCobalt',
-  'cosmosDarkIndigo',
-  'cosmosDarkSlate',
-  'cosmosDarkEmerald',
-])
+export const DEFAULT_THEME = 'cosmosDarkCobalt'
+
+// Vuetify theme name -> class added to <html> for the SCSS overrides.
+// The Vuetify defaultTheme stays cosmosDark (Astro) because each tool's own
+// Vuetify instance relies on it and these <html> classes to restyle.
+const THEME_CLASSES = {
+  cosmosDark: null,
+  cosmosDarkCobalt: 'theme-dark-cobalt',
+  cosmosDarkIndigo: 'theme-dark-indigo',
+  cosmosDarkSlate: 'theme-dark-slate',
+  cosmosDarkEmerald: 'theme-dark-emerald',
+}
+
+function applyTheme(vuetify, name) {
+  const classList = document.documentElement.classList
+  for (const themeClass of Object.values(THEME_CLASSES)) {
+    if (themeClass) classList.remove(themeClass)
+  }
+  vuetify.theme.global.name = name
+  if (THEME_CLASSES[name]) classList.add(THEME_CLASSES[name])
+}
 
 export default {
   created: function () {
+    // Apply the default before the setting loads so it renders without a flash
+    applyTheme(this.$vuetify, DEFAULT_THEME)
     getCachedSetting('theme')
       .then((response) => {
-        if (!VALID_THEMES.has(response)) return
-        switch (response) {
-          case 'cosmosDarkCobalt':
-            this.$vuetify.theme.global.name = 'cosmosDarkCobalt'
-            document.documentElement.classList.add('theme-dark-cobalt')
-            break
-          case 'cosmosDarkIndigo':
-            this.$vuetify.theme.global.name = 'cosmosDarkIndigo'
-            document.documentElement.classList.add('theme-dark-indigo')
-            break
-          case 'cosmosDarkSlate':
-            this.$vuetify.theme.global.name = 'cosmosDarkSlate'
-            document.documentElement.classList.add('theme-dark-slate')
-            break
-          case 'cosmosDarkEmerald':
-            this.$vuetify.theme.global.name = 'cosmosDarkEmerald'
-            document.documentElement.classList.add('theme-dark-emerald')
-            break
-          // default: cosmosDark — no action needed, it's the default theme
+        if (
+          Object.hasOwn(THEME_CLASSES, response) &&
+          response !== DEFAULT_THEME
+        ) {
+          applyTheme(this.$vuetify, response)
         }
       })
       .catch((error) => {
