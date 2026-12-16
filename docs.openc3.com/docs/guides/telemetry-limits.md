@@ -15,6 +15,8 @@ Follow along with the COSMOS Demo plugin from the [Installation Guide](../gettin
 | Detect a skipped counter value, a stalled timestamp, or an unexpected change | Use [change limits](#check-how-a-value-changes-between-packets). |
 | Wait for more samples before reporting a state change | Increase [persistence](#filter-brief-excursions-with-persistence). |
 | Use different thresholds during a thermal vacuum test | Define a named [limits set](#switch-thresholds-with-a-limits-set) and activate it for the scope. |
+| Color a state value such as `UNAVAILABLE` differently during a test | Add [`LIMITS_STATE`](#change-state-colors-with-a-limits-set) colors to a named limits set. |
+| Flag a condition that thresholds can't express, such as a fast temperature rise | Write [custom limits](#decide-the-state-with-custom-code) in Ruby or Python. |
 | Monitor the combined limits state of a subsystem | Define a [limits group](#monitor-a-subsystem-with-a-limits-group). |
 | Enable or disable limits checks for a subsystem | Define a [limits group](#pause-checks-with-a-limits-group) and enable or disable it from a script. |
 | See which items went yellow or red and when | Open the [Limits Monitor](../tools/limits-monitor.md). |
@@ -51,14 +53,15 @@ The same packet includes `HIGH_ONLY`, which reads `TEMP3` and uses `NONE` for bo
 LIMITS DEFAULT 1 ENABLED NONE NONE 50.0 70.0
 ```
 
-`GROUND1STATUS` uses [`STATE`](../configuration/telemetry#state) colors to show `CONNECTED` as green and `UNAVAILABLE` as yellow.
+`GROUND1STATUS` uses [`STATE`](../configuration/telemetry#state) colors to show `CONNECTED` as green and `UNAVAILABLE` as yellow. See [Change state colors with a limits set](#change-state-colors-with-a-limits-set) for how state colors work with limits sets.
 
 ## Filter brief excursions with persistence
 
-The Demo's `INST HEALTH_STATUS TEMP4` uses persistence `1`, so the first sample at 65 °C changes its state from `GREEN` to `YELLOW_HIGH`. To try persistence `3`, change the `LIMITS` line under `TEMP4` in a local copy of the Demo's `targets/INST/cmd_tlm/inst_tlm.txt` and install the updated plugin. The threshold values stay the same. To change persistence from a script, see [`set_limits`](scripting-api.md#set_limits).
+The Demo's `INST HEALTH_STATUS TEMP4` uses persistence `1`, so the first sample at 65 °C changes its state from `GREEN` to `YELLOW_HIGH`. To try persistence `3`, change both `LIMITS` lines under `TEMP4` in a local copy of the Demo's `targets/INST/cmd_tlm/inst_tlm.txt` and install the updated plugin. All of an item's sets share one persistence. If the lines disagree, COSMOS logs a warning and uses the last line's value. The threshold values stay the same. The `TVAC` line uses [custom limits](#decide-the-state-with-custom-code). To change persistence from a script, see [`set_limits`](scripting-api.md#set_limits).
 
 ```cosmos
 LIMITS DEFAULT 3 ENABLED -80.0 -70.0 60.0 80.0
+LIMITS TVAC 3 ENABLED CUSTOM temp_rise_limits.rb 1.5 2.0 60
 ```
 
 Start with `TEMP4` reporting `GREEN`. This sequence shows how persistence affects a brief excursion, a sustained excursion, and recovery.
@@ -76,6 +79,8 @@ Start with `TEMP4` reporting `GREEN`. This sequence shows how persistence affect
 | 30 °C | `GREEN` | `GREEN` on the third recovery sample. |
 
 Persistence counts consecutive samples that differ from the **reported** state. For example, while `TEMP4` reports `GREEN`, readings of 65, 81, and 67 °C all count toward a persistence of `3`. The third sample reports `YELLOW_HIGH` because 67 °C is in the yellow range.
+
+Persistence works the same way for [state colors](#change-state-colors-with-a-limits-set) and [custom limits](#decide-the-state-with-custom-code).
 
 ## Check how a value changes between packets
 <span class="badge badge--secondary since-heading">Since 7.6.0</span>
@@ -107,19 +112,161 @@ LIMITS DEFAULT 2 ENABLED SEQUENCE RED
 
 Starting green, `100 → 102 → 103` stays green because the correct step from 102 to 103 resets the count. With `100 → 102 → 104`, the second skipped count reports red at 104.
 
-Declare change limits under `DEFAULT`. COSMOS applies them even when another limits set is active. An item uses either a change check, numeric thresholds, or [`STATE`](../configuration/telemetry#state) colors.
+Declare change limits under `DEFAULT`. COSMOS applies them even when another limits set is active. An item with a change check can't also have numeric thresholds, custom limits, or [`STATE`](../configuration/telemetry#state) colors.
 
 ## Switch thresholds with a limits set
 
-One set is active per scope. To switch between `DEFAULT` and `TVAC`, use [File → Change Limits Set](../tools/limits-monitor.md#change-limits-set) in Limits Monitor or [`set_limits_set("TVAC")`](scripting-api.md#set_limits_set) in Script Runner. Each item uses its thresholds from the active set when available and falls back to its own `DEFAULT` thresholds.
+One set is active per scope. To switch between `DEFAULT` and `TVAC`, use [File → Change Limits Set](../tools/limits-monitor.md#change-limits-set) in Limits Monitor or [`set_limits_set("TVAC")`](scripting-api.md#set_limits_set) in Script Runner. Each item uses its thresholds or [custom limits](#decide-the-state-with-custom-code) from the active set when available and falls back to its own `DEFAULT` definition. Items with `STATE` fall back [one state at a time](#change-state-colors-with-a-limits-set).
 
 | Demo item and reading | `DEFAULT` active | `TVAC` active |
 | --- | --- | --- |
 | `TEMP1` at 45 °C | Green high | Yellow high |
-| `TEMP4` at 15 °C | Green | Green (uses `DEFAULT`) |
+| `HIGH_ONLY` at 55 °C | Yellow high | Yellow high (uses `DEFAULT`) |
 | `TVAC_HIGH_ONLY` at 35 °C | No limits state | Yellow high |
+| `TEMP4` at 15 °C, 2 °C above its lowest reading in the last 60 seconds | Green | Red (custom limits) |
+| `GROUND1STATUS` reads `CONNECTED` | Green | Blue (`LIMITS_STATE`) |
 
 The Demo's `TVAC_HIGH_ONLY` reads `TEMP3` and defines just one set, with a yellow high threshold of 30 °C and a red high threshold of 40 °C. In COSMOS 7.6.0 and earlier, put `DEFAULT` first and supply numeric values in all four red and yellow positions.
+
+## Change state colors with a limits set
+<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+
+An item with [`STATE`](../configuration/telemetry#state) values has no thresholds. Each state's color is the limits state COSMOS reports while the item reads that state: `GREEN`, `YELLOW`, `RED`, or `BLUE`. A state without a color has no limits state. The colors on the `STATE` lines are the item's `DEFAULT` colors.
+
+To use other colors in a named set, add a `LIMITS` line with only the set, persistence, and initial enabled setting after the `STATE` lines. Follow it with a [`LIMITS_STATE`](../configuration/telemetry#limits_state) line for each state whose color changes. During `TVAC`, the Demo shows a connected ground station as blue and an unavailable one as red.
+
+```cosmos
+APPEND_ITEM GROUND1STATUS 8 UINT "Ground station #1 status"
+  STATE CONNECTED 1 GREEN
+  STATE UNAVAILABLE 0 YELLOW
+  LIMITS TVAC 1 ENABLED
+    LIMITS_STATE CONNECTED BLUE
+    LIMITS_STATE UNAVAILABLE RED
+```
+
+| `GROUND1STATUS` reads | `DEFAULT` active | `TVAC` active |
+| --- | --- | --- |
+| `CONNECTED` | Green | Blue |
+| `UNAVAILABLE` | Yellow | Red |
+
+A set lists only the states whose color differs from `DEFAULT`. Any state the set leaves out keeps its `DEFAULT` color. `GROUND2STATUS` defines the same colors with an explicit `LIMITS DEFAULT` line. Its `LIMITS_STATE` lines replace any colors on the `STATE` lines.
+
+```cosmos
+APPEND_ITEM GROUND2STATUS 8 UINT "Ground station #2 status"
+  STATE CONNECTED 1
+  STATE UNAVAILABLE 0
+  LIMITS DEFAULT 1 ENABLED
+    LIMITS_STATE CONNECTED GREEN
+    LIMITS_STATE UNAVAILABLE YELLOW
+  LIMITS TVAC 1 ENABLED
+    LIMITS_STATE CONNECTED BLUE
+    LIMITS_STATE UNAVAILABLE RED
+```
+
+## Decide the state with custom code
+<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+
+When thresholds can't express the rule, such as how fast a temperature rises, decide the limits state with a Ruby or Python class. In place of the threshold values, give `LIMITS` the keyword `CUSTOM`, the class's filename, and its parameters. The Demo's `TEMP4` keeps numeric `DEFAULT` limits and uses `TempRiseLimits` in `TVAC`. It goes yellow after a 1.5 °C rise and red after a 2.0 °C rise within 60 seconds.
+
+```cosmos
+APPEND_ITEM TEMP4 16 UINT "Temperature #4"
+  POLY_READ_CONVERSION -100.0 0.00305
+  POLY_WRITE_CONVERSION 32768.885246 327.86885
+  UNITS CELSIUS C
+  FORMAT_STRING "%0.3f"
+  LIMITS DEFAULT 1 ENABLED -80.0 -70.0 60.0 80.0
+  LIMITS TVAC 1 ENABLED CUSTOM temp_rise_limits.rb 1.5 2.0 60
+```
+
+The class subclasses `CustomLimits` and lives in the target's `lib` folder. COSMOS passes the parameters after the filename to its constructor as strings. Each time the packet arrives with limits enabled, COSMOS calls `call(value, packet, item, limits_set)` with the item's converted value. It returns `RED`, `RED_LOW`, `RED_HIGH`, `YELLOW`, `YELLOW_LOW`, `YELLOW_HIGH`, `GREEN`, `GREEN_LOW`, `GREEN_HIGH`, `BLUE`, or `nil` / `None` for no limits state. `TempRiseLimits` keeps the last 60 seconds of samples and compares each value to the lowest one.
+
+<Tabs groupId="script-language">
+<TabItem value="ruby" label="Ruby (INST)">
+
+```ruby
+require 'openc3/packets/custom_limits'
+
+class TempRiseLimits < OpenC3::CustomLimits
+  def initialize(yellow_rise, red_rise, window_sec)
+    super()
+    @yellow_rise = Float(yellow_rise)
+    @red_rise = Float(red_rise)
+    @window_sec = Float(window_sec)
+    reset()
+  end
+
+  def call(value, packet, _item, _limits_set)
+    # Keep stored (historical) packets separate from realtime packets
+    history = packet.stored ? @stored_history : @history
+    time = (packet.packet_time || Time.now).to_f
+    # Start over if time went backwards (e.g. the target's clock was reset)
+    history.clear if !history.empty? && time < history[-1][0]
+    history << [time, value]
+    history.shift while history[0][0] < time - @window_sec
+    rise = value - history.map { |_time, sample| sample }.min
+    return :RED if rise >= @red_rise
+    return :YELLOW if rise >= @yellow_rise
+
+    :GREEN
+  end
+
+  def reset
+    @history = []
+    @stored_history = []
+  end
+end
+```
+
+</TabItem>
+<TabItem value="python" label="Python (INST2)">
+
+```python
+from datetime import datetime, timezone
+
+from openc3.packets.custom_limits import CustomLimits
+
+
+class TempRiseLimits(CustomLimits):
+    def __init__(self, yellow_rise, red_rise, window_sec):
+        super().__init__()
+        self.yellow_rise = float(yellow_rise)
+        self.red_rise = float(red_rise)
+        self.window_sec = float(window_sec)
+        self.reset()
+
+    def call(self, value, packet, item, limits_set):
+        # Keep stored (historical) packets separate from realtime packets
+        history = self.stored_history if packet.stored else self.history
+        time = (packet.packet_time or datetime.now(timezone.utc)).timestamp()
+        # Start over if time went backwards (e.g. the target's clock was reset)
+        if history and time < history[-1][0]:
+            history.clear()
+        history.append((time, value))
+        while history[0][0] < time - self.window_sec:
+            history.pop(0)
+        rise = value - min(sample for _, sample in history)
+        if rise >= self.red_rise:
+            return "RED"
+        if rise >= self.yellow_rise:
+            return "YELLOW"
+        return "GREEN"
+
+    def reset(self):
+        self.history = []
+        self.stored_history = []
+```
+
+</TabItem>
+</Tabs>
+
+To see it work, activate `TVAC` and watch `TEMP4` in [Packet Viewer](../tools/packet-viewer.md). The simulator raises `TEMP4` about 0.043 °C per second, so it goes yellow about 35 seconds into each rise and red about 46 seconds in.
+
+- **Custom limits belong to one set.** An item can use numeric limits in one set and custom limits in another. Custom limits can't be combined with change limits.
+- **Persistence and the initial enabled setting** work as they do for numeric limits.
+- **`reset()`** runs when limits are disabled for the item and when the active set changes to one the class isn't used for. Clear any history there so the class starts fresh when its set is active again. History is also lost when the decom microservice restarts.
+- **Scripts and screens see no values.** [`get_limits`](scripting-api.md#get_limits) leaves custom sets out, and [`set_limits`](scripting-api.md#set_limits) can't change them. `LIMITSBAR` and `LIMITSCOLUMN` widgets draw an empty bar while a custom set is active.
+
+To start a new class, run `openc3.sh cli generate custom_limits <TARGET> <NAME>` inside your plugin. The class uses the target's language. See the [Custom Limits Generator](../getting-started/generators.md#custom-limits-generator).
 
 ## Monitor a subsystem with a limits group
 
@@ -189,9 +336,9 @@ The Demo's response on `INST HEALTH_STATUS TEMP1` sends `COLLECT` to the simulat
 
 ## Choose how to handle stored packets
 
-When you ingest recorded telemetry with the **stored** flag, its numeric limits can be evaluated against the set active **at ingest time**. A temperature that was expected during the original test may go yellow or red under today's thresholds. See [Stored Limits Mode](../configuration/target#stored-limits-mode) for how to configure this behavior per target.
+When you ingest recorded telemetry with the **stored** flag, its limits can be evaluated against the set active **at ingest time**. A temperature that was expected during the original test may go yellow or red under today's thresholds. See [Stored Limits Mode](../configuration/target#stored-limits-mode) for how to configure this behavior per target.
 
-When change limits run, live packets are compared to the previous live sample and stored packets are compared to the previous stored sample.
+When change limits run, live packets are compared to the previous live sample and stored packets are compared to the previous stored sample. Custom limits classes receive the packet, so they can check `packet.stored` to keep a separate history for stored packets, as `TempRiseLimits` does.
 
 Set `STORED_LIMITS_MODE` under the target's entry in `plugin.txt` to choose how COSMOS handles its stored packets.
 
