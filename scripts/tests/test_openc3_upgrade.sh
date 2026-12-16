@@ -176,6 +176,10 @@ check_remote old-enterprise-migrated "$OLD_ENT_URL" enterprise-v2 "$ENT_URL" "" 
 OPENC3_UPGRADE_REEXEC=1 check_remote old-enterprise-handoff "$OLD_ENT_URL" enterprise-v2 "$ENT_URL" "$ENT_URL" enterprise
 # A rule sending the old URL to the user's own mirror is kept.
 check_remote old-enterprise-mirror-kept "$OLD_ENT_URL" enterprise-v2 "$OLD_ENT_URL" "file://$UPSTREAM" enterprise
+# The same for a Core project going to Enterprise with an older script, which
+# sets the old URL before it hands off.
+OPENC3_UPGRADE_REEXEC=1 check_remote core-old-enterprise-handoff "$OLD_ENT_URL" enterprise-v2 "$ENT_URL" "$ENT_URL"
+OPENC3_UPGRADE_REEXEC=1 check_remote core-old-enterprise-mirror-handoff "$OLD_ENT_URL" enterprise-v2 "$OLD_ENT_URL" "file://$UPSTREAM"
 
 if [[ "$FAILED" -ne 0 ]]; then
   exit 1
