@@ -67,36 +67,49 @@ case "$1" in
 esac
 
 # Setup the 'cosmos' remote for core or enterprise. Keep a URL the user set
-# (e.g. a mirror) unless it points at the other edition, and move projects off
-# the private GitHub enterprise repo that older versions of this script set,
-# unless an 'insteadOf' rule sends that URL somewhere else, like a mirror.
+# (e.g. a mirror) unless it is the official URL of the other edition, and move
+# projects off the private GitHub enterprise repo that older versions of this
+# script set, unless an 'insteadOf' rule sends that URL somewhere else, like a
+# mirror. Going from Core to Enterprise always sets the Enterprise URL: the Core
+# project's remote serves Core, which has the same tag names, so keeping it
+# would apply Core files. An Enterprise mirror can take over the official URL
+# with an 'insteadOf' rule.
+CORE_URL="https://github.com/OpenC3/cosmos-project.git"
+ENTERPRISE_URL="https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git"
 OLD_ENTERPRISE_URL="https://github.com/OpenC3/cosmos-enterprise-project.git"
 if [[ "$UPGRADING_TO_ENTERPRISE" == true ]]; then
-  COSMOS_URL="https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git"
+  COSMOS_URL="$ENTERPRISE_URL"
   REMOTE_DESC="enterprise"
 else
-  COSMOS_URL="https://github.com/OpenC3/cosmos-project.git"
+  COSMOS_URL="$CORE_URL"
   REMOTE_DESC="core"
 fi
 # The configured URL, before any 'insteadOf' rewrite ('git remote get-url' applies them)
 CURRENT_URL="$(git config --get remote.cosmos.url || true)"
-MIGRATE_OLD_URL=false
-if [[ "$CURRENT_URL" == "$OLD_ENTERPRISE_URL" ]]; then
-  case "$(git remote get-url cosmos)" in
-    "$OLD_ENTERPRISE_URL" | "$COSMOS_URL") MIGRATE_OLD_URL=true ;;
-    *) ;; # Rewritten to a mirror, keep it
-  esac
+SET_REMOTE=false
+if [[ -n "$CURRENT_URL" && "$CURRENT_URL" != "$COSMOS_URL" ]]; then
+  if [[ "$IS_ENTERPRISE" == false && "$UPGRADING_TO_ENTERPRISE" == true ]]; then
+    SET_REMOTE=true
+  elif [[ "$CURRENT_URL" == "$OLD_ENTERPRISE_URL" ]]; then
+    if [[ "$UPGRADING_TO_ENTERPRISE" == false ]]; then
+      SET_REMOTE=true # The other edition
+    else
+      case "$(git remote get-url cosmos)" in
+        "$OLD_ENTERPRISE_URL" | "$COSMOS_URL") SET_REMOTE=true ;;
+        *) ;; # Rewritten to a mirror, keep it
+      esac
+    fi
+  else
+    case "$CURRENT_URL" in
+      "$CORE_URL" | "$ENTERPRISE_URL") SET_REMOTE=true ;; # The other edition
+      *) ;; # Custom URL, keep it
+    esac
+  fi
 fi
-case "$CURRENT_URL" in
-  *cosmos-enterprise-project*) CURRENT_EDITION="enterprise" ;;
-  *cosmos-project*) CURRENT_EDITION="core" ;;
-  *) CURRENT_EDITION="" ;; # Custom URL, keep it
-esac
 if [[ -z "$CURRENT_URL" ]]; then
   echo "Adding 'cosmos' remote for the $REMOTE_DESC repository."
   git remote add cosmos "$COSMOS_URL"
-elif [[ "$MIGRATE_OLD_URL" == true ]] ||
-     [[ -n "$CURRENT_EDITION" && "$CURRENT_EDITION" != "$REMOTE_DESC" ]]; then
+elif [[ "$SET_REMOTE" == true ]]; then
   echo "Setting 'cosmos' remote to the $REMOTE_DESC repository."
   git remote set-url cosmos "$COSMOS_URL"
 else
