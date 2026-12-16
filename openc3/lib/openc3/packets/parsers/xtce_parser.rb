@@ -16,10 +16,70 @@
 # if purchased from OpenC3, Inc.
 
 require 'nokogiri'
-require 'ostruct'
 
 module OpenC3
   class XtceParser
+    # Like OpenStruct, without the methods OpenStruct defines on every instance, which
+    # are slow to create and to garbage collect in a large file
+    class XtceObject
+      def initialize
+        @values = {}
+      end
+
+      def [](name)
+        @values[name.to_sym]
+      end
+
+      def []=(name, value)
+        @values[name.to_sym] = value
+      end
+
+      def method_missing(name, *args)
+        if name.end_with?('=')
+          @values[name.to_s.chomp('=').to_sym] = args[0]
+        else
+          @values[name]
+        end
+      end
+
+      def respond_to_missing?(_name, _include_private = false)
+        true
+      end
+    end
+
+    PacketElement = Struct.new(:element, :target_name, :cmd_or_tlm, :position, :state)
+
+    # Definitions by name, in the order the file declares them. XTCE scopes names to a
+    # SpaceSystem, so one name can have several definitions. A packet uses the last one
+    # before it, as it did when packets were built while the file was read, or the
+    # first one after it when none comes before.
+    class Definitions
+      def initialize
+        @definitions = {}
+      end
+
+      def add(name, position, value)
+        (@definitions[name] ||= []) << [position, value]
+      end
+
+      def find(name, position)
+        definitions = @definitions[name]
+        return nil unless definitions
+        return definitions[0][1] if definitions.length == 1
+
+        definitions.reverse_each { |defined_at, value| return value if defined_at <= position }
+        definitions[0][1]
+      end
+    end
+
+    # Packet#define re-sorts all the items whenever one is defined out of order, which
+    # every item copied by a ContainerRefEntry is. Sort once in finish_packet instead.
+    class UnsortedItems < Array
+      def sort
+        self
+      end
+    end
+
     attr_accessor :current_target_name
 
     # The target the file defined, still readable after parsing finishes.
@@ -85,6 +145,11 @@ module OpenC3
       end
       finish_packet()
 
+      # Build packets once every type and parameter has been read, since XTCE can
+      # reference definitions that come later in the file
+      @building_packets = true
+      @packet_elements.each { |packet_element| build_packet(packet_element) }
+
       # Remove abstract
       if @commands[@current_target_name]
         @commands[@current_target_name].delete_if { |packet_name, packet| packet.abstract }
@@ -104,7 +169,8 @@ module OpenC3
     # Add current packet into hash if it exists
     def finish_packet
       if @current_packet
-        @warnings += @current_packet.check_bit_offsets
+        @current_packet.instance_variable_set(:@sorted_items, Array.new(@current_packet.sorted_items).sort)
+        @warnings.concat(@current_packet.check_bit_offsets)
         set_packet_endianness()
         if @current_cmd_or_tlm == PacketConfig::COMMAND
           PacketParser.check_item_data_types(@current_packet)
@@ -141,22 +207,62 @@ module OpenC3
       @current_meta_command = nil
       @current_parameter = nil
       @current_argument = nil
-      @parameter_types = {}
-      @argument_types = {}
-      @parameters = {}
+      @parameter_types = Definitions.new
+      @argument_types = Definitions.new
+      @parameters = Definitions.new
       @arguments = {}
       @containers = {}
+      @packet_elements = []
+      @packet_elements_by_name = {}
+      @building_packets = false
+      @position = 0
+      @ignored_elements = {}
+    end
+
+    def build_packet(packet_element)
+      return if !packet_element || packet_element.state == :built
+      raise "Circular reference to #{packet_element.element.name}: #{packet_element.element['name']}" if packet_element.state == :building
+
+      packet_element.state = :building
+      saved = [@current_packet, @current_target_name, @current_cmd_or_tlm, @position]
+      @current_packet = nil
+      @current_target_name = packet_element.target_name
+      @current_cmd_or_tlm = packet_element.cmd_or_tlm
+      @position = packet_element.position
+      xtce_recurse_element(packet_element.element) do |element|
+        xtce_process_element(element)
+      end
+      finish_packet()
+      @current_packet, @current_target_name, @current_cmd_or_tlm, @position = saved
+      packet_element.state = :built
+    end
+
+    # Where a definition read now sits among the definitions and packets. While
+    # packets are built this is the position of the packet being built.
+    def definition_position
+      @position += 1 unless @building_packets
+      @position
+    end
+
+    # MetaCommand names are looked up by target, like @commands, because a
+    # BaseMetaCommand refers to a MetaCommand in its own SpaceSystem
+    def packet_element_key(element_name, name)
+      if element_name == 'MetaCommand'
+        [element_name, @current_target_name, name.to_s.upcase]
+      else
+        [element_name, name]
+      end
     end
 
     def create_new_type(element)
-      current_type = OpenStruct.new
+      current_type = XtceObject.new
       element.attributes.each do |att_name, att|
         current_type[att.name] = att.value
       end
       if /Argument/.match?(element.name)
-        @argument_types[element["name"]] = current_type
+        @argument_types.add(element["name"], definition_position(), current_type)
       else
-        @parameter_types[element["name"]] = current_type
+        @parameter_types.add(element["name"], definition_position(), current_type)
       end
       current_type
     end
@@ -168,6 +274,13 @@ module OpenC3
 
     def xtce_process_element(element)
       if XTCE_IGNORED_ELEMENTS.include?(element.name)
+        return false
+      end
+
+      if !@building_packets && (element.name == 'SequenceContainer' || element.name == 'MetaCommand')
+        packet_element = PacketElement.new(element, @current_target_name, @current_cmd_or_tlm, definition_position(), nil)
+        @packet_elements << packet_element
+        @packet_elements_by_name[packet_element_key(element.name, element['name'])] ||= packet_element
         return false
       end
 
@@ -425,14 +538,14 @@ module OpenC3
         end
 
       when 'Parameter'
-        @current_parameter = OpenStruct.new
+        @current_parameter = XtceObject.new
         element.attributes.each do |att_name, att|
           @current_parameter[att.name] = att.value
         end
-        @parameters[element["name"]] = @current_parameter
+        @parameters.add(element["name"], definition_position(), @current_parameter)
 
       when 'Argument'
-        @current_argument = OpenStruct.new
+        @current_argument = XtceObject.new
         element.attributes.each do |att_name, att|
           @current_argument[att.name] = att.value
         end
@@ -470,6 +583,7 @@ module OpenC3
       when "SequenceContainer"
         finish_packet()
         @current_packet = Packet.new(@current_target_name, element['name'], :BIG_ENDIAN, element['shortDescription'])
+        @current_packet.instance_variable_set(:@sorted_items, UnsortedItems.new(@current_packet.sorted_items))
         @current_packet.abstract = ConfigParser.handle_true_false_nil(element['abstract'])
         @containers[element['name']] = @current_packet
         PacketParser.finish_create_telemetry(@current_packet, @telemetry, {}, @warnings)
@@ -498,7 +612,7 @@ module OpenC3
       when 'Comparison'
         # Need to set ID value for item. The reference is the XTCE name, which is not the
         # item's name when an alias restored the original.
-        parameter = @parameters[element['parameterRef']]
+        parameter = @parameters.find(element['parameterRef'], @position)
         item = @current_packet.get_item(parameter ? cosmos_item_name(parameter) : element['parameterRef'])
         item.id_value = xtce_comparison_value(item, element)
         if @current_cmd_or_tlm == PacketConfig::COMMAND
@@ -509,6 +623,7 @@ module OpenC3
       when 'MetaCommand'
         finish_packet()
         @current_packet = Packet.new(@current_target_name, element['name'], :BIG_ENDIAN, element['shortDescription'])
+        @current_packet.instance_variable_set(:@sorted_items, UnsortedItems.new(@current_packet.sorted_items))
         @current_packet.abstract = ConfigParser.handle_true_false_nil(element['abstract'])
         PacketParser.finish_create_command(@current_packet, @commands, @warnings)
 
@@ -536,7 +651,8 @@ module OpenC3
         @current_packet.update_id_items(item)
 
       else
-        puts "  Ignoring Unknown: <#{element.name}>"
+        puts "  Ignoring Unknown: <#{element.name}>" unless @ignored_elements[element.name]
+        @ignored_elements[element.name] = true
 
       end # case element.name
 
@@ -623,15 +739,15 @@ module OpenC3
       array_type = nil
       if /Parameter/.match?(element.name)
         # Look up the parameter and parameter type
-        parameter = @parameters[element['parameterRef']]
+        parameter = @parameters.find(element['parameterRef'], @position)
         raise "parameterRef #{element['parameterRef']} not found (parameter lookup)" unless parameter
 
-        parameter_type = @parameter_types[parameter.parameterTypeRef]
+        parameter_type = @parameter_types.find(parameter.parameterTypeRef, @position)
         raise "parameterTypeRef #{parameter.parameterTypeRef} not found (parameter type lookup)" unless parameter_type
 
         if element.name == 'ArrayParameterRefEntry'
           array_type = parameter_type
-          parameter_type = @parameter_types[array_type.arrayTypeRef]
+          parameter_type = @parameter_types.find(array_type.arrayTypeRef, @position)
           raise "arrayTypeRef #{parameter.arrayTypeRef} not found (array parameter type)" unless parameter_type
         end
         refName = 'parameterRef'
@@ -647,17 +763,17 @@ module OpenC3
           argument = @arguments[element[refName]]
           raise "#{refName} #{element[refName]} not found (array argument lookup)" unless argument
 
-          argument_type = @argument_types[argument.argumentTypeRef]
+          argument_type = @argument_types.find(argument.argumentTypeRef, @position)
           raise "argumentTypeRef #{argument.argumentTypeRef} not found (array argument type lookup)" unless argument_type
 
           array_type = argument_type
-          argument_type = @argument_types[array_type.arrayTypeRef]
+          argument_type = @argument_types.find(array_type.arrayTypeRef, @position)
           raise "arrayTypeRef #{array_type.arrayTypeRef} not found (array argument element type)" unless argument_type
         else
           argument = @arguments[element['argumentRef']]
           raise "argumentRef #{element['argumentRef']} not found (argument lookup)" unless argument
 
-          argument_type = @argument_types[argument.argumentTypeRef]
+          argument_type = @argument_types.find(argument.argumentTypeRef, @position)
           raise "argumentTypeRef #{argument.argumentTypeRef} not found (argument type lookup)" unless argument_type
 
           refName = 'argumentRef'
@@ -869,8 +985,10 @@ module OpenC3
         # Need to add BaseContainer items to current_packet
         # Lookup the base packet
         if base_name == 'BaseMetaCommand'
+          build_packet(@packet_elements_by_name[packet_element_key('MetaCommand', element['metaCommandRef'])])
           base_packet = @commands[@current_packet.target_name][element['metaCommandRef'].to_s.upcase]
         else
+          build_packet(@packet_elements_by_name[packet_element_key('SequenceContainer', element['containerRef'])])
           base_packet = @containers[element['containerRef']]
         end
         if base_packet
