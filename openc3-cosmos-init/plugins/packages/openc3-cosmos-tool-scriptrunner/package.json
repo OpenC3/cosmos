@@ -17,10 +17,10 @@
     "splitpanes": "4.1.2"
   },
   "devDependencies": {
-    "@vitejs/plugin-vue": "6.0.11",
-    "prettier": "3.10.1",
+    "@vitejs/plugin-vue": "6.1.1",
+    "prettier": "3.10.2",
     "rollup-plugin-sourcemaps2": "^0.5.10",
-    "sass": "1.108.2",
+    "sass": "1.109.0",
     "vite": "7.3.8",
     "vue": "3.5.46"
   }
