@@ -57,7 +57,7 @@ export default {
       selectedTheme: DEFAULT_THEME,
       themeOptions: [
         { label: 'Dark Cobalt (Default)', value: 'cosmosDarkCobalt' },
-        { label: 'Astro', value: 'cosmosDark' },
+        { label: 'Astro', value: 'cosmosDarkAstro' },
         { label: 'Dark Indigo', value: 'cosmosDarkIndigo' },
         { label: 'Dark Slate', value: 'cosmosDarkSlate' },
         { label: 'Dark Emerald', value: 'cosmosDarkEmerald' },
@@ -73,7 +73,8 @@ export default {
     },
     parseSetting(response) {
       if (response) {
-        this.selectedTheme = response
+        const known = this.themeOptions.some((o) => o.value === response)
+        this.selectedTheme = known ? response : 'cosmosDarkAstro'
       }
     },
   },

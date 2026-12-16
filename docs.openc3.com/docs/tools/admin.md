@@ -155,7 +155,7 @@ The available themes are:
 
 The selected theme is a system-wide setting that applies to all users. After saving, each user must refresh their browser to see the updated theme.
 
-To use Astro, select it here, or set `OPENC3_SETTING_THEME=cosmosDark` on the `openc3-cosmos-init` service so new installs start with it. See [cli initsettings](../getting-started/cli.md#initsettings).
+To use Astro, select it here, or set `OPENC3_SETTING_THEME=cosmosDarkAstro` on the `openc3-cosmos-init` service so new installs start with it. See [cli initsettings](../getting-started/cli.md#initsettings).
 
 #### PyPI URL
 

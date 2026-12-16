@@ -41,12 +41,10 @@ export default {
     applyTheme(this.$vuetify, DEFAULT_THEME)
     getCachedSetting('theme')
       .then((response) => {
-        if (
-          Object.hasOwn(THEME_CLASSES, response) &&
-          response !== DEFAULT_THEME
-        ) {
-          applyTheme(this.$vuetify, response)
-        }
+        if (!response || response === DEFAULT_THEME) return
+        // Anything unrecognized, cosmosDarkAstro included, is Astro
+        const known = Object.hasOwn(THEME_CLASSES, response)
+        applyTheme(this.$vuetify, known ? response : 'cosmosDark')
       })
       .catch((error) => {
         // Do nothing - default theme remains active
