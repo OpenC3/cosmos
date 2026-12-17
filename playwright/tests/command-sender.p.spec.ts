@@ -55,7 +55,11 @@ async function checkValue(page, param, value) {
 // Helper function to toggle a Command Sender mode menu option
 async function toggleMode(page, mode) {
   await page.locator('[data-test=command-sender-mode]').click()
-  await page.getByText(mode).click()
+  // The menu's items, as the status can name a mode too
+  await page
+    .locator('[data-test^=command-sender-mode-]')
+    .getByText(mode)
+    .click()
   await page.locator('[data-test=command-sender-mode]').click()
 }
 
@@ -695,6 +699,65 @@ test('pastes a command into the form', async ({ page, utils }) => {
   await expect(page.locator('[data-test=sender-status]')).not.toContainText(
     'Loaded',
   )
+})
+
+test('pastes values that are not states', async ({ page, utils }) => {
+  await page.locator('[data-test="clear-history"]').click()
+  await utils.selectTargetPacketItem('INST', 'ABORT')
+  await expect(commandLine(page)).toHaveValue('cmd("INST ABORT")')
+  const pasted = `cmd("INST ASCIICMD with STRING 'BLAH', BINARY 0xDEADBEEF, ASCII '0xDEADBEEF'")`
+  const row = page.locator('tr:has(td:text-is("STRING"))')
+  const selection = row.locator('.v-autocomplete__selection-text')
+
+  // With range checks, BLAH isn't one of STRING's states, so it's listed in
+  // a warning and STRING keeps its default rather than showing a state it
+  // doesn't have
+  await pasteLine(page, pasted)
+  const dialog = page.locator('[data-test=not-states-dialog]')
+  await expect(dialog).toContainText(
+    'INST ASCIICMD was loaded without these values',
+  )
+  await expect(dialog.locator('[data-test=not-states-item]')).toHaveCount(1)
+  await expect(dialog.locator('[data-test=not-states-item]')).toHaveText(
+    "STRING 'BLAH' (states: ARM LASER, FIRE LASER, NOOP)",
+  )
+  await dialog.locator('[data-test=not-states-ok]').click()
+  await expect(dialog).not.toBeVisible()
+  await expect(page.locator('[data-test=sender-status]')).toContainText(
+    "Loaded INST ASCIICMD, press Send to send it. Note: STRING not loaded, the values aren't states",
+  )
+  await expect(selection).toHaveText('NOOP')
+  await checkValue(page, 'STRING', 'NOOP')
+  // The rest of the command was loaded
+  await expect(commandLine(page)).toHaveValue(
+    `cmd("INST ASCIICMD with STRING 'NOOP', BINARY 0xDEADBEEF, ASCII '0xDEADBEEF'")`,
+  )
+  await expect(historyEntries(page)).toHaveCount(0)
+
+  // Ignoring range checks, it's loaded as a manually entered value
+  await toggleMode(page, 'Ignore Range Checks')
+  await pasteLine(page, pasted)
+  await expect(page.locator('[data-test=sender-status]')).toContainText(
+    'Loaded INST ASCIICMD, press Send to send it',
+  )
+  await expect(page.locator('[data-test=sender-status]')).not.toContainText(
+    'not loaded',
+  )
+  await expect(dialog).not.toBeVisible()
+  await expect(selection).toHaveText('MANUALLY_ENTERED')
+  await checkValue(page, 'STRING', "'BLAH'")
+  await expect(row.locator('[data-test=cmd-param-value] input')).toBeEditable()
+  // Manual entry is hazardous so it's highlighted in yellow
+  await expect(selection).toHaveCSS('color', 'rgb(255, 220, 0)')
+  await expect(commandLine(page)).toHaveValue(
+    `cmd_no_range_check("INST ASCIICMD with STRING 'BLAH', BINARY 0xDEADBEEF, ASCII '0xDEADBEEF'")`,
+  )
+  await sendHazardousCmd(page)
+  await checkSent(
+    page,
+    `cmd_no_range_check("INST ASCIICMD with STRING 'BLAH', BINARY 0xDEADBEEF, ASCII '0xDEADBEEF'")`,
+  )
+  await toggleMode(page, 'Ignore Range Checks')
 })
 
 test('shows the form as a script line', async ({ page, utils }) => {

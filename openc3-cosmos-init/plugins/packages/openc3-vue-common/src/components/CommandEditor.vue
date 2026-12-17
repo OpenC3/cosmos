@@ -519,9 +519,12 @@ export default {
     // doesn't empty and refill. Rejects if the target or command doesn't
     // exist, leaving the current command alone. Ignored parameters the
     // command sets are shown (emitting update:showIgnoredParams) so the form
-    // matches it exactly. Resolves to the names that couldn't be set (see
-    // applyParameters) plus unknownQueue: the queue, if it isn't one of the
-    // queues (it's left as None), else null. keepObfuscated: for the
+    // matches it exactly. Unless ignoreRangeChecks, a value that isn't one of
+    // its parameter's states is skipped, keeping the default, rather than
+    // shown as a state the parameter doesn't have. With ignoreRangeChecks
+    // it's a manually entered value. Resolves to the names that couldn't be
+    // set (see applyParameters) plus unknownQueue: the queue, if it isn't one
+    // of the queues (it's left as None), else null. keepObfuscated: for the
     // command already in the editor, an obfuscated parameter given as *****
     // keeps the value it has rather than being left unset, e.g. when the
     // command's own line, which masks it, is edited and loaded again.
@@ -580,7 +583,12 @@ export default {
         keepObfuscated && this.rowsCommand === `${targetName} ${commandName}`
           ? new Map(this.computedRows.map((row) => [row.parameter_name, row]))
           : null
-      const result = this.applyParameters(params, rows, ignoredParams, current)
+      const result = this.applyParameters(params, {
+        rows,
+        ignoredParams,
+        current,
+        skipNotStates: !this.ignoreRangeChecks,
+      })
 
       this.loadId++
       this.ignoredParams = ignoredParams
@@ -610,15 +618,23 @@ export default {
     // Set row values from { NAME: 'value as written' }. Returns the names
     // that couldn't be set: unknown (not a parameter of the command), hidden
     // (an ignored parameter that isn't shown) and obfuscated (shown as *****
-    // in the history, so the value is unknown and left unset). current:
-    // the rows by name whose obfuscated values ***** keeps (see setCommand).
+    // in the history, so the value is unknown and left unset), and
+    // notStates: { name, value, states } for each value skipped because it
+    // isn't one of its parameter's states (see skipNotStates). current: the
+    // rows by name whose obfuscated values ***** keeps (see setCommand).
+    // skipNotStates: leave a parameter with states as it is when the value
+    // isn't one of them, rather than set a value only range checks being
+    // ignored allows.
     applyParameters(
       params,
-      rows = this.computedRows,
-      ignoredParams = this.ignoredParams,
-      current = null,
+      {
+        rows = this.computedRows,
+        ignoredParams = this.ignoredParams,
+        current = null,
+        skipNotStates = false,
+      } = {},
     ) {
-      const result = { unknown: [], hidden: [], obfuscated: [] }
+      const result = { unknown: [], hidden: [], obfuscated: [], notStates: [] }
       const byName = new Map(
         rows.map((row) => [row.parameter_name.toUpperCase(), row]),
       )
@@ -649,7 +665,20 @@ export default {
           result.obfuscated.push(row.parameter_name)
           continue
         }
-        row.val = this.parsedValue(row, value)
+        const parsed = this.parsedValue(row, value)
+        if (
+          skipNotStates &&
+          row.states &&
+          !Object.values(row.states).some((state) => state.value === parsed)
+        ) {
+          result.notStates.push({
+            name: row.parameter_name,
+            value,
+            states: Object.keys(row.states),
+          })
+          continue
+        }
+        row.val = parsed
       }
       return result
     },
