@@ -1157,7 +1157,7 @@ class TestXtceConverter(unittest.TestCase):
         for format_string, float_type, attrs in [
             ("%0.2f", True, {"minimumFractionDigits": "2", "maximumFractionDigits": "2"}),
             ("%08.3f", True, {"minimumFractionDigits": "3", "maximumFractionDigits": "3", "minimumIntegerDigits": "4"}),
-            ("%e", True, {"notation": "scientific"}),
+            ("%e", True, {"notation": "scientific", "minimumFractionDigits": "6", "maximumFractionDigits": "6"}),
             ("%d", False, {}),
             ("%04X", False, None),
             (
@@ -1393,6 +1393,25 @@ class TestXtceConverter(unittest.TestCase):
         self.assertEqual(XtceConverter.number_format_to_format_string(attrs, True), "%06.0f")
         # A scientific width counts the exponent
         self.assertIsNone(XtceConverter.format_string_to_number_format("%012.3e", True))
+        # A range of fraction digits, or none at all, has no printf precision
+        to_format = XtceConverter.number_format_to_format_string
+        self.assertIsNone(to_format({"minimumFractionDigits": "1", "maximumFractionDigits": "3"}, True))
+        self.assertIsNone(to_format({"maximumFractionDigits": "3"}, True))
+        self.assertIsNone(to_format({}, True))
+        self.assertEqual(to_format({"maximumFractionDigits": "0"}, True), "%.0f")
+        # A printf conversion with no precision shows six fraction digits
+        self.assertEqual(
+            XtceConverter.format_string_to_number_format("%f", True),
+            {"minimumFractionDigits": "6", "maximumFractionDigits": "6"},
+        )
+        self.assertEqual(
+            XtceConverter.format_string_to_number_format("%e", True),
+            {"notation": "scientific", "minimumFractionDigits": "6", "maximumFractionDigits": "6"},
+        )
+        self.assertEqual(
+            XtceConverter.format_string_to_number_format("%010f", True),
+            {"minimumFractionDigits": "6", "maximumFractionDigits": "6", "minimumIntegerDigits": "3"},
+        )
 
     def test_xtce_quotes_ancillary_values_with_both_quote_characters(self):
         """A value with both quote characters stays one parameter of its keyword line"""
@@ -1446,6 +1465,47 @@ class TestXtceConverter(unittest.TestCase):
         self.assertIn(
             '<xtce:AncillaryData name="COSMOS">LIMITS DEFAULT 1 ENABLED 0.0 10.0 90.0 100.0</xtce:AncillaryData>', xml
         )
+
+    def test_xtce_packets_whose_names_become_the_same_stay_distinct(self):
+        """TLM:PKT and TLM_PKT get different SequenceContainer names, and the same for commands"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 TLM:PKT BIG_ENDIAN "colon"\n  APPEND_ID_ITEM ID 8 UINT 1 "id"\n'
+            'TELEMETRY TGT1 TLM_PKT BIG_ENDIAN "underscore"\n  APPEND_ID_ITEM ID 8 UINT 2 "id"\n'
+            'COMMAND TGT1 CMD:ONE BIG_ENDIAN "colon"\n  APPEND_ID_PARAMETER OP 8 UINT 1 1 1 "op"\n'
+            'COMMAND TGT1 CMD_ONE BIG_ENDIAN "underscore"\n  APPEND_ID_PARAMETER OP 8 UINT 2 2 2 "op"\n'
+        )
+        # The name XTCE already allows keeps it, and the changed name gets a number
+        self.assertIn('<xtce:SequenceContainer name="TLM_PKT" shortDescription="underscore">', xml)
+        self.assertIn('<xtce:SequenceContainer name="TLM_PKT_2" shortDescription="colon">', xml)
+        self.assertIn('<xtce:Alias nameSpace="COSMOS" alias="TLM:PKT"/>', xml)
+        self.assertIn('<xtce:MetaCommand name="CMD_ONE" shortDescription="underscore">', xml)
+        self.assertIn('<xtce:MetaCommand name="CMD_ONE_2" shortDescription="colon">', xml)
+
+    def test_xtce_id_item_with_no_binary_encoding_fails(self):
+        """XTCE can't compare a BOOL ID item, so the export names the packet and item"""
+        for config in (
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n  APPEND_ID_ITEM FLAG 8 BOOL true "flag"\n',
+            'COMMAND TGT1 CMD BIG_ENDIAN "cmd"\n  APPEND_ID_PARAMETER FLAG 8 BOOL true "flag"\n',
+        ):
+            self.pc = PacketConfig()
+            with self.assertRaisesRegex(
+                RuntimeError, r"TGT1 (PKT|CMD): XTCE can't identify the packet by BOOL item FLAG"
+            ):
+                self.export_xtce(config)
+
+    def test_xtce_variable_string_longer_than_xtce_allows_is_noted(self):
+        """A string whose length item can count past an xs:long of bits gets a comment"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "strings"\n'
+            '  APPEND_ITEM WIDE 64 UINT "64 bit byte count"\n'
+            '  APPEND_ITEM WSTR 0 STRING "string"\n'
+            "    VARIABLE_BIT_SIZE WIDE\n"
+            '  APPEND_ITEM NARROW 8 UINT "8 bit byte count"\n'
+            '  APPEND_ITEM NSTR 0 STRING "string"\n'
+            "    VARIABLE_BIT_SIZE NARROW\n"
+        )
+        self.assertIn("<!-- COSMOS STRING item WSTR can be longer than the largest maxSizeInBits XTCE allows -->", xml)
+        self.assertNotIn("item NSTR can be longer", xml)
 
     def test_converter_records_the_files_it_writes(self):
         """The files an export writes are recorded, so the CLI can combine only those"""

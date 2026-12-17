@@ -119,16 +119,18 @@ class XtceConverter:
         """
         return name.translate(cls._NAME_TRANSLATION)
 
-    def _to_xtce_alias(self, name: str, parent: etree._Element) -> None:
-        """Record a COSMOS name XTCE doesn't allow in an Alias in the COSMOS namespace.
+    def _to_xtce_alias(self, name: str, parent: etree._Element, written_name: str | None = None) -> None:
+        """Record a COSMOS name the element is written without in an Alias in the COSMOS namespace.
 
         The AliasSet comes before everything else the element holds.
 
         Args:
             name: The COSMOS name.
             parent: The element the name belongs to.
+            written_name: The XTCE name the element is written with. Defaults to the
+                XTCE form of name.
         """
-        if self.xtce_name(name) == name:
+        if (written_name if written_name is not None else self.xtce_name(name)) == name:
             return
         alias_set = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}AliasSet")
         etree.SubElement(
@@ -159,16 +161,17 @@ class XtceConverter:
                 return None
             if notation != "normal":
                 attrs["notation"] = notation
-            if precision:
-                attrs["minimumFractionDigits"] = precision
-                attrs["maximumFractionDigits"] = precision
+            # printf shows six fraction digits when no precision is given
+            fraction_digits = precision or "6"
+            attrs["minimumFractionDigits"] = fraction_digits
+            attrs["maximumFractionDigits"] = fraction_digits
             if zero and width:
                 # A scientific width also counts the exponent, which has no NumberFormat
                 # attribute
                 if notation != "normal":
                     return None
                 # The decimal point takes a position only when there are fraction digits
-                integer_digits = int(width) - (int(precision) + 1 if precision and int(precision) > 0 else 0)
+                integer_digits = int(width) - (int(fraction_digits) + 1 if int(fraction_digits) > 0 else 0)
                 if integer_digits > 1:
                     attrs["minimumIntegerDigits"] = str(integer_digits)
         else:
@@ -226,10 +229,11 @@ class XtceConverter:
             conversion = next((k for k, v in cls.NUMBER_FORMAT_NOTATIONS.items() if v == notation), None)
             if not conversion:
                 return None
+            # A printf precision shows exactly that many fraction digits, so it can only
+            # stand for a NumberFormat whose minimum (default 0) and maximum (default no
+            # limit) match
             precision = number_format.get("maximumFractionDigits")
-            # A minimum with no maximum allows any number of fraction digits, which a
-            # printf precision would cut off
-            if precision is None and int(number_format.get("minimumFractionDigits", 0)) > 0:
+            if precision is None or int(precision) != int(number_format.get("minimumFractionDigits", 0)):
                 return None
             spec = "%"
             if integer_digits > 1:
@@ -381,13 +385,22 @@ class XtceConverter:
             telemetry_packets: The target's telemetry packets by name.
             command_packets: The target's command packets by name.
         """
+        for packet in [*telemetry_packets.values(), *command_packets.values()]:
+            for item in packet.id_items or []:
+                if item.data_type in self.NON_BINARY_DATA_TYPES:
+                    raise RuntimeError(
+                        f"{packet.target_name} {packet.packet_name}: XTCE can't identify the packet by "
+                        f"{item.data_type} item {item.name}, which has no binary encoding"
+                    )
+        self._container_names, self._container_base_names = self._allocate_packet_names(telemetry_packets)
+        self._command_names, self._command_base_names = self._allocate_packet_names(command_packets)
         self._param_names = self._get_unique(telemetry_packets)
 
         self._arg_names: dict[int, str] = {}
         self._arg_type_names: dict[int, str] = {}
         type_names = _NameAllocator([])
         for packet_name, packet in command_packets.items():
-            command_name = self.xtce_name(packet_name)
+            command_name = self._command_names[packet_name]
             arguments = [item for item in packet.sorted_items if self._binary_item(item)]
             argument_names = _NameAllocator([item.name for item in arguments])
             for item in arguments:
@@ -395,6 +408,26 @@ class XtceConverter:
                 self._arg_type_names[id(item)] = type_names.allocate(
                     None, f"{command_name}_{self._arg_names[id(item)]}"
                 )
+
+    def _allocate_packet_names(self, packets: dict[str, Any]) -> tuple[dict[str, str], dict[str, str]]:
+        """Allocate XTCE names for packets, and for the abstract bases of those with ID items.
+
+        The names are unique among the SequenceContainers or MetaCommands they are
+        written with.
+
+        Args:
+            packets: The target's telemetry or command packets by name.
+
+        Returns:
+            The XTCE name of each packet, and of each packet's base, by packet name.
+        """
+        allocator = _NameAllocator(list(packets.keys()))
+        names = {packet_name: allocator.allocate(packet_name) for packet_name in packets}
+        bases = {}
+        for packet_name, packet in packets.items():
+            if packet.id_items:
+                bases[packet_name] = allocator.allocate(None, f"{names[packet_name]}_Base")
+        return names, bases
 
     def _binary_item(self, item: Any) -> bool:
         """Whether an item is written to XTCE: it isn't DERIVED and has a binary encoding.
@@ -437,7 +470,7 @@ class XtceConverter:
         # ContainerSet
         container_set = etree.SubElement(tlm_meta, f"{{{self.XTCE_NAMESPACE}}}ContainerSet")
         for packet_name, packet in telemetry[target_name].items():
-            container_name = self.xtce_name(packet_name)
+            container_name = self._container_names[packet_name]
             attrs = {"name": container_name}
             if packet.description:
                 attrs["shortDescription"] = packet.description
@@ -447,7 +480,7 @@ class XtceConverter:
             # items there is nothing to restrict, so emit a single container holding the
             # entries directly rather than an inheritance pair that says nothing.
             if packet.id_items and len(packet.id_items) > 0:
-                base_attrs = {"name": f"{container_name}_Base", "abstract": "true"}
+                base_attrs = {"name": self._container_base_names[packet_name], "abstract": "true"}
                 base_container = etree.SubElement(
                     container_set,
                     f"{{{self.XTCE_NAMESPACE}}}SequenceContainer",
@@ -460,12 +493,12 @@ class XtceConverter:
                     f"{{{self.XTCE_NAMESPACE}}}SequenceContainer",
                     attrib=attrs,
                 )
-                self._to_xtce_container_header(packet_name, packet, container)
+                self._to_xtce_container_header(packet_name, container_name, packet, container)
                 etree.SubElement(container, f"{{{self.XTCE_NAMESPACE}}}EntryList")
                 base_container_elem = etree.SubElement(
                     container,
                     f"{{{self.XTCE_NAMESPACE}}}BaseContainer",
-                    attrib={"containerRef": f"{container_name}_Base"},
+                    attrib={"containerRef": self._container_base_names[packet_name]},
                 )
                 restriction = etree.SubElement(
                     base_container_elem,
@@ -489,18 +522,21 @@ class XtceConverter:
                     f"{{{self.XTCE_NAMESPACE}}}SequenceContainer",
                     attrib=attrs,
                 )
-                self._to_xtce_container_header(packet_name, packet, container)
+                self._to_xtce_container_header(packet_name, container_name, packet, container)
                 self._process_entry_list(container, packet, "TELEMETRY")
 
-    def _to_xtce_container_header(self, packet_name: str, packet: Any, container: etree._Element) -> None:
+    def _to_xtce_container_header(
+        self, packet_name: str, container_name: str, packet: Any, container: etree._Element
+    ) -> None:
         """Add what comes before a telemetry container's entries: its alias and ALLOW_SHORT.
 
         Args:
             packet_name: The COSMOS packet name.
+            container_name: The XTCE name the container is written with.
             packet: The telemetry packet.
             container: The SequenceContainer element.
         """
-        self._to_xtce_alias(packet_name, container)
+        self._to_xtce_alias(packet_name, container, container_name)
         if packet.short_buffer_allowed:
             data_set = etree.SubElement(container, f"{{{self.XTCE_NAMESPACE}}}AncillaryDataSet")
             etree.SubElement(
@@ -533,7 +569,7 @@ class XtceConverter:
         # MetaCommandSet
         meta_cmd_set = etree.SubElement(cmd_meta, f"{{{self.XTCE_NAMESPACE}}}MetaCommandSet")
         for packet_name, packet in commands[target_name].items():
-            command_name = self.xtce_name(packet_name)
+            command_name = self._command_names[packet_name]
             has_id_items = bool(packet.id_items)
 
             # The ID values are ArgumentAssignments on a BaseMetaCommand, so a packet
@@ -544,7 +580,7 @@ class XtceConverter:
                 arg_and_container_parent = etree.SubElement(
                     meta_cmd_set,
                     f"{{{self.XTCE_NAMESPACE}}}MetaCommand",
-                    attrib={"name": f"{command_name}_Base", "abstract": "true"},
+                    attrib={"name": self._command_base_names[packet_name], "abstract": "true"},
                 )
             else:
                 attrs = {"name": command_name}
@@ -553,7 +589,7 @@ class XtceConverter:
                 arg_and_container_parent = etree.SubElement(
                     meta_cmd_set, f"{{{self.XTCE_NAMESPACE}}}MetaCommand", attrib=attrs
                 )
-                self._to_xtce_alias(packet_name, arg_and_container_parent)
+                self._to_xtce_alias(packet_name, arg_and_container_parent, command_name)
 
             # ArgumentList. An empty one is not valid, so a packet of nothing but
             # DERIVED items gets none.
@@ -582,11 +618,11 @@ class XtceConverter:
             if packet.description:
                 attrs["shortDescription"] = packet.description
             meta_cmd = etree.SubElement(meta_cmd_set, f"{{{self.XTCE_NAMESPACE}}}MetaCommand", attrib=attrs)
-            self._to_xtce_alias(packet_name, meta_cmd)
+            self._to_xtce_alias(packet_name, meta_cmd, command_name)
             base_meta_cmd = etree.SubElement(
                 meta_cmd,
                 f"{{{self.XTCE_NAMESPACE}}}BaseMetaCommand",
-                attrib={"metaCommandRef": f"{command_name}_Base"},
+                attrib={"metaCommandRef": self._command_base_names[packet_name]},
             )
             arg_assign_list = etree.SubElement(base_meta_cmd, f"{{{self.XTCE_NAMESPACE}}}ArgumentAssignmentList")
             for item in packet.id_items:
@@ -1052,10 +1088,19 @@ class XtceConverter:
             )
             if variable:
                 # The length item gives the size and the string ends at its first zero byte
+                max_bits = self._variable_string_max_bits(item)
+                # With no bound XTCE can hold, the largest it can is still a valid bound for
+                # any string a packet can hold, but not for every value of the length item
+                if max_bits is None:
+                    encoding_elem.append(
+                        etree.Comment(
+                            f" COSMOS STRING item {item.name} can be longer than the largest maxSizeInBits XTCE allows "
+                        )
+                    )
                 variable_elem = etree.SubElement(
                     encoding_elem,
                     f"{{{self.XTCE_NAMESPACE}}}Variable",
-                    attrib={"maxSizeInBits": str(self._variable_string_max_bits(item))},
+                    attrib={"maxSizeInBits": str(max_bits if max_bits is not None else self.XS_LONG_MAX)},
                 )
                 self._to_xtce_dynamic_value(item, param_or_arg, variable_elem, 1)
                 etree.SubElement(variable_elem, f"{{{self.XTCE_NAMESPACE}}}TerminationChar").text = "00"
@@ -1585,16 +1630,15 @@ class XtceConverter:
                 attrib={"slope": slope, "intercept": intercept},
             )
 
-    def _variable_string_max_bits(self, item: Any) -> int:
+    def _variable_string_max_bits(self, item: Any) -> int | None:
         """The most bits a variable sized string can have.
 
         Args:
             item: Packet item with a variable_bit_size.
 
         Returns:
-            The size from the largest value its length item holds. With no bound that
-            fits maxSizeInBits, an xs:long, the largest value maxSizeInBits holds, which
-            no string can exceed.
+            The size from the largest value its length item holds, or None when no bound
+            fits maxSizeInBits, an xs:long.
         """
         variable = item.variable_bit_size
         packet = self._item_packets.get(id(item))
@@ -1612,4 +1656,4 @@ class XtceConverter:
             bits = max_count * variable["length_bits_per_count"] + variable["length_value_bit_offset"]
             if 0 < bits <= self.XS_LONG_MAX:
                 return bits
-        return self.XS_LONG_MAX
+        return None

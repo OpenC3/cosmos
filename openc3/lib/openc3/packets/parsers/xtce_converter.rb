@@ -179,17 +179,17 @@ module OpenC3
         return nil unless notation
 
         attrs['notation'] = notation if notation != 'normal'
-        if precision
-          attrs['minimumFractionDigits'] = precision
-          attrs['maximumFractionDigits'] = precision
-        end
+        # printf shows six fraction digits when no precision is given
+        fraction_digits = precision || '6'
+        attrs['minimumFractionDigits'] = fraction_digits
+        attrs['maximumFractionDigits'] = fraction_digits
         if zero && width
           # A scientific width also counts the exponent, which has no NumberFormat
           # attribute
           return nil if notation != 'normal'
 
           # The decimal point takes a position only when there are fraction digits
-          integer_digits = width.to_i - (precision.to_i > 0 ? precision.to_i + 1 : 0)
+          integer_digits = width.to_i - (fraction_digits.to_i > 0 ? fraction_digits.to_i + 1 : 0)
           attrs['minimumIntegerDigits'] = integer_digits.to_s if integer_digits > 1
         end
       else
@@ -236,10 +236,10 @@ module OpenC3
         conversion = NUMBER_FORMAT_NOTATIONS.key(number_format['notation'] || 'normal')
         return nil unless conversion
 
+        # A printf precision shows exactly that many fraction digits, so it can only stand
+        # for a NumberFormat whose minimum (default 0) and maximum (default no limit) match
         precision = number_format['maximumFractionDigits']
-        # A minimum with no maximum allows any number of fraction digits, which a printf
-        # precision would cut off
-        return nil if precision.nil? && number_format['minimumFractionDigits'].to_i > 0
+        return nil if precision.nil? || precision.to_i != number_format['minimumFractionDigits'].to_i
 
         spec = '%'
         if integer_digits > 1
@@ -396,6 +396,15 @@ module OpenC3
     def assign_names(telemetry_packets, command_packets)
       telemetry_packets ||= {}
       command_packets ||= {}
+      (telemetry_packets.values + command_packets.values).each do |packet|
+        packet.id_items&.each do |item|
+          next unless XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type)
+
+          raise "#{packet.target_name} #{packet.packet_name}: XTCE can't identify the packet by #{item.data_type} item #{item.name}, which has no binary encoding"
+        end
+      end
+      @container_names, @container_base_names = allocate_packet_names(telemetry_packets)
+      @command_names, @command_base_names = allocate_packet_names(command_packets)
       tlm_items = telemetry_packets.values.flat_map(&:sorted_items).reject { |item| XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type) }
       id_items = command_packets.values.flat_map(&:id_items).reject do |item|
         item.data_type == :DERIVED || XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type)
@@ -404,7 +413,6 @@ module OpenC3
 
       @param_names = {}.compare_by_identity
       @parameters = {}
-      @first_param_names = {}
       @signatures = {}.compare_by_identity
       definitions = {}
       tlm_items.each do |item|
@@ -416,7 +424,6 @@ module OpenC3
           name = parameter_names.allocate(item.name)
           @param_names[item] = name
           @parameters[name] = item
-          @first_param_names[item.name] ||= name
           choices << item
         end
       end
@@ -439,7 +446,7 @@ module OpenC3
       @arg_type_names = {}.compare_by_identity
       type_names = NameAllocator.new([])
       command_packets.each do |packet_name, packet|
-        command_name = XtceConverter.xtce_name(packet_name)
+        command_name = @command_names[packet_name]
         arguments = get_sorted_non_id_items(packet.sorted_items)
         argument_names = NameAllocator.new(arguments.map(&:name))
         arguments.each do |item|
@@ -449,12 +456,38 @@ module OpenC3
       end
     end
 
+    # XTCE names for packets, and for the abstract bases of those with ID items, unique
+    # among the SequenceContainers or MetaCommands they are written with
+    def allocate_packet_names(packets)
+      allocator = NameAllocator.new(packets.keys)
+      names = packets.keys.to_h { |packet_name| [packet_name, allocator.allocate(packet_name)] }
+      bases = {}
+      packets.each do |packet_name, packet|
+        bases[packet_name] = allocator.allocate(nil, "#{names[packet_name]}_Base") if packet.id_items&.any?
+      end
+      [names, bases]
+    end
+
     # Whether two telemetry items with the same name can share one Parameter: their
-    # types are written the same way
+    # types are written the same way, and the time each packet has is the same
     def same_definition?(item, other)
       return item.data_type == other.data_type if item.data_type == :DERIVED || other.data_type == :DERIVED
+      return false unless (@signatures[item] ||= type_signature(item)) == (@signatures[other] ||= type_signature(other))
 
-      (@signatures[item] ||= type_signature(item)) == (@signatures[other] ||= type_signature(other))
+      time = packet_time_item(item)
+      other_time = packet_time_item(other)
+      return time.nil? && other_time.nil? unless time && other_time
+
+      same_definition?(time, other_time)
+    end
+
+    # The time item of a telemetry item's packet, which its TimeAssociation names. The
+    # time item is the source of the association, so it doesn't get one: pointing it at
+    # itself says a parameter is its own timestamp.
+    def packet_time_item(item)
+      return nil if item.name == @packet_time_string || @command_items[item]
+
+      @item_packets[item]&.items&.[](@packet_time_string)
     end
 
     # The XML of an item's parameter type, under a placeholder name
@@ -515,7 +548,6 @@ module OpenC3
       return unless telemetry[target_name]
 
       unique_items = @parameters
-      has_packet_time = @first_param_names.key?(@packet_time_string)
 
       xml['xtce'].TelemetryMetaData do
         # The schema requires at least one child in each set, so emit neither when the
@@ -530,7 +562,7 @@ module OpenC3
 
           xml['xtce'].ParameterSet do
             unique_items.each do |name, item|
-              to_xtce_item(item, 'Parameter', xml, name: name, has_packet_time: has_packet_time)
+              to_xtce_item(item, 'Parameter', xml, name: name, time_item: packet_time_item(item))
             end
           end
         end
@@ -538,10 +570,9 @@ module OpenC3
         if telemetry[target_name]
           xml['xtce'].ContainerSet do
             telemetry[target_name].each do |packet_name, packet|
-              # Replaces invalid characters if any exist
-              attrs = { :name => packet_name.tr(INVALID_CHARS, REPLACEMENT_CHAR) }
+              container_name = @container_names[packet_name]
+              attrs = { :name => container_name }
               attrs['shortDescription'] = packet.description if packet.description
-              container_name = packet_name.tr(INVALID_CHARS, REPLACEMENT_CHAR)
               has_id_items = (packet.id_items && packet.id_items.length > 0)
 
               # RestrictionCriteria only exists on a BaseContainer, so a packet with ID
@@ -550,14 +581,14 @@ module OpenC3
               # BaseContainer at its own container instead would make it inherit from
               # itself, which is a cycle for any consumer that resolves inheritance.
               if has_id_items
-                xml['xtce'].SequenceContainer(:name => "#{container_name}_Base", :abstract => "true") do
+                xml['xtce'].SequenceContainer(:name => @container_base_names[packet_name], :abstract => "true") do
                   process_entry_list(xml, packet, :TELEMETRY)
                 end
               end
 
               xml['xtce'].SequenceContainer(attrs) do
-                # Adds an alias if any invalid characters exist
-                if packet_name.count(INVALID_CHARS) > 0
+                # Adds an alias if the name had to change
+                if container_name != packet_name
                   xml['xtce'].AliasSet do
                     xml['xtce'].Alias(:nameSpace => ALIAS_NAMESPACE, :alias => packet_name)
                   end
@@ -570,7 +601,7 @@ module OpenC3
                 if has_id_items
                   # The entries come from the base container. EntryList is required.
                   xml['xtce'].EntryList
-                  xml['xtce'].BaseContainer(:containerRef => "#{container_name}_Base") do
+                  xml['xtce'].BaseContainer(:containerRef => @container_base_names[packet_name]) do
                     xml['xtce'].RestrictionCriteria do
                       xml['xtce'].ComparisonList do
                         packet.id_items.each do |item|
@@ -633,7 +664,7 @@ module OpenC3
         end
         xml['xtce'].MetaCommandSet do
           commands[target_name].each do |packet_name, packet|
-            command_name = packet_name.tr(INVALID_CHARS, REPLACEMENT_CHAR)
+            command_name = @command_names[packet_name]
             attrs = { :name => command_name }
             attrs['shortDescription'] = packet.description if packet.description
             argument_list_sorted_items = get_sorted_non_id_items(packet.sorted_items)
@@ -644,7 +675,7 @@ module OpenC3
             # holding the arguments and entries for the concrete one to inherit and
             # restrict. Referencing its own CommandContainer would be a cycle.
             if has_id_items
-              xml['xtce'].MetaCommand(:name => "#{command_name}_Base", :abstract => "true") do
+              xml['xtce'].MetaCommand(:name => @command_base_names[packet_name], :abstract => "true") do
                 if argument_list_sorted_items.size > 0
                   xml['xtce'].ArgumentList do
                     argument_list_sorted_items.each do |item|
@@ -659,13 +690,13 @@ module OpenC3
             end
 
             xml['xtce'].MetaCommand(attrs) do
-              if packet_name.count(INVALID_CHARS) > 0
+              if command_name != packet_name
                 xml['xtce'].AliasSet do
                   xml['xtce'].Alias(:nameSpace => ALIAS_NAMESPACE, :alias => packet_name)
                 end # AliasSet
               end # If packet contains invalid chars
               if has_id_items
-                xml['xtce'].BaseMetaCommand(:metaCommandRef => "#{command_name}_Base")
+                xml['xtce'].BaseMetaCommand(:metaCommandRef => @command_base_names[packet_name])
               elsif argument_list_sorted_items.size > 0
                 xml['xtce'].ArgumentList do
                   argument_list_sorted_items.each do |item|
@@ -1079,8 +1110,7 @@ module OpenC3
     end
 
     # The most bits a variable sized string can have, from the largest value its
-    # length item holds. With no bound that fits maxSizeInBits, an xs:long, it is the
-    # largest value maxSizeInBits holds, which no string can exceed.
+    # length item holds, or nil when no bound fits maxSizeInBits, an xs:long
     def variable_string_max_bits(item)
       variable = item.variable_bit_size
       length_item = @item_packets[item]&.items&.[](variable['length_item_name'])
@@ -1089,7 +1119,7 @@ module OpenC3
         bits = (max_count * variable['length_bits_per_count']) + variable['length_value_bit_offset']
         return bits if bits > 0 && bits <= XS_LONG_MAX
       end
-      XS_LONG_MAX
+      nil
     end
 
     # An array's single dimension. A variable sized array's ending index comes from its
@@ -1267,7 +1297,11 @@ module OpenC3
           xml['xtce'].StringDataEncoding(:encoding => 'UTF-8') do
             if variable
               # The length item gives the size and the string ends at its first zero byte
-              xml['xtce'].Variable(:maxSizeInBits => variable_string_max_bits(item)) do
+              max_bits = variable_string_max_bits(item)
+              # With no bound XTCE can hold, the largest it can is still a valid bound for
+              # any string a packet can hold, but not for every value of the length item
+              xml.comment " COSMOS STRING item #{item.name} can be longer than the largest maxSizeInBits XTCE allows " unless max_bits
+              xml['xtce'].Variable(:maxSizeInBits => max_bits || XS_LONG_MAX) do
                 to_xtce_dynamic_value(item, param_or_arg, xml, 1)
                 xml['xtce'].TerminationChar("00")
               end
@@ -1315,7 +1349,7 @@ module OpenC3
 
     # Writes an item's Parameter or Argument, named name and referencing the type
     # named type_name + '_Type' (or '_ArrayType'). A parameter's type has its name.
-    def to_xtce_item(item, param_or_arg, xml, name:, type_name: name, has_packet_time: false)
+    def to_xtce_item(item, param_or_arg, xml, name:, type_name: name, time_item: nil)
       if item.array_size
         type_suffix = "_ArrayType"
       else
@@ -1356,11 +1390,9 @@ module OpenC3
               xml['xtce'].Alias(:nameSpace => ALIAS_NAMESPACE, :alias => item.name)
             end
           end
-          # The time item is the source of the association, so it doesn't get one -
-          # pointing it at itself says a parameter is its own timestamp.
-          if has_packet_time && item.name != @packet_time_string
+          if time_item
             xml['xtce'].ParameterProperties do
-              xml['xtce'].TimeAssociation(:parameterRef => @first_param_names[@packet_time_string])
+              xml['xtce'].TimeAssociation(:parameterRef => @param_names[time_item])
             end
           end
         end

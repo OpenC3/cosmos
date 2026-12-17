@@ -2052,6 +2052,15 @@ module OpenC3
         expect(XtceConverter.number_format_to_format_string(attrs, true)).to eql '%06.0f'
         # A scientific width counts the exponent
         expect(XtceConverter.format_string_to_number_format('%012.3e', true)).to be_nil
+        # A range of fraction digits, or none at all, has no printf precision
+        expect(XtceConverter.number_format_to_format_string({ 'minimumFractionDigits' => '1', 'maximumFractionDigits' => '3' }, true)).to be_nil
+        expect(XtceConverter.number_format_to_format_string({ 'maximumFractionDigits' => '3' }, true)).to be_nil
+        expect(XtceConverter.number_format_to_format_string({}, true)).to be_nil
+        expect(XtceConverter.number_format_to_format_string({ 'maximumFractionDigits' => '0' }, true)).to eql '%.0f'
+        # A printf conversion with no precision shows six fraction digits
+        expect(XtceConverter.format_string_to_number_format('%f', true)).to eql({ 'minimumFractionDigits' => '6', 'maximumFractionDigits' => '6' })
+        expect(XtceConverter.format_string_to_number_format('%e', true)).to eql({ 'notation' => 'scientific', 'minimumFractionDigits' => '6', 'maximumFractionDigits' => '6' })
+        expect(XtceConverter.format_string_to_number_format('%010f', true)).to eql({ 'minimumFractionDigits' => '6', 'maximumFractionDigits' => '6', 'minimumIntegerDigits' => '3' })
       end
 
       it "reports a malformed file the schema would accept once recovered" do
@@ -2420,6 +2429,67 @@ module OpenC3
           # What XTCE can't say goes in COSMOS AncillaryData
           expect(xml).to include('<xtce:AncillaryData name="COSMOS">LIMITS COLD 3 ENABLED 0.0 5.0 50.0 60.0</xtce:AncillaryData>')
           expect(xml).to include('<xtce:AncillaryData name="COSMOS">STATE YES 1 HAZARDOUS "Really fire?"</xtce:AncillaryData>')
+        end
+
+        it "gives packets whose XTCE names would be the same different names" do
+          config = %(TELEMETRY TGT1 TLM:PKT BIG_ENDIAN "colon"\n  APPEND_ID_ITEM ID 8 UINT 1 "id"\n) +
+                   %(TELEMETRY TGT1 TLM_PKT BIG_ENDIAN "underscore"\n  APPEND_ID_ITEM ID 8 UINT 2 "id"\n) +
+                   %(COMMAND TGT1 CMD:ONE BIG_ENDIAN "colon"\n  APPEND_ID_PARAMETER OP 8 UINT 1 1 1 "op"\n) +
+                   %(COMMAND TGT1 CMD_ONE BIG_ENDIAN "underscore"\n  APPEND_ID_PARAMETER OP 8 UINT 2 2 2 "op"\n)
+          imported = export_and_import(config)
+          xml = File.read(xml_path)
+          # The name XTCE already allows keeps it, and the changed name gets a number
+          expect(xml).to include('<xtce:SequenceContainer name="TLM_PKT_2" shortDescription="colon">')
+          expect(xml).to include('<xtce:Alias nameSpace="COSMOS" alias="TLM:PKT"/>')
+          expect(xml).to include('<xtce:MetaCommand name="CMD_ONE_2" shortDescription="colon">')
+          expect(imported.telemetry['TGT1'].keys).to include('TLM_PKT', 'TLM_PKT_2')
+          expect(imported.commands['TGT1'].keys).to include('CMD_ONE', 'CMD_ONE_2')
+        end
+
+        it "associates each packet's measurements with that packet's time" do
+          config = %(TELEMETRY TGT1 PKT1 BIG_ENDIAN "one"\n  APPEND_ITEM TIME 32 UINT "time"\n  APPEND_ITEM SAME 8 UINT "same"\n) +
+                   %(TELEMETRY TGT1 PKT2 BIG_ENDIAN "two"\n  APPEND_ITEM TIME 64 FLOAT "time"\n  APPEND_ITEM SAME 8 UINT "same"\n) +
+                   %(TELEMETRY TGT1 PKT3 BIG_ENDIAN "no time"\n  APPEND_ITEM OTHER 8 UINT "other"\n)
+          tf = Tempfile.new('unittest')
+          tf.puts config
+          tf.close
+          @pc.process_file(tf.path, "TGT1")
+          tf.unlink
+          @pc.to_xtce(spec_install, "TIME")
+          assert_xtce_schema_valid(xml_path)
+          doc = Nokogiri::XML(File.read(xml_path))
+          doc.remove_namespaces!
+          time_of = ->(name) { doc.at_xpath("//Parameter[@name='#{name}']//TimeAssociation")&.[]('parameterRef') }
+          # SAME needs a Parameter for each packet, since each has its own time
+          expect([time_of.call('SAME'), time_of.call('SAME_2')]).to contain_exactly('TIME', 'TIME_2')
+          expect(time_of.call('OTHER')).to be_nil
+        end
+
+        it "fails on an ID item with no binary encoding, which XTCE can't compare" do
+          [%(TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n  APPEND_ID_ITEM FLAG 8 BOOL true "flag"\n),
+           %(COMMAND TGT1 CMD BIG_ENDIAN "cmd"\n  APPEND_ID_PARAMETER FLAG 8 BOOL true "flag"\n)].each do |config|
+            @pc = PacketConfig.new
+            tf = Tempfile.new('unittest')
+            tf.puts config
+            tf.close
+            @pc.process_file(tf.path, "TGT1")
+            tf.unlink
+            expect { @pc.to_xtce(spec_install, "PACKET_TIME") }.to raise_error(RuntimeError, /TGT1 (PKT|CMD): XTCE can't identify the packet by BOOL item FLAG/)
+          end
+        end
+
+        it "says when a variable string can be longer than XTCE's largest maxSizeInBits" do
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "strings"\n) +
+                   %(  APPEND_ITEM WIDE 64 UINT "64 bit byte count"\n) +
+                   %(  APPEND_ITEM WSTR 0 STRING "string"\n) +
+                   %(    VARIABLE_BIT_SIZE WIDE\n) +
+                   %(  APPEND_ITEM NARROW 8 UINT "8 bit byte count"\n) +
+                   %(  APPEND_ITEM NSTR 0 STRING "string"\n) +
+                   %(    VARIABLE_BIT_SIZE NARROW\n)
+          export_and_import(config)
+          xml = File.read(xml_path)
+          expect(xml).to include('<!-- COSMOS STRING item WSTR can be longer than the largest maxSizeInBits XTCE allows -->')
+          expect(xml).not_to include('item NSTR can be longer')
         end
       end
     end
