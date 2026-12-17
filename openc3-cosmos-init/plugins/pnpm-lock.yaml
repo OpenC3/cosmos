@@ -760,8 +760,8 @@ importers:
         specifier: 1.45.2
         version: 1.45.2
       ace-diff:
-        specifier: 4.0.1
-        version: 4.0.1
+        specifier: 4.0.2
+        version: 4.0.2
       axios:
         specifier: 1.22.0
         version: 1.22.0(debug@4.4.3)
@@ -1636,8 +1636,8 @@ packages:
   ace-builds@1.45.2:
     resolution: {integrity: sha512-a0IADaETGBnBW5CIkniUJn7F+NyTuHWKqlv1A8FXaMmFflJsMGnU3TzkiyslInqIZ3odfcVKOdXBGIKBefzFDA==}
 
-  ace-diff@4.0.1:
-    resolution: {integrity: sha512-JA+tpm7Hr8sZ1rynegditBGFIVkQJ//KJdh/14c5Wt1ezzp0jJkTm3qwl3lUvR7+LEX5JTPAxDMtnHdCdQCxww==}
+  ace-diff@4.0.2:
+    resolution: {integrity: sha512-y4r/zux/Tj0BsNSBCTnVgVCzMXwkfReXymZElrL1f9vA/9K19Glfcem/JdiRWqumRTEn3y23PcgkoQ53Mw0dHQ==}
     engines: {node: '>=20', pnpm: '>=10'}
 
   acorn-jsx@5.3.2:
@@ -3289,7 +3289,7 @@ snapshots:
 
   ace-builds@1.45.2: {}
 
-  ace-diff@4.0.1:
+  ace-diff@4.0.2:
     dependencies:
       '@sanity/diff-match-patch': 3.2.1
 
