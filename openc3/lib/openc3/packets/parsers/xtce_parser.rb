@@ -1510,9 +1510,11 @@ module OpenC3
       if array_dynamic
         item.variable_bit_size = xtce_variable_bit_size(array_dynamic, bit_size)
         @current_packet.set_item(item)
+        xtce_check_nothing_after_variable(element, item)
       elsif type.dynamic_size
         item.variable_bit_size = xtce_variable_bit_size(type.dynamic_size, 1)
         @current_packet.set_item(item)
+        xtce_check_nothing_after_variable(element, item)
       elsif type.open_ended
         @open_ended_item = item
       end
@@ -1558,6 +1560,19 @@ module OpenC3
       end
       @previous_entry_end = xtce_entry_end(item.bit_offset, item.array_size || item.bit_size)
       item
+    end
+
+    # COSMOS moves every item after a variable sized one by its size. An entry listed
+    # earlier but placed after it has a location that doesn't depend on that size, like
+    # one from containerStart, so COSMOS would read it from the wrong place.
+    def xtce_check_nothing_after_variable(element, item)
+      moved = @current_packet.sorted_items.find do |other|
+        !other.equal?(item) && other.data_type != :DERIVED && !other.parent_item &&
+          other.original_bit_offset >= 0 && other.original_bit_offset >= item.original_bit_offset
+      end
+      return unless moved
+
+      xtce_unsupported(element, "a variable sized entry placed before #{moved.name}, an entry listed earlier, which COSMOS would move by its size")
     end
 
     # The bit where the previous entry ends. Without one, or when its end isn't known
@@ -1826,10 +1841,13 @@ module OpenC3
           maximum = (2**xtce_integer(type.sizeInBits)) - 1
         end
         encoding_range = minimum..maximum
-        minimum = xtce_integer(type.minInclusive) if type.minInclusive
-        minimum = xtce_integer(type.minExclusive) + 1 if !type.minInclusive && type.minExclusive
-        maximum = xtce_integer(type.maxInclusive) if type.maxInclusive
-        maximum = xtce_integer(type.maxExclusive) - 1 if !type.maxInclusive && type.maxExclusive
+        # A calibrated argument's range and default are calibrated values, which can be
+        # fractional, as a COSMOS range and default can be
+        calibrated = !item.write_conversion.nil?
+        minimum = xtce_range_value(type.minInclusive, calibrated) if type.minInclusive
+        minimum = xtce_range_value(type.minExclusive, calibrated, 1) if !type.minInclusive && type.minExclusive
+        maximum = xtce_range_value(type.maxInclusive, calibrated) if type.maxInclusive
+        maximum = xtce_range_value(type.maxExclusive, calibrated, -1) if !type.maxInclusive && type.maxExclusive
         item.range = minimum..maximum
         if item.array_size
           item.default = []
@@ -1838,7 +1856,7 @@ module OpenC3
           if item.states && item.states[initial_value.to_s.upcase]
             item.default = Integer(item.states[initial_value.to_s.upcase])
           else
-            item.default = xtce_integer(initial_value) if initial_value
+            item.default = xtce_range_value(initial_value, calibrated) if initial_value
           end
           xtce_time_argument_range(item, type, encoding_range, initial_value)
         end
@@ -1897,6 +1915,23 @@ module OpenC3
           end
         end
       end
+    end
+
+    # An integer argument's bound or default. An exclusive bound (direction 1 for a
+    # minimum, -1 for a maximum) becomes the value next to it. A calibrated value can be
+    # fractional, so it is an Integer only when it is a whole number.
+    def xtce_range_value(text, calibrated, direction = 0)
+      begin
+        value = xtce_integer(text)
+      rescue ArgumentError
+        raise unless calibrated
+
+        value = Float(text)
+        return value if direction == 0
+
+        return (direction > 0) ? value.next_float : value.prev_float
+      end
+      value + direction
     end
 
     # A command is built from a time given in time units, which the scale and offset

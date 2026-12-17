@@ -250,23 +250,30 @@ class XtceConverter:
         return f"{prefix}{spec}{suffix}"
 
     @classmethod
-    def convert(cls, commands, telemetry, output_dir):
-        """Output packet definitions in XTCE format
+    def convert(
+        cls, commands: dict[str, dict[str, Any]], telemetry: dict[str, dict[str, Any]], output_dir: str
+    ) -> "XtceConverter":
+        """Output packet definitions in XTCE format.
 
         Args:
-            commands (dict): Hash of all command packets keyed by target name
-            telemetry (dict): Hash of all telemetry packets keyed by target name
-            output_dir (str): Directory to write XTCE files to
+            commands: Command packets by target name, then packet name.
+            telemetry: Telemetry packets by target name, then packet name.
+            output_dir: Directory to write the XTCE files to.
+
+        Returns:
+            The converter, which has written one XTCE file per target.
         """
         return cls(commands, telemetry, output_dir)
 
-    def __init__(self, commands, telemetry, output_dir):
-        """Initialize and perform the XTCE conversion
+    def __init__(
+        self, commands: dict[str, dict[str, Any]], telemetry: dict[str, dict[str, Any]], output_dir: str
+    ) -> None:
+        """Write an XTCE file for each target.
 
         Args:
-            commands (dict): Hash of all command packets keyed by target name
-            telemetry (dict): Hash of all telemetry packets keyed by target name
-            output_dir (str): Directory to write XTCE files to
+            commands: Command packets by target name, then packet name.
+            telemetry: Telemetry packets by target name, then packet name.
+            output_dir: Directory to write the XTCE files to.
         """
         os.makedirs(output_dir, exist_ok=True)
 
@@ -750,7 +757,9 @@ class XtceConverter:
             if item.data_type in self.NON_BINARY_DATA_TYPES:
                 entry_list.append(
                     etree.Comment(
-                        f" COSMOS {item.data_type} item {item.name} has no binary encoding and is not exported "
+                        self._xml_comment_text(
+                            f" COSMOS {item.data_type} item {item.name} has no binary encoding and is not exported "
+                        )
                     )
                 )
                 continue
@@ -1094,7 +1103,9 @@ class XtceConverter:
                 if max_bits is None:
                     encoding_elem.append(
                         etree.Comment(
-                            f" COSMOS STRING item {item.name} can be longer than the largest maxSizeInBits XTCE allows "
+                            self._xml_comment_text(
+                                f" COSMOS STRING item {item.name} can be longer than the largest maxSizeInBits XTCE allows "
+                            )
                         )
                     )
                 variable_elem = etree.SubElement(
@@ -1637,7 +1648,7 @@ class XtceConverter:
             item: Packet item with a variable_bit_size.
 
         Returns:
-            The size from the largest value its length item holds, or None when no bound
+            The largest size over every value its length item holds, or None when no bound
             fits maxSizeInBits, an xs:long.
         """
         variable = item.variable_bit_size
@@ -1649,11 +1660,26 @@ class XtceConverter:
             and not length_item.read_conversion
             and length_item.bit_size > 0
         ):
+            # The bits per count can be negative, so the most bits can come from the smallest length
             if length_item.data_type == "UINT":
-                max_count = 2**length_item.bit_size - 1
+                counts = [0, 2**length_item.bit_size - 1]
             else:
-                max_count = 2 ** (length_item.bit_size - 1) - 1
-            bits = max_count * variable["length_bits_per_count"] + variable["length_value_bit_offset"]
+                counts = [-(2 ** (length_item.bit_size - 1)), 2 ** (length_item.bit_size - 1) - 1]
+            bits = max(
+                count * variable["length_bits_per_count"] + variable["length_value_bit_offset"] for count in counts
+            )
             if 0 < bits <= self.XS_LONG_MAX:
                 return bits
         return None
+
+    @staticmethod
+    def _xml_comment_text(text: str) -> str:
+        """Makes text safe for an XML comment, which can't hold two hyphens in a row.
+
+        Args:
+            text: The comment text, which can include an item name.
+
+        Returns:
+            The text with a space between hyphens that are next to each other.
+        """
+        return re.sub(r"-(?=-)", "- ", text)

@@ -1507,6 +1507,30 @@ class TestXtceConverter(unittest.TestCase):
         self.assertIn("<!-- COSMOS STRING item WSTR can be longer than the largest maxSizeInBits XTCE allows -->", xml)
         self.assertNotIn("item NSTR can be longer", xml)
 
+    def test_xtce_comments_stay_valid_with_two_hyphens_in_a_name(self):
+        """XML comments can't hold two hyphens in a row, which an item name can"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "hyphens"\n'
+            '  APPEND_ITEM FLAG--A 8 BOOL "flag"\n'
+            '  APPEND_ITEM WIDE 64 UINT "64 bit byte count"\n'
+            '  APPEND_ITEM TEXT---RAW 0 STRING "string"\n'
+            "    VARIABLE_BIT_SIZE WIDE\n"
+        )
+        self.assertIn("<!-- COSMOS BOOL item FLAG- -A has no binary encoding and is not exported -->", xml)
+        self.assertIn(
+            "<!-- COSMOS STRING item TEXT- - -RAW can be longer than the largest maxSizeInBits XTCE allows -->", xml
+        )
+
+    def test_xtce_variable_string_bound_covers_every_length(self):
+        """With a negative size per count, the largest string comes from a length of 0"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "strings"\n'
+            '  APPEND_ITEM LEN 8 UINT "byte count"\n'
+            '  APPEND_ITEM STR 0 STRING "string"\n'
+            "    VARIABLE_BIT_SIZE LEN -8 4096\n"
+        )
+        self.assertIn('<xtce:Variable maxSizeInBits="4096">', xml)
+
     def test_converter_records_the_files_it_writes(self):
         """The files an export writes are recorded, so the CLI can combine only those"""
         XtceConverter.written_files.clear()

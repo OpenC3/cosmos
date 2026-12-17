@@ -2415,6 +2415,38 @@ module OpenC3
           expect(packet.items.keys).not_to include('FLAG', 'DATA')
         end
 
+        it "gives command ID items with the same name but different encodings their own Parameters" do
+          config = %(COMMAND TGT1 CMD_A BIG_ENDIAN "a"\n) +
+                   %(  APPEND_ID_PARAMETER OPCODE 8 UINT 1 1 1 "op"\n) +
+                   %(  APPEND_PARAMETER VAL 8 UINT 0 10 0 "val"\n) +
+                   %(COMMAND TGT1 CMD_B BIG_ENDIAN "b"\n) +
+                   %(  APPEND_ID_PARAMETER OPCODE 16 UINT 2 2 2 "op"\n) +
+                   %(  APPEND_PARAMETER VAL 8 UINT 0 10 0 "val"\n) +
+                   %(COMMAND TGT1 CMD_C BIG_ENDIAN "c"\n) +
+                   %(  APPEND_ID_PARAMETER OPCODE 8 UINT 3 3 3 "op"\n)
+          imported = export_and_import(config)
+          commands = imported.commands['TGT1']
+          expect(commands['CMD_A'].get_item('OPCODE').bit_size).to eql 8
+          expect(commands['CMD_B'].get_item('OPCODE').bit_size).to eql 16
+          expect(commands['CMD_B'].get_item('VAL').bit_offset).to eql 16
+          expect(commands['CMD_C'].get_item('OPCODE').bit_size).to eql 8
+          # CMD_A and CMD_C still share one Parameter, whose range holds both ID values
+          xml = File.read(xml_path)
+          expect(xml.scan(/<xtce:Parameter name="(OPCODE[_0-9]*)"/).flatten).to contain_exactly('OPCODE', 'OPCODE_2')
+          expect(commands['CMD_B'].get_item('OPCODE').id_value).to eql 2
+          expect(commands['CMD_C'].get_item('OPCODE').id_value).to eql 3
+        end
+
+        it "imports a calibrated integer argument with a fractional range and default" do
+          config = %(COMMAND TGT1 CMD BIG_ENDIAN "cmd"\n) +
+                   %(  APPEND_PARAMETER V 16 UINT 0.5 10.5 2.5 "volts"\n) +
+                   %(    POLY_WRITE_CONVERSION 10.0 0.5\n)
+          imported = export_and_import(config)
+          item = imported.commands['TGT1']['CMD'].get_item('V')
+          expect(item.range).to eql(0.5..10.5)
+          expect(item.default).to eql 2.5
+        end
+
         it "writes XTCE for the COSMOS features XTCE can express" do
           export_and_import(round_trip_config)
           xml = File.read(xml_path)
@@ -2490,6 +2522,28 @@ module OpenC3
           xml = File.read(xml_path)
           expect(xml).to include('<!-- COSMOS STRING item WSTR can be longer than the largest maxSizeInBits XTCE allows -->')
           expect(xml).not_to include('item NSTR can be longer')
+        end
+
+        it "keeps comments valid when an item name has two hyphens in a row" do
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "hyphens"\n) +
+                   %(  APPEND_ITEM FLAG--A 8 BOOL "flag"\n) +
+                   %(  APPEND_ITEM WIDE 64 UINT "64 bit byte count"\n) +
+                   %(  APPEND_ITEM TEXT---RAW 0 STRING "string"\n) +
+                   %(    VARIABLE_BIT_SIZE WIDE\n)
+          export_and_import(config)
+          xml = File.read(xml_path)
+          expect(xml).to include('<!-- COSMOS BOOL item FLAG- -A has no binary encoding and is not exported -->')
+          expect(xml).to include('<!-- COSMOS STRING item TEXT- - -RAW can be longer than the largest maxSizeInBits XTCE allows -->')
+        end
+
+        it "bounds a variable string by its largest size over every length" do
+          # With a negative size per count, the largest string comes from a length of 0
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "strings"\n) +
+                   %(  APPEND_ITEM LEN 8 UINT "byte count"\n) +
+                   %(  APPEND_ITEM STR 0 STRING "string"\n) +
+                   %(    VARIABLE_BIT_SIZE LEN -8 4096\n)
+          export_and_import(config)
+          expect(File.read(xml_path)).to include('<xtce:Variable maxSizeInBits="4096">')
         end
       end
     end

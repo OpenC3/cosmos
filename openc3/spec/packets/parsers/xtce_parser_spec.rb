@@ -1706,6 +1706,27 @@ module OpenC3
         expect(packet.read('AFTER')).to eql 42
       end
 
+      it "fails on a variable sized entry placed before an entry listed earlier" do
+        binary = <<~XTCE
+          <xtce:BinaryParameterType name="VALUE_Type">
+            <xtce:BinaryDataEncoding>
+              <xtce:SizeInBits>
+                <xtce:DynamicValue>
+                  <xtce:ParameterInstanceRef parameterRef="LEN"/>
+                  <xtce:LinearAdjustment slope="8"/>
+                </xtce:DynamicValue>
+              </xtce:SizeInBits>
+            </xtce:BinaryDataEncoding>
+          </xtce:BinaryParameterType>
+        XTCE
+        at = ->(bit) { %(<xtce:LocationInContainerInBits referenceLocation="containerStart"><xtce:FixedValue>#{bit}</xtce:FixedValue></xtce:LocationInContainerInBits>) }
+        parameters = parameter('LEN', 'U8_Type') + parameter('A', 'U8_Type') + parameter('B', 'U8_Type') + parameter('VALUE', 'VALUE_Type')
+        # VALUE follows B, at bit 16, so COSMOS would move A, which is at bit 40 whatever VALUE's size
+        expect do
+          import_xtce(telemetry(u8_type + binary, parameters, entry('LEN') + entry('A', at.call(40)) + entry('B', at.call(8)) + entry('VALUE')))
+        end.to raise_error(RuntimeError, /COSMOS does not support a variable sized entry placed before A, an entry listed earlier/)
+      end
+
       it "reads binary data sized by another parameter as VARIABLE_BIT_SIZE" do
         binary = <<~XTCE
           <xtce:BinaryParameterType name="VALUE_Type">

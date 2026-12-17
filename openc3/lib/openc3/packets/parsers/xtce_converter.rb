@@ -428,18 +428,26 @@ module OpenC3
         end
       end
 
-      # Commands sharing an ID item share its Parameter. A name telemetry already has
-      # gets a CMD_ prefix.
-      @cmd_id_names = {}
+      # Commands whose ID items have the same name and encoding share one Parameter.
+      # Each other encoding gets its own, so each command's ID is read as it is
+      # defined. A name a telemetry Parameter already has gets a CMD_ prefix.
+      @cmd_id_names = {}.compare_by_identity
       @cmd_id_items = {}
+      @cmd_id_groups = {}
+      shared = {}
       id_items.each do |item|
-        next if @cmd_id_names.key?(item.name)
-
-        base = XtceConverter.xtce_name(item.name)
-        base = "CMD_#{base}" if parameter_names.used?(base)
-        name = parameter_names.allocate(item.name, base)
-        @cmd_id_names[item.name] = name
-        @cmd_id_items[name] = item
+        key = [item.name, cmd_id_encoding(item)]
+        name = shared[key]
+        unless name
+          base = XtceConverter.xtce_name(item.name)
+          base = "CMD_#{base}" if @parameters.key?(base)
+          name = parameter_names.allocate(item.name, base)
+          shared[key] = name
+          @cmd_id_items[name] = item
+          @cmd_id_groups[name] = []
+        end
+        @cmd_id_names[item] = name
+        @cmd_id_groups[name] << item
       end
 
       @arg_names = {}.compare_by_identity
@@ -454,6 +462,13 @@ module OpenC3
           @arg_type_names[item] = type_names.allocate(nil, "#{command_name}_#{@arg_names[item]}")
         end
       end
+    end
+
+    # What decides how a command ID item is read and written, so items that differ in
+    # any of it can't share a Parameter
+    def cmd_id_encoding(item)
+      [item.data_type, item.bit_size, item.array_size, item.endianness, item.states,
+       item.write_conversion&.to_config(:WRITE), item.read_conversion&.to_config(:READ)]
     end
 
     # XTCE names for packets, and for the abstract bases of those with ID items, unique
@@ -628,10 +643,8 @@ module OpenC3
         # Commands sharing an ID item share its Parameter, so its ValidRange has to hold
         # every command's ID value
         @valid_range_overrides = {}.compare_by_identity
-        unique_id_items.each_value do |item|
-          ranges = commands[target_name].values.filter_map do |packet|
-            packet.id_items.find { |id_item| id_item.name == item.name }&.range
-          end
+        unique_id_items.each do |name, item|
+          ranges = @cmd_id_groups[name].filter_map(&:range)
           next if ranges.length <= 1
 
           @valid_range_overrides[item] = ranges.map(&:first).min..ranges.map(&:last).max
@@ -714,7 +727,7 @@ module OpenC3
                     xml['xtce'].RestrictionCriteria do
                       xml['xtce'].ComparisonList do
                         packet.id_items.each do |item|
-                          xml['xtce'].Comparison(comparison_attributes(@cmd_id_names[item.name], item))
+                          xml['xtce'].Comparison(comparison_attributes(@cmd_id_names[item], item))
                         end
                       end
                     end # Restriction Criteria
@@ -809,7 +822,7 @@ module OpenC3
         packet.sorted_items.each do |item|
           next if item.data_type == :DERIVED
           if XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type)
-            xml.comment " COSMOS #{item.data_type} item #{item.name} has no binary encoding and is not exported "
+            xml.comment xml_comment_text(" COSMOS #{item.data_type} item #{item.name} has no binary encoding and is not exported ")
             next
           end
           temp_type, reference = entry_reference(item)
@@ -839,7 +852,7 @@ module OpenC3
     # compared.
     def entry_reference(item)
       if @command_items.key?(item)
-        return ['Parameter', @cmd_id_names[item.name]] if item.id_value
+        return ['Parameter', @cmd_id_names[item]] if item.id_value
 
         ['Argument', @arg_names[item] || XtceConverter.xtce_name(item.name)]
       else
@@ -1109,17 +1122,27 @@ module OpenC3
       end
     end
 
-    # The most bits a variable sized string can have, from the largest value its
-    # length item holds, or nil when no bound fits maxSizeInBits, an xs:long
+    # The most bits a variable sized string can have, over every value its length item
+    # holds, or nil when no bound fits maxSizeInBits, an xs:long. The bits per count
+    # can be negative, so the most bits can come from the smallest length.
     def variable_string_max_bits(item)
       variable = item.variable_bit_size
       length_item = @item_packets[item]&.items&.[](variable['length_item_name'])
       if length_item && [:INT, :UINT].include?(length_item.data_type) && !length_item.read_conversion && length_item.bit_size > 0
-        max_count = (length_item.data_type == :UINT) ? (2**length_item.bit_size) - 1 : (2**(length_item.bit_size - 1)) - 1
-        bits = (max_count * variable['length_bits_per_count']) + variable['length_value_bit_offset']
+        if length_item.data_type == :UINT
+          counts = [0, (2**length_item.bit_size) - 1]
+        else
+          counts = [-(2**(length_item.bit_size - 1)), (2**(length_item.bit_size - 1)) - 1]
+        end
+        bits = counts.map { |count| (count * variable['length_bits_per_count']) + variable['length_value_bit_offset'] }.max
         return bits if bits > 0 && bits <= XS_LONG_MAX
       end
       nil
+    end
+
+    # XML comments can't hold two hyphens in a row, which an item name can
+    def xml_comment_text(text)
+      text.gsub(/-(?=-)/, '- ')
     end
 
     # An array's single dimension. A variable sized array's ending index comes from its
@@ -1300,7 +1323,7 @@ module OpenC3
               max_bits = variable_string_max_bits(item)
               # With no bound XTCE can hold, the largest it can is still a valid bound for
               # any string a packet can hold, but not for every value of the length item
-              xml.comment " COSMOS STRING item #{item.name} can be longer than the largest maxSizeInBits XTCE allows " unless max_bits
+              xml.comment xml_comment_text(" COSMOS STRING item #{item.name} can be longer than the largest maxSizeInBits XTCE allows ") unless max_bits
               xml['xtce'].Variable(:maxSizeInBits => max_bits || XS_LONG_MAX) do
                 to_xtce_dynamic_value(item, param_or_arg, xml, 1)
                 xml['xtce'].TerminationChar("00")
