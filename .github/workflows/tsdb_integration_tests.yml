@@ -110,9 +110,13 @@ jobs:
         env:
           OPENC3_DEVEL: ${GITHUB_WORKSPACE}/openc3
 
+      # --no-build refuses to build any source distribution, so no third-party
+      # build backend executes here. Every locked dependency ships a wheel; the
+      # only build would be the editable openc3 install, which these tests don't
+      # need because conftest.py puts openc3/python on sys.path.
       - name: Install Python dependencies
         working-directory: openc3/python
-        run: uv sync --frozen
+        run: uv sync --frozen --no-install-project --no-build
 
       - name: Install Ruby dependencies
         working-directory: openc3/test/integration/tsdb/ruby

@@ -220,8 +220,10 @@ PROCESSOR:
 ALLOW_SHORT:
   summary: Process telemetry packets which are less than their defined length
   description: Allows the telemetry packet to be received with a data portion that
-    is smaller than the defined size without warnings. Any extra space in the packet
-    will be filled in with zeros by OpenC3.
+    is smaller than the defined size without warnings. Items that lie beyond the end
+    of the received data read as nil (Ruby) or None (Python). Set the
+    OPENC3_ALLOW_SHORT_ZERO_FILL environment variable to instead pad the packet with
+    zeros to its defined size, so those items read as zero.
 HIDDEN:
   summary: Hides this telemetry packet from all the OpenC3 tools
   description: This packet will not appear in Packet Viewer, Telemetry Grapher and Handbook Creator.

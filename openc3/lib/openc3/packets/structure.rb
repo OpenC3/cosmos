@@ -18,6 +18,7 @@
 require 'openc3/packets/binary_accessor'
 require 'openc3/packets/structure_item'
 require 'openc3/ext/packet' if RUBY_ENGINE == 'ruby' and !ENV['OPENC3_NO_EXT']
+require 'openc3/utilities/env_helper'
 
 module OpenC3
   # Maintains knowledge of a raw binary structure. Uses structure_item to
@@ -689,11 +690,15 @@ module OpenC3
       if @accessor.enforce_length
         if @buffer.length != @defined_length
           if @buffer.length < @defined_length
-            # Only resize if short_buffer_allowed is false
-            # When short_buffer_allowed is true, keep the buffer short so reads
-            # of items beyond the buffer return nil
             unless @short_buffer_allowed
               raise "Buffer length less than defined length"
+            end
+
+            # When short_buffer_allowed is true, keep the buffer short so reads
+            # of items beyond the buffer return nil unless OPENC3_ALLOW_SHORT_ZERO_FILL
+            # is set to opt-in to the old behavior of zero-filling the packet to defined size
+            if EnvHelper.enabled?('OPENC3_ALLOW_SHORT_ZERO_FILL')
+              resize_buffer()
             end
           elsif @fixed_size and @defined_length != 0
             raise "Buffer length greater than defined length"

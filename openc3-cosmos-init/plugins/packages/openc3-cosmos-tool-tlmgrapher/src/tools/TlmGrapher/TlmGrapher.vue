@@ -436,7 +436,7 @@ export default {
         let config = this.loadDefaultConfig()
         // Only apply the config if it's not an empty object (config does not exist)
         if (JSON.stringify(config) !== '{}') {
-          this.applyConfig(config)
+          void this.applyConfig(config)
         }
       }
       // Setup the observer to resize the graphs when the nav drawer is opened or closed

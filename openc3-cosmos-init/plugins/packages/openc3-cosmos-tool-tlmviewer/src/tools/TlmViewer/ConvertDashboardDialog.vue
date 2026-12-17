@@ -136,7 +136,7 @@ function dashboardUrl() {
 
 function setName(value) {
   name.value = value
-  checkExisting()
+  void checkExisting()
 }
 
 // Warn before replacing a saved dashboard

@@ -244,4 +244,4 @@ Important notes on idle timeout behavior:
 | Offline Token | Idle Timeout | Offline Session Idle  | 30 days       |
 | Offline Token | Max Lifespan | Offline Session Max   | Not enforced  |
 
-To change these values, for example to keep users logged in longer, see [Session Length and Automatic Logout](/docs/getting-started/security#session-length-and-automatic-logout).
+To change these values, for example to keep users logged in longer, see [Session Length and Automatic Logout in COSMOS Enterprise](security.md#session-length-and-automatic-logout-in-cosmos-enterprise).
