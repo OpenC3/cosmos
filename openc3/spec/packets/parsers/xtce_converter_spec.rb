@@ -2175,7 +2175,10 @@ module OpenC3
               packet.sorted_items.each do |item|
                 next if Packet::RESERVED_ITEM_NAMES.include?(item.name)
                 # A shared ID parameter's range covers every command's ID value
-                next if item.name == 'OP'
+                if item.name == 'OP'
+                  expect(other.get_item('OP').range).to eql 1..2
+                  next
+                end
 
                 before = item.to_config(kind == :telemetry ? :TELEMETRY : :COMMAND, packet.default_endianness)
                 after = other.get_item(item.name).to_config(kind == :telemetry ? :TELEMETRY : :COMMAND, packet.default_endianness)
