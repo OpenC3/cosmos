@@ -47,9 +47,7 @@ export default {
         return {}
       }
       let value = this.screenValues[this.valueId][0]
-      let limits = this.modifyLimits(
-        this.limitsSettings[this.selectedLimitsSet],
-      )
+      let limits = this.modifyLimits(this.selectedLimits)
       if (limits) {
         this.calcLimits(limits)
         return {
@@ -67,7 +65,7 @@ export default {
           '--redlow-color': this.lowEdgeColor,
           '--redhigh-color': this.highEdgeColor,
         }
-      } else if (Object.keys(this.limitsSettings).length > 0) {
+      } else if (this.hasLimits) {
         // Items don't have to define the DEFAULT limits set so draw an empty
         // column without a value marker when the item has no limits in the
         // current set. modifyLimits cleared the zones.

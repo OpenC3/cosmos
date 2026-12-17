@@ -383,7 +383,7 @@ export default {
     startPolling() {
       this.stopPolling()
       this.pollHandle = setInterval(this.pollStatus, 2000)
-      this.pollStatus()
+      void this.pollStatus()
     },
     stopPolling() {
       if (this.pollHandle) {

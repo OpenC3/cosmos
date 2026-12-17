@@ -63,7 +63,7 @@
             data-test="history-component-text-area"
           />
           <div class="floating-buttons">
-            <v-menu :close-on-content-click="false" :min-width="700">
+            <v-menu :close-on-content-click="false">
               <template #activator="{ props }">
                 <v-btn
                   class="ml-2"
@@ -75,102 +75,107 @@
                   data-test="history-component-open-settings"
                 />
               </template>
-              <v-card>
+              <v-card width="320">
                 <v-card-title data-test="display-settings-card">
                   Display settings
                 </v-card-title>
                 <v-card-text>
-                  <v-row>
-                    <v-col>
-                      <!-- showTimestamp is the packet time, named before received time could be shown -->
-                      <v-switch
-                        v-model="currentConfig.showTimestamp"
-                        :label="
-                          hasReceivedTime
-                            ? 'Show packet time'
-                            : 'Show timestamp'
-                        "
-                        density="compact"
-                        color="primary"
-                        hide-details
-                        data-test="history-component-settings-show-timestamp"
-                      />
-                      <v-switch
-                        v-if="hasReceivedTime"
-                        v-model="currentConfig.showReceivedTime"
-                        label="Show received time"
-                        density="compact"
-                        color="primary"
-                        hide-details
-                        data-test="history-component-settings-show-received-time"
-                      />
-                      <v-switch
-                        v-if="hasRaw"
-                        v-model="currentConfig.showAscii"
-                        label="Show ASCII"
-                        density="compact"
-                        color="primary"
-                        hide-details
-                        data-test="history-component-settings-show-ascii"
-                      />
-                      <v-switch
-                        v-if="hasRaw"
-                        v-model="currentConfig.showLineAddress"
-                        label="Show line address"
-                        density="compact"
-                        color="primary"
-                        hide-details
-                        data-test="history-component-settings-show-address"
-                      />
-                    </v-col>
-                    <v-col>
-                      <v-radio-group
-                        v-model="currentConfig.newestAtTop"
-                        label="Print newest to the"
-                      >
-                        <v-radio
-                          label="Top"
-                          :value="true"
-                          data-test="history-component-settings-newest-top"
-                        />
-                        <v-radio
-                          label="Bottom"
-                          :value="false"
-                          data-test="history-component-settings-newest-bottom"
-                        />
-                      </v-radio-group>
-                    </v-col>
-                    <v-col>
-                      <v-number-input
-                        v-model="currentConfig.history"
-                        control-variant="stacked"
-                        label="History Buffer"
-                        :min="1"
-                        persistent-hint
-                        :rules="[rules.required, rules.min]"
-                        data-test="history-component-settings-history"
-                      />
-                      <v-number-input
-                        v-if="hasRaw"
-                        v-model="currentConfig.bytesPerLine"
-                        control-variant="stacked"
-                        label="Bytes per line"
-                        :min="1"
-                        :rules="[rules.required, rules.min]"
-                        data-test="history-component-settings-num-bytes"
-                      />
-                      <v-number-input
-                        v-model="currentConfig.packetsToShow"
-                        control-variant="stacked"
-                        label="Entries to show"
-                        :min="1"
-                        :hint="`Maximum: ${currentConfig.history}`"
-                        persistent-hint
-                        :rules="[rules.required, rules.min, rules.max]"
-                        data-test="history-component-settings-num-packets"
-                      />
-                    </v-col>
-                  </v-row>
+                  <!-- What each entry shows -->
+                  <div class="text-overline">Content</div>
+                  <!-- showTimestamp is the packet time, named before received time could be shown -->
+                  <v-switch
+                    v-model="currentConfig.showTimestamp"
+                    :label="
+                      hasReceivedTime ? 'Show packet time' : 'Show timestamp'
+                    "
+                    density="compact"
+                    color="primary"
+                    hide-details
+                    data-test="history-component-settings-show-timestamp"
+                  />
+                  <v-switch
+                    v-if="hasReceivedTime"
+                    v-model="currentConfig.showReceivedTime"
+                    label="Show received time"
+                    density="compact"
+                    color="primary"
+                    hide-details
+                    data-test="history-component-settings-show-received-time"
+                  />
+                  <v-switch
+                    v-if="hasRaw"
+                    v-model="currentConfig.showAscii"
+                    label="Show ASCII"
+                    density="compact"
+                    color="primary"
+                    hide-details
+                    data-test="history-component-settings-show-ascii"
+                  />
+                  <v-switch
+                    v-if="hasRaw"
+                    v-model="currentConfig.showLineAddress"
+                    label="Show line address"
+                    density="compact"
+                    color="primary"
+                    hide-details
+                    data-test="history-component-settings-show-address"
+                  />
+                  <v-number-input
+                    v-if="hasRaw"
+                    v-model="currentConfig.bytesPerLine"
+                    control-variant="stacked"
+                    label="Bytes per line"
+                    :min="1"
+                    :rules="[rules.required, rules.min]"
+                    density="compact"
+                    class="mt-4"
+                    data-test="history-component-settings-num-bytes"
+                  />
+                </v-card-text>
+                <v-divider />
+                <v-card-text>
+                  <!-- Their order and how many are kept and shown -->
+                  <div class="text-overline">Entries</div>
+                  <v-radio-group
+                    v-model="currentConfig.newestAtTop"
+                    label="Print newest on"
+                    density="compact"
+                    inline
+                    hide-details
+                  >
+                    <v-radio
+                      label="Top"
+                      :value="true"
+                      class="mr-4"
+                      data-test="history-component-settings-newest-top"
+                    />
+                    <v-radio
+                      label="Bottom"
+                      :value="false"
+                      data-test="history-component-settings-newest-bottom"
+                    />
+                  </v-radio-group>
+                  <v-number-input
+                    v-model="currentConfig.history"
+                    control-variant="stacked"
+                    label="History Buffer"
+                    :min="1"
+                    :rules="[rules.required, rules.min]"
+                    density="compact"
+                    class="mt-4"
+                    data-test="history-component-settings-history"
+                  />
+                  <v-number-input
+                    v-model="currentConfig.packetsToShow"
+                    control-variant="stacked"
+                    label="Entries to show"
+                    :min="1"
+                    :hint="`Maximum: ${currentConfig.history}`"
+                    persistent-hint
+                    :rules="[rules.required, rules.min, rules.max]"
+                    density="compact"
+                    data-test="history-component-settings-num-packets"
+                  />
                 </v-card-text>
               </v-card>
             </v-menu>

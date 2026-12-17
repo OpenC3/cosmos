@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 516" width="500" height="516" role="img" aria-labelledby="title desc">
+  <title id="title">How a live telemetry sample becomes a limits event</title>
+  <desc id="desc">Skip disabled items. For an enabled item, look for thresholds in the active set and then DEFAULT. If neither is defined, the item has no numeric limits state. Otherwise compare the converted sample and apply persistence. Keep the previous state until it changes, then publish an event and run the configured response.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L8 4L0 8Z" fill="#52697a"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #172734; text-anchor: middle; }
+      .label { font-size: 18px; font-weight: 650; }
+      .detail { font-size: 15px; fill: #364d5f; }
+      .main { fill: #fff; stroke: #8aa6bc; }
+      .branch { fill: #edf1f5; stroke: #9baab7; }
+      .event { fill: #dbeafe; stroke: #779ccb; }
+      .arrow { fill: none; stroke: #52697a; stroke-width: 1.5; marker-end: url(#arrow); }
+    </style>
+  </defs>
+
+  <rect width="500" height="516" rx="12" fill="#f8fafc"/>
+
+  <rect class="main" x="15" y="15" width="255" height="64" rx="8"/>
+  <text class="label" x="142.5" y="42">New sample arrives</text>
+  <text class="detail" x="142.5" y="64">Are the item's limits enabled?</text>
+  <path class="arrow" d="M270 47H326"/>
+  <text class="detail" x="298" y="37">No</text>
+  <rect class="branch" x="329" y="15" width="156" height="64" rx="8"/>
+  <text class="label" x="407" y="53">Skip check</text>
+
+  <path class="arrow" d="M142.5 79V114"/>
+  <text class="detail" x="162" y="102">Yes</text>
+  <rect class="main" x="15" y="117" width="255" height="80" rx="8"/>
+  <text class="label" x="142.5" y="144">Look up thresholds</text>
+  <text class="detail" x="142.5" y="165">Active set first, then DEFAULT</text>
+  <text class="detail" x="142.5" y="184">Did either set define limits?</text>
+  <path class="arrow" d="M270 157H326"/>
+  <text class="detail" x="298" y="147">No</text>
+  <rect class="branch" x="329" y="117" width="156" height="80" rx="8"/>
+  <text class="label" x="407" y="153">No numeric<tspan x="407" dy="22">limits state</tspan></text>
+
+  <path class="arrow" d="M142.5 197V232"/>
+  <text class="detail" x="162" y="220">Yes</text>
+  <rect class="main" x="15" y="235" width="255" height="64" rx="8"/>
+  <text class="label" x="142.5" y="263">Compare the value</text>
+  <text class="detail" x="142.5" y="284">Find the range for this sample</text>
+
+  <path class="arrow" d="M142.5 299V326"/>
+  <rect class="main" x="15" y="329" width="255" height="64" rx="8"/>
+  <text class="label" x="142.5" y="357">Apply persistence</text>
+  <text class="detail" x="142.5" y="378">Has the reported state changed?</text>
+  <path class="arrow" d="M270 361H326"/>
+  <text class="detail" x="298" y="351">No</text>
+  <rect class="branch" x="329" y="329" width="156" height="64" rx="8"/>
+  <text class="label" x="407" y="357">Keep previous<tspan x="407" dy="22">state</tspan></text>
+
+  <path class="arrow" d="M142.5 393V428"/>
+  <text class="detail" x="162" y="415">Yes</text>
+  <rect class="event" x="15" y="431" width="255" height="70" rx="8"/>
+  <text class="label" x="142.5" y="457">Publish limits event</text>
+  <text class="detail" x="142.5" y="479">Run the response if configured</text>
+</svg>
