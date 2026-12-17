@@ -491,14 +491,7 @@ module OpenC3
     def same_definition?(item, other)
       return item.data_type == other.data_type if item.data_type == :DERIVED || other.data_type == :DERIVED
       return false unless (@signatures[item] ||= type_signature(item)) == (@signatures[other] ||= type_signature(other))
-      # A length item after the item has no Parameter name yet, so the signatures can
-      # name lengths that end up with different Parameters. The types are the same only
-      # when the lengths share a Parameter.
-      length = length_item(item)
-      other_length = length_item(other)
-      if length || other_length
-        return false unless length && other_length && length.name == other_length.name && same_definition?(length, other_length)
-      end
+      return false unless same_length?(item, other)
 
       time = packet_time_item(item)
       other_time = packet_time_item(other)
@@ -519,6 +512,17 @@ module OpenC3
       return nil if time_item.nil? || XTCE_NON_BINARY_DATA_TYPES.include?(time_item.data_type)
 
       time_item
+    end
+
+    # Whether two items with the same signature get their sizes from the same Parameter.
+    # A length item after the item has no Parameter name yet, so the signatures can name
+    # lengths that end up with different Parameters.
+    def same_length?(item, other)
+      length = length_item(item)
+      other_length = length_item(other)
+      return true if length.nil? && other_length.nil?
+
+      !length.nil? && !other_length.nil? && length.name == other_length.name && same_definition?(length, other_length)
     end
 
     # The item a variable sized item's size comes from, in its packet
