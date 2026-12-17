@@ -88,6 +88,8 @@ test('asks for required parameters when inserting a command', async ({
   await page.getByText('Insert Command').click()
   // TYPE is required and starts unset
   await utils.selectTargetPacketItem('INST', 'COLLECT')
+  // Wait for the parameters: Insert Command refuses while they load
+  await expect(page.locator('tr:has(td:text-is("TYPE"))')).toBeVisible()
   await page.getByRole('button', { name: 'Insert Command' }).click()
   await expect(page.getByRole('dialog')).toContainText(
     'Required parameter TYPE not set',
@@ -104,6 +106,43 @@ test('asks for required parameters when inserting a command', async ({
   await expect(page.locator('.ace_content')).toContainText(
     `cmd("INST COLLECT with TYPE 'NORMAL'`,
   )
+})
+
+test('does not insert a command before its parameters load', async ({
+  page,
+  utils,
+}) => {
+  // Hold COLLECT's definition so Insert Command is clicked while its
+  // parameters load, as a busy server makes happen. The table is empty then,
+  // so the command used to be inserted without its required TYPE.
+  let release: () => void = () => {}
+  const held = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/openc3-api/api', async (route) => {
+    const body = route.request().postDataJSON()
+    if (body?.method === 'get_cmd' && body.params?.[1] === 'COLLECT') {
+      await held
+    }
+    await route.continue()
+  })
+  await page.locator('.ace_content').click({ button: 'right' })
+  await page.getByText('Insert Command').click()
+  await utils.selectTargetPacketItem('INST', 'COLLECT')
+  await page.getByRole('button', { name: 'Insert Command' }).click()
+  await expect(page.getByRole('dialog')).toContainText(
+    'Command parameters are still loading',
+  )
+  await expect(page.locator('.ace_content')).not.toContainText('INST COLLECT')
+
+  // Once they load, the required parameter is checked
+  release()
+  await expect(page.locator('tr:has(td:text-is("TYPE"))')).toBeVisible()
+  await page.getByRole('button', { name: 'Insert Command' }).click()
+  await expect(page.getByRole('dialog')).toContainText(
+    'Required parameter TYPE not set',
+  )
+  await expect(page.locator('.ace_content')).not.toContainText('INST COLLECT')
 })
 
 test('edits the parameters of an inserted command', async ({ page, utils }) => {

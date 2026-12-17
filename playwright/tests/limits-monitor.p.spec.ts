@@ -14,13 +14,25 @@
 
 import { test, expect } from './fixture'
 import { format } from 'date-fns'
+import type { Page } from '@playwright/test'
 
 test.use({
   toolPath: '/tools/limitsmonitor',
   toolName: 'Limits Monitor',
 })
 
+// The table shows 25 rows a page and adds rows from limits events at the end,
+// so a row for an item that went out of limits after the page loaded can land
+// on page 2. In a full run, tests that inject HEALTH_STATUS packets repeat the
+// last packet's CCSDSSEQCNT and TIMESEC, which trips their change limits and
+// adds rows that fill page 1.
+// Search for the item so its rows are always on the page shown.
+async function showOnly(page: Page, text: string) {
+  await page.locator('[data-test=search] input').fill(text)
+}
+
 test('saves, opens, and resets the configuration', async ({ page, utils }) => {
+  await showOnly(page, 'GROUND')
   await expect
     .poll(
       () =>
@@ -139,6 +151,7 @@ test('temporarily hides items', async ({ page, utils }) => {
   // both TEMP1s reappearing can take a while. Allow extra time; the default 60s
   // test timeout otherwise cuts the reappearance poll short.
   test.slow()
+  await showOnly(page, 'TEMP1')
   // Since we're checking count() which is instant we need to poll
   await expect
     .poll(
@@ -186,6 +199,7 @@ test('temporarily hides items', async ({ page, utils }) => {
 
 test('ignores items', async ({ page, utils }) => {
   test.setTimeout(300000) // 5 min
+  await showOnly(page, 'TEMP1')
   await expect
     .poll(
       () => page.locator('[data-test=limits-table]').getByText('TEMP1').count(),
