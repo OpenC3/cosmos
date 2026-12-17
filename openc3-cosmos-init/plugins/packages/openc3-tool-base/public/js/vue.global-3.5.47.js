@@ -1,5 +1,5 @@
 /**
-* vue v3.5.46
+* vue v3.5.47
 * (c) 2018-present Yuxi (Evan) You and Vue contributors
 * @license MIT
 **/
@@ -216,6 +216,7 @@ var Vue = (function (exports) {
     });
     return ret;
   }
+  const vendorPrefixRE = /^(?:webkit|moz|ms)-/;
   function stringifyStyle(styles) {
     if (!styles) return "";
     if (isString(styles)) return styles;
@@ -223,7 +224,10 @@ var Vue = (function (exports) {
     for (const key in styles) {
       const value = styles[key];
       if (isString(value) || typeof value === "number") {
-        const normalizedKey = key.startsWith(`--`) ? key : hyphenate(key);
+        let normalizedKey = key.startsWith(`--`) ? key : hyphenate(key);
+        if (vendorPrefixRE.test(normalizedKey)) {
+          normalizedKey = `-${normalizedKey}`;
+        }
         ret += `${normalizedKey}:${value};`;
       }
     }
@@ -273,7 +277,7 @@ var Vue = (function (exports) {
   const specialBooleanAttrs = `itemscope,allowfullscreen,disablepictureinpicture,disableremoteplayback,formnovalidate,ismap,nomodule,novalidate,playsinline,readonly`;
   const isSpecialBooleanAttr = /* @__PURE__ */ makeMap(specialBooleanAttrs);
   const isBooleanAttr = /* @__PURE__ */ makeMap(
-    specialBooleanAttrs + `,async,autofocus,autoplay,controls,default,defer,disabled,inert,loop,open,required,reversed,scoped,seamless,checked,muted,multiple,selected`
+    specialBooleanAttrs + `,async,autofocus,autoplay,controls,default,defer,disabled,inert,loop,open,required,reversed,scoped,seamless,checked,muted,multiple,selected,webkitdirectory`
   );
   function includeBooleanAttr(value) {
     return !!value || value === "";
@@ -289,7 +293,9 @@ var Vue = (function (exports) {
       return false;
     }
     const type = typeof value;
-    return type === "string" || type === "number" || type === "boolean";
+    return type === "string" || type === "number" || type === "boolean" || // bigint stringifies the same way on both sides (`setAttribute`/property
+    // assignment on the client, `escapeHtml` during SSR)
+    type === "bigint";
   }
 
   const cssVarNameEscapeSymbolsRE = /[ !"#$%&'()*+,./:;<=>?@[\\\]^`{|}~]/g;
@@ -1204,16 +1210,17 @@ var Vue = (function (exports) {
     track(arr = toRaw(arr), "iterate", ARRAY_ITERATE_KEY);
     return arr;
   }
-  function toWrapped(target, item) {
+  const toReadonlyReactive = (item) => toReadonly(toReactive(item));
+  function getWrapper(target) {
     if (isReadonly(target)) {
-      return isReactive(target) ? toReadonly(toReactive(item)) : toReadonly(item);
+      return isReactive(target) ? toReadonlyReactive : toReadonly;
     }
-    return toReactive(item);
+    return toReactive;
   }
   const arrayInstrumentations = {
     __proto__: null,
     [Symbol.iterator]() {
-      return iterator(this, Symbol.iterator, (item) => toWrapped(this, item));
+      return iterator(this, Symbol.iterator, getWrapper(this));
     },
     concat(...args) {
       return reactiveReadArray(this).concat(
@@ -1221,8 +1228,9 @@ var Vue = (function (exports) {
       );
     },
     entries() {
+      const wrap = getWrapper(this);
       return iterator(this, "entries", (value) => {
-        value[1] = toWrapped(this, value[1]);
+        value[1] = wrap(value[1]);
         return value;
       });
     },
@@ -1235,7 +1243,7 @@ var Vue = (function (exports) {
         "filter",
         fn,
         thisArg,
-        (v) => v.map((item) => toWrapped(this, item)),
+        (v) => v.map(getWrapper(this)),
         arguments
       );
     },
@@ -1245,7 +1253,8 @@ var Vue = (function (exports) {
         "find",
         fn,
         thisArg,
-        (item) => toWrapped(this, item),
+        // only the found item is wrapped, so read the flags only then
+        (item) => getWrapper(this)(item),
         arguments
       );
     },
@@ -1258,7 +1267,8 @@ var Vue = (function (exports) {
         "findLast",
         fn,
         thisArg,
-        (item) => toWrapped(this, item),
+        // only the found item is wrapped, so read the flags only then
+        (item) => getWrapper(this)(item),
         arguments
       );
     },
@@ -1320,7 +1330,7 @@ var Vue = (function (exports) {
       return noTracking(this, "unshift", args);
     },
     values() {
-      return iterator(this, "values", (item) => toWrapped(this, item));
+      return iterator(this, "values", getWrapper(this));
     }
   };
   function iterator(self, method, wrapValue) {
@@ -1372,8 +1382,9 @@ var Vue = (function (exports) {
     let wrappedFn = fn;
     if (arr !== self) {
       if (needsWrap) {
+        const wrap = getWrapper(self);
         wrappedFn = function(item, index) {
-          return fn.call(this, toWrapped(self, item), index, self);
+          return fn.call(this, wrap(item), index, self);
         };
       } else if (fn.length > 2) {
         wrappedFn = function(item, index) {
@@ -1391,13 +1402,14 @@ var Vue = (function (exports) {
     let wrapInitialAccumulator = false;
     if (arr !== self) {
       if (needsWrap) {
+        const wrap = getWrapper(self);
         wrapInitialAccumulator = args.length === 0;
         wrappedFn = function(acc, item, index) {
           if (wrapInitialAccumulator) {
             wrapInitialAccumulator = false;
-            acc = toWrapped(self, acc);
+            acc = wrap(acc);
           }
-          return fn.call(this, acc, toWrapped(self, item), index, self);
+          return fn.call(this, acc, wrap(item), index, self);
         };
       } else if (fn.length > 3) {
         wrappedFn = function(acc, item, index) {
@@ -1406,7 +1418,7 @@ var Vue = (function (exports) {
       }
     }
     const result = arr[method](wrappedFn, ...args);
-    return wrapInitialAccumulator ? toWrapped(self, result) : result;
+    return wrapInitialAccumulator ? getWrapper(self)(result) : result;
   }
   function searchProxy(self, method, args) {
     const arr = toRaw(self);
@@ -2248,7 +2260,7 @@ var Vue = (function (exports) {
     }
   }
   function watch$1(source, cb, options = EMPTY_OBJ) {
-    const { immediate, deep, once, scheduler, augmentJob, call } = options;
+    const { immediate, deep, once, scheduler, augmentJob, call, onStop } = options;
     const warnInvalidSource = (s) => {
       (options.onWarn || warn$2)(
         `Invalid watch source: `,
@@ -2317,7 +2329,7 @@ var Vue = (function (exports) {
     if (cb && deep) {
       const baseGetter = getter;
       const depth = deep === true ? Infinity : deep;
-      getter = () => traverse(baseGetter(), depth);
+      getter = () => traverse(baseGetter(), isMultiSource ? depth + 1 : depth);
     }
     const scope = getCurrentScope();
     const watchHandle = () => {
@@ -2326,9 +2338,11 @@ var Vue = (function (exports) {
         remove(scope.effects, effect);
       }
     };
+    let onceCallbackInvoked = false;
     if (once && cb) {
       const _cb = cb;
       cb = (...args) => {
+        onceCallbackInvoked = true;
         try {
           return _cb(...args);
         } finally {
@@ -2338,7 +2352,7 @@ var Vue = (function (exports) {
     }
     let oldValue = isMultiSource ? new Array(source.length).fill(INITIAL_WATCHER_VALUE) : INITIAL_WATCHER_VALUE;
     const job = (immediateFirstRun) => {
-      if (!(effect.flags & 1) || !effect.dirty && !immediateFirstRun) {
+      if (onceCallbackInvoked || !(effect.flags & 1) || !effect.dirty && !immediateFirstRun) {
         return;
       }
       if (cb) {
@@ -2388,6 +2402,12 @@ var Vue = (function (exports) {
         cleanupMap.delete(effect);
       }
     };
+    if (onStop) {
+      effect.onStop = () => {
+        cleanup();
+        onStop();
+      };
+    }
     {
       effect.onTrack = options.onTrack;
       effect.onTrigger = options.onTrigger;
@@ -2421,8 +2441,17 @@ var Vue = (function (exports) {
     if (isRef(value)) {
       traverse(value.value, depth, seen);
     } else if (isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        traverse(value[i], depth, seen);
+      if (isReactive(value) && !isReadonly(value) && !isShallow(value)) {
+        const raw = toRaw(value);
+        track(raw, "iterate", ARRAY_ITERATE_KEY);
+        for (let i = 0; i < raw.length; i++) {
+          const item = raw[i];
+          traverse(isRef(item) ? item : toReactive(item), depth, seen);
+        }
+      } else {
+        for (let i = 0; i < value.length; i++) {
+          traverse(value[i], depth, seen);
+        }
       }
     } else if (isSet(value) || isMap(value)) {
       value.forEach((v) => {
@@ -2432,8 +2461,9 @@ var Vue = (function (exports) {
       for (const key in value) {
         traverse(value[key], depth, seen);
       }
-      for (const key of Object.getOwnPropertySymbols(value)) {
-        if (Object.prototype.propertyIsEnumerable.call(value, key)) {
+      const raw = toRaw(value);
+      for (const key of Object.getOwnPropertySymbols(raw)) {
+        if (Object.prototype.propertyIsEnumerable.call(raw, key)) {
           traverse(value[key], depth, seen);
         }
       }
@@ -3362,7 +3392,27 @@ var Vue = (function (exports) {
     }
     const baseWatchOptions = extend({}, options);
     baseWatchOptions.onWarn = warn$1;
-    const instance = currentInstance;
+    let instance = currentInstance;
+    let watcherJob;
+    if (instance && getCurrentScope() !== instance.scope) {
+      if (instance.scope.active) {
+        const ownerScope = instance.scope.run(() => new EffectScope());
+        ownerScope.run(
+          () => onScopeDispose(
+            () => (
+              // deferred: the watchers this unmount stops still report to the owner
+              Promise.resolve().then(() => {
+                instance = null;
+                if (watcherJob) watcherJob.i = null;
+              })
+            )
+          )
+        );
+        baseWatchOptions.onStop = () => ownerScope.stop();
+      } else {
+        instance = null;
+      }
+    }
     baseWatchOptions.call = (fn, type, args) => callWithAsyncErrorHandling(fn, instance, type, args);
     let isPre = false;
     if (flush === "post") {
@@ -3381,6 +3431,7 @@ var Vue = (function (exports) {
       };
     }
     baseWatchOptions.augmentJob = (job) => {
+      watcherJob = job;
       if (cb) {
         job.flags |= 4;
       }
@@ -3743,17 +3794,20 @@ var Vue = (function (exports) {
         } else {
           vnode.anchor = nextSibling(node);
           hydrateAnchor(target, targetNode);
-          if (!vnode.targetAnchor) {
+          const hasSSRAnchor = !!vnode.targetAnchor;
+          if (!hasSSRAnchor) {
             prepareAnchor(target, vnode, createText, insert);
           }
           hydrateChildren(
-            targetNode && nextSibling(targetNode),
+            // #15937 without SSR anchors, mount instead of hydrating unrelated nodes.
+            hasSSRAnchor ? targetNode && nextSibling(targetNode) : null,
             vnode,
             target,
             parentComponent,
             parentSuspense,
             slotScopeIds,
-            optimized
+            optimized,
+            vnode.targetAnchor
           );
         }
       }
@@ -3905,11 +3959,13 @@ var Vue = (function (exports) {
                 earlyRemove();
                 el[leaveCbKey] = void 0;
                 delete enterHooks.delayedLeave;
+                delete leavingHooks.delayLeave;
                 oldInnerChild = void 0;
               };
               enterHooks.delayedLeave = () => {
                 delayedLeave();
                 delete enterHooks.delayedLeave;
+                delete leavingHooks.delayLeave;
                 oldInnerChild = void 0;
               };
             };
@@ -4526,7 +4582,7 @@ var Vue = (function (exports) {
             }
             return isFragmentStart ? nextSibling(nextNode) : nextNode;
           } else {
-            onMismatch();
+            nextNode = onMismatch();
           }
           break;
         case Fragment:
@@ -4740,15 +4796,19 @@ Server rendered element contains more child nodes than client vdom.`
       }
       return el.nextSibling;
     };
-    const hydrateChildren = (node, parentVNode, container, parentComponent, parentSuspense, slotScopeIds, optimized) => {
+    const hydrateChildren = (node, parentVNode, container, parentComponent, parentSuspense, slotScopeIds, optimized, anchor) => {
       optimized = optimized || !!parentVNode.dynamicChildren;
       const children = parentVNode.children;
       const l = children.length;
+      const isFragment = parentVNode.type === Fragment;
       let hasCheckedMismatch = false;
       for (let i = 0; i < l; i++) {
         const vnode = optimized ? children[i] : children[i] = normalizeVNode(children[i]);
         const isText = vnode.type === Text;
-        if (node) {
+        if (isFragment && node && isComment(node) && node.data === "]") {
+          anchor = node;
+        }
+        if (node && node !== anchor) {
           if (isText && !optimized) {
             if (i + 1 < l && normalizeVNode(children[i + 1]).type === Text) {
               insert(
@@ -4770,7 +4830,7 @@ Server rendered element contains more child nodes than client vdom.`
             optimized
           );
         } else if (isText && !vnode.children) {
-          insert(vnode.el = createText(""), container);
+          insert(vnode.el = createText(""), container, anchor);
         } else {
           if (!hasCheckedMismatch) {
             hasCheckedMismatch = true;
@@ -4788,7 +4848,7 @@ Server rendered element contains fewer child nodes than client vdom.`
             null,
             vnode,
             container,
-            null,
+            anchor,
             parentComponent,
             parentSuspense,
             getContainerType(container),
@@ -5483,7 +5543,7 @@ Server rendered element contains fewer child nodes than client vdom.`
         const cached = cache.get(key);
         if (cached && (!current || !isSameVNodeType(cached, current))) {
           unmount(cached);
-        } else if (current) {
+        } else if (current && (current.key == null ? current.type : current.key) === key) {
           resetShapeFlag(current);
           if (cached) resetShapeFlag(cached);
         }
@@ -9842,6 +9902,8 @@ If you want to remount the same app, move your app creation logic into a factory
             optimized
           );
           suspense.resolve(true);
+          suspense.pendingId = suspenseId++;
+          suspense.deps = 0;
         } else {
           patch(
             null,
@@ -11394,7 +11456,7 @@ Component that was made reactive: `,
     return true;
   }
 
-  const version = "3.5.46";
+  const version = "3.5.47";
   const warn = warn$1 ;
   const ErrorTypeStrings = ErrorTypeStrings$1 ;
   const devtools = devtools$1 ;
@@ -13390,8 +13452,14 @@ Expected function or array of functions, received type ${typeof value}.`
   const withKeys = (fn, modifiers) => {
     const cache = fn._withKeys || (fn._withKeys = {});
     const cacheKey = modifiers.join(".");
-    return cache[cacheKey] || (cache[cacheKey] = ((event) => {
+    const cached = cache[cacheKey];
+    if (cached) return cached;
+    const hasButtonModifier = modifiers.some((m) => m === "left" || m === "right");
+    return cache[cacheKey] = ((event) => {
       if (!("key" in event)) {
+        if (hasButtonModifier) {
+          return fn(event);
+        }
         return;
       }
       const eventKey = hyphenate(event.key);
@@ -13400,7 +13468,7 @@ Expected function or array of functions, received type ${typeof value}.`
       )) {
         return fn(event);
       }
-    }));
+    });
   };
 
   const rendererOptions = /* @__PURE__ */ extend({ patchProp }, nodeOps);
@@ -13890,6 +13958,7 @@ Make sure to use the production build (*.prod.js) when deploying for production.
       this.index = 0;
       this.baseState = 1;
       this.inRCDATA = false;
+      this.inVPre = false;
       this.currentSequence = void 0;
       this.newlines.length = 0;
       this.delimiterOpen = defaultDelimitersOpen;
@@ -15599,6 +15668,9 @@ For props declared with defineModel(), assign the returned ref to a variable and
     currentAttrValue = "";
     currentAttrStartIndex = -1;
     currentAttrEndIndex = -1;
+    inPre = 0;
+    inVPre = false;
+    currentVPreBoundary = null;
     stack.length = 0;
   }
   function baseParse(input, options) {
@@ -17547,14 +17619,10 @@ For props declared with defineModel(), assign the returned ref to a variable and
       let dynamicPropNames;
       let vnodeDirectives;
       let needsPatch = false;
-      let isBlockRequired = false;
+      let isBlockRequired = !isComponent && (tag === "svg" || tag === "foreignObject" || tag === "math");
       let shouldUseBlock = (
         // dynamic component may resolve to plain elements
-        isDynamicComponent || vnodeTag === TELEPORT || vnodeTag === SUSPENSE || !isComponent && // <svg> and <foreignObject> must be forced into blocks so that block
-        // updates inside get proper isSVG flag at runtime. (#639, #643)
-        // This is technically web-specific, but splitting the logic out of core
-        // leads to too much unnecessary complexity.
-        (tag === "svg" || tag === "foreignObject" || tag === "math")
+        isDynamicComponent || vnodeTag === TELEPORT || vnodeTag === SUSPENSE || isBlockRequired
       );
       if (props.length > 0) {
         const propsBuildResult = buildProps(
@@ -17568,7 +17636,9 @@ For props declared with defineModel(), assign the returned ref to a variable and
         patchFlag = propsBuildResult.patchFlag;
         dynamicPropNames = propsBuildResult.dynamicPropNames;
         needsPatch = propsBuildResult.needsPatch;
-        isBlockRequired = propsBuildResult.isBlockRequired;
+        if (propsBuildResult.isBlockRequired) {
+          isBlockRequired = true;
+        }
         const directives = propsBuildResult.directives;
         vnodeDirectives = directives && directives.length ? createArrayExpression(
           directives.map((dir) => buildDirectiveArgs(dir, context))
