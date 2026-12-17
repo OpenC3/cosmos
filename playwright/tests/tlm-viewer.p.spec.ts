@@ -268,7 +268,7 @@ test('displays INST LAUNCHER', async ({ page, utils }) => {
 test('displays INST LIMITS', async ({ page, utils }) => {
   await showScreen(page, utils, 'INST', 'LIMITS', true, async function () {
     // The second limits bar is LIMITSBAR INST LATEST TEMP1. Its limits come
-    // from get_limits, which renders 'undefined' in the tooltip if it fails.
+    // from get_item, which renders 'undefined' in the tooltip if it fails.
     await page.locator('.limitsbar').nth(1).hover()
     await expect(
       page.locator('.v-tooltip .v-overlay__content').filter({ visible: true }),

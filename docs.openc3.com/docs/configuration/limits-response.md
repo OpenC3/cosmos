@@ -1,18 +1,18 @@
 ---
 sidebar_position: 11
 title: Limits Response
-description: Custom code invoked when a item with limits changes state
+description: Run custom code on a telemetry limits state change
 sidebar_custom_props:
   myEmoji: ⚠️
 ---
 
-# Overview
+## Overview
 
-A limits response is custom code which can respond to a telemetry item changing limits states (red, yellow, green or blue). To apply a limits response to a telemetry item you use the [LIMITS_RESPONSE](/docs/configuration/telemetry#limits_response) keyword.
+Use [`LIMITS_RESPONSE`](telemetry#limits_response) to run custom code when an item's reported limits state changes. For a numeric item, the transition takes effect after its persistence requirement is met. The response can also run when COSMOS establishes the item's first limits state, so check the old and new state if you only want to act on a particular transition. See [Telemetry Limits](../guides/telemetry-limits.md#respond-to-a-limits-change) for the flow from sample to response.
 
 ## Creating a Limits Response
 
-You can easily create a limits response by using the [Limits Response Code Generator](/docs/getting-started/generators#limits-response-generator). To generate a limits response you must be inside an existing COSMOS plugin. The generator takes both a target name and the limits response name. For example if your plugin is called `openc3-cosmos-gse` and you have an existing target named `GSE`:
+To create your own response, run the [limits response generator](../getting-started/generators.md#limits-response-generator) from the plugin directory with the target and response names. The generator uses the language from the target's `target.txt`. For example if your plugin is called `openc3-cosmos-gse` and you have an existing target named `GSE`:
 
 ```bash
 openc3-cosmos-gse % openc3.sh cli generate limits_response GSE abort --python

@@ -9,6 +9,11 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import copy
+from typing import Any
+
+from openc3.packets.custom_limits import CustomLimits
+
 
 class PacketItemLimits:
     """Maintains knowledge of limits for a PacketItem"""
@@ -45,6 +50,8 @@ class PacketItemLimits:
     CHANGE_TYPES = ["SEQUENCE", "CHANGE", "STATIC"]
     # Array of limits states a change limit can go to when violated
     CHANGE_COLORS = ["RED", "YELLOW"]
+    # Limits states which custom limits can return
+    CUSTOM_STATES = [state for state in LIMITS_STATES if state != "STALE"]
     # Words which leave a red or yellow limit undefined in a LIMITS definition
     NIL_LIMITS_VALUES = ["NIL", "NULL", "NONE"]
 
@@ -101,8 +108,26 @@ class PacketItemLimits:
         ):
             raise ValueError("Invalid limits specified. Ensure green limits are within yellow limits.")
 
-    def __init__(self):
+    @staticmethod
+    def custom_name(custom: Any) -> str:
+        """Return the name of a custom limits class.
+
+        Args:
+            custom: Custom limits object.
+
+        Returns:
+            The class name.
+        """
+        return str(custom)
+
+    def __init__(self) -> None:
+        """Create limits with no values, change limits, or custom limits, disabled."""
         self.values = None
+        # Filename and params from the LIMITS keyword of each custom limits set.
+        # Kept here rather than on the custom limits object so the user's class
+        # owns all of its own attributes.
+        self.__custom_definitions: dict[str, dict[str, Any]] | None = None
+        self.custom = None
         self.enabled = False
         self.state = None
         self.response = None
@@ -130,6 +155,146 @@ class PacketItemLimits:
             self.__values = values
         else:
             self.__values = None
+
+    @property
+    def custom(self) -> dict[str, CustomLimits] | None:
+        """Custom limits keyed by limits set, or None.
+
+        A limits set has either values or custom limits, never both.
+
+        Returns:
+            The custom limits by limits set.
+        """
+        return self.__custom
+
+    @custom.setter
+    def custom(self, custom: dict[str, CustomLimits] | None) -> None:
+        """Set the custom limits by limits set.
+
+        Definitions (filename and params) of limits sets no longer present are
+        removed. None removes all custom limits and definitions.
+
+        Args:
+            custom: The custom limits objects by limits set, or None.
+
+        Raises:
+            TypeError: If custom isn't a dict of CustomLimits.
+        """
+        if custom is not None:
+            if not isinstance(custom, dict) or not all(isinstance(value, CustomLimits) for value in custom.values()):
+                raise TypeError(f"custom must be a dict of CustomLimits but is {custom!r}")
+            self.__custom = dict(custom)
+            if self.__custom_definitions:
+                self.__custom_definitions = {
+                    limits_set: definition
+                    for limits_set, definition in self.__custom_definitions.items()
+                    if limits_set in self.__custom
+                }
+        else:
+            self.__custom = None
+            self.__custom_definitions = None
+
+    def set_custom(self, limits_set: str, custom: CustomLimits, filename: str, params: list[str]) -> None:
+        """Set the custom limits of a limits set and the LIMITS keyword that defined them.
+
+        Args:
+            limits_set: The limits set.
+            custom: The custom limits object.
+            filename: The filename from the LIMITS keyword.
+            params: The parameters after the filename.
+
+        Raises:
+            TypeError: If custom isn't a CustomLimits.
+        """
+        custom_dict = {name: value for name, value in (self.__custom or {}).items() if name != limits_set}
+        custom_dict[limits_set] = custom
+        self.custom = custom_dict
+        if self.__custom_definitions is None:
+            self.__custom_definitions = {}
+        self.__custom_definitions[limits_set] = {"filename": filename, "params": list(params)}
+
+    def clone(self) -> "PacketItemLimits":
+        """Return a copy of these limits with their own values and custom limits dicts.
+
+        The custom limits objects are shared. Use renew_custom to give the copy its own.
+
+        Returns:
+            The copy.
+        """
+        limits = copy.copy(self)
+        limits.values = dict(self.values) if self.values else None
+        limits.custom = dict(self.__custom) if self.__custom else None
+        if self.__custom_definitions:
+            limits.__custom_definitions = dict(self.__custom_definitions)
+        return limits
+
+    def renew_custom(self) -> None:
+        """Replace each custom limits object with a new one created from its LIMITS definition.
+
+        The new objects start without any history. Used when a structure item is
+        copied for APPEND_STRUCTURE since every copy needs its own history. Custom
+        limits without a definition are kept.
+        """
+        if not self.__custom:
+            return
+        self.__custom = {
+            limits_set: (
+                type(custom)(*self.custom_params(limits_set))
+                if self.__custom_definitions and limits_set in self.__custom_definitions
+                else custom
+            )
+            for limits_set, custom in self.__custom.items()
+        }
+
+    def custom_filename(self, limits_set: str) -> str | None:
+        """Return the filename from the LIMITS keyword of a custom limits set.
+
+        Args:
+            limits_set: The limits set.
+
+        Returns:
+            The filename, or None if the limits set has no custom limits definition.
+        """
+        definition = (self.__custom_definitions or {}).get(limits_set)
+        return definition["filename"] if definition else None
+
+    def custom_params(self, limits_set: str) -> list[str]:
+        """Return the parameters from the LIMITS keyword of a custom limits set.
+
+        Args:
+            limits_set: The limits set.
+
+        Returns:
+            The parameters after the filename, or an empty list.
+        """
+        definition = (self.__custom_definitions or {}).get(limits_set)
+        return definition["params"] if definition else []
+
+    def resolve_set(self, limits_set: str) -> str:
+        """Return the limits set to check.
+
+        Args:
+            limits_set: The current limits set.
+
+        Returns:
+            limits_set if the item defines values or custom limits for it, otherwise "DEFAULT".
+        """
+        if (self.__values and limits_set in self.__values) or (self.__custom and limits_set in self.__custom):
+            return limits_set
+        return "DEFAULT"
+
+    def custom_for(self, limits_set: str) -> CustomLimits | None:
+        """Return the custom limits to check for a limits set.
+
+        Args:
+            limits_set: The current limits set.
+
+        Returns:
+            The custom limits for the limits set (falling back to DEFAULT) or None.
+        """
+        if not self.__custom:
+            return None
+        return self.__custom.get(self.resolve_set(limits_set))
 
     @property
     def state(self):
@@ -184,7 +349,15 @@ class PacketItemLimits:
             raise ValueError(f"sequence_step must be a non-zero integer but is {sequence_step}")
         self.__sequence_step = sequence_step
 
-    def as_json(self):
+    def as_json(self) -> dict[str, Any]:
+        """Return the limits as a JSON-serializable dict.
+
+        Custom limits are listed under custom as {limits set: {"custom",
+        "filename", "params"}}.
+
+        Returns:
+            The limits attributes.
+        """
         limits = {}
         limits["values"] = self.__values
         limits["enabled"] = self.enabled
@@ -195,6 +368,14 @@ class PacketItemLimits:
             limits["response"] = None
         limits["persistence_setting"] = self.persistence_setting
         limits["persistence_count"] = self.persistence_count
+        if self.__custom:
+            limits["custom"] = {}
+            for limits_set, custom in self.__custom.items():
+                limits["custom"][limits_set] = {
+                    "custom": PacketItemLimits.custom_name(custom),
+                    "filename": self.custom_filename(limits_set),
+                    "params": self.custom_params(limits_set),
+                }
         if self.__change_type:
             limits["change_type"] = self.__change_type
             limits["change_color"] = self.__change_color
