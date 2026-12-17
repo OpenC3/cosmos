@@ -41,16 +41,16 @@ On Windows use `openc3.bat` in place of `openc3.sh`.
 
 ## XTCE Versions
 
-COSMOS exports **XTCE 1.3** (namespace `http://www.omg.org/spec/XTCE/20250214`). The Ruby and Python exporters write the same version. COSMOS 7.2 and earlier exported XTCE 1.2 (namespace `http://www.omg.org/spec/XTCE/20180204`).
+COSMOS exports **XTCE 1.3** (namespace `http://www.omg.org/spec/XTCE/20250214`). The Ruby and Python exporters write the same version. COSMOS 7.6 and earlier exported XTCE 1.2 (namespace `http://www.omg.org/spec/XTCE/20180204`).
 
 COSMOS imports files declaring XTCE 1.0, 1.1, 1.2 or 1.3. Where the versions differ, both spellings are accepted:
 
-- An `ArrayArgumentRefEntry` may use `argumentRef` (1.2 and later) or `parameterRef` (1.0, 1.1, and COSMOS 7.2 and earlier).
+- An `ArrayArgumentRefEntry` may use `argumentRef` (1.2 and later) or `parameterRef` (1.0, 1.1, and COSMOS 7.3 and earlier).
 - Byte order may be a `ByteOrderList` (1.0 and 1.1) or the `byteOrder` attribute (1.2 and later).
 - A relative time argument type may be the 1.2 schema's misspelled `RelativeTimeAgumentType` or 1.3's `RelativeTimeArgumentType`.
-- A string `initialValue` may be quoted (COSMOS 7.2 and earlier) or unquoted (the standard, and what COSMOS writes now).
+- A string `initialValue` may be quoted (COSMOS 7.3 and earlier) or unquoted (the standard, and what COSMOS 7.4 and later write).
 
-Files exported by COSMOS 7.2 and earlier import into this version. The reverse doesn't always work: a 7.2 importer expects `parameterRef` on an `ArrayArgumentRefEntry` and reads a binary `initialValue` as text unless it starts with `0x`. It also doesn't know the 1.3 namespace, and it ignores the features in [How COSMOS Maps to XTCE](#how-cosmos-maps-to-xtce) that this version added.
+Files exported by COSMOS 7.6 and earlier import into this version. The reverse doesn't always work. An importer in COSMOS 7.6 or earlier doesn't know the 1.3 namespace. It mostly loads the file, but it ignores or misreads the features in [How COSMOS Maps to XTCE](#how-cosmos-maps-to-xtce) that this version added, such as a `ContextCalibratorList`, without an error. An importer in COSMOS 7.3 or earlier also expects `parameterRef` on an `ArrayArgumentRefEntry` and reads a binary `initialValue` as text unless it starts with `0x`.
 
 ## What COSMOS Does Not Support
 
@@ -77,7 +77,8 @@ A file fails to import when it uses a feature that changes where items are or ho
 | Context calibrators                           | Any on an argument. On a parameter, any that doesn't compare the parameter's own raw value with `>=`, from the highest value to the lowest, with polynomial calibrators.                                                          |
 | Types                                         | Aggregate types, arrays of arrays, and arrays whose indexes don't start at a fixed value                                                                                                                                          |
 | Identifying containers                        | `BooleanExpression`, `NextContainer`, and a `Comparison` other than `==`                                                                                                                                                          |
-| Base types                                    | A `baseType` defined after the types that extend it                                                                                                                                                                               |
+| Base types                                    | A `baseType` defined after the types that extend it, and a qualified `baseType` (`/ROOT/BASE_Type`) when more than one type in the file has its name                                                                              |
+| Fixed values                                  | A `FixedValueEntry` whose `binaryValue` has fewer bits than its `sizeInBits`                                                                                                                                                      |
 | [COSMOS AncillaryData](#cosmos-ancillarydata) | A keyword other than the ones listed there                                                                                                                                                                                        |
 
 ### The Feature Is Skipped With a Warning
@@ -96,7 +97,7 @@ COSMOS reads these features differently from XTCE, and it warns when it does:
 - **Alarm levels.** COSMOS has yellow and red limits where XTCE has five levels. A `WarningRange` is yellow and a `CriticalRange` red. When either is missing, a `WatchRange` stands in for yellow and a `DistressRange` or `SevereRange` for red. In an enumeration alarm, `watch` is yellow and `distress` and `severe` are red.
 - **Multi-dimensional arrays.** A fixed size multi-dimensional array is read as one array of all its elements.
 - **Enumeration ranges.** An `Enumeration` with a `maxValue` becomes a state with only its `value`.
-- **Absolute times with other epochs.** An absolute time whose epoch isn't UNIX is read as a number of its units since that epoch.
+- **Absolute times COSMOS can't show as times.** COSMOS reads an absolute time as a time only for telemetry in seconds since the UNIX epoch with no calibrator, scale or offset. Any other absolute time, including every absolute time argument, is read as a number of its units since its epoch.
 
 ### Imported Without a Warning
 
@@ -111,34 +112,34 @@ A file holds one target. Nested `SpaceSystem` elements aren't read as separate t
 COSMOS writes everything it can as XTCE, and writes what XTCE can't hold as [COSMOS AncillaryData](#cosmos-ancillarydata). These COSMOS features have no XTCE form:
 
 - **Code.** XTCE can't hold Ruby or Python code. `DERIVED` items are written as XML comments, and conversions other than polynomials, segmented polynomials and UNIX times aren't exported. Processors and limits responses aren't exported either.
-- **Non-binary items.** `BOOL`, `OBJECT`, `ARRAY` and `ANY` items are read by accessors like JSON and CBOR, and have no binary encoding. They are left out, with an XML comment where they were.
+- **Non-binary items.** `BOOL`, `OBJECT`, `ARRAY` and `ANY` items are read by accessors like JSON and CBOR, and have no binary encoding. They are left out, with an XML comment where they were. XTCE can't identify a packet by one, so a packet with one as an ID item fails the export.
 - **Ranges.** XTCE gives enumerated arguments no valid range, so they import with the full range of their encoding. XTCE integer ranges are 64 bit signed values, so a range outside that, like the full range of a 64 bit `UINT`, isn't exported. A 64 bit default above 9223372036854775807 isn't written to the integer type's `initialValue` either. Both exporters write a command argument's default to the `Argument`'s `initialValue`, which XTCE 1.3 types as a string, so a large default is kept there.
-- **Shared names.** Telemetry items with the same name in different packets of a target share one XTCE parameter when they are defined the same way. When they aren't, for example a variable sized item whose size comes from a different length item in each packet, each definition gets its own parameter (see [Item Name Round Trip](#item-name-round-trip)). Each command has its own argument types. Commands that share an ID item share one parameter, whose valid range covers every command's ID value.
+- **Shared names.** Telemetry items with the same name in different packets of a target share one XTCE parameter when they are defined the same way. When they aren't, for example a variable sized item whose size comes from a different length item in each packet, each definition gets its own parameter (see [Item Name Round Trip](#item-name-round-trip)). Each command has its own argument types. In a Ruby export, commands that share an ID item share one parameter, whose valid range covers every command's ID value. The Python exporter writes each command's ID items as its own arguments, with their values in `ArgumentAssignment` elements.
 
 ## How COSMOS Maps to XTCE
 
-| COSMOS                                          | XTCE                                                                                                                                                                                  |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `INT`, `UINT`, `FLOAT`, `STRING`, `BLOCK`       | `Integer`, `Float`, `String` and `Binary` parameter and argument types                                                                                                                |
-| `STATE`                                         | `Enumerated` types. `Boolean` types import as states.                                                                                                                                 |
-| `STATE` colors                                  | `EnumerationAlarm`: `GREEN` is `normal`, `YELLOW` is `warning` and `RED` is `critical`                                                                                                |
-| Arrays                                          | `Array` types with one `Dimension`                                                                                                                                                    |
-| `VARIABLE_BIT_SIZE`                             | A `DynamicValue` from the length item: the `Variable` size of a string, the `SizeInBits` of binary data, and the `EndingIndex` of an array. A `RepeatEntry` count imports as one too. |
-| Item locations                                  | `LocationInContainerInBits` from the container start, the container end or the previous entry                                                                                         |
-| `UNITS`                                         | `UnitSet`                                                                                                                                                                             |
-| `POLY_READ_CONVERSION`, `POLY_WRITE_CONVERSION` | `PolynomialCalibrator`                                                                                                                                                                |
-| `SEG_POLY_READ_CONVERSION`                      | A `DefaultCalibrator` with the lowest segment, and a `ContextCalibratorList` that compares the parameter's own raw value. A `SplineCalibrator` of order 0 or 1 imports as one.        |
-| `UnixTimeConversion` of the item's own value    | `AbsoluteTime` type with the UNIX epoch and seconds                                                                                                                                   |
-| Time units                                      | An `AbsoluteTime` or `RelativeTime` type imports with its `Encoding` units, and with its `scale` and `offset` as a polynomial conversion                                              |
-| `FORMAT_STRING`                                 | `ToString` with a `NumberFormat`                                                                                                                                                      |
-| `LIMITS DEFAULT`                                | `DefaultAlarm` with `StaticAlarmRanges`. The persistence is `minViolations`, and `DISABLED` is `disabled="true"`.                                                                     |
-| Minimum, maximum and default                    | `ValidRange` and `initialValue`. An `Argument`'s `initialValue` overrides its type's.                                                                                                 |
-| `ID_ITEM`, `ID_PARAMETER`                       | `RestrictionCriteria` comparisons. `ArgumentAssignment` imports too.                                                                                                                  |
-| Fixed values                                    | A `FixedValueEntry` imports as an item whose range and default are its value                                                                                                          |
-| `HAZARDOUS`                                     | `DefaultSignificance` `critical`, with the description as `reasonForWarning`. `forbidden` imports as hazardous too.                                                                   |
-| `RESTRICTED`                                    | `DefaultSignificance` `vital`                                                                                                                                                         |
-| `ALLOW_SHORT`                                   | `AncillaryData` named `ALLOW_SHORT` on the container                                                                                                                                  |
-| Type inheritance                                | `baseType` imports                                                                                                                                                                    |
+| COSMOS                                          | XTCE                                                                                                                                                                                      |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `INT`, `UINT`, `FLOAT`, `STRING`, `BLOCK`       | `Integer`, `Float`, `String` and `Binary` parameter and argument types                                                                                                                    |
+| `STATE`                                         | `Enumerated` types. `Boolean` types import as states.                                                                                                                                     |
+| `STATE` colors                                  | `EnumerationAlarm`: `GREEN` is `normal`, `YELLOW` is `warning` and `RED` is `critical`                                                                                                    |
+| Arrays                                          | `Array` types with one `Dimension`                                                                                                                                                        |
+| `VARIABLE_BIT_SIZE`                             | A `DynamicValue` from the length item: the `Variable` size of a string, the `SizeInBits` of binary data, and the `EndingIndex` of an array. A `RepeatEntry` count imports as one too.     |
+| Item locations                                  | `LocationInContainerInBits` from the container start, the container end or the previous entry                                                                                             |
+| `UNITS`                                         | `UnitSet`                                                                                                                                                                                 |
+| `POLY_READ_CONVERSION`, `POLY_WRITE_CONVERSION` | `PolynomialCalibrator`                                                                                                                                                                    |
+| `SEG_POLY_READ_CONVERSION`                      | A `DefaultCalibrator` with the lowest segment, and a `ContextCalibratorList` that compares the parameter's own raw value. A `SplineCalibrator` of order 0 or 1 imports as one.            |
+| `UnixTimeConversion` of the item's own value    | `AbsoluteTime` type with the UNIX epoch and seconds                                                                                                                                       |
+| Time units                                      | An `AbsoluteTime` or `RelativeTime` type imports with its `Encoding` units, and with its `scale` and `offset` as a polynomial conversion. An argument's range and default are then times. |
+| `FORMAT_STRING`                                 | `ToString` with a `NumberFormat`                                                                                                                                                          |
+| `LIMITS DEFAULT`                                | `DefaultAlarm` with `StaticAlarmRanges`. The persistence is `minViolations`, and `DISABLED` is `disabled="true"`.                                                                         |
+| Minimum, maximum and default                    | `ValidRange` and `initialValue`. An `Argument`'s `initialValue` overrides its type's.                                                                                                     |
+| `ID_ITEM`, `ID_PARAMETER`                       | `RestrictionCriteria` comparisons. `ArgumentAssignment` imports too.                                                                                                                      |
+| Fixed values                                    | A `FixedValueEntry` imports as an item whose range and default are its value                                                                                                              |
+| `HAZARDOUS`                                     | `DefaultSignificance` `critical`, with the description as `reasonForWarning`. `forbidden` imports as hazardous too.                                                                       |
+| `RESTRICTED`                                    | `DefaultSignificance` `vital`                                                                                                                                                             |
+| `ALLOW_SHORT`                                   | `AncillaryData` named `ALLOW_SHORT` on the container                                                                                                                                      |
+| Type inheritance                                | `baseType` imports                                                                                                                                                                        |
 
 ### COSMOS AncillaryData
 
@@ -172,7 +173,9 @@ The importer accepts only these keywords: `LIMITS`, `FORMAT_STRING`, `SEG_POLY_R
 
 ### Item Name Round Trip
 
-XTCE doesn't allow some characters that COSMOS allows in an item name: `/`, `.`, `[`, `]`, `:`, space and tab. The exporter replaces them with `_`. It also prefixes a command ID item with `CMD_` so it can't collide with a telemetry parameter of the same name. When two different items would still get the same name, like `A.B` and `A_B`, or two telemetry items named `DATA` that are defined differently, the second one gets a numbered name such as `A_B_2`. Whenever the exporter writes a different name, it records the original in an `Alias` in the `COSMOS` namespace, and the importer restores it. So `CMD_ID` comes back as `ID`, and `CMD_0__ATTRIBUTES_ID` as `CMD[0].ATTRIBUTES/ID`. COSMOS also writes aliases on `SequenceContainer`, `MetaCommand` and `SpaceSystem`, but the importer doesn't restore them, because a packet is registered under its name as soon as it is created.
+XTCE doesn't allow some characters that COSMOS allows in an item name: `/`, `.`, `[`, `]`, `:`, space and tab. The exporter replaces them with `_`. When the Ruby exporter writes a command ID item as a parameter whose name a telemetry parameter already has, it prefixes the name with `CMD_`. A command ID item named `ID` stays `ID` unless telemetry also has an `ID`. When two different items would still get the same name, like `A.B` and `A_B`, or two telemetry items named `DATA` that are defined differently, the one whose name had to change, or else the second one, gets a numbered name such as `A_B_2` or `DATA_2`. Whenever the exporter writes a different name, it records the original in an `Alias` in the `COSMOS` namespace, and the importer restores it. So `CMD_ID` comes back as `ID`, and `CMD_0__ATTRIBUTES_ID` as `CMD[0].ATTRIBUTES/ID`.
+
+Packet names are changed the same way, so `TLM:PKT` and `TLM_PKT` are written as `TLM_PKT_2` and `TLM_PKT`. COSMOS writes aliases on `SequenceContainer`, `MetaCommand` and `SpaceSystem`, but the importer doesn't restore them, because a packet is registered under its name as soon as it is created. So `TLM:PKT` comes back as `TLM_PKT_2`.
 
 ### How Packets Are Structured on Export
 
