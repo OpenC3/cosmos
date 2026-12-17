@@ -2305,6 +2305,19 @@ module OpenC3
           expect(packet.read('A', :RAW)).to eql 2
         end
 
+        it "checks an argument with a time scale and offset in time units" do
+          time = '<xtce:RelativeTimeArgumentType name="A_Type"><xtce:Encoding units="seconds" scale="2" offset="100"><xtce:IntegerDataEncoding sizeInBits="8"/></xtce:Encoding></xtce:RelativeTimeArgumentType>'
+          import_xtce(command(time, '<xtce:Argument name="A" argumentTypeRef="A_Type"/>', '<xtce:ArgumentRefEntry argumentRef="A"/>'))
+          commands = Commands.new(@pc)
+          # Raw 0 to 255 is 100 to 610 seconds
+          expect(commands.build_cmd('DEMO', 'CMD', { 'A' => 300 }).read('A', :RAW)).to eql 100
+          expect(commands.build_cmd('DEMO', 'CMD', { 'A' => 610 }).read('A', :RAW)).to eql 255
+          expect { commands.build_cmd('DEMO', 'CMD', { 'A' => 612 }) }.to raise_error(RangeError, /not in valid range of 100.0 to 610.0/)
+          # With no initialValue the default is the time raw 0 stands for
+          expect(@pc.commands['DEMO']['CMD'].get_item('A').default).to eql 100.0
+          expect(commands.build_cmd('DEMO', 'CMD', {}).read('A', :RAW)).to eql 0
+        end
+
         it "applies a COSMOS STATE line to an argument with units" do
           type = <<~XTCE
             <xtce:EnumeratedArgumentType name="A_Type">

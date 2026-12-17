@@ -1786,6 +1786,7 @@ module OpenC3
           minimum = 0
           maximum = (2**xtce_integer(type.sizeInBits)) - 1
         end
+        encoding_range = minimum..maximum
         minimum = xtce_integer(type.minInclusive) if type.minInclusive
         minimum = xtce_integer(type.minExclusive) + 1 if !type.minInclusive && type.minExclusive
         maximum = xtce_integer(type.maxInclusive) if type.maxInclusive
@@ -1800,6 +1801,7 @@ module OpenC3
           else
             item.default = xtce_integer(initial_value) if initial_value
           end
+          xtce_time_argument_range(item, type, encoding_range, initial_value)
         end
       elsif data_type == :FLOAT
         if xtce_integer(type.sizeInBits) == 32
@@ -1856,6 +1858,21 @@ module OpenC3
           end
         end
       end
+    end
+
+    # A command is built from a time given in time units, which the scale and offset
+    # turn into the raw value. So the range the encoding allows and the default of raw 0
+    # become times. A ValidRange the type gives is already in time units.
+    def xtce_time_argument_range(item, type, encoding_range, initial_value)
+      scale = type.time_scale || 1.0
+      offset = type.time_offset || 0.0
+      return if [scale, offset] == [1.0, 0.0]
+
+      times = [encoding_range.first, encoding_range.last].map { |raw| (raw * scale) + offset }.sort
+      minimum = (type.minInclusive || type.minExclusive) ? item.range.first : times[0]
+      maximum = (type.maxInclusive || type.maxExclusive) ? item.range.last : times[1]
+      item.range = minimum..maximum
+      item.default = offset unless initial_value
     end
 
     # The float after value (direction 1) or before it (direction -1) that a float of
