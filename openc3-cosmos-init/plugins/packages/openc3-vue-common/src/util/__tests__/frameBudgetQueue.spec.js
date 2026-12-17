@@ -128,11 +128,22 @@ describe('FrameBudgetQueue', () => {
   })
 
   it('flush processes everything and cancels the pending frame', () => {
+    processItem = (item) => {
+      processed.push(item)
+      time += 6
+    }
     const queue = new FrameBudgetQueue(processItem, options)
-    queue.push(1)
-    queue.push(2)
-    queue.flush()
+    for (let i = 1; i <= 5; i++) {
+      queue.push(i)
+    }
+    // Run out the budget so items are still waiting behind a frame
+    runFrames()
     expect(processed).toEqual([1, 2])
+    expect(frames.size).toBe(1)
+
+    // flush ignores the budget: 3 items at 6ms each is well over 10ms
+    queue.flush()
+    expect(processed).toEqual([1, 2, 3, 4, 5])
     expect(frames.size).toBe(0)
     expect(queue.busy).toBe(false)
   })

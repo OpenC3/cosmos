@@ -20,6 +20,14 @@
 // a few milliseconds per frame when it comes back, while new data keeps
 // arriving behind it.
 export class FrameBudgetQueue {
+  items = []
+  // Index of the next item to process. Removing processed items once per
+  // drain instead of shift() per item keeps a large backlog from costing
+  // O(n) for every item.
+  head = 0
+  frame = null
+  draining = false
+
   constructor(
     processItem,
     {
@@ -36,13 +44,6 @@ export class FrameBudgetQueue {
     this.requestFrame = requestFrame
     this.cancelFrame = cancelFrame
     this.now = now
-    this.items = []
-    // Index of the next item to process. Removing processed items once per
-    // drain instead of shift() per item keeps a large backlog from costing
-    // O(n) for every item.
-    this.head = 0
-    this.frame = null
-    this.draining = false
   }
 
   // True while items are waiting or a frame is scheduled to process them
