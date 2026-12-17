@@ -5081,7 +5081,7 @@ elapsed = wait_check_packet('INST', 'HEALTH_STATUS', 5, 10) # Wait for 5 INST HE
 
 ## Limits
 
-These methods deal with handling telemetry limits.
+Use these methods to select a limits set, enable or disable checks, and inspect limits settings and events. See [Telemetry Limits](telemetry-limits.md) for an example that uses sets and groups together.
 
 Each limits group is also published as telemetry in the LIMITS_GROUP packet of the target which defines the group. For a group named THERMAL defined by the INST target, `INST LIMITS_GROUP THERMAL` is the most severe limits state (GREEN, YELLOW or RED) of the group's members with limits enabled. It's BLUE only when every member which counts is BLUE, and DISABLED when limits are disabled on every member. `INST LIMITS_GROUP THERMAL_ENABLED` is TRUE when limits are enabled on every member, FALSE when they're disabled on every member, and PARTIAL otherwise, for example when a nested group is disabled. Read them with `tlm` and wait on them with `wait_check` like any other item. The LIMITS_GROUP packet is computed by COSMOS, so `set_tlm`, `inject_tlm` and `override_tlm` reject it. A packet name of LATEST never resolves to the LIMITS_GROUP packet, so always name the packet to read a group, as in `INST LIMITS_GROUP THERMAL`.
 
@@ -5459,7 +5459,7 @@ puts inst_groups  # =>
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Sets the current limits set. The default limits set is DEFAULT. Items without limits in the current limits set use their DEFAULT limits, and items without DEFAULT limits have no limits state until one of their limits sets is current.
+Selects the active limits set for the scope. The initial set is `DEFAULT`. Each numeric item uses its thresholds from the active set if it defines them, then falls back to its `DEFAULT` thresholds. If neither definition exists, the item has no numeric limits state.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5653,7 +5653,7 @@ puts result['DEFAULT'] # => [-80.0, -70.0, 60.0, 80.0, -20.0, 20.0]
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-The set_limits method sets limits settings for a telemetry point. Any of the red and yellow limits can be `None` (Python) or `nil` (Ruby) to leave that limit undefined, for example to have no red limits or only high limits, but at least one must be given. Note: In most cases it would be better to update your config files or use different limits sets rather than changing limits settings in realtime. Items with SEQUENCE, CHANGE, or STATIC change limits can't be changed with set_limits and raise an error. A limits set which uses custom limits code also can't be changed with set_limits and raises an error, but the item's other limits sets can be. The CUSTOM limits set that set_limits uses by default is just a limits set name and has nothing to do with the LIMITS CUSTOM keyword. If an item's limits set named CUSTOM uses custom limits code, pass a different Limits Set to set_limits.
+Updates the numeric thresholds for an item that already has limits configured. Pass `None` (Python) or `nil` (Ruby) to leave a red or yellow threshold undefined. Supply at least one red or yellow threshold. To use the new thresholds, activate the updated set with [`set_limits_set`](#set_limits_set) if it is not already active. For repeatable operating modes, define the sets in the plugin. Items with SEQUENCE, CHANGE, or STATIC change limits raise an error. A limits set that uses custom limits code also raises an error, but the item's other limits sets can still be updated. The CUSTOM limits set that set_limits uses by default is only a set name and is unrelated to the LIMITS CUSTOM keyword. If an item's CUSTOM set uses custom limits code, pass a different Limits Set.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5678,14 +5678,14 @@ set_limits(<Target Name>, <Packet Name>, <Item Name>, <Red Low>, <Yellow Low>, <
 | Target Name | Name of the target of the telemetry item.                                                                                                                                           |
 | Packet Name | Name of the telemetry packet of the telemetry item.                                                                                                                                 |
 | Item Name   | Name of the telemetry item.                                                                                                                                                         |
-| Red Low     | Red Low setting for this limits set. Any value below this value will be make the item red. None / nil for no Red Low limit.                                                         |
-| Yellow Low  | Yellow Low setting for this limits set. Any value below this value but greater than Red Low will be make the item yellow. None / nil for no Yellow Low limit.                       |
-| Yellow High | Yellow High setting for this limits set. Any value above this value but less than Red High will be make the item yellow. None / nil for no Yellow High limit.                       |
-| Red High    | Red High setting for this limits set. Any value above this value will be make the item red. None / nil for no Red High limit.                                                       |
+| Red Low     | Values at or below this threshold are red. Use None / nil to omit it.                                                                                                                |
+| Yellow Low  | Values at or below this threshold are yellow unless they reach Red Low. Use None / nil to omit it.                                                                                  |
+| Yellow High | Values at or above this threshold are yellow unless they reach Red High. Use None / nil to omit it.                                                                                 |
+| Red High    | Values at or above this threshold are red. Use None / nil to omit it.                                                                                                                |
 | Green Low   | Optional. If given, any value greater than Green Low and less than Green_High will make the item blue indicating a good operational value.                                          |
 | Green High  | Optional. If given, any value greater than Green Low and less than Green_High will make the item blue indicating a good operational value.                                          |
 | Limits Set  | Optional. Set the limits for a specific limits set. If not given then it defaults to setting limits for the CUSTOM limits set.                                                      |
-| Persistence | Optional. Set the number of samples this item must be out of limits before changing limits state. Defaults to no change. Note: This affects all limits settings across limits sets. |
+| Persistence | Optional. Number of consecutive samples that must evaluate to a different state before the reported state updates. Defaults to no change and applies to all sets for this item.       |
 | Enabled     | Optional. Whether or not limits are enabled for this item. Defaults to true. Note: This affects all limits settings across limits sets.                                             |
 
 <Tabs groupId="script-language">

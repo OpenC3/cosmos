@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 
 # Modified by OpenC3, Inc.
-# All changes Copyright 2025, OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
 # All Rights Reserved
 #
 # This file may also be used under the terms of a commercial license
@@ -19,16 +19,18 @@
   <div>
     <!-- Dialog for adding a new component to a tab -->
     <!-- width chosen to fit target-packet-item-chooser at full width -->
+    <!-- scrollable keeps the Create button on screen as packets are added -->
     <v-dialog
       v-model="show"
       persistent
+      scrollable
       width="1200"
       @keydown.esc="cancelAddComponent"
     >
-      <v-card>
+      <v-card class="add-component-card">
         <v-toolbar height="24">
           <v-spacer />
-          <span> Configure Component </span>
+          <span> {{ tab ? 'Edit Component' : 'Configure Component' }} </span>
           <v-spacer />
         </v-toolbar>
         <v-card-text>
@@ -41,9 +43,11 @@
                   hide-details
                   density="compact"
                   variant="outlined"
-                  :items="components"
+                  :items="availableComponents"
+                  :disabled="availableComponents.length < 2"
                   item-title="label"
                   item-value="value"
+                  :item-props="componentProps"
                   return-object
                   data-test="select-component"
                 />
@@ -149,7 +153,7 @@
             :disabled="!valid"
             @click="addComponent"
           >
-            Create
+            {{ tab ? 'Save' : 'Create' }}
           </v-btn>
         </v-card-actions>
       </v-card>
@@ -170,11 +174,16 @@ export default {
       type: Array,
       default: null,
     },
+    // Existing DataViewer tab to edit, null when adding a new component
+    tab: {
+      type: Object,
+      default: null,
+    },
   },
   emits: ['add', 'cancel', 'update:modelValue'],
   data() {
     return {
-      selectedComponent: this.components[0],
+      selectedComponent: this.initialComponent(),
       newPacket: null,
       newPacketCmdOrTlm: 'tlm',
       newPacketMode: 'RAW',
@@ -192,7 +201,10 @@ export default {
         { title: 'Delete', value: 'delete' },
       ],
       itemsPerPage: 20,
-      packets: [],
+      // Copy so Cancel leaves the tab untouched
+      packets: this.tab
+        ? this.tab.packets.map((packet) => ({ ...packet }))
+        : [],
     }
   },
   computed: {
@@ -214,6 +226,15 @@ export default {
     arrayComponent: function () {
       return this.selectedComponent.array
     },
+    // Packets and items aren't interchangeable so while an edited tab still
+    // has some, only offer components that take the same input. Once the list
+    // is emptied any component can be chosen.
+    availableComponents: function () {
+      if (!this.tab || this.packets.length === 0) return this.components
+      return this.components.filter((component) =>
+        this.sameInput(component, this.selectedComponent),
+      )
+    },
   },
   watch: {
     newPacketCmdOrTlm: {
@@ -223,7 +244,12 @@ export default {
       },
     },
     selectedComponent: {
-      handler: function () {
+      immediate: true,
+      handler: function (newVal, oldVal) {
+        // Switching between a packet and an item component clears the list
+        if (oldVal && !this.sameInput(oldVal, newVal)) {
+          this.packets = []
+        }
         if (this.selectedComponent.items) {
           this.chooseItem = true
           this.newPacketMode = 'DECOM'
@@ -237,6 +263,28 @@ export default {
     },
   },
   methods: {
+    // Show the description under the name, two lines fits the longest
+    componentProps: function (component) {
+      return { subtitle: component.description, lines: 'two' }
+    },
+    // Whether two components or tabs take the same input (packets or items)
+    sameInput: function (a, b) {
+      return !!a.items === !!b.items
+    },
+    initialComponent: function () {
+      if (!this.tab) return this.components[0]
+      const available = this.components.filter((component) =>
+        this.sameInput(component, this.tab),
+      )
+      // DataViewer stores user widgets (DATAVIEWERXXX) as XxxWidget
+      const found = available.find(
+        (component) =>
+          component.value === this.tab.component ||
+          `${component.value}WIDGET` === this.tab.component.toUpperCase(),
+      )
+      // The component may be a user widget that was since uninstalled
+      return found || available[0]
+    },
     addValue: function (event) {
       let type = this.newPacketValueType
       if (this.newPacketMode === 'RAW') {
@@ -269,3 +317,13 @@ export default {
   },
 }
 </script>
+
+<style scoped>
+/* tool-base sets overflow: initial on every v-card
+   (openc3-tool-base/src/assets/stylesheets/layout/_overrides.scss), which
+   stops the card shrinking to fit the scrollable dialog. Without this the
+   card grows past the window and the card text never scrolls. */
+.add-component-card {
+  min-height: 0;
+}
+</style>

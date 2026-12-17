@@ -818,7 +818,7 @@ onBeforeRouteUpdate(async (to) => {
   if (!(await confirmDiscard())) return false
   const key = routeKey(to.params)
   if (!loading.value && key && key !== currentKey.value) {
-    open(key, { syncUrl: false })
+    void open(key, { syncUrl: false })
   }
 })
 
@@ -863,7 +863,7 @@ const toolHost = document.getElementById('openc3-tool')
 const toolHostOverflow = toolHost?.style.overflow
 onMounted(() => {
   if (toolHost) toolHost.style.overflow = 'visible'
-  init()
+  void init()
   window.addEventListener('beforeunload', beforeUnload)
   window.addEventListener('keydown', onKeydown)
 })
@@ -950,9 +950,9 @@ function openDashboardDialog(mode, key = null) {
 }
 function onDashboardDialog(location) {
   if (dashboardDialogMode.value === 'duplicate') {
-    duplicate(duplicateKey.value, location)
+    void duplicate(duplicateKey.value, location)
   } else {
-    createDashboard(location)
+    void createDashboard(location)
   }
 }
 

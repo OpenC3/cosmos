@@ -474,6 +474,45 @@ test('creates new blank screen', async ({ page, utils }) => {
   await deleteScreen(page, utils, 'INST2', screen)
 })
 
+test('reports why an unknown widget failed to load', async ({
+  page,
+  utils,
+}) => {
+  await page.locator('[data-test="new-screen"]').click()
+  await page.locator('[data-test="new-screen-target"]').click()
+  await page.getByRole('option', { name: 'INST2' }).click()
+  await expect(page.getByRole('listbox')).not.toBeVisible()
+  const screen = 'UNKNOWN' + Math.floor(Math.random() * 10000)
+  await page.locator('[data-test="new-screen-name"] input').fill(screen)
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(
+    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+  ).toBeVisible()
+
+  await page.locator('[data-test=edit-screen-icon]').click()
+  const editor = page.locator('.v-dialog textarea').first()
+  await editor.press('ControlOrMeta+a')
+  await editor.fill(`SCREEN AUTO AUTO 1.0
+LABEL "Unknown widget"
+NONEXISTENTWIDGET`)
+  await page.locator('[data-test="edit-screen-save"]').click()
+  await expect(page.locator('[data-test="error-graph-icon"]')).toBeVisible()
+
+  // The edit dialog lists each error with its line in the screen definition.
+  // Soft so the screen is still deleted below if this fails.
+  await page.locator('[data-test=edit-screen-icon]').click()
+  await expect
+    .soft(page.locator('.v-dialog'))
+    .toContainText(
+      'At 3: (NONEXISTENTWIDGET) Unknown widget: NonexistentwidgetWidget: ',
+    )
+  await page.locator('[data-test="edit-screen-cancel"]').click()
+  await expect(
+    page.locator('.v-toolbar:has-text("Edit Screen")'),
+  ).not.toBeVisible()
+  await deleteScreen(page, utils, 'INST2', screen)
+})
+
 test('creates new screen based on packet', async ({ page, utils }) => {
   // The dialog takes the selected target when it opens, so wait for the
   // screen list to load and select the first target (INST)

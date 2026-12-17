@@ -240,6 +240,7 @@ services:
       - OPENC3_AUTH_RATE_LIMIT_TO
       - OPENC3_AUTH_RATE_LIMIT_WITHIN
       - OPENC3_LOG_STDERR
+      - OPENC3_ALLOW_SHORT_ZERO_FILL
       - OPENC3_SECRET_FILE_DIR
       - OPENC3_LOG_LEVEL
     extra_hosts:
@@ -318,6 +319,7 @@ services:
       # Optional: bare pass-through (only forwarded if set in host env or .env)
       - OPENC3_LOCAL_ONLY_TARGETS
       - OPENC3_LOG_STDERR
+      - OPENC3_ALLOW_SHORT_ZERO_FILL
       - OPENC3_SECRET_FILE_DIR
       - OPENC3_LOG_LEVEL
 
@@ -403,6 +405,7 @@ services:
       # Optional: bare pass-through (only forwarded if set in host env or .env)
       - OPENC3_LOCAL_ONLY_TARGETS
       - OPENC3_LOG_STDERR
+      - OPENC3_ALLOW_SHORT_ZERO_FILL
       - OPENC3_SECRET_FILE_DIR
       - OPENC3_LOG_LEVEL
       - OPENC3_STREAM_MAX_AGE_SECONDS
