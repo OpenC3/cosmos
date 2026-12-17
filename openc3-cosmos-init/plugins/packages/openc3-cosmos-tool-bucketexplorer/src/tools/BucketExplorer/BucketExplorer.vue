@@ -454,9 +454,9 @@ export default {
   },
   watch: {
     // This is the upload function that is activated when the file gets set
-    file: function () {
-      if (this.file === null) return
-      this.uploadFilePath = `${this.path}${this.file.name}`
+    file: function (newFile) {
+      if (newFile === null) return
+      this.uploadFilePath = `${this.path}${newFile.name}`
       this.uploadPathDialog = true
     },
     // Drop selections that no longer exist after refresh/delete

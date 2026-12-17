@@ -16,7 +16,7 @@
 import contextlib
 import json
 import os
-from contextlib import contextmanager
+from collections.abc import Callable
 from typing import Any
 
 from openc3.api import WHITELIST
@@ -330,9 +330,25 @@ def build_cmd(
 build_command = build_cmd
 
 
-# Helper method for disable_cmd / enable_cmd
-@contextmanager
-def _get_and_set_cmd(method: str, *args: str, scope: str = OPENC3_SCOPE, manual: bool = False):
+def _get_and_set_cmd(
+    method: str,
+    *args: str,
+    update: Callable[[dict[str, Any]], object],
+    scope: str = OPENC3_SCOPE,
+    manual: bool = False,
+) -> None:
+    """Load a command definition, apply an update to it, and save it back.
+
+    Helper for `enable_cmd` and `disable_cmd`. The command is only saved if
+    `update` returns without raising.
+
+    Args:
+        method: Name of the calling API method, used in error messages.
+        *args: A single "TGT CMD" string, or the target and command names.
+        update: Called with the command definition to change it in place.
+        scope: COSMOS scope.
+        manual: Whether the request was made manually by a user.
+    """
     target_name, command_name = _extract_target_command_names(method, *args)
     authorize(
         permission="admin",
@@ -342,7 +358,7 @@ def _get_and_set_cmd(method: str, *args: str, scope: str = OPENC3_SCOPE, manual:
         manual=manual,
     )
     command = TargetModel.packet(target_name, command_name, type="CMD", scope=scope)
-    yield command
+    update(command)
     TargetModel.set_packet(target_name, command_name, command, type="CMD", scope=scope)
 
 
@@ -359,8 +375,13 @@ def enable_cmd(*args: str, scope: str = OPENC3_SCOPE, manual: bool = False) -> N
         scope: COSMOS scope.
         manual: Whether the request was made manually by a user.
     """
-    with _get_and_set_cmd("enable_cmd", *args, scope=scope, manual=manual) as command:
-        command.pop("disabled", None)
+    _get_and_set_cmd(
+        "enable_cmd",
+        *args,
+        update=lambda command: command.pop("disabled", None),
+        scope=scope,
+        manual=manual,
+    )
 
 
 def disable_cmd(*args: str, scope: str = OPENC3_SCOPE, manual: bool = False) -> None:
@@ -376,8 +397,13 @@ def disable_cmd(*args: str, scope: str = OPENC3_SCOPE, manual: bool = False) -> 
         scope: COSMOS scope.
         manual: Whether the request was made manually by a user.
     """
-    with _get_and_set_cmd("disable_cmd", *args, scope=scope, manual=manual) as command:
-        command["disabled"] = True
+    _get_and_set_cmd(
+        "disable_cmd",
+        *args,
+        update=lambda command: command.update(disabled=True),
+        scope=scope,
+        manual=manual,
+    )
 
 
 def send_raw(interface_name: str, data: bytes, scope: str = OPENC3_SCOPE, manual: bool = False) -> None:

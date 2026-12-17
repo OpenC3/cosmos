@@ -20,7 +20,9 @@
     <v-row no-gutters align="center" class="px-2">
       <v-col class="pa-2 mt-2">
         <v-btn @click="selectFile">Install Package</v-btn>
+        <label for="package-file-input" class="d-none">Package file</label>
         <input
+          id="package-file-input"
           ref="fileInput"
           style="display: none"
           type="file"

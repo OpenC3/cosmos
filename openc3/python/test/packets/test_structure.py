@@ -604,8 +604,12 @@ class TestStructureBuffer(unittest.TestCase):
         s.append_item("test3", 32, "UINT")
         s.write("test3", 0x05060708)
         self.assertEqual(s.buffer, b"\x01\x02\x03\x04\x05\x06\x07\x08")
-        self.assertIsNot(s.buffer, s.buffer)
-        self.assertIs(s.buffer_no_copy(), s.buffer_no_copy())
+        buffer1 = s.buffer
+        buffer2 = s.buffer
+        self.assertIsNot(buffer1, buffer2)
+        no_copy1 = s.buffer_no_copy()
+        no_copy2 = s.buffer_no_copy()
+        self.assertIs(no_copy1, no_copy2)
 
     def test_complains_if_the_given_buffer_is_too_small(self):
         s = Structure("BIG_ENDIAN")

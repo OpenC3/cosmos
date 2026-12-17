@@ -33,7 +33,9 @@
         <v-btn append-icon="mdi-paperclip" class="mx-2" @click="selectFile">
           Install From File
         </v-btn>
+        <label for="plugin-file-input" class="d-none">Plugin file</label>
         <input
+          id="plugin-file-input"
           ref="fileInput"
           accept=".gem"
           style="display: none"

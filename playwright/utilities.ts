@@ -39,6 +39,7 @@ export class Utilities {
           headers: {
             Authorization: localStorage.openc3Token,
             'Content-Type': 'application/json-rpc',
+            manual: 'true',
           },
           body: JSON.stringify({
             jsonrpc: '2.0',
@@ -206,31 +207,6 @@ export class Utilities {
     await this.page.locator('[data-test=select-send]').click()
   }
 
-  // Call the JSON-RPC API as the logged in user
-  async api(method: string, params: any[], keywordParams = {}) {
-    return await this.page.evaluate(
-      async ({ method, params, keywordParams }) => {
-        const response = await fetch('/openc3-api/api', {
-          method: 'POST',
-          headers: {
-            Authorization: localStorage.openc3Token,
-            'Content-Type': 'application/json-rpc',
-            manual: 'true',
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            method,
-            params,
-            id: 1,
-            keyword_params: { scope: 'DEFAULT', ...keywordParams },
-          }),
-        })
-        return response.json()
-      },
-      { method, params, keywordParams },
-    )
-  }
-
   // The DEMO receives every packet at its packet time, so inject an
   // INST MEMDUMP whose received time is different. It's stored, so it skips
   // the CVT and the realtime streams and only lands in the TSDB, which keeps it
@@ -240,7 +216,7 @@ export class Utilities {
     packetTime: Date,
     receivedTime: Date,
   ) {
-    const injected = await this.api(
+    await this.api(
       'inject_tlm',
       [
         'INST',
@@ -253,7 +229,6 @@ export class Utilities {
         received_time: receivedTime.getTime() * 1_000_000, // nanoseconds
       },
     )
-    expect(injected.error).toBeUndefined()
 
     // The TSDB microservice flushes periodically so wait for the row to land
     const range = {
