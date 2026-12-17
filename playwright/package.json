@@ -19,7 +19,7 @@
     "@playwright/test": "1.66.0",
     "date-fns": "4.4.0",
     "jszip": "^3.10.2",
-    "monocart-coverage-reports": "^3.3.0",
+    "monocart-coverage-reports": "^3.3.1",
     "prettier": "^3.10.3"
   },
   "devDependencies": {
