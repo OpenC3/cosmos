@@ -206,6 +206,7 @@ module OpenC3
         @current_packet = nil
       end
       @open_ended_item = nil
+      @previous_entry_end = nil
     end
 
     def set_packet_endianness
@@ -234,6 +235,7 @@ module OpenC3
       @current_parameter = nil
       @current_argument = nil
       @open_ended_item = nil
+      @previous_entry_end = nil
       @parameter_types = Definitions.new
       @argument_types = Definitions.new
       @parameters = Definitions.new
@@ -257,9 +259,10 @@ module OpenC3
       raise "Circular reference to #{packet_element.element.name}: #{packet_element.element['name']}" if packet_element.state == :building
 
       packet_element.state = :building
-      saved = [@current_packet, @current_target_name, @current_cmd_or_tlm, @position, @open_ended_item]
+      saved = [@current_packet, @current_target_name, @current_cmd_or_tlm, @position, @open_ended_item, @previous_entry_end]
       @current_packet = nil
       @open_ended_item = nil
+      @previous_entry_end = nil
       @current_target_name = packet_element.target_name
       @current_cmd_or_tlm = packet_element.cmd_or_tlm
       @position = packet_element.position
@@ -267,7 +270,7 @@ module OpenC3
         xtce_process_element(element)
       end
       finish_packet()
-      @current_packet, @current_target_name, @current_cmd_or_tlm, @position, @open_ended_item = saved
+      @current_packet, @current_target_name, @current_cmd_or_tlm, @position, @open_ended_item, @previous_entry_end = saved
       packet_element.state = :built
     end
 
@@ -1521,19 +1524,38 @@ module OpenC3
       if bit_offset
         case reference_location
         when 'containerStart'
-          @current_packet.define_item(item_name, bit_offset, bit_size, data_type, array_bit_size, endianness)
+          item = @current_packet.define_item(item_name, bit_offset, bit_size, data_type, array_bit_size, endianness)
         when 'containerEnd'
-          @current_packet.define_item(item_name, -bit_offset, bit_size, data_type, array_bit_size, endianness)
+          item = @current_packet.define_item(item_name, -bit_offset, bit_size, data_type, array_bit_size, endianness)
         when 'previousEntry', nil
-          # Measured from the bit where what has been defined so far ends, as
-          # append_item does, rather than Packet#length, which is rounded up to bytes
-          @current_packet.define_item(item_name, @current_packet.defined_length_bits + bit_offset, bit_size, data_type, array_bit_size, endianness)
+          # Measured from the bit where the previous entry ends, rather than
+          # Packet#length, which is rounded up to bytes
+          item = @current_packet.define_item(item_name, xtce_previous_entry_end + bit_offset, bit_size, data_type, array_bit_size, endianness)
         when 'nextEntry'
           raise 'nextEntry is not supported'
         end
+      elsif @previous_entry_end && @previous_entry_end != @current_packet.defined_length_bits
+        # Entries placed out of order, so the previous entry isn't the last one in the packet
+        item = @current_packet.define_item(item_name, @previous_entry_end, bit_size, data_type, array_bit_size, endianness)
       else
-        @current_packet.append_item(item_name, bit_size, data_type, array_bit_size, endianness)
+        item = @current_packet.append_item(item_name, bit_size, data_type, array_bit_size, endianness)
       end
+      @previous_entry_end = xtce_entry_end(item.bit_offset, item.array_size || item.bit_size)
+      item
+    end
+
+    # The bit where the previous entry ends. Without one, or when its end isn't known
+    # until the packet is read, the end of what has been defined so far, as append_item uses.
+    def xtce_previous_entry_end
+      @previous_entry_end || @current_packet.defined_length_bits
+    end
+
+    # Where an entry ends, or nil when that depends on the packet, as it does for an
+    # entry placed from the end of the packet or one with a variable size
+    def xtce_entry_end(bit_offset, bit_size)
+      return nil if bit_offset.negative? || bit_size <= 0
+
+      bit_offset + bit_size
     end
 
     # A RepeatEntry makes the entry an array of Count values, one after the other
@@ -1569,7 +1591,7 @@ module OpenC3
       rescue ArgumentError
         raise "#{xtce_context(element)}: FixedValueEntry binaryValue #{element['binaryValue']} is not hex"
       end
-      if bit_size > 64 && hex.length * 4 < bit_size
+      if hex.length * 4 < bit_size
         raise "#{xtce_context(element)}: FixedValueEntry of #{bit_size} bits needs a binaryValue of at least #{(bit_size + 7) / 8} bytes"
       end
 
@@ -1601,6 +1623,7 @@ module OpenC3
         item.default = part
         item.description = xtce_text(element['shortDescription']) if element['shortDescription']
       end
+      @previous_entry_end = xtce_entry_end(first_item.bit_offset, bit_size)
     end
 
     # The COSMOS names of the items an entry list defines from parameters and
@@ -1992,6 +2015,7 @@ module OpenC3
               end
             end
           end
+          @previous_entry_end = nil
           # The base ends with a terminated string, so nothing can come after it here either
           open_ended_name = @open_ended_names[base_packet]
           @open_ended_item = @current_packet.items[open_ended_name] if open_ended_name

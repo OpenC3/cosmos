@@ -2241,6 +2241,27 @@ module OpenC3
           expect(@pc.commands['DEMO']['CMD'].get_item('F').bit_offset).to eql 4
         end
 
+        it "measures previousEntry from the entry before it, not from the end of the packet" do
+          start = ->(bits) { %(<xtce:LocationInContainerInBits referenceLocation="containerStart"><xtce:FixedValue>#{bits}</xtce:FixedValue></xtce:LocationInContainerInBits>) }
+          previous = '<xtce:LocationInContainerInBits referenceLocation="previousEntry"><xtce:FixedValue>0</xtce:FixedValue></xtce:LocationInContainerInBits>'
+          arguments = '<xtce:Argument name="A" argumentTypeRef="A_Type"/><xtce:Argument name="B" argumentTypeRef="A_Type"/>'
+          entries = %(<xtce:ArgumentRefEntry argumentRef="A">#{start.call(24)}</xtce:ArgumentRefEntry>) +
+                    %(<xtce:ArgumentRefEntry argumentRef="B">#{start.call(0)}</xtce:ArgumentRefEntry>) +
+                    %(<xtce:FixedValueEntry name="F" binaryValue="AA" sizeInBits="8">#{previous}</xtce:FixedValueEntry>) +
+                    '<xtce:FixedValueEntry name="G" binaryValue="BB" sizeInBits="8"/>'
+          import_xtce(command(arg_type, arguments, entries))
+          packet = @pc.commands['DEMO']['CMD']
+          expect(packet.get_item('F').bit_offset).to eql 8
+          expect(packet.get_item('G').bit_offset).to eql 16
+          expect(packet.get_item('A').bit_offset).to eql 24
+        end
+
+        it "needs a binaryValue with enough bits for a FixedValueEntry of any size" do
+          expect do
+            import_xtce(command(arg_type, '', '<xtce:FixedValueEntry name="F" binaryValue="01" sizeInBits="16"/>'))
+          end.to raise_error(RuntimeError, /needs a binaryValue of at least 2 bytes/)
+        end
+
         it "doesn't give a FixedValueEntry the name of an argument after it" do
           import_xtce(command(arg_type, '<xtce:Argument name="FIXED_VALUE" argumentTypeRef="A_Type"/>',
                               '<xtce:FixedValueEntry binaryValue="AA" sizeInBits="8"/><xtce:ArgumentRefEntry argumentRef="FIXED_VALUE"/>'))
