@@ -333,6 +333,7 @@ import {
 } from '@openc3/js-common/services'
 import { useStore } from '@/plugins/store'
 import { TimeFilters } from '@/util'
+import { FrameBudgetQueue } from '@/util/frameBudgetQueue'
 import 'uplot/dist/uPlot.min.css'
 
 const DEFAULT_X_AXIS_ITEM = '__time'
@@ -515,8 +516,6 @@ export default {
       cable: new Cable(),
       subscription: null,
       needToUpdate: false,
-      pendingData: [],
-      processingRAF: null,
       scrollingRAF: null,
       realtimeXAxisAnchor: null,
       realtimeXAxisAnchorTime: null,
@@ -845,6 +844,13 @@ export default {
   },
   created() {
     this.api = new OpenC3Api()
+    // Created here rather than in data() so Vue doesn't make the buffered
+    // messages reactive. Each message is processed on an animation frame,
+    // or right away while the tab is hidden.
+    this.dataQueue = new FrameBudgetQueue(
+      (data) => this.processDataBatch(data),
+      { budgetMs: MAX_PROCESSING_MS },
+    )
     this.title = `Graph ${this.id}`
     for (const [index, item] of this.items.entries()) {
       this.data.push([]) // initialize the empty data arrays
@@ -1124,6 +1130,7 @@ export default {
       // Allow the charts to dynamically resize when the window resizes
       window.addEventListener('resize', this.resize)
     }
+    document.addEventListener('visibilitychange', this.visibilityChanged)
 
     if (this.playbackMode !== 'playback') {
       if (this.state !== 'stop') {
@@ -1137,8 +1144,17 @@ export default {
     this.stopGraph()
     this.cable.disconnect()
     window.removeEventListener('resize', this.resize)
+    document.removeEventListener('visibilitychange', this.visibilityChanged)
   },
   methods: {
+    visibilityChanged: function () {
+      // Animation frames stop while the tab is hidden, so a frame scheduled
+      // to process buffered data won't run. Process it now, later messages
+      // are processed as they arrive until the tab is shown again.
+      if (document.hidden) {
+        this.dataQueue.flush()
+      }
+    },
     setupPlaybackMode: function () {
       this.stopGraph()
       this.clearAllData()
@@ -1205,11 +1221,7 @@ export default {
     },
     stopGraph: function () {
       this.stopRealtimeScrolling()
-      if (this.processingRAF !== null) {
-        cancelAnimationFrame(this.processingRAF)
-        this.processingRAF = null
-      }
-      this.pendingData = []
+      this.dataQueue.clear()
       if (this.subscription) {
         this.subscription.unsubscribe()
         this.subscription = null
@@ -1247,7 +1259,7 @@ export default {
         return
       }
 
-      if (this.pendingData.length > 0 || this.processingRAF !== null) {
+      if (this.dataQueue.busy) {
         // Data is still being buffered or processed. updateGraphData() throttles
         // renders during bursts and processDataBatch mutates the arrays uPlot
         // holds, so leave both the data and the scale alone this frame.
@@ -1432,7 +1444,7 @@ export default {
       }
       // Throttle renders while still receiving/processing burst data
       // to avoid expensive re-renders every 200ms during historical data floods
-      if (this.pendingData.length > 0 || this.processingRAF !== null) {
+      if (this.dataQueue.busy) {
         if (performance.now() - this.lastRenderTime < 1000) {
           return
         }
@@ -1569,7 +1581,7 @@ export default {
         // so rebuild, which also resubscribes all the items with the new type.
         // removeItems only unsubscribes the graphed items so also drop a
         // custom x axis item or it keeps streaming with the old type.
-        this.pendingData = []
+        this.dataQueue.clear()
         // The realtime x axis anchor is a time in the old time type
         this.resetRealtimeXAxis()
         if (!this.xAxisIsDefault) {
@@ -2232,14 +2244,9 @@ export default {
         this.receivedNotice(data)
         return
       }
-      // Buffer incoming data and schedule processing via requestAnimationFrame
-      // to prevent blocking the main thread during historical data floods
-      this.pendingData.push(data)
-      if (this.processingRAF === null) {
-        this.processingRAF = requestAnimationFrame(() =>
-          this.processReceivedData(),
-        )
-      }
+      // Buffer incoming data and process it on animation frames to prevent
+      // blocking the main thread during historical data floods
+      this.dataQueue.push(data)
     },
     receivedNotice: function (notice) {
       // Ignore anything we don't understand so new notice types added on the
@@ -2280,29 +2287,6 @@ export default {
           count: count,
           emitted: now,
         })
-      }
-    },
-    // Drains the pendingData buffer in a time-boxed loop. Each call is
-    // triggered by a single requestAnimationFrame scheduled in received().
-    // When processing exceeds MAX_PROCESSING_MS we schedule another frame
-    // so the browser can paint and handle user input between batches.
-    processReceivedData: function () {
-      // The rAF that invoked us has already fired, so clear the handle
-      this.processingRAF = null
-      const startTime = performance.now()
-      while (this.pendingData.length > 0) {
-        const batch = this.pendingData.shift()
-        this.processDataBatch(batch)
-        // Yield to the browser if processing is taking too long
-        if (
-          performance.now() - startTime > MAX_PROCESSING_MS &&
-          this.pendingData.length > 0
-        ) {
-          this.processingRAF = requestAnimationFrame(() =>
-            this.processReceivedData(),
-          )
-          break
-        }
       }
     },
     processDataBatch: function (data) {
