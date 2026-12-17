@@ -67,12 +67,10 @@ export default {
           break
         }
         case 'HISTORY': {
-          let amount = Number.parseInt(
-            setting[1].slice(0, setting[1].length - 1),
-          )
+          let amount = Number.parseInt(setting[1].slice(0, -1))
           let key = null
           let multiplier = 1
-          switch (setting[1][setting[1].length - 1]) {
+          switch (setting[1].at(-1)) {
             case 'd':
               key = 'days'
               multiplier = 3600 * 24
