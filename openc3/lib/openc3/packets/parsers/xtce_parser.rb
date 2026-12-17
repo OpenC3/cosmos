@@ -86,11 +86,6 @@ module OpenC3
         definitions.reverse_each { |defined_at, value| return value if defined_at <= position }
         definitions[0][1]
       end
-
-      # How many definitions there are of a name
-      def count(name)
-        @definitions[name]&.length || 0
-      end
     end
 
     # Packet#define re-sorts all the items whenever one is defined out of order, which
@@ -159,6 +154,7 @@ module OpenC3
       # We have previously validated the file is a .xtce file in packet_config
       # The file is opened read-only and then immediately parsed by Nokogiri
       doc = File.open(filename) { |f| Nokogiri::XML(f, nil, nil, Nokogiri::XML::ParseOptions::STRICT | Nokogiri::XML::ParseOptions::NOBLANKS | Nokogiri::XML::ParseOptions::HUGE) }
+      count_type_names(doc.root)
       # Determine the @current_target_name
       xtce_process_element(doc.root)
       @current_target_name = target_name if target_name
@@ -188,6 +184,17 @@ module OpenC3
 
       @parsed_target_name = @current_target_name
       reset_processing_variables()
+    end
+
+    # How many types in the whole file have each name. Types are read in order, so a
+    # count of those read so far would miss a type of the same name later in the file.
+    def count_type_names(root)
+      @type_name_counts = Hash.new(0)
+      root.traverse do |node|
+        next unless node.element? && ['ParameterTypeSet', 'ArgumentTypeSet'].include?(node.parent&.name)
+
+        @type_name_counts[[argument_element?(node), node['name']]] += 1
+      end
     end
 
     # Add current packet into hash if it exists
@@ -243,6 +250,7 @@ module OpenC3
       @containers = {}
       @packet_elements = []
       @packet_elements_by_name = {}
+      @type_name_counts = Hash.new(0)
       @building_packets = false
       @position = 0
       @ignored_elements = {}
@@ -307,7 +315,7 @@ module OpenC3
           # SpaceSystem. Definitions are kept by name alone, so the reference can only be
           # resolved when exactly one type has that name.
           base_name = element['baseType'].to_s.split('/')[-1]
-          if types.count(base_name) > 1
+          if @type_name_counts[[argument_element?(element), base_name]] > 1
             xtce_unsupported(element, "the qualified baseType #{element['baseType']}, since more than one type is named #{base_name}")
           end
           base = types.find(base_name, @position)
@@ -1073,9 +1081,12 @@ module OpenC3
     end
 
     # Whether a size computed from a decimal slope is a whole number, allowing for
-    # rounding in the last few digits
+    # rounding in the last few digits. Past 2**53 a float can't hold a fraction, so it
+    # can't show that the size was a whole number.
     def xtce_whole?(value)
-      (value - value.round).abs <= (1e-9 * [1.0, value.abs].max)
+      return false unless value.abs < 2**53
+
+      (value - value.round).abs <= (16 * Float::EPSILON * [1.0, value.abs].max)
     end
 
     # An array's element count from its DimensionList. COSMOS arrays have one
@@ -1314,6 +1325,9 @@ module OpenC3
       # file, so a converted file would check them. Leave them out instead.
       if xtce_boolean(default_alarm['disabled'], false)
         xtce_warn("#{xtce_context(element)}: COSMOS can't keep state colors disabled in a definition file, so the disabled EnumerationAlarmList is ignored")
+        # Including any colors the type got from its baseType
+        @current_type.state_colors = nil
+        @current_type.default_state_color = nil
         return
       end
       # COSMOS changes a state's color on the first sample in that state
@@ -2007,6 +2021,10 @@ module OpenC3
                 @current_packet.get_item(item.name)
               rescue
                 # Item hasn't already been added so define it
+                if @open_ended_item
+                  raise "#{xtce_context(element)}: #{@open_ended_item.name} has no size, only a termination character, which COSMOS can only read at the end of a packet"
+                end
+
                 cloned_item = item.clone
                 @current_packet.define(cloned_item)
                 @item_kinds[cloned_item] = @item_kinds[item] if @item_kinds[item]

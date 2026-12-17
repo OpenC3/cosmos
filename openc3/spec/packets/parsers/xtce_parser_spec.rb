@@ -2198,6 +2198,71 @@ module OpenC3
         end.to raise_error(RuntimeError, %r{qualified baseType /DEMO/BASE_Type, since more than one type is named BASE_Type})
       end
 
+      it "doesn't resolve a qualified baseType when a type of the same name comes later in the file" do
+        types = <<~XTCE
+          <xtce:IntegerParameterType name="BASE_Type"><xtce:IntegerDataEncoding sizeInBits="8"/></xtce:IntegerParameterType>
+          <xtce:IntegerParameterType name="VALUE_Type" baseType="/DEMO/OTHER/BASE_Type"/>
+        XTCE
+        other = <<~XTCE
+          <xtce:SpaceSystem name="OTHER">
+            <xtce:TelemetryMetaData>
+              <xtce:ParameterTypeSet>
+                <xtce:IntegerParameterType name="BASE_Type"><xtce:IntegerDataEncoding sizeInBits="16"/></xtce:IntegerParameterType>
+              </xtce:ParameterTypeSet>
+            </xtce:TelemetryMetaData>
+          </xtce:SpaceSystem>
+        XTCE
+        expect do
+          import_xtce(telemetry(u8_type + types, parameter('LEN', 'U8_Type') + parameter('VALUE', 'VALUE_Type'), entry('LEN') + entry('VALUE')) + other)
+        end.to raise_error(RuntimeError, %r{qualified baseType /DEMO/OTHER/BASE_Type, since more than one type is named BASE_Type})
+      end
+
+      it "doesn't let a ContainerRefEntry add entries after a terminated string" do
+        string = '<xtce:StringParameterType name="STR_Type"><xtce:StringDataEncoding><xtce:Variable maxSizeInBits="800"><xtce:TerminationChar>00</xtce:TerminationChar></xtce:Variable></xtce:StringDataEncoding></xtce:StringParameterType>'
+        body = <<~XTCE
+          <xtce:TelemetryMetaData>
+            <xtce:ParameterTypeSet>#{u8_type}#{string}</xtce:ParameterTypeSet>
+            <xtce:ParameterSet>#{parameter('STR', 'STR_Type')}#{parameter('AFTER', 'U8_Type')}</xtce:ParameterSet>
+            <xtce:ContainerSet>
+              <xtce:SequenceContainer name="BASE" abstract="true">
+                <xtce:EntryList>#{entry('STR')}</xtce:EntryList>
+              </xtce:SequenceContainer>
+              <xtce:SequenceContainer name="MORE" abstract="true">
+                <xtce:EntryList>#{entry('AFTER')}</xtce:EntryList>
+              </xtce:SequenceContainer>
+              <xtce:SequenceContainer name="PKT">
+                <xtce:EntryList><xtce:ContainerRefEntry containerRef="MORE"/></xtce:EntryList>
+                <xtce:BaseContainer containerRef="BASE"/>
+              </xtce:SequenceContainer>
+            </xtce:ContainerSet>
+          </xtce:TelemetryMetaData>
+        XTCE
+        expect { import_xtce(body) }.to raise_error(RuntimeError, /STR has no size, only a termination character/)
+      end
+
+      it "doesn't round a slope that is a fraction of a bit away from a whole number" do
+        binary = '<xtce:BinaryParameterType name="VALUE_Type"><xtce:BinaryDataEncoding><xtce:SizeInBits><xtce:DynamicValue>' \
+                 '<xtce:ParameterInstanceRef parameterRef="LEN"/><xtce:LinearAdjustment slope="1000000000.5"/>' \
+                 '</xtce:DynamicValue></xtce:SizeInBits></xtce:BinaryDataEncoding></xtce:BinaryParameterType>'
+        expect { import_value(binary) }.to raise_error(RuntimeError, /whole number of bits per count/)
+      end
+
+      it "clears the state colors a type inherits when its own enumeration alarms are disabled" do
+        enumerated = lambda do |name, base, alarm_attributes|
+          <<~XTCE
+            <xtce:EnumeratedParameterType name="#{name}" #{base}>
+              <xtce:IntegerDataEncoding sizeInBits="8"/>
+              <xtce:EnumerationList><xtce:Enumeration value="0" label="OK"/><xtce:Enumeration value="1" label="FIRE"/></xtce:EnumerationList>
+              <xtce:DefaultAlarm #{alarm_attributes} defaultAlarmLevel="warning">
+                <xtce:EnumerationAlarmList><xtce:EnumerationAlarm alarmLevel="critical" enumerationLabel="FIRE"/></xtce:EnumerationAlarmList>
+              </xtce:DefaultAlarm>
+            </xtce:EnumeratedParameterType>
+          XTCE
+        end
+        item = import_value(enumerated.call('BASE_Type', '', '') + enumerated.call('VALUE_Type', 'baseType="BASE_Type"', 'disabled="true"')).get_item('VALUE')
+        expect(item.state_colors).to be_nil
+      end
+
       describe "commands" do
         def arg_type(name = 'A_Type', attributes = '')
           %(<xtce:IntegerArgumentType name="#{name}" #{attributes}><xtce:IntegerDataEncoding sizeInBits="8"/></xtce:IntegerArgumentType>)
