@@ -2512,7 +2512,7 @@ export default {
               this.filename = response.data.filename
               this.tryLoadSuites(response)
               this.initScriptStart()
-              this.scriptStart(id)
+              void this.scriptStart(id)
               // Show the state we just fetched rather than waiting on the first
               // channel event. A script paused at an error or a prompt only
               // republishes its state about once a second, and a script that is
@@ -2525,7 +2525,7 @@ export default {
                 title: `Script ${id} has already completed`,
                 body: 'Check the Completed Scripts below ...',
               })
-              this.scriptComplete()
+              void this.scriptComplete()
               this.showScripts = true
             }
           } else {
@@ -2539,7 +2539,7 @@ export default {
             title: `Running Script ${id} not found`,
             body: 'Check the Completed Scripts below ...',
           })
-          this.scriptComplete()
+          void this.scriptComplete()
           this.showScripts = true
         })
     },
@@ -2594,7 +2594,7 @@ export default {
     },
     executeRange: function (start_row, end_row = null) {
       if (!this.scriptActive) {
-        this.start(null, null, start_row, end_row)
+        void this.start(null, null, start_row, end_row)
       } else if (this.liveScriptId) {
         const args = [this.filenameSelect, start_row]
         if (end_row !== null) {
@@ -2694,7 +2694,7 @@ export default {
     },
     suiteRunnerButton(event) {
       if (this.startOrGoButton === START) {
-        this.start(event, 'suiteRunner')
+        void this.start(event, 'suiteRunner')
       } else {
         this.go(event, 'suiteRunner')
       }
@@ -2706,7 +2706,7 @@ export default {
         event.key?.toLowerCase() === 'o'
       ) {
         event.preventDefault() // Don't open the browser's file picker
-        if (!this.scriptActive) this.openFileWithConfirm()
+        if (!this.scriptActive) void this.openFileWithConfirm()
         return
       }
       // Don't ever save if running or readonly
@@ -2873,7 +2873,7 @@ export default {
             // a resumed session doesn't re-run it. Re-seed from the script's
             // status so the display can't be left showing a stale state.
             if (data?.reconnected) {
-              self.refreshScriptStatus()
+              void self.refreshScriptStatus()
             }
           },
           received: (data) => this.received(data),
@@ -2907,7 +2907,7 @@ export default {
         state: data.state,
       })
       if (TERMINAL_STATES.has(data.state)) {
-        this.scriptComplete()
+        void this.scriptComplete()
       }
     },
     async refreshScriptStatus() {
@@ -3042,14 +3042,14 @@ export default {
       }
       Api.post(url, { data })
         .then((response) => {
-          this.scriptStart(response.data)
+          void this.scriptStart(response.data)
         })
         .catch((error) => {
           // The script never started, so no event will replace the
           // 'Connecting...' set by initScriptStart(). The axios interceptor
           // shows the reason in the error banner.
           this.state = 'start failed'
-          this.scriptComplete()
+          void this.scriptComplete()
         })
     },
     go() {
@@ -3390,7 +3390,7 @@ export default {
               // loop run on against a half-torn-down session.
               terminated = true
               this.removeAllMarkers()
-              this.scriptComplete()
+              void this.scriptComplete()
               break
             case 'step':
               this.showDebug = true
@@ -4721,7 +4721,7 @@ export default {
       this.releaseLock({ keepalive: true })
     },
     onVersionRestored: function () {
-      this.reloadFile()
+      void this.reloadFile()
     },
     screenId(id) {
       return 'scriptRunnerScreen' + id
