@@ -2321,6 +2321,13 @@ module OpenC3
           expect(packet.get_item('A').bit_offset).to eql 24
         end
 
+        it "fails on a referenceLocation the schema doesn't have" do
+          location = '<xtce:LocationInContainerInBits referenceLocation="middle"><xtce:FixedValue>0</xtce:FixedValue></xtce:LocationInContainerInBits>'
+          expect do
+            import_xtce(command(arg_type, '<xtce:Argument name="A" argumentTypeRef="A_Type"/>', %(<xtce:ArgumentRefEntry argumentRef="A">#{location}</xtce:ArgumentRefEntry>)), validate: false)
+          end.to raise_error(RuntimeError, /unknown referenceLocation middle/)
+        end
+
         it "needs a binaryValue with enough bits for a FixedValueEntry of any size" do
           expect do
             import_xtce(command(arg_type, '', '<xtce:FixedValueEntry name="F" binaryValue="01" sizeInBits="16"/>'))

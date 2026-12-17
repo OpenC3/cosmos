@@ -1547,6 +1547,8 @@ module OpenC3
           item = @current_packet.define_item(item_name, xtce_previous_entry_end + bit_offset, bit_size, data_type, array_bit_size, endianness)
         when 'nextEntry'
           raise 'nextEntry is not supported'
+        else
+          raise "#{xtce_context(element)}: unknown referenceLocation #{reference_location}"
         end
       elsif @previous_entry_end && @previous_entry_end != @current_packet.defined_length_bits
         # Entries placed out of order, so the previous entry isn't the last one in the packet
