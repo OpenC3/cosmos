@@ -682,6 +682,11 @@ module OpenC3
       tf.puts "<xtce:SpaceSystem xmlns:xtce=\"http://www.omg.org/spec/XTCE/20250214\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" name=\"TGT1\" xsi:schemaLocation=\"http://www.omg.org/spec/XTCE/20250214 https://www.omg.org/spec/XTCE/20250214/SpaceSystem.xsd\">"
       tf.puts "  <xtce:TelemetryMetaData>"
       tf.puts "    <xtce:ParameterTypeSet>"
+      tf.puts "<!--TODO: "
+      tf.puts "	<xtce:AbsoluteTimeParameterType name=\"PACKET_TIME_Type\">"
+      tf.puts "		<TODO/>"
+      tf.puts "	</xtce:AbsoluteTimeParameterType>"
+      tf.puts "-->"
       tf.puts "<xtce:IntegerParameterType name=\"ID_Type\" shortDescription=\"Integer Item\" signed=\"true\"><xtce:UnitSet/><xtce:IntegerDataEncoding sizeInBits=\"16\" encoding=\"twosComplement\" byteOrder=\"leastSignificantByteFirst\"/></xtce:IntegerParameterType></xtce:ParameterTypeSet>"
       tf.puts "    <xtce:ParameterSet>"
       tf.puts "<!-- TODO: "
@@ -2183,6 +2188,7 @@ module OpenC3
               expect(other.restricted).to eql packet.restricted
               packet.sorted_items.each do |item|
                 next if Packet::RESERVED_ITEM_NAMES.include?(item.name)
+
                 # A shared ID parameter's range covers every command's ID value
                 if item.name == 'OP'
                   expect(other.get_item('OP').range).to eql 1..2
@@ -2491,9 +2497,15 @@ module OpenC3
           assert_xtce_schema_valid(xml_path)
           doc = Nokogiri::XML(File.read(xml_path))
           doc.remove_namespaces!
+          # The Parameter a packet's entry names, and the Parameter its time association names
+          entry_of = ->(packet, prefix) { doc.at_xpath("//SequenceContainer[@name='#{packet}']//ParameterRefEntry[starts-with(@parameterRef, '#{prefix}')]")['parameterRef'] }
           time_of = ->(name) { doc.at_xpath("//Parameter[@name='#{name}']//TimeAssociation")&.[]('parameterRef') }
           # SAME needs a Parameter for each packet, since each has its own time
-          expect([time_of.call('SAME'), time_of.call('SAME_2')]).to contain_exactly('TIME', 'TIME_2')
+          ['PKT1', 'PKT2'].each do |packet|
+            same = entry_of.call(packet, 'SAME')
+            expect(time_of.call(same)).to eql(entry_of.call(packet, 'TIME')), packet
+          end
+          expect(entry_of.call('PKT1', 'SAME')).not_to eql entry_of.call('PKT2', 'SAME')
           expect(time_of.call('OTHER')).to be_nil
         end
 
@@ -2534,6 +2546,135 @@ module OpenC3
           xml = File.read(xml_path)
           expect(xml).to include('<!-- COSMOS BOOL item FLAG- -A has no binary encoding and is not exported -->')
           expect(xml).to include('<!-- COSMOS STRING item TEXT- - -RAW can be longer than the largest maxSizeInBits XTCE allows -->')
+        end
+
+        # Exports config with time_item as each packet's time, and returns the XML
+        def export_with_time(config, time_item)
+          tf = Tempfile.new('unittest')
+          tf.puts config
+          tf.close
+          @pc.process_file(tf.path, "TGT1")
+          tf.unlink
+          @pc.to_xtce(spec_install, time_item)
+          assert_xtce_schema_valid(xml_path)
+          File.read(xml_path)
+        end
+
+        it "associates no time with a time item that has no binary encoding" do
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n) +
+                   %(  APPEND_ITEM FLAG 8 BOOL "flag"\n) +
+                   %(  APPEND_ITEM VAL 8 UINT "value"\n)
+          xml = export_with_time(config, 'FLAG')
+          expect(xml).not_to include('TimeAssociation')
+        end
+
+        it "keeps the comment for a DERIVED item valid when its name has two hyphens in a row" do
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n) +
+                   %(  APPEND_ITEM VAL 8 UINT "value"\n) +
+                   %(  ITEM A--B 0 0 DERIVED "derived -- item"\n)
+          xml = export_with_time(config, 'PACKET_TIME')
+          expect(xml).to include('A- -B_Type')
+          expect(xml).to include('derived - - item')
+        end
+
+        it "compares a calibrated telemetry ID by its raw value" do
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n) +
+                   %(  APPEND_ID_ITEM ID 8 UINT 7 "id"\n) +
+                   %(    POLY_READ_CONVERSION 100 1\n) +
+                   %(  APPEND_ITEM VAL 8 UINT "value"\n)
+          imported = export_and_import(config)
+          expect(File.read(xml_path)).to include('<xtce:Comparison parameterRef="ID" value="7" useCalibratedValue="false"/>')
+          expect(imported.telemetry['TGT1']['PKT'].get_item('ID').id_value).to eql 7
+        end
+
+        it "writes segments with the same lower bound as COSMOS AncillaryData" do
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n) +
+                   %(  APPEND_ITEM TEMP 16 UINT "temp"\n) +
+                   %(    SEG_POLY_READ_CONVERSION 10 1\n) +
+                   %(    SEG_POLY_READ_CONVERSION 10 2\n) +
+                   %(    SEG_POLY_READ_CONVERSION 0 5\n)
+          imported = export_and_import(config)
+          xml = File.read(xml_path)
+          expect(xml).not_to include('ContextCalibratorList')
+          expect(xml).to include('<xtce:AncillaryData name="COSMOS">SEG_POLY_READ_CONVERSION 0.0 5</xtce:AncillaryData>')
+          packet = @pc.telemetry['TGT1']['PKT']
+          other = imported.telemetry['TGT1']['PKT']
+          [5, 20].each do |raw|
+            packet.write('TEMP', raw, :RAW)
+            other.write('TEMP', raw, :RAW)
+            expect(other.read('TEMP')).to eql packet.read('TEMP')
+          end
+        end
+
+        it "keeps the color of a state for any other value as COSMOS AncillaryData" do
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n) +
+                   %(  APPEND_ITEM MODE 8 UINT "mode"\n) +
+                   %(    STATE SAFE 0 GREEN\n) +
+                   %(    STATE UNKNOWN ANY RED\n) +
+                   %(  APPEND_ITEM OTHER 8 UINT "other"\n) +
+                   %(    STATE ON 1\n) +
+                   %(    STATE ELSE ANY YELLOW\n)
+          imported = export_and_import(config)
+          xml = File.read(xml_path)
+          # XTCE has no enumeration for any other value, so no alarm can name it
+          expect(xml).to include('<xtce:EnumerationAlarm alarmLevel="normal" enumerationLabel="SAFE"/>')
+          expect(xml).not_to include('enumerationLabel="UNKNOWN"')
+          expect(xml).not_to include('enumerationLabel="ELSE"')
+          expect(xml).to include('<xtce:AncillaryData name="COSMOS">STATE UNKNOWN ANY RED</xtce:AncillaryData>')
+          mode = imported.telemetry['TGT1']['PKT'].get_item('MODE')
+          expect(mode.states).to eql({ 'SAFE' => 0, 'UNKNOWN' => 'ANY' })
+          expect(mode.state_colors).to eql({ SAFE: :GREEN, UNKNOWN: :RED }.transform_keys(&:to_s))
+          other = imported.telemetry['TGT1']['PKT'].get_item('OTHER')
+          expect(other.states).to eql({ 'ON' => 1, 'ELSE' => 'ANY' })
+          expect(other.state_colors).to eql({ 'ELSE' => :YELLOW })
+        end
+
+        it "shares a variable sized item's type only when its length is the same Parameter" do
+          # Each LEN is after its DATA, so it has no Parameter name yet when DATA is compared
+          config = %(TELEMETRY TGT1 PKT1 BIG_ENDIAN "one"\n) +
+                   %(  ITEM LEN -8 8 UINT "byte count"\n) +
+                   %(  ITEM DATA 0 0 BLOCK "data"\n) +
+                   %(    VARIABLE_BIT_SIZE LEN\n) +
+                   %(TELEMETRY TGT1 PKT2 BIG_ENDIAN "two"\n) +
+                   %(  ITEM LEN -16 16 UINT "byte count"\n) +
+                   %(  ITEM DATA 0 0 BLOCK "data"\n) +
+                   %(    VARIABLE_BIT_SIZE LEN\n)
+          export_with_time(config, 'PACKET_TIME')
+          doc = Nokogiri::XML(File.read(xml_path))
+          doc.remove_namespaces!
+          length_of = lambda do |container|
+            data = doc.at_xpath("//SequenceContainer[@name='#{container}']//ParameterRefEntry[starts-with(@parameterRef, 'DATA')]")['parameterRef']
+            len = doc.at_xpath("//SequenceContainer[@name='#{container}']//ParameterRefEntry[starts-with(@parameterRef, 'LEN')]")['parameterRef']
+            type = doc.at_xpath("//Parameter[@name='#{data}']")['parameterTypeRef']
+            [doc.at_xpath("//BinaryParameterType[@name='#{type}']//ParameterInstanceRef")['parameterRef'], len]
+          end
+          ['PKT1', 'PKT2'].each do |container|
+            data_length, length = length_of.call(container)
+            expect(data_length).to eql(length), container
+          end
+        end
+
+        it "places an entry after a variable sized one from the entry before it" do
+          config = %(TELEMETRY TGT1 PKT BIG_ENDIAN "gap"\n) +
+                   %(  APPEND_ITEM LEN 8 UINT "byte count"\n) +
+                   %(  APPEND_ITEM DATA 0 BLOCK "data"\n) +
+                   %(    VARIABLE_BIT_SIZE LEN\n) +
+                   %(  ITEM TAIL 24 8 UINT "tail"\n)
+          imported = export_and_import(config)
+          doc = Nokogiri::XML(File.read(xml_path))
+          doc.remove_namespaces!
+          location = ->(name) { doc.at_xpath("//ParameterRefEntry[@parameterRef='#{name}']/LocationInContainerInBits") }
+          # LEN doesn't move, and TAIL moves with DATA, 16 bits after it
+          expect(location.call('LEN')['referenceLocation']).to eql 'containerStart'
+          expect(location.call('TAIL')['referenceLocation']).to eql 'previousEntry'
+          expect(location.call('TAIL').at_xpath('FixedValue').text).to eql '16'
+          buffer = "\x02\x0A\x0B\x00\x00\x2A"
+          packet = @pc.telemetry['TGT1']['PKT']
+          other = imported.telemetry['TGT1']['PKT']
+          packet.buffer = buffer
+          other.buffer = buffer
+          expect(packet.read('TAIL')).to eql 42
+          expect(other.read('TAIL')).to eql 42
         end
 
         it "bounds a variable string by its largest size over every length" do

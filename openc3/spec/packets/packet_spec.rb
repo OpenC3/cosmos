@@ -36,6 +36,23 @@ module OpenC3
       end
     end
 
+    describe "packed?" do
+      it "is true when each item starts where the one before it ends" do
+        pkt = Packet.new("TGT", "PKT")
+        pkt.append_item("LEN", 8, :UINT)
+        pkt.append_item("VALUE", 16, :UINT)
+        expect(pkt.packed?).to be true
+      end
+
+      it "is false when an item after a zero sized item doesn't start where it does" do
+        pkt = Packet.new("TGT", "PKT")
+        pkt.append_item("LEN", 8, :UINT)
+        pkt.append_item("DATA", 0, :BLOCK)
+        pkt.define_item("TAIL", 24, 8, :UINT)
+        expect(pkt.packed?).to be false
+      end
+    end
+
     describe "template=" do
       it "sets the template" do
         p = Packet.new("tgt", "pkt")

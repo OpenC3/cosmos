@@ -95,6 +95,8 @@ class XtceConverter:
     # Data types only accessors like JSON and CBOR read. They have no binary encoding,
     # so XTCE can't describe them and the export leaves them out.
     NON_BINARY_DATA_TYPES = ("BOOL", "OBJECT", "ARRAY", "ANY")
+    # The COSMOS state value for any value no other state has
+    ANY_STATE = "ANY"
 
     # AncillaryData with this name holds a COSMOS keyword line that XTCE has no element
     # for. The COSMOS XTCE importer applies it.
@@ -216,7 +218,11 @@ class XtceConverter:
             return None
         if "%" in prefix or "%" in suffix:
             return None
-        if str(number_format.get("showThousandsGrouping", "")) == "true":
+        # A line break would split the FORMAT_STRING line of a definition file
+        if any(char in prefix or char in suffix for char in "\r\n"):
+            return None
+        # xs:boolean is true or 1
+        if str(number_format.get("showThousandsGrouping", "")).strip() in ("true", "1"):
             return None
         if number_format.get("maximumIntegerDigits"):
             return None
@@ -262,6 +268,11 @@ class XtceConverter:
 
         Returns:
             The converter, which has written one XTCE file per target.
+
+        Raises:
+            RuntimeError: A packet is identified by an item with no binary encoding,
+                which XTCE can't compare. The export stops rather than leaving the
+                packet out.
         """
         return cls(commands, telemetry, output_dir)
 
@@ -274,6 +285,11 @@ class XtceConverter:
             commands: Command packets by target name, then packet name.
             telemetry: Telemetry packets by target name, then packet name.
             output_dir: Directory to write the XTCE files to.
+
+        Raises:
+            RuntimeError: A packet is identified by an item with no binary encoding,
+                which XTCE can't compare. The export stops rather than leaving the
+                packet out, and the target's previous XTCE file is kept.
         """
         os.makedirs(output_dir, exist_ok=True)
 
@@ -296,10 +312,6 @@ class XtceConverter:
             target_dir = os.path.join(output_dir, target_name, "cmd_tlm")
             os.makedirs(target_dir, exist_ok=True)
             filename = os.path.join(target_dir, f"{target_name.lower()}.xtce")
-
-            # Remove existing file if it exists
-            if os.path.exists(filename):
-                os.remove(filename)
 
             # Create the XTCE file for this target
             self._create_xtce_file(filename, target_name, commands, telemetry)
@@ -340,6 +352,11 @@ class XtceConverter:
             target_name: Name of the target.
             commands: Command packets by target name, then packet name.
             telemetry: Telemetry packets by target name, then packet name.
+
+        Raises:
+            RuntimeError: A packet is identified by an item with no binary encoding,
+                which XTCE can't compare. The export stops before the previous file
+                is removed.
         """
         # The packet each item is in, for finding a variable sized item's length item
         self._item_packets: dict[int, Any] = {}
@@ -351,6 +368,10 @@ class XtceConverter:
             id(item) for packet in commands.get(target_name, {}).values() for item in packet.sorted_items
         }
         self._assign_names(telemetry.get(target_name, {}), commands.get(target_name, {}))
+
+        # Names are assigned, which checks the ID items, so the export can go ahead
+        if os.path.exists(filename):
+            os.remove(filename)
 
         # Create root element with namespaces
         nsmap = {
@@ -391,6 +412,11 @@ class XtceConverter:
         Args:
             telemetry_packets: The target's telemetry packets by name.
             command_packets: The target's command packets by name.
+
+        Raises:
+            RuntimeError: A packet is identified by an item with no binary encoding,
+                which XTCE can't compare. It propagates and stops the export rather
+                than skipping the packet.
         """
         for packet in [*telemetry_packets.values(), *command_packets.values()]:
             for item in packet.id_items or []:
@@ -515,8 +541,9 @@ class XtceConverter:
                 for item in packet.id_items:
                     comparison_attrs = {"parameterRef": self._param_names[id(item)], "value": str(item.id_value)}
                     # The value is the raw ID value. useCalibratedValue defaults to true, which
-                    # makes the value a state name for an enumerated parameter.
-                    if item.states:
+                    # makes the value a state name for an enumerated parameter, and a
+                    # calibrated value for one with a calibrator.
+                    if item.states or item.read_conversion or item.write_conversion:
                         comparison_attrs["useCalibratedValue"] = "false"
                     etree.SubElement(
                         comparison_list,
@@ -705,7 +732,36 @@ class XtceConverter:
         Returns:
             True if their types are written the same way.
         """
-        return self._type_signature(item) == self._type_signature(other)
+        if self._type_signature(item) != self._type_signature(other):
+            return False
+        # A length item after the item has no Parameter name yet, so the signatures can
+        # name lengths that end up with different Parameters. The types are the same
+        # only when the lengths share a Parameter.
+        length = self._length_item(item)
+        other_length = self._length_item(other)
+        if length is None and other_length is None:
+            return True
+        return (
+            length is not None
+            and other_length is not None
+            and length.name == other_length.name
+            and self._same_definition(length, other_length)
+        )
+
+    def _length_item(self, item: Any) -> Any:
+        """The item a variable sized item's size comes from, in its packet.
+
+        Args:
+            item: Packet item.
+
+        Returns:
+            The length item, or None if the item isn't variable sized or its packet
+            doesn't have it.
+        """
+        if not item.variable_bit_size:
+            return None
+        packet = self._item_packets.get(id(item))
+        return packet.items.get(item.variable_bit_size["length_item_name"]) if packet else None
 
     def _type_signature(self, item: Any) -> bytes:
         """The XML of an item's parameter type, under a placeholder name.
@@ -751,6 +807,8 @@ class XtceConverter:
         # packed is a method on Packet, not a property, so it must be called.
         # Unpacked packets need an explicit LocationInContainerInBits per entry.
         packed = packet.packed()
+        # The entry before this one, while COSMOS moves this one by a variable size
+        previous = None
         for item in packet.sorted_items:
             if item.data_type == "DERIVED":
                 continue
@@ -775,7 +833,7 @@ class XtceConverter:
                     attrib={f"{type_name.lower()}Ref": reference},
                 )
                 if not packed:
-                    self._set_fixed_value(array_ref, item)
+                    self._set_location(array_ref, item, previous)
 
                 self._to_xtce_dimension_list(item, type_name, array_ref)
             else:
@@ -793,7 +851,47 @@ class XtceConverter:
                         f"{{{self.XTCE_NAMESPACE}}}{type_name}RefEntry",
                         attrib=ref_attrs,
                     )
-                    self._set_fixed_value(ref_entry, item)
+                    self._set_location(ref_entry, item, previous)
+            if previous is not None or self._moved_by_size(item):
+                previous = item
+
+    @staticmethod
+    def _moved_by_size(item: Any) -> bool:
+        """Whether COSMOS moves the entries after an item by the item's size.
+
+        Args:
+            item: Packet item.
+
+        Returns:
+            True for a variable sized item that isn't placed from the end of the packet.
+        """
+        return bool(item.variable_bit_size) and item.original_bit_offset >= 0 and item.parent_item is None
+
+    def _set_location(self, parent: etree._Element, item: Any, previous: Any) -> None:
+        """Add where an entry is.
+
+        After a variable sized entry COSMOS moves an entry by that entry's size, so it
+        is placed from the end of the entry before it, which XTCE moves the same way.
+
+        Args:
+            parent: The entry element.
+            item: Packet item.
+            previous: The entry before it, once an entry before it is variable sized.
+        """
+        if previous is None or item.original_bit_offset < 0:
+            self._set_fixed_value(parent, item)
+            return
+        previous_size = (
+            previous.original_array_size if previous.original_array_size is not None else previous.original_bit_size
+        )
+        location = etree.SubElement(
+            parent,
+            f"{{{self.XTCE_NAMESPACE}}}LocationInContainerInBits",
+            attrib={"referenceLocation": "previousEntry"},
+        )
+        etree.SubElement(location, f"{{{self.XTCE_NAMESPACE}}}FixedValue").text = str(
+            item.original_bit_offset - (previous.original_bit_offset + previous_size)
+        )
 
     def _set_fixed_value(self, parent, item):
         """Set fixed value location for an item
@@ -943,7 +1041,7 @@ class XtceConverter:
             self._to_xtce_endianness(item, enum_encoding)
             enum_list = etree.SubElement(enum_type, f"{{{self.XTCE_NAMESPACE}}}EnumerationList")
             for state_name, state_value in item.states.items():
-                if state_value == "ANY":  # Skip special OpenC3 state
+                if state_value == self.ANY_STATE:  # Skip special OpenC3 state
                     continue
                 etree.SubElement(
                     enum_list,
@@ -1264,10 +1362,13 @@ class XtceConverter:
         conversion = item.read_conversion or item.write_conversion
         if type(conversion) is PolynomialConversion:
             return conversion
+        # XTCE uses the first context that matches, so it can't say which of two segments
+        # with the same lower bound COSMOS uses, and those stay COSMOS AncillaryData
         if (
             type(conversion) is SegmentedPolynomialConversion
             and param_or_arg == "Parameter"
             and item.read_conversion is conversion
+            and len({segment.lower_bound for segment in conversion.segments}) == len(conversion.segments)
         ):
             return conversion
         return None
@@ -1409,9 +1510,18 @@ class XtceConverter:
         """
         if not item.state_colors:
             return
+        # A state for any other value has no enumeration for an alarm to name, so it is
+        # COSMOS AncillaryData
+        colors = {
+            state_name: color
+            for state_name, color in item.state_colors.items()
+            if item.states.get(state_name) != self.ANY_STATE
+        }
+        if not colors:
+            return
         alarm = etree.SubElement(parent, f"{{{self.XTCE_NAMESPACE}}}DefaultAlarm", attrib=self._alarm_attributes(item))
         alarm_list = etree.SubElement(alarm, f"{{{self.XTCE_NAMESPACE}}}EnumerationAlarmList")
-        for state_name, color in item.state_colors.items():
+        for state_name, color in colors.items():
             etree.SubElement(
                 alarm_list,
                 f"{{{self.XTCE_NAMESPACE}}}EnumerationAlarm",
@@ -1558,9 +1668,24 @@ class XtceConverter:
             for segment in conversion.segments:
                 coeffs = " ".join(str(coeff) for coeff in segment.coeffs)
                 lines.append(f"SEG_POLY_{read_or_write}_CONVERSION {segment.lower_bound} {coeffs}")
-        if item.states and (item.hazardous or item.messages_disabled):
+        if item.states:
             for state_name, state_value in item.states.items():
-                if item.hazardous and state_name in item.hazardous:
+                if state_value == self.ANY_STATE:
+                    # XTCE has no enumeration for any other value
+                    line = f"STATE {self._config_quote(state_name)} {state_value}"
+                    if param_or_arg == "Parameter":
+                        color = (item.state_colors or {}).get(state_name)
+                        if color:
+                            line += f" {color}"
+                    elif item.hazardous and state_name in item.hazardous:
+                        line += " HAZARDOUS"
+                        description = item.hazardous[state_name]
+                        if description:
+                            line += f" {self._config_quote(description)}"
+                    elif item.messages_disabled and item.messages_disabled.get(state_name):
+                        line += " DISABLE_MESSAGES"
+                    lines.append(line)
+                elif item.hazardous and state_name in item.hazardous:
                     line = f"STATE {self._config_quote(state_name)} {self._config_quote(state_value)} HAZARDOUS"
                     description = item.hazardous[state_name]
                     if description:

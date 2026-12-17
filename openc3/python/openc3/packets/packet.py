@@ -394,7 +394,8 @@ class Packet(Structure):
     def packed(self):
         expected_next_offset = None
         for item in self.sorted_items:
-            if expected_next_offset and item.bit_offset != expected_next_offset:
+            # An offset of 0, after an item with no size, is still checked
+            if expected_next_offset is not None and item.bit_offset != expected_next_offset:
                 return False
             expected_next_offset = Packet.next_bit_offset(item)
         return True

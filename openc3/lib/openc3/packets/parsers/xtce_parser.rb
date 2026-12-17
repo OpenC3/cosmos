@@ -178,6 +178,8 @@ module OpenC3
         @telemetry[@current_target_name].delete_if { |packet_name, packet| packet.abstract }
       end
 
+      add_limits_sets()
+
       # Reverse order of packets for the target so ids work correctly
       XtceParser.reverse_packet_order(@current_target_name, @commands)
       XtceParser.reverse_packet_order(@current_target_name, @telemetry)
@@ -1069,6 +1071,10 @@ module OpenC3
         raise "#{dynamic[:context]}: the size comes from #{dynamic[:kind]} #{dynamic[:ref]}, which COSMOS needs in the same packet, " \
               "but #{length_item.name} in this packet is #{(kind == :fixed) ? 'a FixedValueEntry' : "an #{kind}"}"
       end
+      # COSMOS reads the length item's converted value, which states turn into a name
+      if length_item.states
+        raise "#{dynamic[:context]}: COSMOS can't size an item by #{length_item.name}, whose states turn its value into a name"
+      end
       if !dynamic[:use_calibrated] && (length_item.read_conversion || length_item.write_conversion)
         raise "#{dynamic[:context]}: COSMOS sizes items by the converted value of #{length_item.name}, not the raw value"
       end
@@ -1433,8 +1439,8 @@ module OpenC3
 
         case parser.keyword
         when 'LIMITS'
-          @limits_sets << LimitsParser.parse(parser, @current_packet, @current_cmd_or_tlm, item, @warnings)
-          @limits_sets.uniq!
+          # The limits set is registered once the packets that are kept are known
+          LimitsParser.parse(parser, @current_packet, @current_cmd_or_tlm, item, @warnings)
           @current_packet.update_limits_items_cache(item)
         when 'FORMAT_STRING'
           FormatStringParser.parse(parser, item)
@@ -1509,12 +1515,10 @@ module OpenC3
       @item_kinds[item] = /Parameter/.match?(element.name) ? :parameter : :argument
       if array_dynamic
         item.variable_bit_size = xtce_variable_bit_size(array_dynamic, bit_size)
-        @current_packet.set_item(item)
-        xtce_check_nothing_after_variable(element, item)
+        xtce_set_variable_item(element, item)
       elsif type.dynamic_size
         item.variable_bit_size = xtce_variable_bit_size(type.dynamic_size, 1)
-        @current_packet.set_item(item)
-        xtce_check_nothing_after_variable(element, item)
+        xtce_set_variable_item(element, item)
       elsif type.open_ended
         @open_ended_item = item
       end
@@ -1540,6 +1544,7 @@ module OpenC3
       if bit_offset
         case reference_location
         when 'containerStart'
+          xtce_check_not_after_variable(element, bit_offset)
           item = @current_packet.define_item(item_name, bit_offset, bit_size, data_type, array_bit_size, endianness)
         when 'containerEnd'
           item = @current_packet.define_item(item_name, -bit_offset, bit_size, data_type, array_bit_size, endianness)
@@ -1560,6 +1565,46 @@ module OpenC3
       end
       @previous_entry_end = xtce_entry_end(item.bit_offset, item.array_size || item.bit_size)
       item
+    end
+
+    # COSMOS moves every entry after a variable sized entry by its size, so it can't hold
+    # an entry at a fixed location after one. One measured from the entry before it
+    # moves with the variable sized entry, as XTCE says.
+    def xtce_check_not_after_variable(element, bit_offset)
+      variable = @current_packet.sorted_items.find do |other|
+        other.variable_bit_size && other.data_type != :DERIVED && !other.parent_item &&
+          other.original_bit_offset >= 0 && other.original_bit_offset <= bit_offset
+      end
+      return unless variable
+
+      xtce_unsupported(element, "an entry at a fixed location after #{variable.name}, a variable sized entry, which COSMOS would move by its size")
+    end
+
+    # Registers the limits sets of the telemetry the file defines. An abstract container
+    # is removed, so a set only it uses isn't registered, but a packet based on it has
+    # its items.
+    def add_limits_sets
+      target_names = @packet_elements.select { |packet_element| packet_element.cmd_or_tlm == PacketConfig::TELEMETRY }.map(&:target_name).uniq
+      target_names.each do |target_name|
+        @telemetry[target_name]&.each_value do |packet|
+          packet.sorted_items.each do |item|
+            @limits_sets.concat(item.limits.values.keys) if item.limits.values
+          end
+        end
+      end
+      @limits_sets.uniq!
+    end
+
+    # COSMOS moves the entries after a variable sized entry by how much bigger than its
+    # defined size it is, so the next entry is placed from where its defined size ends.
+    # The packet's defined length can be past that, since COSMOS saves room for the
+    # bit offset of the size.
+    def xtce_set_variable_item(element, item)
+      @current_packet.set_item(item)
+      xtce_check_nothing_after_variable(element, item)
+      return if item.original_bit_offset.negative?
+
+      @previous_entry_end = item.original_bit_offset + (item.original_array_size || item.original_bit_size)
     end
 
     # COSMOS moves every item after a variable sized one by its size. An entry listed
@@ -1884,7 +1929,8 @@ module OpenC3
         if item.array_size
           item.default = []
         else
-          item.default = 0.0
+          # Without an initialValue, the time raw 0 stands for, as for an integer time
+          item.default = Float(type.time_offset || 0.0)
           item.default = Float(initial_value) if initial_value
         end
       elsif data_type == :STRING || data_type == :BLOCK
@@ -1919,17 +1965,20 @@ module OpenC3
 
     # An integer argument's bound or default. An exclusive bound (direction 1 for a
     # minimum, -1 for a maximum) becomes the value next to it. A calibrated value can be
-    # fractional, so it is an Integer only when it is a whole number.
+    # fractional, so it is an Integer only when it is a whole number, and an exclusive
+    # bound becomes the float next to it however it is written.
     def xtce_range_value(text, calibrated, direction = 0)
+      if calibrated && direction != 0
+        value = Float(text)
+        return (direction > 0) ? value.next_float : value.prev_float
+      end
+
       begin
         value = xtce_integer(text)
       rescue ArgumentError
         raise unless calibrated
 
-        value = Float(text)
-        return value if direction == 0
-
-        return (direction > 0) ? value.next_float : value.prev_float
+        return Float(text)
       end
       value + direction
     end

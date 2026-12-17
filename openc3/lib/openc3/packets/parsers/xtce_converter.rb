@@ -226,7 +226,10 @@ module OpenC3
       return nil unless (number_format['negativePrefix'] || '-') == "#{prefix}-"
       return nil unless (number_format['negativeSuffix'] || '') == suffix
       return nil if prefix.include?('%') || suffix.include?('%')
-      return nil if number_format['showThousandsGrouping'].to_s == 'true'
+      # A line break would split the FORMAT_STRING line of a definition file
+      return nil if prefix.match?(/[\r\n]/) || suffix.match?(/[\r\n]/)
+      # xs:boolean is true or 1
+      return nil if ['true', '1'].include?(number_format['showThousandsGrouping'].to_s.strip)
       return nil if number_format['maximumIntegerDigits']
 
       integer_digits = (number_format['minimumIntegerDigits'] || 1).to_i
@@ -488,6 +491,14 @@ module OpenC3
     def same_definition?(item, other)
       return item.data_type == other.data_type if item.data_type == :DERIVED || other.data_type == :DERIVED
       return false unless (@signatures[item] ||= type_signature(item)) == (@signatures[other] ||= type_signature(other))
+      # A length item after the item has no Parameter name yet, so the signatures can
+      # name lengths that end up with different Parameters. The types are the same only
+      # when the lengths share a Parameter.
+      length = length_item(item)
+      other_length = length_item(other)
+      if length || other_length
+        return false unless length && other_length && length.name == other_length.name && same_definition?(length, other_length)
+      end
 
       time = packet_time_item(item)
       other_time = packet_time_item(other)
@@ -502,7 +513,19 @@ module OpenC3
     def packet_time_item(item)
       return nil if item.name == @packet_time_string || @command_items[item]
 
-      @item_packets[item]&.items&.[](@packet_time_string)
+      time_item = @item_packets[item]&.items&.[](@packet_time_string)
+      # An item with no binary encoding has no Parameter to name. A DERIVED item's
+      # Parameter is a TODO comment, which names it once it is filled in.
+      return nil if time_item.nil? || XTCE_NON_BINARY_DATA_TYPES.include?(time_item.data_type)
+
+      time_item
+    end
+
+    # The item a variable sized item's size comes from, in its packet
+    def length_item(item)
+      return nil unless item.variable_bit_size
+
+      @item_packets[item]&.items&.[](item.variable_bit_size['length_item_name'])
     end
 
     # The XML of an item's parameter type, under a placeholder name
@@ -555,7 +578,7 @@ module OpenC3
           end
         end
       end
-      xml['xtce'].comment "TODO \n#{algorithm_xml.to_xml(save_with: Nokogiri::XML::Node::SaveOptions::NO_DECLARATION | Nokogiri::XML::Node::SaveOptions::FORMAT)}\n"
+      xml['xtce'].comment xml_comment_text("TODO \n#{algorithm_xml.to_xml(save_with: Nokogiri::XML::Node::SaveOptions::NO_DECLARATION | Nokogiri::XML::Node::SaveOptions::FORMAT)}\n")
     end
 
     def create_telemetry(xml, telemetry, target_name)
@@ -745,10 +768,11 @@ module OpenC3
     end
 
     # The value is the raw ID value. useCalibratedValue defaults to true, which makes the
-    # value a state name for an enumerated parameter, so items with states turn it off.
+    # value a state name for an enumerated parameter and a calibrated value for one with
+    # a calibrator, so items with states or a conversion turn it off.
     def comparison_attributes(parameter_ref, item)
       attributes = { :parameterRef => parameter_ref, :value => item.id_value }
-      attributes[:useCalibratedValue] = "false" if item.states
+      attributes[:useCalibratedValue] = "false" if item.states || item.read_conversion || item.write_conversion
       attributes
     end
 
@@ -819,6 +843,8 @@ module OpenC3
     def process_entry_list(xml, packet, _cmd_vs_tlm)
       xml['xtce'].EntryList do
         packed = packet.packed?
+        # The entry before this one, while COSMOS moves this one by a variable size
+        previous = nil
         packet.sorted_items.each do |item|
           next if item.data_type == :DERIVED
           if XTCE_NON_BINARY_DATA_TYPES.include?(item.data_type)
@@ -831,7 +857,7 @@ module OpenC3
             # Array{Argument,Parameter}RefEntry, so derive the reference from the type.
             reference_symbol = "#{temp_type.downcase}Ref".to_sym
             xml['xtce'].public_send(:"Array#{temp_type}RefEntry", reference_symbol => reference) do
-              set_fixed_value(xml, item) if !packed
+              set_location(xml, item, previous) if !packed
               to_xtce_dimension_list(item, temp_type, xml)
             end
           else
@@ -839,10 +865,11 @@ module OpenC3
               xml['xtce'].public_send(:"#{temp_type}RefEntry", :"#{temp_type.downcase}Ref" => reference)
             else
               xml['xtce'].public_send(:"#{temp_type}RefEntry", :"#{temp_type.downcase}Ref" => reference) do
-                set_fixed_value(xml, item)
+                set_location(xml, item, previous)
               end
             end
           end
+          previous = item if previous || moved_by_size?(item)
         end
       end
     end
@@ -857,6 +884,25 @@ module OpenC3
         ['Argument', @arg_names[item] || XtceConverter.xtce_name(item.name)]
       else
         ['Parameter', @param_names[item] || XtceConverter.xtce_name(item.name)]
+      end
+    end
+
+    # Whether COSMOS moves the entries after an item by the item's size
+    def moved_by_size?(item)
+      item.variable_bit_size && item.original_bit_offset >= 0 && !item.parent_item
+    end
+
+    # Where an entry is. After a variable sized entry COSMOS moves an entry by that
+    # entry's size, so it is placed from the end of the entry before it, which XTCE
+    # moves the same way.
+    def set_location(xml, item, previous)
+      if previous && item.original_bit_offset >= 0
+        previous_size = previous.original_array_size || previous.original_bit_size
+        xml['xtce'].LocationInContainerInBits(:referenceLocation => 'previousEntry') do
+          xml['xtce'].FixedValue(item.original_bit_offset - (previous.original_bit_offset + previous_size))
+        end
+      else
+        set_fixed_value(xml, item)
       end
     end
 
@@ -951,13 +997,17 @@ module OpenC3
       end
     end
 
-    # State colors as an enumeration alarm
+    # State colors as an enumeration alarm. A state for any other value has no
+    # enumeration for an alarm to name, so it is COSMOS AncillaryData.
     def to_xtce_state_alarms(item, xml)
-      return unless item.state_colors && !item.state_colors.empty?
+      return unless item.state_colors
+
+      colors = item.state_colors.reject { |state_name, _color| item.states[state_name] == Packet::ANY_STATE }
+      return if colors.empty?
 
       xml['xtce'].DefaultAlarm(alarm_attributes(item)) do
         xml['xtce'].EnumerationAlarmList do
-          item.state_colors.each do |state_name, color|
+          colors.each do |state_name, color|
             xml['xtce'].EnumerationAlarm(:alarmLevel => STATE_COLOR_ALARM_LEVELS[color], :enumerationLabel => state_name)
           end
         end
@@ -990,8 +1040,11 @@ module OpenC3
 
       conversion = item.read_conversion || item.write_conversion
       return conversion if conversion.class == PolynomialConversion
+      # XTCE uses the first context that matches, so it can't say which of two segments
+      # with the same lower bound COSMOS uses, and those stay COSMOS AncillaryData
       if conversion.class == SegmentedPolynomialConversion && param_or_arg == 'Parameter' &&
-         item.read_conversion.equal?(conversion) && !@command_items.key?(item)
+         item.read_conversion.equal?(conversion) && !@command_items.key?(item) &&
+         conversion.segments.map(&:lower_bound).uniq.length == conversion.segments.length
         return conversion
       end
 
@@ -1059,9 +1112,23 @@ module OpenC3
 
         lines.concat(conversion.to_config(read_or_write).lines.map(&:strip))
       end
-      if item.states && (item.hazardous || item.messages_disabled)
+      if item.states
         item.states.each do |state_name, state_value|
-          if item.hazardous&.key?(state_name)
+          if state_value == Packet::ANY_STATE
+            # XTCE has no enumeration for any other value
+            line = "STATE #{config_quote(state_name)} #{state_value}"
+            if param_or_arg == 'Parameter'
+              color = item.state_colors&.[](state_name)
+              line << " #{color}" if color
+            elsif item.hazardous&.key?(state_name)
+              description = item.hazardous[state_name].to_s
+              line << " HAZARDOUS"
+              line << " #{config_quote(description)}" unless description.empty?
+            elsif item.messages_disabled&.[](state_name)
+              line << " DISABLE_MESSAGES"
+            end
+            lines << line
+          elsif item.hazardous&.key?(state_name)
             description = item.hazardous[state_name].to_s
             line = "STATE #{config_quote(state_name)} #{config_quote(state_value)} HAZARDOUS"
             line << " #{config_quote(description)}" unless description.empty?
@@ -1356,18 +1423,18 @@ module OpenC3
     end
 
     def to_xtce_derived(item, param_or_arg, xml)
+      type_name = "#{item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)}_Type"
       if item.name == @packet_time_string
-        xml << "\n<!--TODO: \n" \
-               "\t<xtce:AbsoluteTime#{param_or_arg}Type name=\"#{item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)}_Type\">\n" \
+        text = "TODO: \n" \
+               "\t<xtce:AbsoluteTime#{param_or_arg}Type name=\"#{type_name}\">\n" \
                "\t\t<TODO/>\n" \
-               "\t</xtce:AbsoluteTime#{param_or_arg}Type>"
-               "-->\n"
+               "\t</xtce:AbsoluteTime#{param_or_arg}Type>\n"
       else
         description_string = item.description ? "shortDescription=\"#{item.description}\"" : ""
-        xml << "\n<!--TODO: \n" \
-               "\t<xtce:TODO#{param_or_arg}Type name=\"#{item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)}_Type\" #{description_string} />\n" \
-               "-->\n"
+        text = "TODO: \n" \
+               "\t<xtce:TODO#{param_or_arg}Type name=\"#{type_name}\" #{description_string} />\n"
       end
+      xml << "\n<!--#{xml_comment_text(text)}-->\n"
     end
 
     # Writes an item's Parameter or Argument, named name and referencing the type
@@ -1395,7 +1462,7 @@ module OpenC3
         if COSMOS_NATIVE_DERIVED_ITEMS.include?(item.name)
           return
         end
-        parameter_comment = "\n<!-- TODO: \n" \
+        parameter_comment = " TODO: \n" \
                  "\t<xtce:#{param_or_arg} name=\"#{item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)}\" #{param_or_arg.downcase}TypeRef=\"#{item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)}_Type\">\n" \
                  "\t\t<xtce:ParameterProperties dataSource=\"derived\"/>\n"
 
@@ -1404,8 +1471,8 @@ module OpenC3
                  "\t\t\t<xtce:Alias nameSpace=\"COSMOS\" alias=\"#{item.name.tr(INVALID_CHARS, REPLACEMENT_CHAR)}\"/>\n" \
                  "\t\t</xtce:AliasSet>\n"
         end
-        parameter_comment += "\t</xtce:#{param_or_arg}>\n-->\n"
-        xml << parameter_comment
+        parameter_comment += "\t</xtce:#{param_or_arg}>\n"
+        xml << "\n<!--#{xml_comment_text(parameter_comment)}-->\n"
       else
         xml['xtce'].public_send(param_or_arg, attrs) do
           if needs_alias

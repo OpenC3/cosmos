@@ -1538,6 +1538,124 @@ class TestXtceConverter(unittest.TestCase):
         self.assertEqual(len(XtceConverter.written_files), 1)
         self.assertTrue(XtceConverter.written_files[0].endswith(os.path.join("TGT1", "cmd_tlm", "tgt1.xtce")))
 
+    def test_number_format_with_grouping_or_line_break_has_no_format_string(self):
+        """Thousands grouping, written true or 1, and line breaks have no format string"""
+        for grouping in ("true", "1"):
+            self.assertIsNone(XtceConverter.number_format_to_format_string({"showThousandsGrouping": grouping}, False))
+        for grouping in ("false", "0"):
+            self.assertEqual(
+                XtceConverter.number_format_to_format_string({"showThousandsGrouping": grouping}, False), "%d"
+            )
+        # A line break would split the FORMAT_STRING line of a definition file
+        self.assertIsNone(
+            XtceConverter.number_format_to_format_string({"positivePrefix": "\n", "negativePrefix": "\n-"}, False)
+        )
+        self.assertIsNone(
+            XtceConverter.number_format_to_format_string({"positiveSuffix": "\rV", "negativeSuffix": "\rV"}, False)
+        )
+
+    def test_converter_keeps_existing_file_when_an_id_item_fails(self):
+        """An export that fails on an ID item leaves the file a previous export wrote"""
+        output_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, output_dir)
+        xtce_file = os.path.join(output_dir, "TGT1", "cmd_tlm", "tgt1.xtce")
+        os.makedirs(os.path.dirname(xtce_file))
+        with open(xtce_file, "w") as file:
+            file.write("previous export")
+        self.process_config('TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n  APPEND_ID_ITEM FLAG 8 BOOL true "flag"\n')
+        with self.assertRaisesRegex(RuntimeError, "XTCE can't identify the packet by BOOL item FLAG"):
+            XtceConverter.convert(self.pc.commands, self.pc.telemetry, output_dir)
+        with open(xtce_file) as file:
+            self.assertEqual(file.read(), "previous export")
+
+    def test_xtce_calibrated_id_comparison_uses_raw_value(self):
+        """A calibrator changes an ID item's calibrated value, so the raw value is compared"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n'
+            '  APPEND_ID_ITEM ID 8 UINT 7 "id"\n'
+            "    POLY_READ_CONVERSION 100 1\n"
+            '  APPEND_ITEM VAL 8 UINT "value"\n'
+        )
+        self.assertIn('<xtce:Comparison parameterRef="ID" value="7" useCalibratedValue="false"/>', xml)
+
+    def test_xtce_entry_after_variable_item_is_placed_from_the_entry_before_it(self):
+        """COSMOS moves an entry after a variable sized one, as previousEntry does"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "gap"\n'
+            '  APPEND_ITEM LEN 8 UINT "byte count"\n'
+            '  APPEND_ITEM DATA 0 BLOCK "data"\n'
+            "    VARIABLE_BIT_SIZE LEN\n"
+            '  ITEM TAIL 24 8 UINT "tail"\n'
+        )
+        root = etree.fromstring(xml.encode())
+        nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
+
+        def location(name):
+            return root.find(
+                f'.//xtce:ParameterRefEntry[@parameterRef="{name}"]/xtce:LocationInContainerInBits', namespaces=nsmap
+            )
+
+        self.assertEqual(location("LEN").get("referenceLocation"), "containerStart")
+        self.assertEqual(location("TAIL").get("referenceLocation"), "previousEntry")
+        self.assertEqual(location("TAIL").find("xtce:FixedValue", namespaces=nsmap).text, "16")
+
+    def test_xtce_segments_with_the_same_lower_bound_are_ancillary_data(self):
+        """XTCE can't say which of two contexts at one bound COSMOS uses"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n'
+            '  APPEND_ITEM TEMP 16 UINT "temp"\n'
+            "    SEG_POLY_READ_CONVERSION 10 1\n"
+            "    SEG_POLY_READ_CONVERSION 10 2\n"
+            "    SEG_POLY_READ_CONVERSION 0 5\n"
+        )
+        self.assertNotIn("ContextCalibratorList", xml)
+        self.assertEqual(xml.count('<xtce:AncillaryData name="COSMOS">SEG_POLY_READ_CONVERSION 10'), 2)
+        self.assertIn('<xtce:AncillaryData name="COSMOS">SEG_POLY_READ_CONVERSION 0', xml)
+
+    def test_xtce_any_state_color_is_ancillary_data(self):
+        """XTCE has no enumeration for any other value, so its color is a COSMOS STATE line"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT BIG_ENDIAN "pkt"\n'
+            '  APPEND_ITEM MODE 8 UINT "mode"\n'
+            "    STATE SAFE 0 GREEN\n"
+            "    STATE UNKNOWN ANY RED\n"
+            '  APPEND_ITEM OTHER 8 UINT "other"\n'
+            "    STATE ON 1\n"
+            "    STATE ELSE ANY YELLOW\n"
+        )
+        self.assertIn('<xtce:EnumerationAlarm alarmLevel="normal" enumerationLabel="SAFE"/>', xml)
+        self.assertNotIn('enumerationLabel="UNKNOWN"', xml)
+        self.assertNotIn('enumerationLabel="ELSE"', xml)
+        self.assertIn('<xtce:AncillaryData name="COSMOS">STATE UNKNOWN ANY RED</xtce:AncillaryData>', xml)
+        self.assertIn('<xtce:AncillaryData name="COSMOS">STATE ELSE ANY YELLOW</xtce:AncillaryData>', xml)
+
+    def test_xtce_variable_type_is_shared_only_with_the_same_length(self):
+        """A length after its item has no Parameter name yet when the types are compared"""
+        xml = self.export_xtce(
+            'TELEMETRY TGT1 PKT1 BIG_ENDIAN "one"\n'
+            '  ITEM LEN -8 8 UINT "byte count"\n'
+            '  ITEM DATA 0 0 BLOCK "data"\n'
+            "    VARIABLE_BIT_SIZE LEN\n"
+            'TELEMETRY TGT1 PKT2 BIG_ENDIAN "two"\n'
+            '  ITEM LEN -16 16 UINT "byte count"\n'
+            '  ITEM DATA 0 0 BLOCK "data"\n'
+            "    VARIABLE_BIT_SIZE LEN\n"
+        )
+        root = etree.fromstring(xml.encode())
+        nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
+        for container_name in ("PKT1", "PKT2"):
+            container = root.find(f'.//xtce:SequenceContainer[@name="{container_name}"]', namespaces=nsmap)
+            refs = [
+                entry.get("parameterRef") for entry in container.findall(".//xtce:ParameterRefEntry", namespaces=nsmap)
+            ]
+            data = next(ref for ref in refs if ref.startswith("DATA"))
+            length = next(ref for ref in refs if ref.startswith("LEN"))
+            type_name = root.find(f'.//xtce:Parameter[@name="{data}"]', namespaces=nsmap).get("parameterTypeRef")
+            data_type = root.find(f'.//xtce:BinaryParameterType[@name="{type_name}"]', namespaces=nsmap)
+            self.assertEqual(
+                data_type.find(".//xtce:ParameterInstanceRef", namespaces=nsmap).get("parameterRef"), length
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
