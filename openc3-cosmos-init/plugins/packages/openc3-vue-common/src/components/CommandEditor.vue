@@ -437,6 +437,14 @@ export default {
     },
     getCmdString() {
       let cmd = `${this.targetName} ${this.commandName}`
+      // The rows are empty while they load (see updateCmdParams), which would
+      // build the command without its parameters and skip the required check
+      if (this.commandLoading) {
+        throw new Error('Command parameters are still loading')
+      }
+      if (this.rowsCommand !== cmd) {
+        throw new Error(`Command parameters for ${cmd} did not load`)
+      }
       if (this.computedRows.length === 0) return cmd
       cmd += ' with'
       for (const row of this.computedRows) {
