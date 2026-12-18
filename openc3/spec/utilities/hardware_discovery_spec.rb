@@ -156,6 +156,13 @@ module OpenC3
       ]
     end
 
+    it "doesn't retry a gem with too many matchers" do
+      allow(PluginModel).to receive(:discovery_matchers).and_raise(PluginModel::TooManyDiscoveryMatchers, 'more than 1000 matchers')
+      expect(described_class.gem_discovery_matchers('local-plugin-2.0.0.gem', scope: 'DEFAULT')).to eql []
+      expect(described_class.gem_discovery_matchers('local-plugin-2.0.0.gem', scope: 'DEFAULT')).to eql []
+      expect(PluginModel).to have_received(:install_phase1).once
+    end
+
     it "ranks how specifically matchers identify hardware" do
       expect(described_class.specificity(serial, ['10C4:EA60'])).to eql 2
       expect(described_class.specificity(serial, ['10C4', '10C4:*'])).to eql 1
