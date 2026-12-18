@@ -43,6 +43,48 @@ RSpec.describe RunningScript, type: :model do
     allow_any_instance_of(StringIO).to receive(:puts)
   end
 
+  describe "running_script_anycable_publish" do
+    let(:channel) { "running-script-channel:777" }
+    let(:entries) { [] }
+
+    before(:each) do
+      RUNNING_SCRIPT_REPLAY_LINES.clear
+      # EphemeralStoreQueued forwards write_topic through method_missing, which
+      # a verified partial double rejects, so stand in a plain double
+      store = double("EphemeralStoreQueued", expire: nil)
+      allow(store).to receive(:write_topic) { |_topic, msg_hash, *_args| entries << msg_hash }
+      allow(OpenC3::EphemeralStoreQueued).to receive(:instance).and_return(store)
+    end
+
+    def counts
+      entries.map { |entry| [entry['lines_before'], entry['lines_after']] }
+    end
+
+    it "records the output line count before and after each replay entry" do
+      running_script_anycable_publish(channel, { type: :output, line: "one\ntwo\n", color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: :line, filename: 'a.rb', line_no: 2, state: :running })
+      running_script_anycable_publish(channel, { type: :output, line: "three", color: 'BLACK' })
+      # A reader that sees lines_before above the last lines_after it read knows
+      # exactly how many output lines were trimmed before it could read them
+      expect(counts).to eq([[0, 2], [2, 2], [2, 3]])
+      expect(JSON.parse(entries[0]['data'])['line']).to eq("one\ntwo\n")
+    end
+
+    it "counts lines the way Script Messages shows them, skipping blank lines" do
+      running_script_anycable_publish(channel, { type: :output, line: "a\n\nb\n\n", color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: 'output', line: nil, color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: :output, line: { 'key' => 'value' }, color: 'BLACK' })
+      expect(counts).to eq([[0, 2], [2, 2], [2, 3]])
+    end
+
+    it "keeps a separate count for each script's stream" do
+      running_script_anycable_publish(channel, { type: :output, line: "one", color: 'BLACK' })
+      running_script_anycable_publish("running-script-channel:778", { type: :output, line: "other", color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: :output, line: "two", color: 'BLACK' })
+      expect(counts).to eq([[0, 1], [0, 1], [1, 2]])
+    end
+  end
+
   describe "self.spawn" do
     before do
       # Only mock the process spawning parts to avoid actual process creation

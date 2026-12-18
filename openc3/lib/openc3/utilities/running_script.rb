@@ -64,6 +64,28 @@ RUNNING_SCRIPT_REPLAY_TTL = 86400 # seconds
 # remaining non-blocking. Applied via set_update_interval in RunningScript's
 # initialize so it only affects this (running script) process.
 RUNNING_SCRIPT_REPLAY_FLUSH_INTERVAL = 0.1 # seconds
+# Output lines published so far to each replay stream. Every entry records the
+# count before and after it (lines_before, lines_after). MAXLEN can trim entries
+# before RunningScriptReplayThread reads them when a fast script writes more
+# than MAXLEN entries in one queue flush, so a reader that sees lines_before
+# above the last lines_after it read knows exactly how many lines it missed.
+# Each script runs in its own process, so this process is the only writer to
+# its stream.
+RUNNING_SCRIPT_REPLAY_LINES = Hash.new(0)
+# Held while counting and queueing so stream order matches the counts
+RUNNING_SCRIPT_REPLAY_MUTEX = Mutex.new
+
+# Output lines an event adds to Script Messages, which splits on newlines and
+# skips blank lines. Anything that isn't a string is shown as one line.
+def running_script_output_line_count(data)
+  return 0 unless (data[:type] || data['type']).to_s == 'output'
+
+  line = data.key?(:line) ? data[:line] : data['line']
+  return 0 if line.nil?
+  return 1 unless line.is_a?(String)
+
+  line.split("\n").count { |text| !text.empty? }
+end
 
 def running_script_publish(channel_name, data)
   stream_name = [SCRIPT_API, channel_name].compact.join(":")
@@ -81,7 +103,13 @@ def running_script_anycable_publish(channel_name, data)
     # execution. Topic (read by the channel) uses the EphemeralStore.
     begin
       replay_key = "#{channel_name}:replay"
-      OpenC3::EphemeralStoreQueued.instance.write_topic(replay_key, { 'data' => json }, '*', RUNNING_SCRIPT_REPLAY_MAXLEN, '~')
+      RUNNING_SCRIPT_REPLAY_MUTEX.synchronize do
+        lines_before = RUNNING_SCRIPT_REPLAY_LINES[replay_key]
+        lines_after = lines_before + running_script_output_line_count(data)
+        RUNNING_SCRIPT_REPLAY_LINES[replay_key] = lines_after
+        msg_hash = { 'data' => json, 'lines_before' => lines_before, 'lines_after' => lines_after }
+        OpenC3::EphemeralStoreQueued.instance.write_topic(replay_key, msg_hash, '*', RUNNING_SCRIPT_REPLAY_MAXLEN, '~')
+      end
       OpenC3::EphemeralStoreQueued.instance.expire(replay_key, RUNNING_SCRIPT_REPLAY_TTL)
     rescue StandardError => e
       OpenC3::Logger.warn("running_script replay write failed: #{e.message}") rescue nil

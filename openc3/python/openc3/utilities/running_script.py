@@ -11,7 +11,9 @@
 
 import glob
 import os
+import threading
 import warnings
+from typing import Any
 
 from openc3.models.script_status_model import ScriptStatusModel
 from openc3.script.storage import (
@@ -40,6 +42,39 @@ RUNNING_SCRIPT_REPLAY_TTL = 86400  # seconds
 # remaining non-blocking. Applied via set_update_interval in RunningScript's
 # __init__ so it only affects this (running script) process.
 RUNNING_SCRIPT_REPLAY_FLUSH_INTERVAL = 0.1  # seconds
+# Output lines published so far to each replay stream. Every entry records the
+# count before and after it (lines_before, lines_after). MAXLEN can trim entries
+# before RunningScriptReplayThread reads them when a fast script writes more
+# than MAXLEN entries in one queue flush, so a reader that sees lines_before
+# above the last lines_after it read knows exactly how many lines it missed.
+# Each script runs in its own process, so this process is the only writer to
+# its stream.
+RUNNING_SCRIPT_REPLAY_LINES: dict[str, int] = {}
+# Held while counting and queueing so stream order matches the counts
+RUNNING_SCRIPT_REPLAY_LOCK = threading.Lock()
+
+
+def running_script_output_line_count(data: dict[str, Any]) -> int:
+    """Count the output lines an event adds to Script Messages.
+
+    Script Messages splits on newlines and skips blank lines. Anything that
+    isn't a string is shown as one line.
+
+    Args:
+        data: The event published to the running script channel.
+
+    Returns:
+        The number of lines Script Messages shows for the event, 0 if it isn't
+        output.
+    """
+    if str(data.get("type")) != "output":
+        return 0
+    line = data.get("line")
+    if line is None:
+        return 0
+    if not isinstance(line, str):
+        return 1
+    return sum(1 for text in line.split("\n") if text)
 
 
 def running_script_publish(channel_name, data):
@@ -47,7 +82,20 @@ def running_script_publish(channel_name, data):
     Store.publish(stream_name, json.dumps(data))
 
 
-def running_script_anycable_publish(channel_name, data):
+def running_script_anycable_publish(channel_name: str, data: dict[str, Any]) -> None:
+    """Publish a Script Runner event to the frontend.
+
+    Events for a running script go to its replay stream. Each entry holds the
+    event JSON as "data" and the script's cumulative output line count before
+    and after the event as "lines_before" and "lines_after", so a reader can
+    tell how many output lines are missing when entries are trimmed or dropped.
+    The replay write is best-effort: a failure is ignored so it can never affect
+    the script. Events for other channels are broadcast over AnyCable pub/sub.
+
+    Args:
+        channel_name: The AnyCable channel, e.g. "running-script-channel:42".
+        data: The event to publish, e.g. {"type": "output", "line": "text"}.
+    """
     data_json = json.dumps(data)
     if channel_name.startswith(RUNNING_SCRIPT_CHANNEL_PREFIX):
         # Per-script events are delivered to the frontend by RunningScriptChannel
@@ -58,9 +106,14 @@ def running_script_anycable_publish(channel_name, data):
         # affect script execution. Topic (read by the channel) uses EphemeralStore.
         try:
             replay_key = f"{channel_name}:replay"
-            EphemeralStoreQueued.instance().write_topic(
-                replay_key, {"data": data_json}, "*", RUNNING_SCRIPT_REPLAY_MAXLEN, True
-            )
+            with RUNNING_SCRIPT_REPLAY_LOCK:
+                lines_before = RUNNING_SCRIPT_REPLAY_LINES.get(replay_key, 0)
+                lines_after = lines_before + running_script_output_line_count(data)
+                RUNNING_SCRIPT_REPLAY_LINES[replay_key] = lines_after
+                msg_hash = {"data": data_json, "lines_before": lines_before, "lines_after": lines_after}
+                EphemeralStoreQueued.instance().write_topic(
+                    replay_key, msg_hash, "*", RUNNING_SCRIPT_REPLAY_MAXLEN, True
+                )
             EphemeralStoreQueued.instance().expire(replay_key, RUNNING_SCRIPT_REPLAY_TTL)
         except Exception:
             pass  # never let a replay failure affect script execution
@@ -128,7 +181,6 @@ import ast
 import json
 import re
 import sys
-import threading
 import time
 import traceback
 import uuid
