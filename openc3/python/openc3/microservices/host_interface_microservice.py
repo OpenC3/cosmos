@@ -53,6 +53,7 @@ import signal
 import sys
 import threading
 import traceback
+from typing import Any
 
 from openc3.packets.packet import Packet
 from openc3.top_level import get_class_from_module
@@ -168,7 +169,8 @@ def _iroh_error_detail(error):
 
 
 class HostInterfaceMicroservice:
-    def __init__(self):
+    def __init__(self) -> None:
+        """Read the host microservice's configuration from the environment."""
         self.name = os.environ.get("OPENC3_MICROSERVICE_NAME", "host_interface")
         self.ticket = os.environ.get("OPENC3_BRIDGE_TICKET")
         self.channel = os.environ.get("OPENC3_BRIDGE_CHANNEL")
@@ -196,6 +198,13 @@ class HostInterfaceMicroservice:
         # The currently-connected interface, read (thread-safely enough for a
         # snapshot) by the status publisher.
         self._interface = None
+        # Why the last session ended on its own (device open/IO error), reported
+        # in the status so COSMOS can surface the real cause. Cleared when COSMOS
+        # starts a new attempt.
+        self._last_error = None
+        # Counts the connect requests COSMOS has made. A session that ends only
+        # parks the host if no newer request arrived while it was cleaning up.
+        self._connect_requests = 0
         # Use the real COSMOS Logger, but only to stdout (openc3-cosmos-app forwards it
         # up to COSMOS). Never write to a (nonexistent) host Redis.
         Logger.no_store = True
@@ -336,11 +345,25 @@ class HostInterfaceMicroservice:
         backstop.start()
         on_eof()
 
-    def _set_desired(self, connected):
+    def _new_connect_request(self) -> None:
+        """Start a new connect request: count it and clear the last one's error."""
+        self._last_error = None
+        self._connect_requests += 1
+
+    def _set_desired(self, connected: bool) -> None:
+        """Set the state the host drives toward and report it to COSMOS.
+
+        Accepting a new attempt (connected=True) clears the last error, so COSMOS
+        only sees errors from the current attempt, and counts the request.
+
+        Args:
+            connected: True when COSMOS wants the device connected.
+        """
         if connected == self._desired_connected:
             return
         self._desired_connected = connected
         if connected:
+            self._new_connect_request()
             self._connect_event.set()
             self._disconnect_event.clear()
         else:
@@ -395,7 +418,7 @@ class HostInterfaceMicroservice:
             if not self.shutdown:
                 await asyncio.sleep(RECONNECT_DELAY)
 
-    async def _read_commands(self, recv):
+    async def _read_commands(self, recv: Any) -> None:
         """Read newline-delimited JSON commands (connect/disconnect) from COSMOS.
 
         Each read is coalesced to its NET final desired state: on reconnect after
@@ -403,7 +426,14 @@ class HostInterfaceMicroservice:
         stale connect/disconnect commands buffered on the (parked) control channel
         that all flush at once. Acting on each would thrash the device and spam the
         log, so we apply only the last command in the batch, and only when it
-        actually changes our desired state."""
+        actually changes our desired state. One exception: a batch that ends with
+        a connect after a disconnect, while we already want to be connected, counts
+        as a new connect request without interrupting the current session, so a
+        session that is still closing doesn't park that retry.
+
+        Args:
+            recv: The control channel's Iroh recv stream.
+        """
         buffer = b""
         while not self.shutdown:
             data = await recv.read(PUMP_CHUNK_BYTES)
@@ -411,6 +441,7 @@ class HostInterfaceMicroservice:
                 break
             buffer += bytes(data)
             desired = None
+            restart = False  # a connect that follows a disconnect in this batch
             while b"\n" in buffer:
                 line, buffer = buffer.split(b"\n", 1)
                 line = line.strip()
@@ -422,12 +453,20 @@ class HostInterfaceMicroservice:
                     continue
                 cmd = msg.get("cmd")
                 if cmd == "connect":
+                    restart = restart or desired is False
                     desired = True
                 elif cmd == "disconnect":
                     desired = False
             if desired is not None and desired != self._desired_connected:
                 Logger.info(f"{self.name}: COSMOS requested {'connect' if desired else 'disconnect'}")
                 self._set_desired(desired)
+            elif desired and restart:
+                # Already desired=True, but COSMOS disconnected and asked again
+                # (e.g. retrying a failed open while the device is still closing).
+                # Count it as a new request without interrupting the session.
+                self._new_connect_request()
+                if self._status_ping is not None:
+                    self._status_ping.set()  # report the cleared error promptly
 
     async def _send_status(self, send):
         """Push the interface's live status up to COSMOS: immediately on a state
@@ -440,11 +479,18 @@ class HostInterfaceMicroservice:
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._status_ping.wait(), timeout=STATUS_INTERVAL)
 
-    def _status_snapshot(self):
-        """A JSON-able snapshot of the host interface's status. `desired` is the
-        state the host is driving toward (True once it accepts COSMOS's connect,
-        False once it parks) — COSMOS uses the True->False transition to detect a
-        host self-disconnect even when the device never opened."""
+    def _status_snapshot(self) -> dict[str, Any]:
+        """Return a JSON-able snapshot of the host interface's status.
+
+        `desired` is the state the host is driving toward (True once it accepts
+        COSMOS's connect, False once it parks). COSMOS uses the True->False
+        transition to detect a host self-disconnect even when the device never
+        opened. While no device is connected, `error` holds why the current
+        attempt's session ended, until COSMOS starts the next attempt.
+
+        Returns:
+            The status, with `name`, `state` and `desired`, plus `error` when set.
+        """
         interface = self._interface
         if interface is not None:
             try:
@@ -458,10 +504,13 @@ class HostInterfaceMicroservice:
             with contextlib.suppress(Exception):
                 status["connection_string"] = interface.connection_string()
             return status
-        return {"name": self.name, "state": "DISCONNECTED", "desired": self._desired_connected}
+        status = {"name": self.name, "state": "DISCONNECTED", "desired": self._desired_connected}
+        if self._last_error:
+            status["error"] = self._last_error
+        return status
 
     # --------------------------------------------------------------------- data
-    async def _data_loop(self, endpoint, addr):
+    async def _data_loop(self, endpoint: Any, addr: Any) -> None:
         """Bridge the device to COSMOS while COSMOS wants us connected.
 
         Ordering matters: we pair the data tunnel and complete the READY/GO
@@ -470,12 +519,18 @@ class HostInterfaceMicroservice:
         NOT auto-reconnect: whatever ends a session (a requested disconnect, the
         tunnel dropping, or a device error) parks us until COSMOS issues a fresh
         connect. COSMOS is authoritative — it detects the bridge_interface
-        disconnect and re-commands us if it wants us back (req 5)."""
+        disconnect and re-commands us if it wants us back (req 5).
+
+        Args:
+            endpoint: This host's Iroh endpoint.
+            addr: The COSMOS bridge's Iroh endpoint address.
+        """
         alpn = f"{HOST_ALPN_PREFIX}{self.channel}".encode()
         while not self.shutdown:
             await self._connect_event.wait()  # wait until COSMOS requests connect
             if self.shutdown:
                 break
+            session_request = self._connect_requests
             interface = None
             connection = None
             tasks = set()
@@ -517,10 +572,10 @@ class HostInterfaceMicroservice:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done & pumps:
                     if not task.cancelled() and task.exception() is not None and not self.shutdown:
-                        Logger.error(f"{self.name}: bridge error: {_iroh_error_detail(task.exception())}")
+                        self._record_error(task.exception(), session_request)
             except Exception as error:
                 if not self.shutdown:
-                    Logger.error(f"{self.name}: bridge error: {_iroh_error_detail(error)}")
+                    self._record_error(error, session_request)
             finally:
                 # Collect the tasks so none leaves an unretrieved exception
                 for task in tasks:
@@ -542,7 +597,31 @@ class HostInterfaceMicroservice:
             # COSMOS issues a fresh connect over the control channel. This holds
             # whether the session ended from a requested disconnect, a dropped
             # tunnel, or a device error — COSMOS drives every (re)connection.
-            self._set_desired(False)
+            # COSMOS hears of a failure before the device finishes closing, so it
+            # may already have asked again. Leave that newer request in place; the
+            # loop starts it next.
+            if self._connect_requests == session_request:
+                self._set_desired(False)
+
+    def _record_error(self, error: BaseException | None, session_request: int) -> None:
+        """Log why a session ended and report it to COSMOS right away.
+
+        The status goes out before the device is closed, so COSMOS sees a failed
+        open even when closing the device takes longer than it waits. A session
+        that COSMOS has already replaced with a newer connect request is only
+        logged, so its failure isn't reported as the newer request's result.
+
+        Args:
+            error: The exception that ended the session.
+            session_request: The connect request the session was started for.
+        """
+        detail = _iroh_error_detail(error)
+        Logger.error(f"{self.name}: bridge error: {detail}")
+        if session_request != self._connect_requests:
+            return
+        self._last_error = detail
+        if self._status_ping is not None:
+            self._status_ping.set()
 
     async def _run_device_operation(self, operation, name):
         """Run blocking device/plugin lifecycle code away from the event loop."""

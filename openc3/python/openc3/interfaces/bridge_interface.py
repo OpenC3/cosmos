@@ -37,6 +37,7 @@ import json
 import os
 import queue
 import threading
+from typing import Any
 
 from openc3.config.config_parser import ConfigParser
 from openc3.interfaces.interface import Interface
@@ -90,7 +91,13 @@ class BridgeInterface(Interface):
     openc3-cosmos-app routes it to the host microservice serving that stream.
     """
 
-    def __init__(self, bridge_name=None):
+    def __init__(self, bridge_name: str | None = None) -> None:
+        """Create a bridge interface.
+
+        Args:
+            bridge_name: Name of the bridge to connect through. Defaults to the
+                OPENC3_BRIDGE_NAME environment variable.
+        """
         super().__init__()
         # The bridge to connect through, by name. Its ticket is looked up from
         # the BridgeModel at connect time (published by its BridgeMicroservice).
@@ -101,6 +108,14 @@ class BridgeInterface(Interface):
         self.ticket = None
         self.connect_timeout = 30.0
         self.write_timeout = 10.0
+        # After the READY/GO handshake, how long connect() waits for the host to
+        # report the device open (or failed) before returning anyway. Most device
+        # failures (missing device, bad port, import error) are reported within
+        # milliseconds, so a short wait keeps the interface ATTEMPTING with the
+        # host's real error instead of flickering CONNECTED. A slower open falls
+        # back to reporting CONNECTED once the handshake completes, keeping
+        # connect() short. OPTION DEVICE_OPEN_TIMEOUT <seconds>; 0 disables.
+        self.device_open_timeout = 2.0
         # Scope + per-process Iroh identity (generated once) whose public key is
         # registered so the hub authorizes this COSMOS leg.
         self._scope = "DEFAULT"
@@ -128,6 +143,8 @@ class BridgeInterface(Interface):
         self._ctrl_send = None
         self._host_status = None
         self._host_status_lock = threading.Lock()
+        # Set (on the loop) whenever a host status arrives; created on the loop.
+        self._host_status_event = None
         # True once the host has reported it is actively trying to connect
         # (desired=True) for the current data session. Gates the control-channel
         # disconnect detection so the initial desired=False (before the host
@@ -141,7 +158,35 @@ class BridgeInterface(Interface):
     def connection_string(self):
         return "Iroh bridge to bridge_microservice"
 
-    def connect(self):
+    def set_option(self, option_name: str, option_values: list[str]) -> None:
+        """Set an interface option.
+
+        Supports DEVICE_OPEN_TIMEOUT <seconds> (0 disables the wait) in addition
+        to the options every interface accepts.
+
+        Args:
+            option_name: Option name, case insensitive.
+            option_values: The option's values.
+
+        Raises:
+            ValueError: DEVICE_OPEN_TIMEOUT is not a number.
+        """
+        super().set_option(option_name, option_values)
+        if option_name.upper() == "DEVICE_OPEN_TIMEOUT":
+            self.device_open_timeout = max(float(option_values[0]), 0.0)
+
+    def connect(self) -> None:
+        """Connect through the bridge and wait briefly for the host's device.
+
+        Starts the event loop and control channel on first use, commands the host
+        to connect, completes the READY/GO handshake, then waits up to
+        `device_open_timeout` for the host to report its device open.
+
+        Raises:
+            RuntimeError: No bridge is configured or published, the handshake
+                failed, or the host reported that opening its device failed.
+            TimeoutError: The bridge did not answer in time.
+        """
         super().connect()  # reset protocols
         if not self.bridge_name:
             raise RuntimeError(
@@ -191,7 +236,12 @@ class BridgeInterface(Interface):
         # as the host receives it and must not be erased by _establish_data().
         self._host_attempt_seen = False
         self._send_command("connect")
-        asyncio.run_coroutine_threadsafe(self._establish_data(), self._loop).result(self.connect_timeout + 5)
+        loop = self._loop
+        if loop is None:
+            raise RuntimeError(f"{self.name}: bridge event loop is not running")
+        asyncio.run_coroutine_threadsafe(self._establish_data(), loop).result(
+            self.connect_timeout + self.device_open_timeout + 5
+        )
 
     def _run_loop(self):
         asyncio.set_event_loop(self._loop)
@@ -251,11 +301,23 @@ class BridgeInterface(Interface):
         options["secret_key"] = bytes.fromhex(self._secret_key_hex)
         self._endpoint = await iroh.Endpoint.bind(iroh.EndpointOptions(**options))
 
-    async def _start_control(self):
-        """Launch the persistent control-channel task on the loop."""
-        return self._loop.create_task(self._control_loop())
+    async def _start_control(self) -> asyncio.Task:
+        """Launch the persistent control-channel task on the loop.
 
-    async def _establish_data(self):
+        Returns:
+            The control-channel task.
+        """
+        self._host_status_event = asyncio.Event()
+        return asyncio.get_running_loop().create_task(self._control_loop())
+
+    async def _establish_data(self) -> None:
+        """Open the data tunnel, complete the READY/GO handshake and wait for the device.
+
+        Raises:
+            RuntimeError: The handshake was unexpected or the host failed to open
+                its device.
+            TimeoutError: The host did not become ready in time.
+        """
         import iroh
 
         addr = iroh.EndpointTicket.from_string(self.ticket).endpoint_addr()
@@ -280,6 +342,10 @@ class BridgeInterface(Interface):
                 raise RuntimeError(f"{self.name}: unexpected bridge handshake {ready!r}")
             # Tell the host it may now connect its device and start reading. (req 2)
             await self._send(BRIDGE_GO)
+            # Briefly wait for the device to open so a fast failure keeps COSMOS
+            # ATTEMPTING (with the host's error) rather than CONNECTED. Device
+            # bytes sent meanwhile wait in the stream until the reader starts.
+            await self._await_device_open()
             self._connected = True
             self._reader_task = self._loop.create_task(self._reader(recv))
         except BaseException:
@@ -287,6 +353,46 @@ class BridgeInterface(Interface):
             # so the InterfaceMicroservice's retry starts clean.
             await self._close_data()
             raise
+
+    async def _await_device_open(self) -> None:
+        """Wait up to `device_open_timeout` for the outcome of opening the host's device.
+
+        Returns once the device is open, or when the wait runs out (a slow open
+        reports CONNECTED as before). A status for this attempt that carries an
+        error, or that shows the host parked, means the open failed. The host
+        reports the error before it finishes closing the device, so a slow close
+        doesn't hide the failure.
+
+        Only statuses after the host accepted this attempt count: connect()
+        resets `_host_attempt_seen` before commanding the host, and the host's
+        desired=True status sets it again, so a parked status left over from a
+        previous attempt is not mistaken for a failure. The host clears its error
+        when it accepts a new attempt.
+
+        Raises:
+            RuntimeError: The host reported that opening its device failed.
+        """
+        if self.device_open_timeout <= 0 or self._host_status_event is None:
+            return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.device_open_timeout
+        while True:
+            with self._host_status_lock:
+                status = self._host_status
+            if status is not None and self._host_attempt_seen:
+                if status.get("desired") and status.get("state") == "CONNECTED":
+                    return
+                if status.get("desired") is False or status.get("error"):
+                    reason = status.get("error") or "host disconnected"
+                    raise RuntimeError(f"{self.name}: host failed to open device: {reason}")
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return
+            self._host_status_event.clear()
+            try:
+                await asyncio.wait_for(self._host_status_event.wait(), timeout=remaining)
+            except asyncio.TimeoutError:
+                return
 
     async def _read_exact(self, recv, n):
         """Read exactly n bytes from an Iroh recv stream (for the fixed-size
@@ -385,8 +491,15 @@ class BridgeInterface(Interface):
 
         return iroh.EndpointTicket.from_string(self.ticket).endpoint_addr()
 
-    async def _ctrl_read_status(self, recv):
-        """Read newline-delimited status JSON from the host into `_host_status`."""
+    async def _ctrl_read_status(self, recv: Any) -> None:
+        """Read newline-delimited status JSON from the host into `_host_status`.
+
+        Wakes `_await_device_open` on each status, and signals a host
+        self-disconnect when a connected session's host parks.
+
+        Args:
+            recv: The control channel's Iroh receive stream.
+        """
         buffer = b""
         while True:
             data = await recv.read(READ_CHUNK_BYTES)
@@ -420,6 +533,8 @@ class BridgeInterface(Interface):
                     elif desired is False and self._host_attempt_seen and self._connected:
                         self._host_attempt_seen = False
                         self._host_disconnected()
+                    if self._host_status_event is not None:
+                        self._host_status_event.set()  # wake _await_device_open
 
     def _host_disconnected(self):
         """The host reported it dropped its device on its own. Signal the data
