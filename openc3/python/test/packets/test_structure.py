@@ -1333,8 +1333,9 @@ class TestStructureShortBufferAllowed(unittest.TestCase):
 
     def test_returns_to_the_defined_offsets_when_a_length_is_larger_than_the_first_buffer(self):
         s = self.block_structure()
+        bad_buffer = struct.pack(">I", 65536) + b"\x03\x04" + struct.pack(">I", 0x11111111)
         with self.assertRaises(VariableBitSizeError):
-            s.buffer = struct.pack(">I", 65536) + b"\x03\x04" + struct.pack(">I", 0x11111111)
+            s.buffer = bad_buffer
         self.assertEqual(s.get_item("TRAILER").bit_offset, 32)
         self.assertEqual(s.read("LENGTH"), 0)
 
