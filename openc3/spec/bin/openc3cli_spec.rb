@@ -86,5 +86,57 @@ module OpenC3
         expect(status.exitstatus).to eql 1
       end
     end
+
+    describe "xtce_converter" do
+      it "prints the error and exits non-zero when the plugin raises a LoadError" do
+        stub = <<~RUBY
+          require 'openc3/models/plugin_model'
+          OpenC3::PluginModel.define_singleton_method(:install_phase1) do |*_args, **_kwargs|
+            raise LoadError, 'cannot load such file -- missing_helper'
+          end
+          load #{File.join(OPENC3_DIR, 'bin', 'openc3cli').inspect}
+        RUBY
+        output, status = Open3.capture2e(RbConfig.ruby, "-I", File.join(OPENC3_DIR, "lib"),
+                                         "-e", stub, "xtce_converter", "--plugin", "plugin.gem", "--output", "out", chdir: @dir)
+
+        expect(output).to include("cannot load such file -- missing_helper")
+        expect(output).not_to include("TypeError")
+        expect(status.exitstatus).to eql 1
+      end
+    end
+
+    describe "load" do
+      # Upgrading destroys the old plugin before installing the new one, so a
+      # LoadError from the new one must still restore the old one.
+      it "restores the old plugin and exits non-zero when the upgrade raises a LoadError" do
+        stub = <<~RUBY
+          require 'resolv'
+          require 'openc3/models/plugin_model'
+          require 'openc3/models/scope_model'
+          Resolv.define_singleton_method(:getaddress) { |*_args| '127.0.0.1' }
+          OpenC3::ScopeModel.define_singleton_method(:names) { |*_args, **_kwargs| ['DEFAULT'] }
+          OpenC3::PluginModel.define_singleton_method(:names) { |*_args, **_kwargs| ['plugin-0.9.0.gem__20260101000000'] }
+          old_plugin = Object.new
+          old_plugin.define_singleton_method(:variables) { {} }
+          old_plugin.define_singleton_method(:plugin_txt_lines) { [] }
+          old_plugin.define_singleton_method(:destroy) { @destroyed = true }
+          old_plugin.define_singleton_method(:destroyed?) { @destroyed }
+          old_plugin.define_singleton_method(:restore) { puts 'Restored old plugin' }
+          OpenC3::PluginModel.define_singleton_method(:get_model) { |*_args, **_kwargs| old_plugin }
+          OpenC3::PluginModel.define_singleton_method(:install_phase1) do |*_args, **_kwargs|
+            raise LoadError, 'cannot load such file -- missing_helper'
+          end
+          load #{File.join(OPENC3_DIR, 'bin', 'openc3cli').inspect}
+        RUBY
+        env = { "OPENC3_API_HOSTNAME" => "openc3-cosmos-cmd-tlm-api" }
+        output, status = Open3.capture2e(env, RbConfig.ruby, "-I", File.join(OPENC3_DIR, "lib"),
+                                         "-e", stub, "load", "plugin-1.0.0.gem", chdir: @dir)
+
+        expect(output).to include("Restored old plugin")
+        expect(output).to include("Error installing plugin")
+        expect(output).to include("cannot load such file -- missing_helper")
+        expect(status.exitstatus).to eql 1
+      end
+    end
   end
 end

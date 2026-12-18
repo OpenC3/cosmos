@@ -871,7 +871,7 @@ module OpenC3
             $LOAD_PATH.delete(load_dir)
           end
         end
-      rescue => e
+      rescue StandardError, ScriptError => e
         # Install failed - need to cleanup
         plugin_model.destroy unless dry_run
         raise e

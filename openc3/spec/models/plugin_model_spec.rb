@@ -1281,6 +1281,12 @@ module OpenC3
         Object.send(:remove_const, :ErbRequireHelper) if defined?(ErbRequireHelper)
       end
 
+      # A LoadError isn't a StandardError, so a bare rescue would skip the cleanup
+      it "removes the plugin when the plugin.txt ERB raises a LoadError" do
+        expect { install(["<% require 'missing_erb_helper' %>"], {}) }.to raise_error(LoadError, /missing_erb_helper/)
+        expect(PluginModel.names(scope: "DEFAULT")).to be_empty
+      end
+
       it "runs Python scripts" do
         python = `which python3`.strip
         skip "python3 not found" if python.empty?
