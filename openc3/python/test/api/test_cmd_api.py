@@ -914,6 +914,9 @@ class TestCmdApiMultipleDbShards(unittest.TestCase):
 
         self.icht = InterfaceCmdHandlerThread(self.interface, None, scope="DEFAULT")
         self.thread = self.icht.start()
+        # cmd writes to INST's CMD topic on db_shard 1 once, so the handler thread
+        # must have started reading it or it skips the command and cmd times out
+        wait_for_first_topic_read(shard_redis(1), self.thread)
 
     def tearDown(self):
         self.icht.graceful_kill()
