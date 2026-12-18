@@ -365,9 +365,10 @@ module OpenC3
         end
         xml['xtce'].ArgumentTypeSet do
           commands[target_name].each do |packet_name, packet|
-            packet.items.each do |arg_name, arg|
+            packet.items.each_value do |arg|
               next if arg.data_type == :DERIVED
-              next if unique_id_items.key?(arg_name.tr(INVALID_CHARS, REPLACEMENT_CHAR))
+              next if arg.id_value
+
               to_xtce_type(arg, 'Argument', xml, prefix: argument_prefixes.fetch([packet_name, arg.name]))
             end
           end

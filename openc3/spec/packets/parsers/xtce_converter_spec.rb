@@ -788,6 +788,38 @@ module OpenC3
         end
       end
 
+      it "exports an ordinary argument that shares another command's ID name" do
+        Tempfile.create('shared-opcode') do |file|
+          file.write(<<~CONFIG)
+            COMMAND TGT1 A BIG_ENDIAN
+              APPEND_ID_PARAMETER OPCODE 8 UINT 0 255 0
+              APPEND_PARAMETER MARKER 8 UINT 0 255 90
+            COMMAND TGT1 B BIG_ENDIAN
+              APPEND_PARAMETER OPCODE 16 UINT 0 65535 513
+          CONFIG
+          file.flush
+          @pc.process_file(file.path, 'TGT1')
+        end
+        Dir.mktmpdir do |dir|
+          @pc.to_xtce(dir, nil)
+          path = File.join(dir, 'TGT1/cmd_tlm/tgt1.xtce')
+          document = Nokogiri::XML(File.read(path))
+          argument = document.at_xpath("//xtce:MetaCommand[@name='B']/xtce:ArgumentList/xtce:Argument[@name='OPCODE']")
+          expect(argument['argumentTypeRef']).to eq('B_OPCODE_Type')
+          expect(document.at_xpath("//xtce:ArgumentTypeSet/xtce:IntegerArgumentType[@name='B_OPCODE_Type']")).not_to be_nil
+          assert_xtce_schema_valid(path)
+
+          imported = PacketConfig.new
+          imported.process_file(path, 'TGT1')
+          commands = imported.commands.fetch('TGT1')
+          expect(commands.fetch('A').get_item('OPCODE').id_value).to eq(0)
+          packet = commands.fetch('B')
+          expect(packet.get_item('OPCODE').id_value).to be_nil
+          packet.restore_defaults
+          expect(packet.buffer.unpack1('H*')).to eq('0201')
+        end
+      end
+
       it "reserves generated ID parameter type names for scalar and array arguments" do
         ['none', 'id type', 'argument name', 'id name'].product([false, true], [false, true]).each do |collision, array, reverse|
           config = PacketConfig.new

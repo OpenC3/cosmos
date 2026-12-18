@@ -498,6 +498,9 @@ class XtceConverter:
             param_or_arg (str): "Parameter" or "Argument"
             parent: Parent XML element
             prefix: Disambiguates type names for arguments shared across commands.
+
+        Raises:
+            ValueError: If the item has the DERIVED data type.
         """
         if item.data_type in ["INT", "UINT"]:
             self._to_xtce_int(item, param_or_arg, parent, prefix)
