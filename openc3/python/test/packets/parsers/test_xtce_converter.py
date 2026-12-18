@@ -595,13 +595,17 @@ class TestXtceConverter(unittest.TestCase):
                 self.assertEqual(end.text, "9", item_name)
 
     def test_xtce_array_ref_entries(self):
-        """Array entries reference argumentRef for commands and parameterRef for telemetry"""
+        """Whole fixed command arrays use their type dimensions; other arrays keep entry dimensions"""
         self.process_config(
             'TELEMETRY TGT1 PKT1 BIG_ENDIAN "Test"\n'
             '  ID_ITEM OPCODE 0 8 UINT 1 "Opcode"\n'
             '  ARRAY_ITEM ARRAY_ITEM 8 8 UINT 80 "Array"\n'
             'COMMAND TGT1 CMD1 BIG_ENDIAN "Test"\n'
             '  ARRAY_PARAMETER CMD_ARRAY 0 64 FLOAT 640 "Array"\n'
+            'COMMAND TGT1 CMD2 BIG_ENDIAN "Variable count"\n'
+            "  APPEND_PARAMETER COUNT 8 UINT 0 255 1\n"
+            "  APPEND_ARRAY_PARAMETER SAMPLES 16 UINT 0\n"
+            "    VARIABLE_BIT_SIZE COUNT 16\n"
         )
 
         with tempfile.TemporaryDirectory() as output_dir:
@@ -612,10 +616,14 @@ class TestXtceConverter(unittest.TestCase):
             tree = etree.parse(xtce_file)
             nsmap = {"xtce": XtceConverter.XTCE_NAMESPACE}
 
-            arg_entry = tree.find(".//xtce:ArrayArgumentRefEntry", namespaces=nsmap)
+            arg_entry = tree.find('.//xtce:ArgumentRefEntry[@argumentRef="CMD_ARRAY"]', namespaces=nsmap)
             self.assertIsNotNone(arg_entry)
-            self.assertEqual(arg_entry.get("argumentRef"), "CMD_ARRAY")
-            self.assertIsNone(arg_entry.get("parameterRef"))
+            self.assertIsNone(arg_entry.find("xtce:DimensionList", namespaces=nsmap))
+            self.assertIsNone(tree.find('.//xtce:ArrayArgumentRefEntry[@argumentRef="CMD_ARRAY"]', namespaces=nsmap))
+
+            dynamic = tree.find('.//xtce:ArrayArgumentRefEntry[@argumentRef="SAMPLES"]', namespaces=nsmap)
+            self.assertIsNotNone(dynamic)
+            self.assertIsNotNone(dynamic.find(".//xtce:EndingIndex/xtce:DynamicValue", namespaces=nsmap))
 
             param_entry = tree.find(".//xtce:ArrayParameterRefEntry", namespaces=nsmap)
             self.assertIsNotNone(param_entry)
