@@ -102,6 +102,38 @@ class TestLimitsApi(unittest.TestCase):
         }
         TargetModel.set_packet("INST", "HEALTH_STATUS", packet, scope="DEFAULT")
 
+    def set_custom_limits(self, item_name, limits_set):
+        packet = TargetModel.packet("INST", "HEALTH_STATUS", scope="DEFAULT")
+        item = next(packet_item for packet_item in packet["items"] if packet_item["name"] == item_name)
+        item["limits"][limits_set] = {
+            "custom": "TempRiseLimits",
+            "filename": "temp_rise_limits.py",
+            "params": ["4.0"],
+        }
+        TargetModel.set_packet("INST", "HEALTH_STATUS", packet, scope="DEFAULT")
+
+    def test_skips_custom_limits_which_have_no_numeric_values(self):
+        self.set_custom_limits("TEMP1", "TVAC")
+        self.assertEqual(
+            get_limits("INST", "HEALTH_STATUS", "TEMP1"), {"DEFAULT": [-80.0, -70.0, 60.0, 80.0, -20.0, 20.0]}
+        )
+
+    def test_set_limits_complains_about_a_limits_set_with_custom_limits(self):
+        self.set_custom_limits("TEMP1", "TVAC")
+        with self.assertRaisesRegex(
+            RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with custom limits in TVAC"
+        ):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, None, None, "TVAC")
+        # Other limits sets can still be set
+        set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, None, None, "DEFAULT")
+
+    def test_set_limits_complains_about_a_lower_case_limits_set_with_custom_limits(self):
+        self.set_custom_limits("TEMP1", "TVAC")
+        with self.assertRaisesRegex(
+            RuntimeError, "Cannot set_limits on item 'INST HEALTH_STATUS TEMP1' with custom limits in tvac"
+        ):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0, None, None, "tvac")
+
     def test_skips_change_limits_which_have_no_numeric_values(self):
         self.set_change_limits("TEMP1")
         self.assertEqual(get_limits("INST", "HEALTH_STATUS", "TEMP1"), {})
@@ -169,6 +201,21 @@ class TestLimitsApi(unittest.TestCase):
             ([0.0, 10.0, 20.0, 30.0]),
         )
 
+    @patch("openc3.api.limits_api.Logger")
+    def test_set_limits_logs_the_limits_with_their_names(self, logger):
+        set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 10.0, 20.0, 30.0)
+        set_limits("INST", "HEALTH_STATUS", "TEMP1", -4.0, -3.0, 2.0, 3.0, 0.0, 1.0, "DEFAULT", 10, False)
+        messages = [call.args[0] for call in logger.info.call_args_list]
+        self.assertEqual(
+            messages,
+            [
+                "Setting 'INST HEALTH_STATUS TEMP1' limits to red_low: 0.0, yellow_low: 10.0, yellow_high: 20.0, "
+                + "red_high: 30.0 in set CUSTOM with persistence None as enabled True",
+                "Setting 'INST HEALTH_STATUS TEMP1' limits to red_low: -4.0, yellow_low: -3.0, yellow_high: 2.0, "
+                + "red_high: 3.0, green_low: 0.0, green_high: 1.0 in set DEFAULT with persistence 10 as enabled False",
+            ],
+        )
+
     def test_set_limits_keeps_zero_green_limits(self):
         set_limits("INST", "HEALTH_STATUS", "TEMP1", -4.0, -3.0, 2.0, 3.0, 0.0, 1.0)
         self.assertEqual(
@@ -190,6 +237,26 @@ class TestLimitsApi(unittest.TestCase):
             set_limits("INST", "HEALTH_STATUS", "TEMP1", 2.0, 1.0, 4.0, 5.0)
         with self.assertRaisesRegex(RuntimeError, "Invalid limits specified"):
             set_limits("INST", "HEALTH_STATUS", "TEMP1", 0.0, 1.0, 2.0, 3.0, 4.0, 5.0)
+
+    def test_set_limits_sets_undefined_none_red_and_yellow_limits(self):
+        set_limits("INST", "HEALTH_STATUS", "TEMP1", None, 10.0, 20.0, None)
+        self.assertEqual(get_limits("INST", "HEALTH_STATUS", "TEMP1")["CUSTOM"], [None, 10.0, 20.0, None])
+        set_limits("INST", "HEALTH_STATUS", "TEMP1", None, None, 20.0, 30.0, 0.0, 10.0)
+        self.assertEqual(get_limits("INST", "HEALTH_STATUS", "TEMP1")["CUSTOM"], [None, None, 20.0, 30.0, 0.0, 10.0])
+
+    def test_set_limits_complains_if_all_the_red_and_yellow_limits_are_none(self):
+        with self.assertRaisesRegex(RuntimeError, "At least one red or yellow limit must be defined"):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", None, None, None, None)
+
+    def test_set_limits_complains_about_invalid_limits_with_none_limits(self):
+        with self.assertRaisesRegex(RuntimeError, "Ensure yellow limits are within red limits"):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", None, 30.0, 20.0, None)
+        with self.assertRaisesRegex(RuntimeError, "Ensure yellow limits are within red limits"):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", 30.0, None, None, 20.0)
+        with self.assertRaisesRegex(RuntimeError, "Ensure green limits are within yellow limits"):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", None, 10.0, 20.0, None, 0.0, 15.0)
+        with self.assertRaisesRegex(RuntimeError, "Limits must be numbers or None"):
+            set_limits("INST", "HEALTH_STATUS", "TEMP1", "10", 20.0, 30.0, 40.0)  # ty: ignore[invalid-argument-type]
 
     def test_set_limits_overrides_existing_limits(self):
         item = get_item("INST", "HEALTH_STATUS", "TEMP1")

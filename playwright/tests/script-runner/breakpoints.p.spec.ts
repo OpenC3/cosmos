@@ -94,8 +94,11 @@ test('remembers breakpoints and clears all', async ({ page, utils }) => {
   await page.locator('.ace_gutter-cell').nth(1).click({ force: true })
   await page.locator('.ace_gutter-cell').nth(3).click({ force: true })
   await page.locator('[data-test=script-runner-file]').click()
+  // The save claims the lock before it posts, so a fixed sleep can reload the
+  // page before the breakpoints are stored
+  const saved = utils.saveComplete('INST/procedures/checks.rb')
   await page.locator('text=Save File').click()
-  await utils.sleep(200) // Allow the save to take place
+  await saved
   await page.reload()
   await utils.sleep(1000) // allow page to reload
   // Reloading the page should bring up the previous script

@@ -167,7 +167,7 @@
             <v-row v-for="(state, key) in details.states" :key="key" no-gutters>
               <v-col cols="1"></v-col>
               <v-col cols="4" class="label">{{ key }}</v-col>
-              <v-col>{{ state.value }}</v-col>
+              <v-col>{{ formatState(state) }}</v-col>
             </v-row>
           </div>
           <v-row v-else no-gutters>
@@ -241,6 +241,10 @@
 <script>
 import { OpenC3Api } from '@openc3/js-common/services'
 import LimitsBar from './LimitsBar.vue'
+import {
+  customLimitsDescription,
+  limitsDescription,
+} from '../util/limitsDisplay'
 import { limitsColor, astroStatus } from '../widgets/LimitsColor'
 
 const TIME_ITEMS = [
@@ -410,13 +414,19 @@ export default {
   methods: {
     // This check is necessary because COSMOS 5.20 was setting limits.enabled to false
     // even if the item did not have limits. While the backend changed we still need to
-    // support the old results. Thus we check if the item has limits by checking if the
-    // limits.DEFAULT key exists or if any of the states have a color.
+    // support the old results. Thus we check if the item has limits by checking if any
+    // limits set is defined (DEFAULT is optional), if a limits set gives state colors
+    // (LIMITS_STATE), or if any of the states have a color.
     hasLimits(details) {
-      let result = false
-      if (details.limits.DEFAULT) {
-        result = true
-      }
+      let result = Object.values(details.limits).some(
+        (limit) =>
+          limit !== null &&
+          typeof limit === 'object' &&
+          (limit.red_low !== undefined ||
+            limit.change_type !== undefined ||
+            limit.custom !== undefined ||
+            limit.state_colors !== undefined),
+      )
       if (details.states) {
         Object.getOwnPropertyNames(details.states).forEach((state) => {
           if (details.states[state].color) {
@@ -512,39 +522,37 @@ export default {
         )
       }
     },
+    // The state value followed by its DEFAULT color if it has one
+    formatState(state) {
+      if (state.color) {
+        return `${state.value} (${state.color})`
+      }
+      return state.value
+    },
     formatLimit(limit) {
-      if (limit.hasOwnProperty('green_low')) {
-        return (
-          'RL/' +
-          limit.red_low +
-          ' YL/' +
-          limit.yellow_low +
-          ' YH/' +
-          limit.yellow_high +
-          ' RH/' +
-          limit.red_high +
-          ' GL/' +
-          limit.green_low +
-          ' GH/' +
-          limit.green_high
-        )
-      } else if (limit.hasOwnProperty('change_type')) {
+      if (limit.hasOwnProperty('change_type')) {
         let text = limit.change_type + ' ' + limit.change_color
         if (limit.sequence_step && limit.sequence_step !== 1) {
           text += ' STEP ' + limit.sequence_step
         }
         return text
+      } else if (limit.hasOwnProperty('custom')) {
+        return customLimitsDescription(limit)
+      } else if (limit.hasOwnProperty('state_colors')) {
+        // The state colors which differ from the DEFAULT state colors
+        return Object.entries(limit.state_colors)
+          .map(([state, color]) => `${state} ${color}`)
+          .join(', ')
       } else if (limit.hasOwnProperty('red_low')) {
-        return (
-          'RL/' +
-          limit.red_low +
-          ' YL/' +
-          limit.yellow_low +
-          ' YH/' +
-          limit.yellow_high +
-          ' RH/' +
-          limit.red_high
-        )
+        // Undefined (null) limits are left out
+        return limitsDescription([
+          limit.red_low,
+          limit.yellow_low,
+          limit.yellow_high,
+          limit.red_high,
+          limit.green_low,
+          limit.green_high,
+        ])
       } else {
         return limit
       }

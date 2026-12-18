@@ -103,6 +103,9 @@ test('gets help info', async ({ page, utils }) => {
 
 test('gets details with right click', async ({ page, utils }) => {
   await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
+  // The derived items come first and the table is virtualized, so search for
+  // TEMP1 since it might not be rendered
+  await page.locator('[data-test="search"] input').fill('TEMP1')
   await page
     .getByRole('cell', { name: 'TEMP1', exact: true })
     .locator('xpath=..') // parent row
@@ -127,9 +130,9 @@ test('gets details with right click', async ({ page, utils }) => {
   await page.locator('[data-test="notifications"]').click({ force: true })
   await expect(detailsDialog).not.toBeVisible()
 
-  // Scroll to the top to allow better right click
-  await page.mouse.wheel(0, 0)
-  await utils.sleep(100)
+  // PACKET_TIMESECONDS is near the end of the packet, so search for it: the
+  // table is virtualized and doesn't render rows far outside the view
+  await page.locator('[data-test="search"] input').fill('PACKET_TIMESECONDS')
   await page
     .getByRole('row', { name: 'PACKET_TIMESECONDS' })
     .locator('[data-test="value"]')
@@ -149,10 +152,12 @@ test('gets details with right click', async ({ page, utils }) => {
   await page.keyboard.press('Escape')
   await expect(detailsDialog).not.toBeVisible()
 
-  // CCSDSSEQCNT has SEQUENCE change limits but is an ignored item
+  // CCSDSSEQCNT has SEQUENCE change limits but is an ignored item. It comes
+  // after the derived items so search for it like PACKET_TIMESECONDS above.
   await page.locator('[data-test=packet-viewer-view]').click()
   await page.locator('text=Show Ignored').click()
   await page.locator('[data-test=packet-viewer-view]').click()
+  await page.locator('[data-test="search"] input').fill('CCSDSSEQCNT')
   await page
     .getByRole('cell', { name: 'CCSDSSEQCNT', exact: true })
     .locator('xpath=..') // parent row
@@ -196,6 +201,27 @@ test('gets details with right click', async ({ page, utils }) => {
   await page.keyboard.press('Escape')
   await expect(detailsDialog).not.toBeVisible()
   await page.unroute('**/openc3-api/api')
+
+  // TEMP4 has numeric DEFAULT limits and custom TVAC limits
+  await page.locator('[data-test="search"] input').fill('TEMP4')
+  await page
+    .getByRole('cell', { name: 'TEMP4', exact: true })
+    .locator('xpath=..') // parent row
+    .locator('[data-test="value"]')
+    .click({
+      button: 'right',
+    })
+  await page
+    .locator('.v-list-item-title')
+    .getByText('Details', { exact: true })
+    .click()
+  await expect(detailsDialog).toBeVisible()
+  await expect(detailsDialog).toContainText('RL/-80 YL/-70 YH/60 RH/80')
+  await expect(detailsDialog).toContainText('CUSTOM TempRiseLimits 1.5 2.0 60')
+  await page.keyboard.press('Escape')
+  await expect(detailsDialog).not.toBeVisible()
+
+  await page.locator('[data-test="search"] input').clear()
   await page.locator('[data-test=packet-viewer-view]').click()
   await page.locator('text=Show Ignored').click()
   await page.locator('[data-test=packet-viewer-view]').click()
@@ -313,6 +339,8 @@ test('stops polling a removed target and resumes when it returns', async ({
     timeout: RECOVERY_TIMEOUT,
   })
   await page.waitForRequest(isPacketPoll)
+  // TEMP1 might not be rendered in the virtualized table so search for it
+  await page.locator('[data-test="search"] input').fill('TEMP1')
   await matchItem(page, 'TEMP1', /\d+/)
 })
 
@@ -353,6 +381,8 @@ test('stops polling a removed packet and resumes when it returns', async ({
   await expect(unavailableAlert(page)).not.toBeVisible({
     timeout: RECOVERY_TIMEOUT,
   })
+  // TEMP1 might not be rendered in the virtualized table so search for it
+  await page.locator('[data-test="search"] input').fill('TEMP1')
   await matchItem(page, 'TEMP1', /\d+/)
 })
 

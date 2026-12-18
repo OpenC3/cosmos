@@ -22,6 +22,17 @@ require 'openc3/utilities/aws_bucket'
 
 module OpenC3
   describe PluginModel do
+    # A plugin that needs dependencies but has no Python files gets a
+    # .uv_managed marker, so keep install_phase2's writes out of the real /gems.
+    # stub_const in an around hook outlives the example, so use before/after.
+    def self.isolate_plugin_venvs_dir
+      before(:each) do
+        @venvs_dir = Dir.mktmpdir
+        stub_const("OpenC3::PythonVenv::PLUGIN_VENVS_DIR", @venvs_dir)
+      end
+      after(:each) { FileUtils.remove_entry_secure(@venvs_dir, true) }
+    end
+
     # Simple URL that is valid for testing (starts with /)
     URL = "URL /myurl"
 
@@ -826,9 +837,54 @@ module OpenC3
       it "has no matchers without discovery" do
         expect(PluginModel.discovery_matchers(phase1_variables("VARIABLE port 8080\n"))).to eq({ 'format' => 1, 'matchers' => [] })
       end
+
+      # Variables as install_phase1 parses them: a discovery using ${service} on
+      # host, and a state of choice setting service for each value
+      def cross_product_variables(state_count, discovery_count)
+        options = state_count.times.map { |i| { 'value' => "s#{i}", 'text' => "S#{i}", 'set' => { 'service' => "_s#{i}._tcp.local." } } }
+        discovery = discovery_count.times.map { |i| { 'discovery' => ['openc3/discovery/zeroconf_discovery.py', '${service}', "p#{i}"] } }
+        {
+          'service' => { 'value' => 'a' },
+          'choice' => { 'value' => 's0', 'options' => options },
+          'host' => { 'value' => '', 'discovery' => discovery },
+        }
+      end
+
+      def expect_too_many_matchers(variables, message)
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        expect { PluginModel.discovery_matchers(variables) }.to raise_error(PluginModel::TooManyDiscoveryMatchers, message)
+        expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).to be < 5
+      end
+
+      it "caps the matchers a plugin.txt can give" do
+        # Each discovery gives a matcher for each of the 2000 states
+        expect_too_many_matchers(cross_product_variables(2000, 2000), /more than 1000 matchers/)
+
+        # Hidden states give no matchers but are still work
+        variables = cross_product_variables(2000, 2000)
+        variables['choice']['options'] << { 'value' => 'shown', 'text' => 'Shown', 'show' => ['host'] }
+        expect_too_many_matchers(variables, /candidate matchers/)
+
+        # Duplicates are work too
+        discovery = Array.new(20_000) { { 'discovery' => ['openc3/discovery/zeroconf_discovery.py', '_hue._tcp.local.'] } }
+        expect_too_many_matchers({ 'host' => { 'value' => '', 'discovery' => discovery } }, /candidate matchers/)
+
+        # ${name} values can make the parameters far larger than the plugin.txt
+        variables = {
+          'x' => { 'value' => 'a' * 100_000 },
+          'host' => { 'value' => '', 'discovery' => [{ 'discovery' => ['openc3/discovery/zeroconf_discovery.py', '${x}' * 20] }] },
+        }
+        expect_too_many_matchers(variables, /bytes of parameters/)
+      end
+
+      it "keeps the matchers up to the cap" do
+        expect(PluginModel.discovery_matchers(cross_product_variables(10, 100))['matchers'].length).to eq 1000
+      end
     end
 
     describe "self.install_phase2" do
+      isolate_plugin_venvs_dir
+
       it "creates the plugin by deploying models in the plugin.txt" do
         stub_s3_client
 
@@ -1196,6 +1252,8 @@ module OpenC3
     end
 
     describe "PRE_INSTALL_SCRIPT and POST_INSTALL_SCRIPT" do
+      isolate_plugin_venvs_dir
+
       def install(plugin_txt_lines, scripts, **options)
         stub_s3_client
         allow(GemModel).to receive(:get).and_return("my_plugin.gem")
@@ -1249,6 +1307,27 @@ module OpenC3
           install(["PRE_INSTALL_SCRIPT scripts/setup.rb pre"], scripts, diff_only: true)
           expect(File.exist?(order)).to be false
         end
+      end
+
+      # Finding the scripts runs the plugin.txt ERB before the install puts
+      # the plugin's lib folders on the load path for the rest of plugin.txt
+      it "lets the plugin.txt ERB require files from the plugin's lib folders" do
+        lines = ["<% require 'erb_require_helper' %>", "TARGET <%= ErbRequireHelper.target %> <%= ErbRequireHelper.target %>"]
+        scripts = { 'targets/INST/lib/erb_require_helper.rb' => "module ErbRequireHelper; def self.target = 'INST'; end" }
+        deployed = []
+        allow_any_instance_of(TargetModel).to receive(:deploy) { |target, *_args, **_options| deployed << target.name }
+        install(lines, scripts, validate_only: true)
+        expect(deployed).to eql ['INST']
+        expect($LOAD_PATH.grep(%r{targets/INST/lib})).to be_empty
+      ensure
+        $LOADED_FEATURES.reject! { |feature| feature.end_with?('erb_require_helper.rb') }
+        Object.send(:remove_const, :ErbRequireHelper) if defined?(ErbRequireHelper)
+      end
+
+      # A LoadError isn't a StandardError, so a bare rescue would skip the cleanup
+      it "removes the plugin when the plugin.txt ERB raises a LoadError" do
+        expect { install(["<% require 'missing_erb_helper' %>"], {}) }.to raise_error(LoadError, /missing_erb_helper/)
+        expect(PluginModel.names(scope: "DEFAULT")).to be_empty
       end
 
       it "runs Python scripts" do
@@ -1393,20 +1472,31 @@ module OpenC3
     end
 
     describe "self.install_phase2 errors" do
-      it "raises on non-lowercase screen file names" do
+      isolate_plugin_venvs_dir
+
+      it "warns about non-lowercase screen names but still installs" do
         stub_s3_client
 
         expect(GemModel).to receive(:get).and_return("my_plugin.gem")
         gem = double("gem")
         expect(gem).to receive(:extract_files) do |path|
-          Dir.mkdir(File.join(path, 'screens'))
-          File.open("#{path}/screens/SCREEN.txt", 'w') do |file|
-            file.puts "SCREEN"
+          FileUtils.mkdir_p(File.join(path, 'targets', 'INST', 'screens', 'MyDir'))
+          ['SCREEN.txt', 'MyDir/Screen.txt', 'lower.txt'].each do |name|
+            File.open("#{path}/targets/INST/screens/#{name}", 'w') do |file|
+              file.puts "SCREEN"
+            end
           end
         end
         expect(Gem::Package).to receive(:new).and_return(gem)
         expect(GemModel).to receive(:install).and_return(nil)
-        expect { PluginModel.install_phase2({"name" => "name", "variables" => {}, "plugin_txt_lines" => []}, scope: "DEFAULT") }.to raise_error(/Screen filenames must be lowercase/)
+        allow(Logger).to receive(:warn)
+        expect(Logger).to receive(:warn).with(/Screen SCREEN.txt is not lowercase/, scope: "DEFAULT")
+        expect(Logger).to receive(:warn).with(%r{Screen MyDir/Screen.txt is not lowercase}, scope: "DEFAULT")
+        expect(Logger).not_to receive(:warn).with(/lower.txt/, anything)
+        # Reading the gem spec comes after the screen check, so reaching it
+        # shows the install went on
+        expect(gem).to receive(:spec).and_raise("past the screen check")
+        expect { PluginModel.install_phase2({ "name" => "name", "variables" => {}, "plugin_txt_lines" => [] }, scope: "DEFAULT") }.to raise_error("past the screen check")
       end
 
       it "raise on unknown keywords" do
@@ -1567,6 +1657,42 @@ module OpenC3
         expect(plugin_model['needs_dependencies']).to eql false
       end
 
+      def stub_ruby_lib_gem
+        stub_s3_client
+
+        allow(GemModel).to receive(:get).and_return("my_plugin.gem")
+        gem = double("gem")
+        expect(gem).to receive(:extract_files) do |path|
+          File.open("#{path}/plugin.txt", 'w') { |f| f.puts "" }
+          FileUtils.mkdir_p(File.join(path, 'lib'))
+        end
+        expect(Gem::Package).to receive(:new).and_return(gem)
+        allow(gem).to receive(:spec).and_return(gem_spec_double)
+        allow(GemModel).to receive(:install).and_return(nil)
+        expect(Open3).to_not receive(:capture2e)
+      end
+
+      # lib/ sets needs_dependencies, but there is no venv to build. Admin must
+      # not then offer Migrate to UV, which could never clear it.
+      it "does not offer Migrate to UV for a ruby plugin with a lib folder" do
+        stub_ruby_lib_gem
+
+        result = PluginModel.install_phase2({ "name" => "name", "variables" => {}, "plugin_txt_lines" => [] }, scope: "DEFAULT")
+        expect(result['needs_dependencies']).to eql true
+
+        model = PluginModel.get_model(name: result['name'], scope: "DEFAULT")
+        expect(model.needs_uv_migration?).to be false
+      end
+
+      # cli validate runs install_phase2 as a dry run, which must not write to /gems
+      it "writes no .uv_managed marker for a ruby plugin with a lib folder when validating" do
+        stub_ruby_lib_gem
+
+        result = PluginModel.install_phase2({ "name" => "name", "variables" => {}, "plugin_txt_lines" => [] }, scope: "DEFAULT", validate_only: true)
+        expect(result['needs_dependencies']).to eql true
+        expect(Dir.children(@venvs_dir)).to be_empty
+      end
+
       context "with python dependencies" do
         let(:plugin_txt_lines) { [] }
         let(:spec_double) { gem_spec_double }
@@ -1612,21 +1738,8 @@ module OpenC3
           allow(ENV).to receive(:[]).with('PYPI_URL').and_return(nil)
         end
 
-        def stub_uv_on_path(available)
-          allow(PluginModel).to receive(:system).with('which uv > /dev/null 2>&1').and_return(available)
-        end
-
         def install_plugin
           PluginModel.install_phase2({"name" => "name", "variables" => {}, "plugin_txt_lines" => plugin_txt_lines}, scope: "DEFAULT")
-        end
-
-        it "uses uvinstall for python packages when UV is available" do
-          stub_plugin_gem
-          stub_uv_on_path(true)
-          expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", anything).and_return(["ok", success_status])
-          allow(PythonVenv).to receive(:purge_reserved_packages).and_return([])
-
-          expect(install_plugin['needs_dependencies']).to eql true
         end
 
         {
@@ -1635,8 +1748,7 @@ module OpenC3
         }.each do |dep_file, (template, expected)|
           it "renders ERB in #{dep_file} with the plugin variables before installing" do
             stub_plugin_gem(dep_file: dep_file, dep_body: template)
-            stub_uv_on_path(true)
-            allow(PythonVenv).to receive(:purge_reserved_packages).and_return([])
+            allow(PythonVenv).to receive(:purge_reserved_packages).and_return(true)
             rendered = nil
             expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", anything) do |_, _, gem_path, *_|
               rendered = File.read(File.join(gem_path, dep_file))
@@ -1653,20 +1765,18 @@ module OpenC3
 
         it "purges a plugin-supplied openc3 from the venv after uvinstall succeeds" do
           stub_plugin_gem
-          stub_uv_on_path(true)
           expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", anything).and_return(["ok", success_status])
 
           # The venv is named "<scope>__<plugin>" so this is where a plugin's
           # own openc3 copy would land and shadow the system library.
           expect(PythonVenv).to receive(:purge_reserved_packages)
-            .with("/gems/plugin_venvs/DEFAULT__name__0/.venv").and_return(['openc3'])
+            .with(File.join(@venvs_dir, "DEFAULT__name__0", ".venv")).and_return(true)
 
           install_plugin
         end
 
         it "does not purge the venv when uvinstall fails" do
           stub_plugin_gem
-          stub_uv_on_path(true)
           expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", anything).and_return(["uv failed", failure_status])
           expect(Open3).to receive(:capture2e).with("/openc3/bin/pipinstall", "--default-index", anything, anything).and_return(["pip ok", success_status])
 
@@ -1677,26 +1787,49 @@ module OpenC3
 
         it "falls back to pipinstall when uvinstall fails" do
           stub_plugin_gem
-          stub_uv_on_path(true)
-          allow(PythonVenv).to receive(:purge_reserved_packages).and_return([])
+          allow(PythonVenv).to receive(:purge_reserved_packages).and_return(true)
 
           # uvinstall fails, then pipinstall succeeds
           expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", anything).and_return(["uv failed", failure_status])
           expect(Open3).to receive(:capture2e).with("/openc3/bin/pipinstall", "--default-index", anything, anything).and_return(["pip ok", success_status])
 
-          expect(install_plugin['needs_dependencies']).to eql true
+          result = install_plugin
+          expect(result['needs_dependencies']).to eql true
+          # Its packages went to the shared folder, so Admin must keep offering
+          # Migrate to UV: install_phase2 marks only plugins with no Python files
+          expect(PluginModel.get_model(name: result['name'], scope: "DEFAULT").needs_uv_migration?).to be true
+        end
+
+        # A plugin-supplied openc3 left in the venv would shadow the system
+        # library, so the venv is dropped and the install falls back to shared
+        it "falls back to pipinstall when a reserved package can't be purged" do
+          stub_plugin_gem
+          marker = File.join(@venvs_dir, "DEFAULT__name__0", ".uv_managed")
+          expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", anything) do
+            # uvinstall writes the marker when it succeeds
+            FileUtils.mkdir_p(File.dirname(marker))
+            FileUtils.touch(marker)
+            ["ok", success_status]
+          end
+          allow(PythonVenv).to receive(:purge_reserved_packages).and_return(false)
+          allow(OpenC3::Logger).to receive(:error)
+          expect(Open3).to receive(:capture2e).with("/openc3/bin/pipinstall", "--default-index", anything, anything).and_return(["pip ok", success_status])
+
+          result = install_plugin
+          expect(File.exist?(marker)).to be false
+          expect(PluginModel.get_model(name: result['name'], scope: "DEFAULT").needs_uv_migration?).to be true
         end
 
         it "skips UV and uses pipinstall when OPENC3_USE_UV is 'false'" do
           stub_plugin_gem(dep_file: 'requirements.txt', dep_body: 'requests', use_uv: 'false')
 
-          # Should NOT call system for uv check
-          expect(PluginModel).not_to receive(:system)
-
           # Should go straight to pipinstall
           expect(Open3).to receive(:capture2e).with("/openc3/bin/pipinstall", "--default-index", anything, "-r", anything).and_return(["pip ok", success_status])
 
-          expect(install_plugin['needs_dependencies']).to eql true
+          result = install_plugin
+          expect(result['needs_dependencies']).to eql true
+          # Same as a failed uv install: the shared install leaves it to migrate
+          expect(PluginModel.get_model(name: result['name'], scope: "DEFAULT").needs_uv_migration?).to be true
         end
 
         # Every other example here matches the index with `anything`, so without
@@ -1705,20 +1838,18 @@ module OpenC3
         # index that is not the public default.
         it "passes a configured pypi_url and --no-config through to uvinstall" do
           stub_plugin_gem
-          stub_uv_on_path(true)
           allow(PluginModel).to receive(:get_setting).with('pypi_url', scope: "DEFAULT").and_return("https://mirror.example.com")
 
           expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything,
                                                     "--default-index", "https://mirror.example.com/simple",
                                                     "--no-config").and_return(["ok", success_status])
-          allow(PythonVenv).to receive(:purge_reserved_packages).and_return([])
+          allow(PythonVenv).to receive(:purge_reserved_packages).and_return(true)
 
           expect(install_plugin['needs_dependencies']).to eql true
         end
 
         it "sanitizes an invalid pypi_url setting before invoking uvinstall" do
           stub_plugin_gem
-          stub_uv_on_path(true)
 
           # A user-writable setting must never put shell metacharacters on the uvinstall argv
           allow(OpenC3::Logger).to receive(:error)
@@ -1726,17 +1857,18 @@ module OpenC3
           allow(PluginModel).to receive(:get_setting).with('pypi_url', scope: "DEFAULT").and_return(payload)
 
           expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", PypiUrl::DEFAULT).and_return(["ok", success_status])
-          allow(PythonVenv).to receive(:purge_reserved_packages).and_return([])
+          allow(PythonVenv).to receive(:purge_reserved_packages).and_return(true)
 
           expect(install_plugin['needs_dependencies']).to eql true
         end
 
-        it "falls back to pipinstall when uv is not on PATH" do
+        # Every image ships uv, and pipinstall runs uv too, so a missing uv has
+        # no working fallback. OPENC3_USE_UV is the only switch.
+        it "runs uvinstall without probing PATH for uv" do
           stub_plugin_gem
-          stub_uv_on_path(false)
-
-          # Should fall back to pipinstall
-          expect(Open3).to receive(:capture2e).with("/openc3/bin/pipinstall", "--default-index", anything, anything).and_return(["pip ok", success_status])
+          expect(PluginModel).not_to receive(:system)
+          expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", anything).and_return(["ok", success_status])
+          allow(PythonVenv).to receive(:purge_reserved_packages).and_return(true)
 
           expect(install_plugin['needs_dependencies']).to eql true
         end
@@ -1752,7 +1884,6 @@ module OpenC3
 
           it "installs from the bundled wheels and never falls back to pipinstall" do
             gem_path = stub_offline_gem(extra_files: { 'uv.lock' => "version = 1\n", 'python_wheels' => nil })
-            stub_uv_on_path(true)
             allow(OpenC3::Logger).to receive(:error)
 
             expect(Open3).to receive(:capture2e) do |env, *argv|
@@ -1766,9 +1897,8 @@ module OpenC3
             expect(OpenC3::Logger).to have_received(:error).with(/bundled wheels/)
           end
 
-          it "does not resolve against an index when uv is unavailable" do
-            stub_offline_gem(extra_files: { 'uv.lock' => "version = 1\n", 'python_wheels' => nil })
-            stub_uv_on_path(false)
+          it "does not resolve against an index when OPENC3_USE_UV is 'false'" do
+            stub_offline_gem(use_uv: 'false', extra_files: { 'uv.lock' => "version = 1\n", 'python_wheels' => nil })
             allow(OpenC3::Logger).to receive(:error)
             expect(Open3).to_not receive(:capture2e)
 
@@ -1778,7 +1908,6 @@ module OpenC3
 
           it "rejects a gem built without its bundled wheels" do
             stub_offline_gem(extra_files: { 'uv.lock' => "version = 1\n" })
-            stub_uv_on_path(true)
             expect(Open3).to_not receive(:capture2e)
 
             expect { install_plugin }.to raise_error(/offline_install.*python_wheels/m)
@@ -1786,7 +1915,6 @@ module OpenC3
 
           it "rejects a gem without a uv.lock" do
             stub_offline_gem(extra_files: { 'python_wheels' => nil })
-            stub_uv_on_path(true)
             expect(Open3).to_not receive(:capture2e)
 
             expect { install_plugin }.to raise_error(/offline_install.*uv.lock/m)
@@ -1795,7 +1923,6 @@ module OpenC3
 
         it "does not install python packages when diff_only" do
           stub_plugin_gem(gem_install: false)
-          stub_uv_on_path(true)
 
           expect(Open3).to_not receive(:capture2e)
 
@@ -2171,6 +2298,9 @@ module OpenC3
         model.create
         allow(File).to receive(:exist?).and_call_original
         allow(File).to receive(:exist?).with('/gems/plugin_venvs/DEFAULT__TEST__0/.uv_managed').and_return(false)
+        # A successful migration purges reserved packages with the real uv,
+        # which these examples don't have
+        allow(PythonVenv).to receive(:purge_reserved_packages).and_return(true)
         model
       end
 
@@ -2215,6 +2345,32 @@ module OpenC3
         expect(model.migrate_to_uv!(scope: "DEFAULT")).to be true
       end
 
+      it "purges a plugin-supplied openc3 from the venv after a successful migration" do
+        model = unmigrated_plugin
+        stub_migration_gem { |path| File.open("#{path}/pyproject.toml", 'w') { |f| f.puts "[project]" } }
+        stub_default_pypi_url
+
+        success_status = double("status", success?: true)
+        expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", anything).and_return(["ok", success_status])
+        expect(PythonVenv).to receive(:purge_reserved_packages).with('/gems/plugin_venvs/DEFAULT__TEST__0/.venv').and_return(true)
+
+        expect(model.migrate_to_uv!(scope: "DEFAULT")).to be true
+      end
+
+      it "returns false when a reserved package can't be purged from the new venv" do
+        model = unmigrated_plugin
+        stub_migration_gem { |path| File.open("#{path}/pyproject.toml", 'w') { |f| f.puts "[project]" } }
+        stub_default_pypi_url
+
+        success_status = double("status", success?: true)
+        expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", anything).and_return(["ok", success_status])
+        allow(PythonVenv).to receive(:purge_reserved_packages).and_return(false)
+        expect(PythonVenv).to receive(:purge_plugin_venv).with("DEFAULT__TEST__0").and_call_original
+        allow(OpenC3::Logger).to receive(:error)
+
+        expect(model.migrate_to_uv!(scope: "DEFAULT")).to be false
+      end
+
       it "points uvinstall at the bundled wheels of an offline_install plugin" do
         model = unmigrated_plugin
         extracted = nil
@@ -2243,16 +2399,26 @@ module OpenC3
 
         failure_status = double("status", success?: false)
         expect(Open3).to receive(:capture2e).with("/openc3/bin/uvinstall", anything, anything, "--default-index", anything).and_return(["fail", failure_status])
+        expect(PythonVenv).not_to receive(:purge_reserved_packages)
 
         expect(model.migrate_to_uv!(scope: "DEFAULT")).to be false
       end
 
-      it "returns true when no Python dependency files found" do
-        model = unmigrated_plugin
-        # No pyproject.toml or requirements.txt created during extract
-        stub_migration_gem
+      it "clears needs_uv_migration? for a plugin with no Python dependency files" do
+        Dir.mktmpdir do |venvs_dir|
+          stub_const("OpenC3::PythonVenv::PLUGIN_VENVS_DIR", venvs_dir)
+          model = unmigrated_plugin
+          # A Ruby-only plugin: lib/ or gem dependencies set needs_dependencies,
+          # but there is nothing for uv to install
+          stub_migration_gem
+          expect(Open3).not_to receive(:capture2e)
 
-        expect(model.migrate_to_uv!(scope: "DEFAULT")).to be true
+          expect(model.needs_uv_migration?).to be true
+          expect(model.migrate_to_uv!(scope: "DEFAULT")).to be true
+          expect(model.needs_uv_migration?).to be false
+          # The marker alone must not look like a usable venv
+          expect(PythonVenv.plugin_venv_path(scope: "DEFAULT", plugin_name: "TEST__0")).to be_nil
+        end
       end
 
       it "returns false and cleans up temp dir when an exception is raised" do

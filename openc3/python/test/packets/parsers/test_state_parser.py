@@ -54,6 +54,16 @@ class TestStateParser(unittest.TestCase):
             self.pc.process_file(tf.name, "TGT1")
         tf.close()
 
+    def test_complains_if_custom_limits_defined(self):
+        with tempfile.NamedTemporaryFile(mode="w") as tf:
+            tf.write('TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"\n')
+            tf.write('  ITEM myitem 0 8 UINT "Test Item"\n')
+            tf.write("    LIMITS TVAC 1 ENABLED CUSTOM test/packets/parsers/my_custom_limits.py\n")
+            tf.write("    STATE ONE 1 GREEN\n")
+            tf.seek(0)
+            with self.assertRaisesRegex(ConfigParser.Error, "Items with LIMITS can't define STATE"):
+                self.pc.process_file(tf.name, "TGT1")
+
     def test_complains_if_units_defined(self):
         tf = tempfile.NamedTemporaryFile(mode="w")
         tf.write('TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"\n')
@@ -187,7 +197,7 @@ class TestStateParser(unittest.TestCase):
         self.assertEqual(pkt.read("ITEM1"), "ERROR")
         tf.close()
 
-    def test_only_allows_green_yellow_or_red(self):
+    def test_only_allows_green_yellow_red_or_blue(self):
         tf = tempfile.NamedTemporaryFile(mode="w")
         tf.write('TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Description"\n')
         tf.write('  APPEND_ITEM item1 8 UINT "state item"\n')
@@ -204,11 +214,14 @@ class TestStateParser(unittest.TestCase):
         tf.write("    STATE STATE1 1 RED\n")
         tf.write("    STATE STATE2 2 YELLOW\n")
         tf.write("    STATE STATE3 3 GREEN\n")
-        tf.write("    STATE STATE4 4\n")
+        tf.write("    STATE STATE4 4 BLUE\n")
+        tf.write("    STATE STATE5 5\n")
         tf.seek(0)
         self.pc.process_file(tf.name, "TGT1")
         index = 1
-        colors = ["RED", "YELLOW", "GREEN"]
+        colors = ["RED", "YELLOW", "GREEN", "BLUE", None]
+        self.assertIsNone(self.pc.telemetry["TGT1"]["PKT1"].items["ITEM1"].state_colors.get("STATE5"))
+        self.assertEqual(self.pc.telemetry["TGT1"]["PKT1"].items["ITEM1"].state_colors["STATE4"], "BLUE")
         for name, val in self.pc.telemetry["TGT1"]["PKT1"].items["ITEM1"].states.items():
             self.assertEqual(name, f"STATE{index}")
             self.assertEqual(val, index)

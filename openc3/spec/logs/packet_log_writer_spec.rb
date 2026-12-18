@@ -220,6 +220,73 @@ module OpenC3
         FileUtils.rm_f 'test_log.bin'
       end
 
+      # Writes the given packets, then returns what PacketLogReader reads back
+      def write_and_read(packets, data_format: :CBOR)
+        plw = PacketLogWriter.new(@log_dir, 'test')
+        plw.data_format = data_format
+        now = Time.now.to_nsec_from_epoch
+        packets.each do |type, target_name, packet_name, data|
+          plw.write(type, :TLM, target_name, packet_name, now, false, data, nil, '0-0')
+        end
+        threads = plw.shutdown
+        threads.each { |t| t.join }
+        expect(@files.keys.length).to eq 1
+        bin = Zlib::GzipReader.new(StringIO.new(@files.values.first)).read
+        File.open('test_log.bin', 'wb') { |file| file.write bin }
+        reader = PacketLogReader.new
+        reader.open('test_log.bin')
+        got = []
+        while (pkt = reader.read(false))
+          got << pkt
+        end
+        reader.close()
+        got
+      ensure
+        FileUtils.rm_f 'test_log.bin'
+      end
+
+      it "frames a packet buffer tagged UTF-8 by its bytes" do
+        # redis-client returns a buffer tagged UTF-8 whenever its bytes happen to be
+        # valid UTF-8. These 20 bytes are a demo HIDDEN packet from a corrupt log:
+        # its two multibyte sequences (d5 96, cb b5) made the entry length 2 short,
+        # so the reader lost its place and the rest of the file was unreadable.
+        buffer = ['000dd5966b1c45230002cbb50001000000000000'].pack('H*').force_encoding('UTF-8')
+        expect(buffer.valid_encoding?).to be true
+        expect(buffer.length).to eq 18
+        expect(buffer.bytesize).to eq 20
+
+        got = write_and_read([[:RAW_PACKET, 'INST', 'HIDDEN', buffer], [:RAW_PACKET, 'INST', 'ADCS', "\x01\x02"]])
+        expect(got.map { |pkt| [pkt.packet_name, pkt.buffer] }).to eql [['HIDDEN', buffer.b], ['ADCS', "\x01\x02".b]]
+        # The caller's buffer isn't changed to binary
+        expect(buffer.encoding).to eq Encoding::UTF_8
+      end
+
+      # This file is ascii-8bit, so build non-ASCII names as the UTF-8 strings they are at runtime
+      def utf8(string)
+        string.dup.force_encoding('UTF-8')
+      end
+
+      it "frames non-ASCII target and packet names by their bytes" do
+        target_name = utf8('TÉST')
+        packet_name = utf8('PKTÜ')
+        expect(target_name.bytesize).to eq target_name.length + 1
+
+        got = write_and_read([[:RAW_PACKET, target_name, packet_name, "\x01\x02"], [:RAW_PACKET, 'TGT', 'PKT', "\x03\x04"]])
+        # The reader returns names as binary strings, so compare bytes
+        expect(got.map { |pkt| [pkt.target_name.b, pkt.packet_name.b, pkt.buffer] }).to eql [
+          [target_name.b, packet_name.b, "\x01\x02".b], ['TGT', 'PKT', "\x03\x04".b]
+        ]
+      end
+
+      it "frames a JSON key map with non-ASCII item names by its bytes" do
+        # The JSON key map is UTF-8 text, so non-ASCII item names are multibyte
+        item_name = utf8('TÉMP')
+        got = write_and_read([[:JSON_PACKET, 'TGT', 'JSON', { item_name => 1.5 }], [:RAW_PACKET, 'TGT', 'PKT', "\x03\x04"]], data_format: :JSON)
+        expect(got.length).to eq 2
+        expect(got[0].read(item_name)).to eq 1.5
+        expect([got[1].packet_name, got[1].buffer]).to eql ['PKT', "\x03\x04".b]
+      end
+
       it "round trips non-ASCII extra" do
         # JSON.generate returns UTF-8. Appending that to the binary log entry raises
         # Encoding::CompatibilityError once the entry holds a byte >= 0x80 (the packet

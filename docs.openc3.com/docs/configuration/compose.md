@@ -124,6 +124,8 @@ services:
 The exceptions, which read their value instead: `OPENC3_DEMO`, and the `OPENC3_SETTINGS_OVERWRITE` / `OPENC3_SETTINGS_ALLOW_UNKNOWN` / `OPENC3_SETTINGS_STRICT` variables described in [Controlling how the settings are applied](../getting-started/cli.md#controlling-how-the-settings-are-applied). Those accept `true`/`false` (and `1`/`0`), so `OPENC3_DEMO=false` does not install the Demo.
 :::
 
+`OPENC3_ALLOW_SHORT_ZERO_FILL` also reads its value (`true`, `1`, `yes`, or `on` enable it). By default a telemetry packet marked [ALLOW_SHORT](telemetry.md#allow_short) that arrives shorter than its defined length keeps its received length, and items past the end of the data read as `nil` (Ruby) or `None` (Python). Setting `OPENC3_ALLOW_SHORT_ZERO_FILL=1` restores the older behavior of padding the packet with zeros to its defined length, so those items read as `0`. Set it on `openc3-operator`, `openc3-cosmos-cmd-tlm-api`, and `openc3-cosmos-script-runner-api` so every process that handles packets behaves the same.
+
 Each flag is documented in `compose.override.example.yaml` under the service it applies to, since a flag only takes effect on the container that reads it - `OPENC3_NO_*` tool flags and `OPENC3_FORCE_INSTALL` on `openc3-cosmos-init`, `OPENC3_ALLOW_HTTP` on `openc3-traefik`, and so on.
 
 ## Configuring Admin settings at deploy time

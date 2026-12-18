@@ -52,26 +52,64 @@ if %errorlevel% equ 0 (
     set TAG=!TAG:enterprise-=!
 )
 
-REM OPENC3_UPGRADE_REEXEC is set when this script was started by an older
-REM version of itself (see below), which already set up the remote and fetched.
-if defined OPENC3_UPGRADE_REEXEC goto validate_tag
-
-REM Setup the 'cosmos' remote for core or enterprise
+REM Setup the 'cosmos' remote for core or enterprise. Keep a URL the user set
+REM (e.g. a mirror) unless it is the official URL of the other edition. Going
+REM from Core to Enterprise sets the Enterprise URL even then: the Core project's
+REM remote serves Core, which has the same tag names, so keeping it would apply
+REM Core files. An Enterprise mirror can take over the official URL with an
+REM 'insteadOf' rule. Move projects off the private GitHub enterprise repo that
+REM older versions of this script set, unless an 'insteadOf' rule sends that URL
+REM somewhere else, like a mirror. That check comes first: an older script going
+REM from Core to Enterprise sets that URL, fetches through the rule and then
+REM hands off to this one.
+set "CORE_URL=https://github.com/OpenC3/cosmos-project.git"
+set "ENTERPRISE_URL=https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git"
+set "OLD_ENTERPRISE_URL=https://github.com/OpenC3/cosmos-enterprise-project.git"
 if "%UPGRADING_TO_ENTERPRISE%"=="true" (
-    set COSMOS_URL=https://github.com/OpenC3/cosmos-enterprise-project.git
+    set "COSMOS_URL=!ENTERPRISE_URL!"
     set REMOTE_DESC=enterprise
 ) else (
-    set COSMOS_URL=https://github.com/OpenC3/cosmos-project.git
+    set "COSMOS_URL=!CORE_URL!"
     set REMOTE_DESC=core
 )
-git remote -v | findstr /b "cosmos " >nul 2>&1
-if !errorlevel! equ 0 (
-    echo Setting 'cosmos' remote to the !REMOTE_DESC! repository.
-    git remote set-url cosmos !COSMOS_URL!
-) else (
-    echo Adding 'cosmos' remote for the !REMOTE_DESC! repository.
-    git remote add cosmos !COSMOS_URL!
+REM The configured URL, before any 'insteadOf' rewrite ('git remote get-url' applies them)
+set "CURRENT_URL="
+for /f "delims=" %%u in ('git config --get remote.cosmos.url 2^>nul') do set "CURRENT_URL=%%u"
+set SET_REMOTE=false
+if not defined CURRENT_URL goto remote_decided
+if "!CURRENT_URL!"=="!COSMOS_URL!" goto remote_decided
+if "!CURRENT_URL!"=="!OLD_ENTERPRISE_URL!" (
+    REM The other edition when upgrading Core
+    if "%UPGRADING_TO_ENTERPRISE%"=="false" set SET_REMOTE=true
+    REM Otherwise move it unless it is rewritten to a mirror
+    if "%UPGRADING_TO_ENTERPRISE%"=="true" (
+        for /f "delims=" %%u in ('git remote get-url cosmos 2^>nul') do set "FETCH_URL=%%u"
+        if "!FETCH_URL!"=="!OLD_ENTERPRISE_URL!" set SET_REMOTE=true
+        if "!FETCH_URL!"=="!COSMOS_URL!" set SET_REMOTE=true
+    )
+    goto remote_decided
 )
+if "%IS_ENTERPRISE%"=="false" if "%UPGRADING_TO_ENTERPRISE%"=="true" (
+    set SET_REMOTE=true
+    goto remote_decided
+)
+REM The official URL of the other edition; any other URL is the user's, keep it
+if "!CURRENT_URL!"=="!CORE_URL!" set SET_REMOTE=true
+if "!CURRENT_URL!"=="!ENTERPRISE_URL!" set SET_REMOTE=true
+:remote_decided
+if not defined CURRENT_URL (
+    echo Adding 'cosmos' remote for the !REMOTE_DESC! repository.
+    git remote add cosmos "!COSMOS_URL!"
+) else if "!SET_REMOTE!"=="true" (
+    echo Setting 'cosmos' remote to the !REMOTE_DESC! repository.
+    git remote set-url cosmos "!COSMOS_URL!"
+) else (
+    echo Using 'cosmos' remote: !CURRENT_URL!
+)
+
+REM OPENC3_UPGRADE_REEXEC is set when this script was started by an older
+REM version of itself (see below), which already fetched.
+if defined OPENC3_UPGRADE_REEXEC goto validate_tag
 
 REM Fetch the latest changes from the 'cosmos' remote
 echo Fetching latest changes from 'cosmos' remote.
@@ -87,6 +125,16 @@ if errorlevel 1 (
     goto usage
 )
 
+REM Get the commit hash for the tag from the 'cosmos' remote. The fetch doesn't
+REM replace a local tag of the same name, like a Core tag when upgrading to
+REM Enterprise, so 'refs/tags/TAG' could still be the Core release.
+set "HASH="
+for /f "tokens=1" %%h in ('git ls-remote cosmos "refs/tags/%TAG%"') do set "HASH=%%h"
+if not defined HASH (
+    echo Error: '%TAG%' was not found on the 'cosmos' remote.
+    exit /b 1
+)
+
 REM Run the upgrade logic from the version being installed rather than this
 REM (older) copy, so fixes to the upgrade itself - like new files to exclude -
 REM apply to the upgrade that delivers them. Only hand off to a script that
@@ -94,7 +142,7 @@ REM knows about OPENC3_UPGRADE_REEXEC; an older tag's script would hand back.
 REM --filters applies .gitattributes so the copy gets the CRLF endings cmd needs.
 if defined OPENC3_UPGRADE_REEXEC goto confirm
 set NEW_SCRIPT=%TEMP%\openc3_upgrade_%RANDOM%%RANDOM%.bat
-git cat-file --filters "refs/tags/%TAG%:scripts/windows/openc3_upgrade.bat" > "%NEW_SCRIPT%" 2>nul
+git cat-file --filters "%HASH%:scripts/windows/openc3_upgrade.bat" > "%NEW_SCRIPT%" 2>nul
 if errorlevel 1 goto cleanup_new_script
 findstr /c:"OPENC3_UPGRADE_REEXEC" "%NEW_SCRIPT%" >nul 2>&1
 if errorlevel 1 goto cleanup_new_script
@@ -135,9 +183,9 @@ REM them (e.g. out of a file the upgrade is about to replace) and print anything
 REM the user must still do. With --preview they only report. A failure stops
 REM the upgrade before anything changes.
 set MIGRATE_SCRIPT=%TEMP%\openc3_upgrade_migrate_%RANDOM%%RANDOM%.bat
-git cat-file --filters "refs/tags/%TAG%:scripts/windows/openc3_upgrade_migrate.bat" > "%MIGRATE_SCRIPT%" 2>nul
+git cat-file --filters "%HASH%:scripts/windows/openc3_upgrade_migrate.bat" > "%MIGRATE_SCRIPT%" 2>nul
 if errorlevel 1 goto migrate_done
-call "%MIGRATE_SCRIPT%" "refs/tags/%TAG%" %2
+call "%MIGRATE_SCRIPT%" %HASH% %2
 set MIGRATE_RESULT=!errorlevel!
 del "%MIGRATE_SCRIPT%" >nul 2>&1
 if not "!MIGRATE_RESULT!"=="0" (
@@ -149,14 +197,14 @@ del "%MIGRATE_SCRIPT%" >nul 2>&1
 
 REM If the --preview flag is set, show the diff without applying changes
 if "%2"=="--preview" (
-    git diff -R "refs/tags/%TAG%" -- . %EXCLUDE_PATHSPECS%
+    git diff -R %HASH% -- . %EXCLUDE_PATHSPECS%
     exit /b 0
 )
 
 REM Apply the changes. 'git apply' can rewrite this file, so the rest is one
 REM block that cmd parses before the apply runs (see the handoff above).
 (
-    git diff -R "refs/tags/%TAG%" --binary -- . %EXCLUDE_PATHSPECS% | git apply --whitespace=fix
+    git diff -R %HASH% --binary -- . %EXCLUDE_PATHSPECS% | git apply --whitespace=fix
     echo Applied changes from tag '%1'.
     echo We recommend committing these changes to your local repository.
     echo e.g. git commit -am "Upgrade to %1"

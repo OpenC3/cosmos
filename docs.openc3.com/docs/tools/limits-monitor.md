@@ -9,7 +9,7 @@ sidebar_custom_props:
 
 The Limits Monitor application provides situational awareness for all telemetry items with limits. All limits items which violate their yellow or red limits are shown and continue to be shown until explicitly dismissed. Individual items and entire packets can be manually ignored to filter out known issues. In addition, all limits events are logged in a table which can be searched.
 
-![Cmd Tlm Server](/img/limits_monitor/limits_monitor.png)
+![Limits Monitor showing temperature and status items](/img/limits_monitor/limits_monitor.png)
 
 ## Limits Monitor Menus
 
@@ -35,7 +35,7 @@ This dialog displays all the items which the user has manually ignored by clicki
 
 #### Change Limits Set
 
-Limits sets are defined with the [LIMITS](../configuration/telemetry#limits) keyword on telemetry items. Each item must have at least a DEFAULT limits set but can also have other named limit sets. COSMOS only has a single limits set active at one time. This dialog allows the user to change the active limits set and apply new limit values across all of COSMOS.
+Limits sets are defined with the [LIMITS](../configuration/telemetry#limits) keyword on telemetry items. Items can define a DEFAULT limits set and other named limits sets. COSMOS only has a single limits set active at one time. An item without limits in the active set uses its DEFAULT limits, and an item without DEFAULT limits has no limits (it isn't colored) until one of its limits sets is active. This dialog allows the user to change the active limits set and apply new limit values across all of COSMOS.
 
 ![Change Limits Set](/img/limits_monitor/change_limits_set.png)
 
@@ -64,3 +64,22 @@ Clicking the last icon (eye with strike-through) temporarily hides the specified
 The Log section lists all limits events. Events can be filtered by using the Search box as shown.
 
 ![Log](/img/limits_monitor/log.png)
+
+With [`STORED_LIMITS_MODE LOG`](../configuration/target#stored-limits-mode), state changes from stored packets can appear here while the live out-of-limits list excludes them.
+
+Enabling or disabling limits also adds an event to the log, for example `Disabling Limits Group: INST TEMPS` from [`disable_limits_group`](/docs/guides/scripting-api#disable_limits_group) or `Disabling Limits for 'INST HEALTH_STATUS TEMP1'` from [`disable_limits`](/docs/guides/scripting-api#disable_limits). Search the log for `Limits Group` to see when groups were enabled or disabled. Only the group named in the call is logged. When a group contains nested groups, the call changes them too but doesn't log separate events for them. Set cascade to false to leave nested groups unchanged. The log only holds recent events, about the last 1000, so older changes may no longer appear.
+
+## Checking Disabled Limits
+
+Limits Monitor only lists items which go out of limits, and items with limits disabled never do, so it doesn't show which limits are disabled. To check a [limits group](../configuration/telemetry#limits_group), look at the LIMITS_GROUP packet of the target which defines the group, for example in [Packet Viewer](packet-viewer.md). For a group named THERMAL defined by the INST target:
+
+- `INST LIMITS_GROUP THERMAL_ENABLED` is FALSE when limits are disabled on every item in the group, TRUE when they're enabled on every item, and PARTIAL when only some are.
+- `INST LIMITS_GROUP THERMAL` is DISABLED when limits are disabled on every item in the group. Otherwise it's the most severe limits state of the items with limits enabled.
+
+There's one exception: if you disable a group with `disable_limits_group` and set cascade to false, the group reports FALSE and DISABLED, even though its nested groups still have limits enabled.
+
+These items show the saved limits settings. The decom microservices apply the same change separately, so they can still check limits for a moment after the value changes.
+
+Scripts can check these items with `tlm` and `wait_check` as shown in [Limits](/docs/guides/scripting-api#limits), and check a single item with [`limits_enabled`](/docs/guides/scripting-api#limits_enabled-limits_enabled).
+
+Limits stay disabled until they're enabled again, including across COSMOS restarts. Uninstalling a target removes the saved state of that target's own items, so when the target is installed again their limits are enabled or disabled as their [LIMITS](../configuration/telemetry#limits) definitions specify. Items of other targets in its groups keep their saved state. Deleting all data with `openc3.sh cleanup` removes the saved state of every item. Disable the groups again after the target is installed.

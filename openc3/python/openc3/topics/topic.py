@@ -65,6 +65,10 @@ class Topic(metaclass=TopicMeta):
     #   * DECOM__ / DECOMCMD__ are trimmed by the TSDB microservice which keeps
     #     TsdbMicroservice.TRIM_KEEP_MS of data.
     #
+    # Other readers that save an offset between reads (e.g. get_packets) must read again
+    # within TRIM_KEEP_MS or entries after their offset can be trimmed before they read
+    # them. trimmed_past tells such a reader that the stream was trimmed past its offset.
+    #
     # If a trimmer is absent (logging disabled, no TSDB) or falls far behind, the streams
     # would grow without bound. As a safety net every write to these streams also passes
     # an approximate XADD MINID so no entry older than the safety max age is retained.
@@ -431,6 +435,53 @@ class Topic(metaclass=TopicMeta):
             (msg_id, msg_hash) or None if the topic is empty.
         """
         return cls.store_for_topic(topic, db_shard).get_oldest_message(topic)
+
+    @classmethod
+    def trimmed_past(cls, topic: str, offset: str, db_shard: int | None = None) -> bool:
+        """Return whether entries after offset may have been trimmed from topic.
+
+        Trimming drops the oldest entries first, so this is true when the oldest
+        entry left is newer than offset. That doesn't prove anything was lost:
+        the trim might only have dropped offset itself and entries before it.
+        An empty topic was trimmed past any offset, so a reader that checks after
+        reading entries still gets True if a later trim removed every entry.
+
+        Args:
+            topic: Topic name.
+            offset: Stream ID the reader last read, e.g. "1700000000000-0".
+            db_shard: Explicit db_shard or None to route by the topic name.
+
+        Returns:
+            True if the oldest entry is newer than offset or the topic is empty.
+            False when offset is "0-0".
+        """
+        offset_id = cls.parse_stream_id(offset)
+        if offset_id is None or offset_id == (0, 0):
+            return False
+        oldest = cls.get_oldest_message(topic, db_shard)
+        if not oldest:
+            return True
+        oldest_id = cls.parse_stream_id(oldest[0])
+        if oldest_id is None:
+            return False
+        return oldest_id > offset_id
+
+    @staticmethod
+    def parse_stream_id(stream_id: str | bytes | None) -> tuple[int, int] | None:
+        """Split a stream ID into numbers that compare in stream order.
+
+        Args:
+            stream_id: Stream ID such as "1700000000000-0", or just the milliseconds.
+
+        Returns:
+            (milliseconds, sequence), or None if stream_id isn't a stream ID.
+        """
+        if isinstance(stream_id, bytes):
+            stream_id = stream_id.decode()
+        match = re.fullmatch(r"(\d+)(?:-(\d+))?", str(stream_id))
+        if not match:
+            return None
+        return (int(match[1]), int(match[2] or 0))
 
     @classmethod
     def get_last_offset(cls, topic: str, db_shard: int | None = None) -> Any:

@@ -399,8 +399,8 @@ module OpenC3
               raise "#{keyword} must follow a VARIABLE_STATE definition"
             end
             options[-1]['show'] ||= []
+            # Duplicates are removed once parsing is done, as removing them per line is quadratic
             options[-1]['show'].concat(params)
-            options[-1]['show'].uniq!
           when 'VARIABLE_STATE_DESCRIPTION', 'VARIABLE_STATE_ICON'
             usage = keyword == 'VARIABLE_STATE_ICON' ? "#{keyword} <Icon Name>" : "#{keyword} <Description>"
             parser.verify_num_parameters(1, 1, usage)
@@ -428,7 +428,6 @@ module OpenC3
             # Required in the plugin dialog while the state is selected
             options[-1]['required'] ||= []
             options[-1]['required'].concat(params)
-            options[-1]['required'].uniq!
           when 'VARIABLE_STATE_SET'
             usage = "#{keyword} <Variable Name> <Value>"
             parser.verify_num_parameters(2, nil, usage)
@@ -450,6 +449,8 @@ module OpenC3
         variables.each do |variable_name, variable|
           references = []
           Array(variable['options']).each do |option|
+            option['show']&.uniq!
+            option['required']&.uniq!
             (Array(option['show']) + Array(option['required']) + Array(option['set']&.keys)).each do |target_name|
               references << [target_name, "state '#{option['text']}'"]
             end
@@ -495,12 +496,14 @@ module OpenC3
         # Apply the VARIABLE_STATE_SET values of each initially selected state (in file order so
         # a set can select the state of a later variable). Values from an existing install win,
         # except for hidden variables which always follow the state (they can't be edited).
+        # The state values are a Set since many states can set the same VARIABLE_MULTIPLE.
+        state_values = Hash.new { |hash, name| hash[name] = variables[name]['options'].to_set { |option| option['value'] } }
         variables.each do |_variable_name, variable|
           selected_options(variable).each do |selected|
             Hash(selected['set']).each do |target_name, value|
               next if existing_variables and existing_variables.key?(target_name) and not variables[target_name]['hidden']
               target = variables[target_name]
-              target['value'] = target['multiple'] ? multiple_values(value) & target['options'].map { |option| option['value'] } : value
+              target['value'] = target['multiple'] ? multiple_values(value).select { |state| state_values[target_name].include?(state) } : value
             end
           end
         end
@@ -608,9 +611,12 @@ module OpenC3
         FileUtils.mkdir_p(gem_path)
         pkg = Gem::Package.new(gem_file_path)
         pkg.extract_files(gem_path)
-        Dir[File.join(gem_path, '**/screens/*.txt')].each do |filename|
-          if File.basename(filename) != File.basename(filename).downcase
-            raise "Invalid screen filename: #{filename}. Screen filenames must be lowercase."
+        # Screens are found without regard to case so any case works, but
+        # lowercase screen filenames and subdirectories are recommended
+        Dir[File.join(gem_path, '**/screens/**/*.txt')].each do |filename|
+          screen_name = filename.delete_prefix(gem_path).split('/screens/', 2)[1]
+          if screen_name != screen_name.downcase
+            Logger.warn("Screen #{screen_name} is not lowercase. Lowercase screen filenames and subdirectories are recommended.", scope: scope)
           end
         end
 
@@ -679,27 +685,31 @@ module OpenC3
           unless dry_run
             pypi_args = build_pypi_args(pypi_url)
 
-            # Install Python dependencies into an isolated per-plugin venv when UV
-            # is available. Each plugin gets its own venv at /gems/plugin_venvs/<name>/.venv
-            # so that plugins with conflicting Python dependency versions don't interfere.
-            # If UV is unavailable or the install fails, fall back to the shared pipinstall
-            # which installs into PYTHONUSERBASE (the legacy shared environment).
-            uv_installed = ENV['OPENC3_USE_UV'] != 'false' && system('which uv > /dev/null 2>&1')
-            if offline_wheels && !uv_installed
+            # Install Python dependencies into an isolated per-plugin venv. Each
+            # plugin gets its own venv at /gems/plugin_venvs/<name>/.venv so that
+            # plugins with conflicting Python dependency versions don't interfere.
+            # If OPENC3_USE_UV is 'false' or the install fails, fall back to the
+            # shared pipinstall, which installs into PYTHONUSERBASE (the legacy
+            # shared environment). There is no check for uv on PATH: every image
+            # ships it, and pipinstall runs uv as well.
+            uv_enabled = ENV['OPENC3_USE_UV'] != 'false'
+            if offline_wheels && !uv_enabled
               # Bundled wheels are only installed by uvinstall. pipinstall would
               # ignore them and resolve against an index the deployment lacks.
-              Logger.error "Plugin #{plugin_model.name} sets [tool.openc3] offline_install, which needs uv to install its bundled wheels. Plugin Python microservices may not function correctly."
-            elsif uv_installed
-              plugin_venv_name = plugin_venv_name(scope: scope, plugin_name: plugin_model.name)
+              Logger.error "Plugin #{plugin_model.name} sets [tool.openc3] offline_install, which needs uv to install its bundled wheels, but OPENC3_USE_UV is 'false'. Plugin Python microservices may not function correctly."
+            elsif uv_enabled
+              plugin_venv_name = PythonVenv.venv_name(scope: scope, plugin_name: plugin_model.name)
               Logger.info "Installing python packages into per-plugin venv '#{plugin_venv_name}' with pypi_url=#{pypi_url}"
               uv_args = [plugin_venv_name, gem_path] + pypi_args
               output, status = Open3.capture2e(*uvinstall_command(offline_wheels), *uv_args)
               puts output
-              if status.success?
-                # A plugin that declares openc3 itself would shadow the system
-                # library once its site-packages goes on PYTHONPATH, so drop it
-                # here rather than let the wrong client reach a running script.
-                PythonVenv.purge_reserved_packages(File.join('/gems', 'plugin_venvs', plugin_venv_name, '.venv'))
+              # A plugin that declares openc3 itself would shadow the system
+              # library once its site-packages goes on PYTHONPATH, so drop it
+              # here rather than let the wrong client reach a running script.
+              # If it can't be dropped, the venv is not used and the install
+              # falls back like a failed uvinstall.
+              if status.success? && PythonVenv.purge_plugin_venv(plugin_venv_name)
+                Logger.info "Installed python packages into per-plugin venv '#{plugin_venv_name}'"
               elsif offline_wheels
                 # The shared pipinstall resolves against an index, which an
                 # offline_install deployment does not have, so it would only
@@ -708,11 +718,11 @@ module OpenC3
                 Logger.error "Plugin #{plugin_model.name} could not install its Python dependencies from its bundled wheels. Plugin Python microservices may not function correctly."
               else
                 Logger.warn "UV per-plugin install failed, falling back to shared pipinstall"
-                uv_installed = false
+                uv_enabled = false
               end
             end
 
-            unless uv_installed || offline_wheels
+            unless uv_enabled || offline_wheels
               pip_args = pypi_args.dup
               if File.exist?(pyproject_path)
                 Logger.info "Installing python packages from pyproject.toml with pypi_url=#{pypi_url}"
@@ -745,6 +755,11 @@ module OpenC3
         if needs_dependencies
           plugin_model.needs_dependencies = true
           plugin_model.update unless dry_run
+          # needs_dependencies also covers lib/ and gem dependencies, which
+          # need no venv. Mark those plugins so Admin doesn't offer Migrate to UV.
+          unless dry_run || File.exist?(pyproject_path) || File.exist?(requirements_path)
+            write_uv_marker(scope: scope, plugin_name: plugin_model.name)
+          end
         end
 
         # Run the PRE_INSTALL_SCRIPTs now that the plugin's files and Python
@@ -756,13 +771,19 @@ module OpenC3
         # generated files aren't in the diff. POST_INSTALL_SCRIPTs run after
         # everything is installed, and not in dry runs.
         erb_variables = self.erb_variables(plugin_hash, scope: scope)
-        scripts = Tempfile.create(PLUGIN_TXT) do |scripts_tf|
-          scripts_tf.write(plugin_hash['plugin_txt_lines'].join("\n"))
-          scripts_tf.close
-          install_scripts(scripts_tf.path, erb_variables)
+        gem_lib_dirs = -> { Dir.glob("#{gem_path}/**/lib").select { |dir| File.directory?(dir) } }
+        script_load_dirs = gem_lib_dirs.call - $LOAD_PATH
+        $LOAD_PATH.concat(script_load_dirs)
+        begin
+          scripts = Tempfile.create(PLUGIN_TXT) do |scripts_tf|
+            scripts_tf.write(plugin_hash['plugin_txt_lines'].join("\n"))
+            scripts_tf.close
+            install_scripts(scripts_tf.path, erb_variables)
+          end
+        ensure
+          script_load_dirs.each { |load_dir| $LOAD_PATH.delete(load_dir) }
         end
         script_options = { gem_path: gem_path, plugin_name: plugin_model.name, erb_variables: erb_variables, dry_run: dry_run, scope: scope }
-        gem_lib_dirs = -> { Dir.glob("#{gem_path}/**/lib").select { |dir| File.directory?(dir) } }
         unless diff_only
           scripts['PRE_INSTALL_SCRIPT'].each do |script, args|
             run_install_script('PRE_INSTALL_SCRIPT', script, args, load_dirs: gem_lib_dirs.call, **script_options)
@@ -853,7 +874,7 @@ module OpenC3
             $LOAD_PATH.delete(load_dir)
           end
         end
-      rescue => e
+      rescue StandardError, ScriptError => e
         # Install failed - need to cleanup
         plugin_model.destroy unless dry_run
         raise e
@@ -1076,6 +1097,19 @@ module OpenC3
 
     # Version of the discovery_matchers format, shared with the OpenC3 Store
     DISCOVERY_MATCHERS_FORMAT = 1
+    # Each discovery can give a matcher for each state, so the work is capped
+    # (as the OpenC3 Store does when a plugin is uploaded). The largest plugins
+    # give a few hundred matchers.
+    MAX_DISCOVERY_MATCHERS = 1000
+    # States examined for matchers, including ones that give duplicates, blank
+    # parameters or don't show the discovery's variable
+    MAX_DISCOVERY_CANDIDATES = 10 * MAX_DISCOVERY_MATCHERS
+    # Bytes of discovery parameters after filling in ${name} values, which can
+    # be far larger than the plugin.txt
+    MAX_DISCOVERY_PARAMS_BYTES = 1024 * 1024
+
+    # A plugin.txt gives more discovery matchers than are kept
+    class TooManyDiscoveryMatchers < StandardError; end
 
     # The hardware a plugin can be installed for, from the VARIABLE_DISCOVERY of
     # its variables (as parsed by install_phase1). Hardware discovery on the
@@ -1088,8 +1122,17 @@ module OpenC3
     # use other variables (${name}) give one matcher for each state that sets
     # them, e.g. one per integration of the Home Assistant plugin. A discovery
     # without parameters finds any device of its kind, so it isn't a matcher.
+    #
+    # Raises TooManyDiscoveryMatchers if there are more than
+    # MAX_DISCOVERY_MATCHERS, MAX_DISCOVERY_CANDIDATES to check or
+    # MAX_DISCOVERY_PARAMS_BYTES of parameters.
     def self.discovery_matchers(variables)
       matchers = []
+      seen = Set.new
+      candidates = 0
+      params_bytes = 0
+      setters = discovery_state_setters(variables)
+      titles = Hash.new { |hash, name| hash[name] = state_texts(variables[name]) }
       variables.each do |variable_name, variable|
         Array(variable['discovery']).each do |entry|
           discovery_class = discovery_class_key(entry['discovery'][0])
@@ -1098,54 +1141,85 @@ module OpenC3
           references = params.flat_map { |param| param.scan(DISCOVERY_REFERENCE).flatten }.uniq
 
           # Fill in the parameters for each state that sets the variables they use
-          states = discovery_states(variables, variable_name, references)
+          found = references.flat_map { |name| setters.fetch(name, []) }
+          candidates += [found.length, 1].max
+          raise TooManyDiscoveryMatchers, "more than #{MAX_DISCOVERY_CANDIDATES} candidate matchers" if candidates > MAX_DISCOVERY_CANDIDATES
+          states = discovery_states(variables, found, variable_name, references)
           if states.empty?
             # Nothing sets them, so they keep their default values
             states = [[nil, nil, references.to_h { |name| [name, variables[name]['value']] }]]
           end
           states.each do |control_name, option, values|
+            # Checked before filling them in, which could use a lot of memory
+            params_bytes += params.sum { |param| expanded_bytesize(param, values) }
+            raise TooManyDiscoveryMatchers, "more than #{MAX_DISCOVERY_PARAMS_BYTES} bytes of parameters" if params_bytes > MAX_DISCOVERY_PARAMS_BYTES
             expanded = params.map { |param| param.gsub(DISCOVERY_REFERENCE) { values[$1].to_s } }.join(' ').split
             next if expanded.empty?
             set = {}
             set[control_name] = option['value'] if control_name
             set.merge!(discovery_set)
             matcher = { 'class' => discovery_class, 'params' => expanded, 'variable' => variable_name, 'set' => set }
-            title = option ? option['text'] : discovery_set_title(variables, discovery_set)
+            title = option ? option['text'] : discovery_set_title(titles, discovery_set)
             matcher['title'] = title if title
-            matchers << matcher unless matchers.include?(matcher)
+            next unless seen.add?(matcher)
+            matchers << matcher
+            raise TooManyDiscoveryMatchers, "more than #{MAX_DISCOVERY_MATCHERS} matchers" if matchers.length > MAX_DISCOVERY_MATCHERS
           end
         end
       end
       { 'format' => DISCOVERY_MATCHERS_FORMAT, 'matchers' => matchers }
     end
 
-    # The states that set any of references and show variable_name, as
-    # [variable name, state, reference values]. References a state doesn't set
-    # keep their default values.
-    def self.discovery_states(variables, variable_name, references)
-      return [] if references.empty?
-      states = []
+    # The states that set each variable, in file order, so each discovery only
+    # looks at the states that set the variables it uses. Each is
+    # [order, variable name, state, the variables the state shows, the variables
+    # any state of its variable shows].
+    def self.discovery_state_setters(variables)
+      setters = Hash.new { |hash, name| hash[name] = [] }
+      order = 0
       variables.each do |control_name, control|
         options = Array(control['options'])
-        # States that use VARIABLE_STATE_SHOW only show the variable if they list it
-        shown_by_states = options.any? { |option| Array(option['show']).include?(variable_name) }
+        shown_by_states = options.each_with_object(Set.new) { |option, shown| shown.merge(Array(option['show'])) }
         options.each do |option|
-          set = option['set'] || {}
-          next unless references.any? { |name| set.key?(name) }
-          next if shown_by_states and !Array(option['show']).include?(variable_name)
-          values = references.to_h { |name| [name, set.fetch(name) { variables[name]['value'] }] }
-          states << [control_name, option, values]
+          setter = [order += 1, control_name, option, Set.new(Array(option['show'])), shown_by_states]
+          Hash(option['set']).each_key { |name| setters[name] << setter }
         end
       end
-      states
+      setters
+    end
+
+    # The found states (see discovery_state_setters) that show variable_name,
+    # as [variable name, state, reference values]. References a state doesn't
+    # set keep their default values.
+    def self.discovery_states(variables, found, variable_name, references)
+      # A state that sets several references is found once for each
+      found.uniq!(&:first) if references.length > 1
+      found.sort_by!(&:first)
+      found.filter_map do |_order, control_name, option, shows, shown_by_states|
+        # States that use VARIABLE_STATE_SHOW only show the variable if they list it
+        next if shown_by_states.include?(variable_name) and !shows.include?(variable_name)
+        set = option['set']
+        values = references.to_h { |name| [name, set.fetch(name) { variables[name]['value'] }] }
+        [control_name, option, values]
+      end
+    end
+
+    # The bytesize of a discovery parameter with its ${name} references filled in
+    def self.expanded_bytesize(param, values)
+      param.bytesize + param.scan(DISCOVERY_REFERENCE).sum { |(name)| values[name].to_s.bytesize - name.bytesize - 3 }
+    end
+
+    # The text of the first state of a variable with each value
+    def self.state_texts(variable)
+      Array(variable && variable['options']).reverse_each.to_h { |option| [option['value'], option['text']] }
     end
 
     # The text of a state selected by a VARIABLE_DISCOVERY_SET, e.g. the model of
     # controller a USB product ID identifies
-    def self.discovery_set_title(variables, discovery_set)
+    def self.discovery_set_title(titles, discovery_set)
       discovery_set.each do |name, value|
-        option = Array(variables.dig(name, 'options')).find { |state| state['value'] == value }
-        return option['text'] if option
+        text = titles[name][value]
+        return text if text
       end
       nil
     end
@@ -1308,8 +1382,7 @@ module OpenC3
       # during install_phase2. This cleans up the .venv, pyproject.toml, uv.lock,
       # and .uv_managed marker so disk space is reclaimed on plugin uninstall.
       begin
-        plugin_venv_name = self.class.plugin_venv_name(scope: @scope, plugin_name: @name)
-        plugin_venv_path = File.join('/gems', 'plugin_venvs', plugin_venv_name)
+        plugin_venv_path = PythonVenv.venv_root(PythonVenv.venv_name(scope: @scope, plugin_name: @name))
         if File.directory?(plugin_venv_path)
           Logger.info("Removing per-plugin Python venv: #{plugin_venv_path}")
           FileUtils.rm_rf(plugin_venv_path)
@@ -1396,29 +1469,36 @@ module OpenC3
       [{ 'UVINSTALL_OFFLINE_WHEELS' => offline_wheels }, "/openc3/bin/uvinstall"]
     end
 
-    # Build a sanitized venv directory name from scope and plugin name.
-    # Replaces characters that are not alphanumeric, underscore, or hyphen with underscores.
-    def self.plugin_venv_name(scope:, plugin_name:)
-      "#{scope}__#{plugin_name}".tr('^a-zA-Z0-9_-', '_')
-    end
-
     # Check if this plugin needs migration to a per-plugin UV virtual environment.
     # Returns true if the plugin has Python dependencies but no .uv_managed marker exists.
     def needs_uv_migration?
       return false unless @needs_dependencies
 
-      plugin_venv_name = self.class.plugin_venv_name(scope: @scope, plugin_name: @name)
-      marker_path = File.join('/gems', 'plugin_venvs', plugin_venv_name, '.uv_managed')
-      !File.exist?(marker_path)
+      !File.exist?(self.class.uv_marker_path(scope: @scope, plugin_name: @name))
+    end
+
+    # Path of the marker uvinstall writes once a plugin venv is complete.
+    # PythonVenv.plugin_venv_path only uses a venv that has it.
+    def self.uv_marker_path(scope:, plugin_name:)
+      PythonVenv.marker_path(PythonVenv.venv_name(scope: scope, plugin_name: plugin_name))
+    end
+
+    # Mark a plugin with no Python dependency files as migrated. It has no venv
+    # to build, so without the marker needs_uv_migration? would stay true and
+    # Admin would offer Migrate to UV forever. No .venv is created, so
+    # PythonVenv.plugin_venv_path still returns nil and the plugin keeps the
+    # shared fallback.
+    def self.write_uv_marker(scope:, plugin_name:)
+      marker_path = uv_marker_path(scope: scope, plugin_name: plugin_name)
+      FileUtils.mkdir_p(File.dirname(marker_path))
+      FileUtils.touch(marker_path)
     end
 
     # Migrate this plugin from the shared Python venv to a per-plugin UV virtual environment.
     # Non-fatal: logs a warning on failure, plugin continues using the shared venv.
     # Returns true on success, false on failure.
     def migrate_to_uv!(scope:)
-      plugin_venv_name = self.class.plugin_venv_name(scope: scope, plugin_name: @name)
-      marker_path = File.join('/gems', 'plugin_venvs', plugin_venv_name, '.uv_managed')
-      if File.exist?(marker_path)
+      if File.exist?(self.class.uv_marker_path(scope: scope, plugin_name: @name))
         Logger.info("Plugin '#{@name}' is already migrated to a per-plugin UV venv")
         return true
       end
@@ -1440,6 +1520,7 @@ module OpenC3
 
         unless File.exist?(pyproject_path) || File.exist?(requirements_path)
           Logger.info("Plugin #{@name} has no Python dependencies to migrate")
+          self.class.write_uv_marker(scope: scope, plugin_name: @name)
           return true
         end
 
@@ -1453,12 +1534,15 @@ module OpenC3
         pypi_args = self.class.build_pypi_args(pypi_url)
 
         # Run uvinstall for this plugin
-        plugin_venv_name = self.class.plugin_venv_name(scope: @scope, plugin_name: @name)
+        plugin_venv_name = PythonVenv.venv_name(scope: scope, plugin_name: @name)
         Logger.info("Migrating plugin '#{@name}' to per-plugin UV venv '#{plugin_venv_name}'")
         uv_args = [plugin_venv_name, gem_path] + pypi_args
         output, status = Open3.capture2e(*self.class.uvinstall_command(offline_wheels), *uv_args)
         puts output
-        if status.success?
+        # Same reason as install_phase2: a plugin-supplied openc3 would shadow
+        # the system library once this venv goes on PYTHONPATH. If it can't be
+        # removed, the venv is not used, so the migration did not succeed.
+        if status.success? && PythonVenv.purge_plugin_venv(plugin_venv_name)
           Logger.info("Successfully migrated plugin '#{@name}' to per-plugin UV venv")
           return true
         else

@@ -28,8 +28,10 @@ from openc3.conversions.packet_time_seconds_conversion import (
 from openc3.conversions.received_time_seconds_conversion import (
     ReceivedTimeSecondsConversion,
 )
+from openc3.packets.custom_limits import CustomLimits
 from openc3.packets.packet import Packet
 from openc3.packets.packet_item import PacketItem
+from openc3.packets.structure import VariableBitSizeError
 from openc3.processors.processor import Processor
 from openc3.utilities.logger import Logger
 from test.test_helper import *
@@ -50,6 +52,21 @@ class TestPacket(unittest.TestCase):
             p.template = 1
 
 
+class Packed(unittest.TestCase):
+    def test_is_true_when_each_item_starts_where_the_one_before_it_ends(self):
+        p = Packet("tgt", "pkt")
+        p.append_item("LEN", 8, "UINT")
+        p.append_item("VALUE", 16, "UINT")
+        self.assertTrue(p.packed())
+
+    def test_is_false_when_an_item_after_a_zero_sized_item_doesnt_start_where_it_does(self):
+        p = Packet("tgt", "pkt")
+        p.append_item("LEN", 8, "UINT")
+        p.append_item("DATA", 0, "BLOCK")
+        p.define_item("TAIL", 24, 8, "UINT")
+        self.assertFalse(p.packed())
+
+
 class Buffer(unittest.TestCase):
     def setUp(self):
         mock_redis(self)
@@ -58,6 +75,85 @@ class Buffer(unittest.TestCase):
         p = Packet("tgt", "pkt")
         p.buffer = b"\x00\x01\x02\x03"
         self.assertEqual(p.buffer, b"\x00\x01\x02\x03")
+
+    def test_raises_and_keeps_the_previous_buffer_when_a_variable_size_is_larger_than_the_buffer(self):
+        p = Packet("tgt", "pkt")
+        p.append_item("LENGTH", 32, "UINT")
+        item = p.append_item("DATA", 0, "BLOCK")
+        item.variable_bit_size = {
+            "length_item_name": "LENGTH",
+            "length_bits_per_count": 8,
+            "length_value_bit_offset": 0,
+        }
+        p.set_item(item)
+        p.append_item("TRAILER", 32, "UINT")
+        p.buffer = b"\x00\x00\x00\x02\x01\x02\xde\xad\xbe\xef"
+
+        with self.assertRaises(VariableBitSizeError):
+            p.buffer = b"\x00\x01\x00\x00\x03\x04\x11\x11\x11\x11"
+        self.assertEqual(p.read("LENGTH"), 2)
+        self.assertEqual(p.read("TRAILER"), 0xDEADBEEF)
+
+    def converted_length_packet(self):
+        p = Packet("tgt", "pkt")
+        length = p.append_item("LENGTH", 32, "UINT")
+        length.read_conversion = GenericConversion("value")
+        item = p.append_item("DATA", 0, "BLOCK")
+        item.variable_bit_size = {
+            "length_item_name": "LENGTH",
+            "length_bits_per_count": 8,
+            "length_value_bit_offset": 0,
+        }
+        p.set_item(item)
+        p.append_item("TRAILER", 32, "UINT")
+        return p
+
+    def test_keeps_the_previous_buffer_when_a_converted_length_is_larger_than_the_buffer(self):
+        p = self.converted_length_packet()
+        good_buffer = b"\x00\x00\x00\x02\x01\x02\xde\xad\xbe\xef"
+        p.buffer = good_buffer
+
+        bad_buffer = b"\x00\x01\x00\x00\x03\x04\x11\x11\x11\x11"
+        with self.assertRaises(VariableBitSizeError):
+            p.buffer = bad_buffer
+        self.assertEqual(p.buffer, good_buffer)
+        self.assertEqual(p.read("LENGTH"), 2)
+        self.assertEqual(p.read("TRAILER"), 0xDEADBEEF)
+
+        # The next good buffer is laid out with its own length
+        p.buffer = b"\x00\x00\x00\x01\x05\xca\xfe\xba\xbe"
+        self.assertEqual(p.read("DATA"), b"\x05")
+        self.assertEqual(p.read("TRAILER"), 0xCAFEBABE)
+
+    def test_lays_out_a_new_buffer_with_its_own_converted_length_after_the_old_one_was_read(self):
+        p = self.converted_length_packet()
+        p.buffer = b"\x00\x00\x00\x02\x01\x02\xde\xad\xbe\xef"
+        self.assertEqual(p.read("LENGTH"), 2)  # Caches the converted length
+
+        p.buffer = b"\x00\x00\x00\x01\x05\xca\xfe\xba\xbe"
+        self.assertEqual(p.read("DATA"), b"\x05")
+        self.assertEqual(p.read("TRAILER"), 0xCAFEBABE)
+
+    def test_raises_and_unsets_the_buffer_when_the_previous_buffer_cant_be_restored(self):
+        p = Packet("tgt", "pkt")
+        p.append_item("LENGTH", 32, "UINT")
+        item = p.append_item("DATA", 0, "BLOCK")
+        item.variable_bit_size = {
+            "length_item_name": "LENGTH",
+            "length_bits_per_count": 8,
+            "length_value_bit_offset": 0,
+        }
+        p.set_item(item)
+        p.append_item("TRAILER", 32, "UINT")
+        for _stdout in capture_io():
+            # Too short to hold LENGTH, which is logged and kept
+            p.buffer = b"\x00\x01"
+        self.assertEqual(p.buffer_no_copy(), b"\x00\x01")
+
+        with self.assertRaises(VariableBitSizeError):
+            p.buffer = b"\x00\x01\x00\x00\x03\x04\x11\x11\x11\x11"
+        self.assertEqual(p.get_item("TRAILER").bit_offset, 32)
+        self.assertNotIn(b"\x03\x04", p.buffer_no_copy())
 
     def test_complains_if_the_given_buffer_is_too_big(self):
         for stdout in capture_io():
@@ -1431,6 +1527,309 @@ class PacketCheckLimits(unittest.TestCase):
         self.assertIsNone(test2.limits.state)
         mock.assert_called_with(self.p, test2, "RED", 2, False)
 
+    def test_uses_the_state_colors_of_the_limits_set_and_falls_back_to_default(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0, "ERROR": 2}
+        test1.state_colors = {"ON": "GREEN", "OFF": "YELLOW"}
+        test1.limits.state_colors = {"TVAC": {"ON": "RED", "ERROR": "BLUE"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+
+        expected = [
+            (1, "DEFAULT", "GREEN"),
+            (1, "TVAC", "RED"),
+            (0, "TVAC", "YELLOW"),  # Not in TVAC so uses the DEFAULT color
+            (2, "DEFAULT", None),
+            (2, "TVAC", "BLUE"),
+            (1, "UNKNOWN", "GREEN"),  # A set without state colors uses DEFAULT
+        ]
+        for value, limits_set, state in expected:
+            self.p.write("TEST1", value)
+            self.p.check_limits(limits_set)
+            self.assertEqual(test1.limits.state, state, f"value {value} in {limits_set}")
+
+    def test_checks_an_item_whose_only_state_colors_are_in_a_limits_set(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        # LIMITS TVAC with LIMITS_STATE and no STATE colors or DEFAULT set
+        test1.limits.state_colors = {"TVAC": {"ON": "RED"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 1)
+        self.p.check_limits("DEFAULT")
+        self.assertIsNone(test1.limits.state)
+        self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.state, "RED")
+        self.p.check_limits("DEFAULT")
+        self.assertIsNone(test1.limits.state)
+
+    def test_clears_the_state_of_an_item_whose_only_state_colors_are_in_another_limits_set(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.limits.state_colors = {"TVAC": {"ON": "RED"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 1)
+        self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.state, "RED")
+
+        mock = Mock()
+        self.p.limits_change_callback = mock
+        self.p.clear_limits_states_without_set("TVAC")
+        self.assertEqual(test1.limits.state, "RED")
+        self.p.clear_limits_states_without_set("DEFAULT")
+        self.assertIsNone(test1.limits.state)
+        # Already cleared so the callback isn't called again
+        self.p.clear_limits_states_without_set("DEFAULT")
+        mock.assert_called_once_with(self.p, test1, "RED", None, False)
+
+    def test_clears_the_state_of_an_item_without_colors_in_the_limits_set_without_reading_the_packet(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.limits.state_colors = {"TVAC": {"ON": "RED"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 1)
+        self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.state, "RED")
+
+        # e.g. a short packet or a read conversion that raises
+        with patch.object(self.p, "read_item") as read_item:
+            self.p.clear_limits_states_without_set("DEFAULT")
+        read_item.assert_not_called()
+        self.assertIsNone(test1.limits.state)
+
+    def test_checks_the_last_limits_checked_state_rather_than_a_stored_packet_in_the_buffer(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.state_colors = {"ON": "RED"}
+        test1.limits.state_colors = {"TVAC": {"ON": "GREEN"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 1)
+        self.p.check_limits("DEFAULT")
+        self.assertEqual(test1.limits.state, "RED")
+
+        # A stored packet decommutated without limits checking (stored limits
+        # mode DISABLE) leaves OFF, which has no color, in the buffer
+        self.p.stored = True
+        self.p.write("TEST1", 0)
+        self.p.clear_limits_states_without_set("TVAC")
+        # The realtime ON still has a color so its state isn't cleared
+        self.assertEqual(test1.limits.state, "RED")
+
+    def test_clears_later_items_when_an_item_with_state_cant_be_read(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.state_colors = {"ON": "RED"}
+        test1.limits.state_colors = {"TVAC": {"ON": "GREEN"}}
+        # Raises ZeroDivisionError when the value is 0
+        test1.read_conversion = GenericConversion("value // value")
+        test2 = self.p.get_item("TEST2")
+        test2.states = {"ON": 1, "OFF": 0}
+        test2.limits.state_colors = {"TVAC": {"ON": "RED"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.update_limits_items_cache(test2)
+        self.p.enable_limits("TEST1")
+        self.p.enable_limits("TEST2")
+        self.p.write("TEST1", 1)
+        self.p.write("TEST2", 1)
+        self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.state, "GREEN")
+        self.assertEqual(test2.limits.state, "RED")
+
+        # The conversion raises on the buffer, e.g. one that is all zeros
+        self.p.write("TEST1", 0)
+        self.p.clear_limits_states_without_set("DEFAULT")
+        self.assertEqual(test1.limits.state, "GREEN")
+        self.assertIsNone(test2.limits.state)
+
+    def test_resets_a_pending_persistence_count_when_the_limits_set_has_no_colors(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.limits.state_colors = {"TVAC": {"ON": "RED"}}
+        test1.limits.persistence_setting = 3
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 1)
+        for _ in range(2):
+            self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.persistence_count, 2)
+
+        self.p.clear_limits_states_without_set("DEFAULT")
+        self.assertEqual(test1.limits.persistence_count, 0)
+        self.p.check_limits("TVAC")
+        self.assertIsNone(test1.limits.state)
+
+    def test_clears_the_state_of_an_item_whose_current_state_has_no_color_in_the_limits_set(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0, "ERROR": 2}
+        test1.state_colors = {"ON": "GREEN"}
+        test1.limits.state_colors = {"TVAC": {"ON": "RED", "ERROR": "BLUE"}}
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+
+        # ON has a DEFAULT color so it keeps its state until its next check
+        self.p.write("TEST1", 1)
+        self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.state, "RED")
+        self.p.clear_limits_states_without_set("DEFAULT")
+        self.assertEqual(test1.limits.state, "RED")
+
+        # ERROR only has a TVAC color
+        self.p.write("TEST1", 2)
+        self.p.check_limits("TVAC")
+        self.assertEqual(test1.limits.state, "BLUE")
+        self.p.clear_limits_states_without_set("SAFE")
+        self.assertIsNone(test1.limits.state)
+
+    def test_restarts_persistence_when_limits_are_disabled_and_re_enabled(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.state_colors = {"ON": "RED"}
+        test1.limits.persistence_setting = 3
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 1)
+        for _ in range(2):
+            self.p.check_limits()
+        self.assertIsNone(test1.limits.state)
+        self.assertEqual(test1.limits.persistence_count, 2)
+
+        self.p.disable_limits("TEST1")
+        self.assertEqual(test1.limits.persistence_count, 0)
+        self.p.enable_limits("TEST1")
+        self.p.check_limits()
+        self.assertIsNone(test1.limits.state)
+        for _ in range(2):
+            self.p.check_limits()
+        self.assertEqual(test1.limits.state, "RED")
+
+    def test_doesnt_color_array_items_with_state(self):
+        self.p.append_item("ARR", 8, "UINT", 16)
+        arr = self.p.get_item("ARR")
+        arr.states = {"ON": 1, "OFF": 0}
+        arr.state_colors = {"ON": "RED"}
+        arr.limits.state_colors = {"TVAC": {"OFF": "YELLOW"}}
+        self.p.update_limits_items_cache(arr)
+        self.p.enable_limits("ARR")
+        self.p.write("ARR", [1, 0])
+        self.p.check_limits("DEFAULT")
+        self.assertIsNone(arr.limits.state)
+        self.p.check_limits("TVAC")
+        self.assertIsNone(arr.limits.state)
+
+    def test_applies_persistence_to_state_colors(self):
+        test1 = self.p.get_item("TEST1")
+        test1.states = {"ON": 1, "OFF": 0}
+        test1.state_colors = {"ON": "GREEN", "OFF": "RED"}
+        test1.limits.state_colors = {"DEFAULT": {}}
+        test1.limits.persistence_setting = 3
+        self.p.update_limits_items_cache(test1)
+        self.p.enable_limits("TEST1")
+        mock = Mock()
+        self.p.limits_change_callback = mock
+
+        self.p.write("TEST1", 0)
+        self.p.check_limits()
+        self.p.check_limits()
+        mock.assert_not_called()
+        self.assertIsNone(test1.limits.state)
+        self.assertEqual(test1.limits.persistence_count, 2)
+
+        self.p.check_limits()
+        mock.assert_called_once_with(self.p, test1, None, "OFF", True)
+        self.assertEqual(test1.limits.state, "RED")
+        self.assertEqual(test1.limits.persistence_count, 0)
+
+        # A value back in the current state clears the persistence count
+        self.p.write("TEST1", 1)
+        self.p.check_limits()
+        self.assertEqual(test1.limits.persistence_count, 1)
+        self.p.write("TEST1", 0)
+        self.p.check_limits()
+        self.assertEqual(test1.limits.persistence_count, 0)
+
+        # ignore_persistence changes the state on the first sample
+        self.p.write("TEST1", 1)
+        self.p.check_limits("DEFAULT", True)
+        self.assertEqual(mock.call_count, 2)
+        mock.assert_called_with(self.p, test1, "RED", "ON", True)
+        self.assertEqual(test1.limits.state, "GREEN")
+
+
+class PacketCheckLimitsWithoutDefault(unittest.TestCase):
+    def setUp(self):
+        self.p = Packet("tgt", "pkt")
+        self.p.append_item("test1", 8, "UINT")
+        self.test1 = self.p.get_item("TEST1")
+        self.test1.limits.values = {"TVAC": [1, 2, 4, 5]}
+        self.test1.limits.persistence_setting = 3
+        self.p.update_limits_items_cache(self.test1)
+        self.p.enable_limits("TEST1")
+        self.p.write("TEST1", 10)
+
+    def test_has_no_limits_state_outside_the_limits_sets_it_defines(self):
+        mock = Mock()
+        self.p.limits_change_callback = mock
+        self.p.check_limits("DEFAULT")
+        self.assertIsNone(self.test1.limits.state)
+        self.p.check_limits("SAFE")
+        self.assertIsNone(self.test1.limits.state)
+        mock.assert_not_called()
+
+    def test_checks_the_limits_sets_it_defines(self):
+        self.p.check_limits("TVAC", True)
+        self.assertEqual(self.test1.limits.state, "RED_HIGH")
+
+    def test_clears_the_state_right_away_when_checked_against_a_set_it_doesnt_define(self):
+        self.p.check_limits("TVAC", True)
+        mock = Mock()
+        self.p.limits_change_callback = mock
+        # Clearing ignores persistence (3) and isn't logged
+        self.p.check_limits("DEFAULT")
+        mock.assert_called_once_with(self.p, self.test1, "RED_HIGH", None, False)
+        self.assertIsNone(self.test1.limits.state)
+        self.assertEqual(self.test1.limits.persistence_count, 0)
+
+    def test_clears_the_state_of_items_without_the_limits_set(self):
+        self.p.append_item("test4", 16, "INT")
+        test4 = self.p.get_item("TEST4")
+        test4.limits.values = {"DEFAULT": [1, 2, 4, 5], "TVAC": [1, 2, 4, 5]}
+        self.p.update_limits_items_cache(test4)
+        self.p.enable_limits("TEST4")
+        self.p.write("TEST4", 10)
+        self.p.check_limits("TVAC", True)
+        self.assertEqual(self.test1.limits.state, "RED_HIGH")
+        self.assertEqual(test4.limits.state, "RED_HIGH")
+
+        mock = Mock()
+        self.p.limits_change_callback = mock
+        self.p.clear_limits_states_without_set("SAFE")
+        mock.assert_called_once_with(self.p, self.test1, "RED_HIGH", None, False)
+        self.assertIsNone(self.test1.limits.state)
+        # TEST4 falls back to DEFAULT so it keeps its state until its next check
+        self.assertEqual(test4.limits.state, "RED_HIGH")
+
+        # Already cleared so the callback isn't called again
+        self.p.clear_limits_states_without_set("SAFE")
+        mock.assert_called_once()
+
+    def test_keeps_the_state_of_items_with_the_limits_set(self):
+        self.p.check_limits("TVAC", True)
+        self.p.clear_limits_states_without_set("tvac")
+        self.assertEqual(self.test1.limits.state, "RED_HIGH")
+
+    def test_doesnt_report_the_clear_as_stored_data_when_the_last_packet_was_stored(self):
+        self.p.check_limits("TVAC", True)
+        self.p.stored = True
+        stored_in_callback = []
+        self.p.limits_change_callback = lambda packet, *_: stored_in_callback.append(packet.stored)
+        self.p.clear_limits_states_without_set("SAFE")
+        # The decom callback suppresses current limits updates for stored packets
+        self.assertEqual(stored_in_callback, [False])
+        self.assertTrue(self.p.stored)
+
 
 class PacketCheckChangeLimits(unittest.TestCase):
     def setUp(self):
@@ -1646,6 +2045,50 @@ class PacketCheckLimitsValues(unittest.TestCase):
             self.p.write("TEST4", value)
             self.p.check_limits(ignore_persistence=True)
             self.assertEqual(test4.limits.state, state, f"value {value}")
+
+    def test_undefined_none_limits(self):
+        # A value equal to a limit is in the outer (more severe) state
+        cases = {
+            "yellow only": (
+                [None, -2, 4, None],
+                {-100: "YELLOW_LOW", -2: "YELLOW_LOW", -1: "GREEN", 3: "GREEN", 4: "YELLOW_HIGH", 100: "YELLOW_HIGH"},
+            ),
+            "high only": (
+                [None, None, 4, 6],
+                {-100: "GREEN", 3: "GREEN", 4: "YELLOW_HIGH", 5: "YELLOW_HIGH", 6: "RED_HIGH", 100: "RED_HIGH"},
+            ),
+            "low only": (
+                [-4, -2, None, None],
+                {-100: "RED_LOW", -4: "RED_LOW", -3: "YELLOW_LOW", -2: "YELLOW_LOW", -1: "GREEN", 100: "GREEN"},
+            ),
+            "red only": (
+                [-4, None, None, 6],
+                {-5: "RED_LOW", -4: "RED_LOW", -3: "GREEN", 5: "GREEN", 6: "RED_HIGH", 7: "RED_HIGH"},
+            ),
+            "red high only": ([None, None, None, 6], {-100: "GREEN", 5: "GREEN", 6: "RED_HIGH"}),
+            "yellow only with green": (
+                [None, -2, 4, None, 0, 2],
+                {
+                    -3: "YELLOW_LOW",
+                    -1: "GREEN_LOW",
+                    0: "GREEN_LOW",
+                    1: "BLUE",
+                    2: "GREEN_HIGH",
+                    3: "GREEN_HIGH",
+                    4: "YELLOW_HIGH",
+                },
+            ),
+        }
+        self.p.append_item("test4", 16, "INT")
+        test4 = self.p.get_item("TEST4")
+        self.p.enable_limits("TEST4")
+        for description, (values, expected) in cases.items():
+            test4.limits.values = {"DEFAULT": values}
+            self.p.update_limits_items_cache(test4)
+            for value, state in expected.items():
+                self.p.write("TEST4", value)
+                self.p.check_limits(ignore_persistence=True)
+                self.assertEqual(test4.limits.state, state, f"{description} value {value}")
 
     def test_clears_persistence_case_initial_state_is_None(self):
         self.p.get_item("TEST1").limits.persistence_count = 2
@@ -2520,3 +2963,243 @@ class TestPacketToConfig(unittest.TestCase):
         config = p.to_config("TELEMETRY")
         self.assertIn("  PROCESSOR PROCESSOR openc3/processors/processor.py CONVERTED\n", config)
         self.assertIn("  META TYPE SENSOR LIGHT\n", config)
+
+
+class RecordingLimits(CustomLimits):
+    def __init__(self):
+        super().__init__()
+        self.states = []
+        self.calls = []
+        self.resets = 0
+
+    def call(self, value, packet, item, limits_set):
+        self.calls.append((value, packet, item, limits_set))
+        state = self.states.pop(0)
+        if isinstance(state, Exception):
+            raise state
+        return state
+
+    def reset(self):
+        self.resets += 1
+
+
+class TestPacketCustomLimits(unittest.TestCase):
+    def setUp(self):
+        self.p = Packet("tgt", "pkt")
+        self.p.append_item("test1", 8, "UINT")
+        self.p.append_item("test2", 16, "UINT")
+        self.changes = []
+        self.p.limits_change_callback = lambda _packet, item, old_state, _value, _log_change: self.changes.append(
+            (old_state, item.limits.state)
+        )
+        self.test1 = self.p.get_item("TEST1")
+        self.custom = RecordingLimits()
+
+    def set_custom_limits(self, custom, numeric=None, persistence=1):
+        self.test1.limits.custom = custom
+        self.test1.limits.values = numeric
+        self.test1.limits.persistence_setting = persistence
+        self.test1.limits.enabled = True
+        self.p.update_limits_items_cache(self.test1)
+
+    def test_restarts_persistence_when_the_custom_limits_return_none(self):
+        self.set_custom_limits({"DEFAULT": self.custom}, None, 2)
+        self.custom.states = ["RED", None, "RED"]
+        for _ in range(3):
+            self.p.check_limits()
+        self.assertIsNone(self.test1.limits.state)
+
+    def test_gives_each_structure_item_its_own_custom_limits(self):
+        struct = Packet("tgt", "struct")
+        temp = struct.append_item("temp", 8, "UINT")
+        temp.limits.set_custom("TVAC", self.custom, "my_limits.py", [])
+        temp.limits.enabled = True
+        a = self.p.append_item("a", 8, "BLOCK")
+        self.p.structurize_item(a, struct)
+        b = self.p.append_item("b", 8, "BLOCK")
+        self.p.structurize_item(b, struct)
+        a_custom = (self.p.get_item("A.TEMP").limits.custom or {})["TVAC"]
+        b_custom = (self.p.get_item("B.TEMP").limits.custom or {})["TVAC"]
+        self.assertIsInstance(a_custom, RecordingLimits)
+        self.assertIsInstance(b_custom, RecordingLimits)
+        self.assertIsNot(a_custom, self.custom)
+        self.assertIsNot(a_custom, b_custom)
+        self.assertIs((temp.limits.custom or {})["TVAC"], self.custom)
+        self.assertEqual(self.p.get_item("A.TEMP").limits.custom_filename("TVAC"), "my_limits.py")
+
+    def test_gives_each_structure_item_its_own_state_limits(self):
+        struct = Packet("tgt", "struct")
+        mode = struct.append_item("mode", 8, "UINT")
+        mode.states = {"ON": 1, "OFF": 0}
+        mode.limits.state_colors = {"TVAC": {"ON": "RED", "OFF": "GREEN"}}
+        mode.limits.enabled = True
+        first = self.p.append_item("first", 8, "BLOCK")
+        self.p.structurize_item(first, struct)
+        second = self.p.append_item("second", 8, "BLOCK")
+        self.p.structurize_item(second, struct)
+        first_mode = self.p.get_item("FIRST.MODE")
+        second_mode = self.p.get_item("SECOND.MODE")
+        self.assertIsNot(first_mode.limits, second_mode.limits)
+        self.assertIsNot(first_mode.limits, mode.limits)
+
+        self.p.write("FIRST.MODE", 1)
+        self.p.write("SECOND.MODE", 0)
+        self.p.check_limits("TVAC")
+        self.assertEqual(first_mode.limits.state, "RED")
+        self.assertEqual(second_mode.limits.state, "GREEN")
+        self.assertIsNone(mode.limits.state)
+
+    def test_doesnt_create_limits_for_items_without_limits(self):
+        item = self.p.append_item("no_limits", 8, "UINT")
+        self.assertIsNone(item._PacketItem__limits)
+
+    def test_uses_the_custom_limits_for_their_limits_set(self):
+        self.set_custom_limits({"TVAC": self.custom}, {"DEFAULT": [1, 2, 4, 5]})
+        self.custom.states = ["RED_HIGH"]
+        self.p.write("TEST1", 3)
+        self.p.check_limits("TVAC")
+        self.assertEqual(self.test1.limits.state, "RED_HIGH")
+        self.assertEqual(self.custom.calls, [(3, self.p, self.test1, "TVAC")])
+
+    def test_uses_the_numeric_limits_in_other_limits_sets(self):
+        self.set_custom_limits({"TVAC": self.custom}, {"DEFAULT": [1, 2, 4, 5]})
+        self.p.write("TEST1", 3)
+        self.p.check_limits("DEFAULT")
+        self.assertEqual(self.test1.limits.state, "GREEN")
+        self.assertEqual(self.custom.calls, [])
+
+    def test_falls_back_to_default_custom_limits(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = ["YELLOW"]
+        self.p.check_limits("TVAC")
+        self.assertEqual(self.test1.limits.state, "YELLOW")
+        self.assertEqual(self.custom.calls[0][3], "DEFAULT")
+
+    def test_applies_persistence(self):
+        self.set_custom_limits({"DEFAULT": self.custom}, None, 2)
+        self.custom.states = ["RED", "RED"]
+        self.p.check_limits()
+        self.assertIsNone(self.test1.limits.state)
+        self.p.check_limits()
+        self.assertEqual(self.test1.limits.state, "RED")
+        self.assertEqual(self.changes, [(None, "RED")])
+
+    def test_accepts_limits_states_returned_in_any_case(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = ["red", "Yellow_Low", "GREEN"]
+        self.p.check_limits()
+        self.assertEqual(self.test1.limits.state, "RED")
+        self.p.check_limits()
+        self.assertEqual(self.test1.limits.state, "YELLOW_LOW")
+        self.p.check_limits()
+        self.assertEqual(self.test1.limits.state, "GREEN")
+
+    def test_resets_the_custom_limits_of_inactive_limits_sets_after_a_limits_set_change(self):
+        other = RecordingLimits()
+        self.set_custom_limits({"DEFAULT": self.custom, "TVAC": other})
+        self.p.clear_limits_states_without_set("TVAC")
+        self.assertEqual(self.custom.resets, 1)
+        self.assertEqual(other.resets, 0)
+        # Changing to the same set again keeps the active history
+        self.p.clear_limits_states_without_set("tvac")
+        self.assertEqual(other.resets, 0)
+        self.p.clear_limits_states_without_set("SAFE")
+        self.assertEqual(self.custom.resets, 2)  # SAFE falls back to DEFAULT
+        self.assertEqual(other.resets, 1)
+
+    def test_resets_the_custom_limits_based_on_the_set_a_queued_limits_set_change_switched_to(self):
+        other = RecordingLimits()
+        self.set_custom_limits({"DEFAULT": self.custom, "TVAC": other})
+        # Changes to DEFAULT and then TVAC handled after TVAC is already current
+        self.p.clear_limits_states_without_set("TVAC", changed_to="DEFAULT")
+        self.assertEqual(self.custom.resets, 0)
+        self.assertEqual(other.resets, 1)
+        self.p.clear_limits_states_without_set("TVAC", changed_to="tvac")
+        self.assertEqual(self.custom.resets, 1)
+        self.assertEqual(other.resets, 1)
+
+    def test_resets_the_custom_limits_when_changing_to_a_limits_set_with_numeric_limits(self):
+        self.set_custom_limits({"TVAC": self.custom}, {"DEFAULT": [1, 2, 4, 5]})
+        self.p.clear_limits_states_without_set("TVAC")
+        self.assertEqual(self.custom.resets, 0)
+        self.p.clear_limits_states_without_set("DEFAULT")
+        self.assertEqual(self.custom.resets, 1)
+
+    def test_isnt_called_while_limits_are_disabled(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.test1.limits.enabled = False
+        self.p.check_limits()
+        self.assertEqual(self.custom.calls, [])
+
+    def test_resets_every_custom_limits_object_when_limits_are_disabled(self):
+        other = RecordingLimits()
+        self.set_custom_limits({"DEFAULT": self.custom, "TVAC": other})
+        self.custom.states = ["RED"]
+        self.p.check_limits()
+        self.p.disable_limits("TEST1")
+        self.assertEqual(self.custom.resets, 1)
+        self.assertEqual(other.resets, 1)
+        self.assertIsNone(self.test1.limits.state)
+
+    def test_logs_an_error_from_reset_and_still_disables_limits(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.reset = Mock(side_effect=RuntimeError("bad reset"))
+        with patch.object(Logger.instance(), "error") as error:
+            self.p.disable_limits("TEST1")
+        self.assertIn("TGT PKT TEST1 custom limits reset failed: bad reset", error.call_args[0][0])
+        self.assertFalse(self.test1.limits.enabled)
+
+    def test_clears_the_state_and_logs_once_a_minute_for_an_invalid_state(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = ["RED", "PURPLE", "PINK"]
+        with patch.object(Logger.instance(), "error") as error:
+            self.p.check_limits()
+            self.assertEqual(self.test1.limits.state, "RED")
+            self.p.check_limits()
+            self.assertIsNone(self.test1.limits.state)
+            self.p.check_limits()
+            self.assertIsNone(self.test1.limits.state)
+        self.assertEqual(error.call_count, 1)
+        self.assertIn(
+            "TGT PKT TEST1 custom limits RecordingLimits returned invalid limits state 'PURPLE'", error.call_args[0][0]
+        )
+
+    def test_clears_the_state_and_logs_when_the_custom_limits_raise(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = ["RED", RuntimeError("broken"), RuntimeError("broken")]
+        with patch.object(Logger.instance(), "error") as error:
+            self.p.check_limits()
+            self.p.check_limits()
+            self.assertIsNone(self.test1.limits.state)
+            self.p.check_limits()
+        self.assertEqual(error.call_count, 1)
+        self.assertIn("TGT PKT TEST1 custom limits RecordingLimits failed: broken", error.call_args[0][0])
+
+    def test_logs_again_after_a_minute(self):
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = [RuntimeError("broken"), RuntimeError("broken")]
+        with (
+            patch.object(Logger.instance(), "error") as error,
+            patch("openc3.packets.packet.time.monotonic") as monotonic,
+        ):
+            monotonic.return_value = 1000.0
+            self.p.check_limits()
+            monotonic.return_value = 1061.0
+            self.p.check_limits()
+        self.assertEqual(error.call_count, 2)
+
+    def test_keeps_the_state_of_items_with_custom_limits_for_the_new_limits_set(self):
+        other = self.p.get_item("TEST2")
+        other_custom = RecordingLimits()
+        other.limits.custom = {"TVAC": other_custom}
+        other.limits.enabled = True
+        self.p.update_limits_items_cache(other)
+        self.set_custom_limits({"DEFAULT": self.custom})
+        self.custom.states = ["RED"]
+        other_custom.states = ["RED"]
+        self.p.check_limits("TVAC")
+        self.assertEqual(self.test1.limits.state, "RED")
+        self.assertEqual(other.limits.state, "RED")
+        self.p.clear_limits_states_without_set("SAFE")
+        self.assertEqual(self.test1.limits.state, "RED")
+        self.assertIsNone(other.limits.state)

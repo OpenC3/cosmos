@@ -115,8 +115,12 @@
     v-bind="plugin"
     @trigger-uninstall="deletePrompt"
   />
+  <label v-if="scriptVersionsEnabled" :for="importFileInputId" class="d-none">
+    Plugin history file
+  </label>
   <input
     v-if="scriptVersionsEnabled"
+    :id="importFileInputId"
     ref="importFileInput"
     type="file"
     accept=".bundle,application/octet-stream"
@@ -173,6 +177,9 @@ export default {
     // the server-side TargetModel.plugin_base_name.
     pluginBaseName: function () {
       return this.name.split('__')[0].split('-').slice(0, -1).join('-')
+    },
+    importFileInputId: function () {
+      return `import-plugin-history-file-input-${this.name}`
     },
     displayTitle: function () {
       if (this.title) {

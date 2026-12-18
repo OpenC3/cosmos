@@ -358,7 +358,7 @@ export default {
       try {
         const response = await Api.get(`${this.baseUrl}/versions`)
         this.versions = response.data?.versions || []
-        this.describeVersions()
+        void this.describeVersions()
       } catch ({ response }) {
         this.loadError =
           response?.data?.message || response?.statusText || 'unknown'

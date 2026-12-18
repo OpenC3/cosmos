@@ -18,6 +18,7 @@ from openc3.environment import OPENC3_SCOPE
 from openc3.models.cvt_model import CvtModel
 from openc3.models.target_model import TargetModel
 from openc3.packets.packet_item import PacketItem
+from openc3.packets.packet_item_limits import PacketItemLimits
 from openc3.topics.limits_event_topic import LimitsEventTopic
 from openc3.utilities import limits_rollup
 from openc3.utilities.authorization import authorize
@@ -166,11 +167,14 @@ def disable_limits(*args: str, scope: str = OPENC3_SCOPE) -> None:
         _set_limits_enabled(target_name, packet_name, item_name, False, scope)
 
 
-def get_limits(target_name: str, packet_name: str, item_name: str, scope: str = OPENC3_SCOPE) -> dict[str, list[float]]:
+def get_limits(
+    target_name: str, packet_name: str, item_name: str, scope: str = OPENC3_SCOPE
+) -> dict[str, list[float | None]]:
     """Return all the limits sets defined for a telemetry item.
 
     Each value is a list of red low, yellow low, yellow high, red high and the
-    optional green low and green high limits. For example::
+    optional green low and green high limits. A red or yellow limit is None if
+    it isn't defined. The DEFAULT limits set is optional. For example::
 
         {"DEFAULT": [-80, -70, 60, 80, -20, 20], "TVAC": [-25, -10, 50, 55]}
 
@@ -182,7 +186,7 @@ def get_limits(target_name: str, packet_name: str, item_name: str, scope: str = 
         scope: COSMOS scope.
 
     Returns:
-        Uppercase limits set names (there is always a DEFAULT) mapped to the limits.
+        The item's uppercase limits set names mapped to their limits.
     """
     target_name = target_name.upper()
     packet_name = packet_name.upper()
@@ -213,10 +217,10 @@ def set_limits(
     target_name: str,
     packet_name: str,
     item_name: str,
-    red_low: float,
-    yellow_low: float,
-    yellow_high: float,
-    red_high: float,
+    red_low: float | None,
+    yellow_low: float | None,
+    yellow_high: float | None,
+    red_high: float | None,
     green_low: float | None = None,
     green_high: float | None = None,
     limits_set: str = "CUSTOM",
@@ -230,15 +234,20 @@ def set_limits(
     existing limits. Every packet is validated before any is changed, so a
     validation error does not leave a partial update.
 
+    Each changed packet logs a message naming every limit, for example
+    "red_low: 0.0, yellow_low: 1.0, ...", and writes the same text as the
+    message of a LIMITS_SETTINGS event.
+
     Args:
         target_name: Target name.
         packet_name: Packet name. LATEST applies to every packet which
             contains the item.
         item_name: Item name.
-        red_low: Red low limit.
-        yellow_low: Yellow low limit.
-        yellow_high: Yellow high limit.
-        red_high: Red high limit.
+        red_low: Red low limit. None for no red low limit.
+        yellow_low: Yellow low limit. None for no yellow low limit.
+        yellow_high: Yellow high limit. None for no yellow high limit.
+        red_high: Red high limit. None for no red high limit. At least one
+            of the red and yellow limits must be given.
         green_low: Optional green low limit. Requires green_high.
         green_high: Optional green high limit. Requires green_low.
         limits_set: Name of the limits set to change.
@@ -248,8 +257,8 @@ def set_limits(
         scope: COSMOS scope.
 
     Raises:
-        RuntimeError: If the limits are not nested correctly, or the item does
-            not exist or has no limits.
+        RuntimeError: If no red or yellow limit is given, the limits are not
+            nested correctly, or the item does not exist or has no limits.
     """
     target_name = target_name.upper()
     packet_name = packet_name.upper()
@@ -259,12 +268,10 @@ def set_limits(
     )
     for name in packet_names:
         authorize(permission="tlm_set", target_name=target_name, packet_name=name, scope=scope)
-    if (red_low > yellow_low) or (yellow_low >= yellow_high) or (yellow_high > red_high):
-        raise RuntimeError("Invalid limits specified. Ensure yellow limits are within red limits.")
-    if (green_low is not None and green_high is not None) and (
-        (yellow_low > green_low) or (green_low >= green_high) or (green_high > yellow_high)
-    ):
-        raise RuntimeError("Invalid limits specified. Ensure green limits are within yellow limits.")
+    try:
+        PacketItemLimits.check_values(red_low, yellow_low, yellow_high, red_high, green_low, green_high)
+    except ValueError as error:
+        raise RuntimeError(str(error)) from error
     # Validate every packet before changing any so an error doesn't leave a partial update.
     # TargetModel.packet returns a cached dict so it must not be modified until validated.
     items = []
@@ -279,6 +286,11 @@ def set_limits(
         if isinstance(default, dict) and default.get("change_type"):
             raise RuntimeError(
                 f"Cannot set_limits on item '{target_name} {name} {item_name}' with {default['change_type']} limits"
+            )
+        existing = item["limits"].get(str(limits_set).upper())
+        if isinstance(existing, dict) and existing.get("custom"):
+            raise RuntimeError(
+                f"Cannot set_limits on item '{target_name} {name} {item_name}' with custom limits in {limits_set}"
             )
         items.append((name, packet, item))
     for name, packet, item in items:
@@ -299,10 +311,11 @@ def set_limits(
         item["limits"][limits_set] = limits
 
         message = (
-            f"Setting '{target_name} {name} {item_name}' limits to {red_low} {yellow_low} {yellow_high} {red_high}"
+            f"Setting '{target_name} {name} {item_name}' limits to red_low: {red_low}, yellow_low: {yellow_low}, "
+            f"yellow_high: {yellow_high}, red_high: {red_high}"
         )
         if green_low is not None and green_high is not None:
-            message += f" {green_low} {green_high}"
+            message += f", green_low: {green_low}, green_high: {green_high}"
         message += f" in set {limits_set} with persistence {persistence} as enabled {enabled}"
         Logger.info(message, scope=scope)
 
@@ -333,9 +346,10 @@ def set_state_color(
 ) -> None:
     """Change the color of a telemetry item state in realtime.
 
-    Items with states use the state color (GREEN, YELLOW, RED) to determine
-    their limits state rather than numeric limits. Setting a color also
-    enables limits checking for the item.
+    Items with states use the state color (GREEN, YELLOW, RED, BLUE) to determine
+    their limits state rather than numeric limits. This sets the DEFAULT color,
+    which also applies in limits sets that don't give the state a color with
+    LIMITS_STATE. Setting a color also enables limits checking for the item.
 
     Args:
         target_name: Target name.
@@ -343,7 +357,7 @@ def set_state_color(
             contains the item.
         item_name: Item name.
         state_name: Name of the state to change, e.g. CONNECTED.
-        color: New color for the state: GREEN, YELLOW or RED. None clears the
+        color: New color for the state: GREEN, YELLOW, RED or BLUE. None clears the
             state color.
         scope: COSMOS scope.
 

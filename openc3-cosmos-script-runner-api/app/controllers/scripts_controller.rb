@@ -33,6 +33,8 @@ class ScriptsController < ApplicationController
   SUITE_REGEX = /^\s*class\s+\w+\s+<\s+(Cosmos::|OpenC3::)?(Suite|TestSuite)/
   PYTHON_SUITE_REGEX = /^\s*class\s+\w+\s*\(\s*(Suite|TestSuite)\s*\)/
   MAX_LIFECYCLE_COMMENT_LENGTH = 1000
+  # Script Runner identifies its tab's script locks with a UUID
+  LOCK_ID_REGEX = /\A[A-Za-z0-9-]{1,64}\z/
 
   # These are also enforced in OpenC3::SuiteRunner.validate_identifiers.
   # Suite / Group are class names (Ruby '::' or Python '.' qualified),
@@ -62,16 +64,17 @@ class ScriptsController < ApplicationController
     venvs_dir = OpenC3::PythonVenv::PLUGIN_VENVS_DIR
     result = []
     if File.directory?(venvs_dir)
-      # Venv directories are named "<scope>__<plugin>" by
-      # PluginModel.plugin_venv_name, so match that prefix to keep each scope's
-      # venvs private to it. The same tr() the name is built with is applied
-      # here, which also leaves no glob metacharacters in the pattern.
-      prefix = "#{scope}__".tr('^a-zA-Z0-9_-', '_')
+      # Matching the scope prefix keeps each scope's venvs private to it. The
+      # prefix is sanitized like a venv name, so it has no glob metacharacters.
+      prefix = OpenC3::PythonVenv.scope_prefix(scope)
       Dir.glob("#{venvs_dir}/#{prefix}*/").each do |plugin_dir|
         name = File.basename(plugin_dir)
-        next unless File.exist?(File.join(plugin_dir, '.uv_managed'))
-        next unless File.directory?(File.join(plugin_dir, '.venv'))
-        result << { name: name, venv: File.join(plugin_dir, '.venv') }
+        # The glob also matches scope "<scope>_"'s venvs, so check the name too
+        next unless OpenC3::PythonVenv.scope_venv_name?(name, scope)
+
+        # Only venvs whose uvinstall finished, the same ones scripts can run in
+        venv = OpenC3::PythonVenv.complete_venv(name)
+        result << { name: name, venv: venv } if venv
       end
     end
     render json: result
@@ -100,13 +103,11 @@ class ScriptsController < ApplicationController
         plugin = OpenC3::TargetModel.plugin_version_label(name.split('/')[0], scope: scope)
         ::VersionStore.seed_initial_if_empty(scope: scope, name: name, body: file, plugin: plugin)
       end
-      # Users who can edit take the lock on open so no one else edits the script
-      # at the same time. Read-only users never take it, so they can view a
-      # script without locking out the people who can edit it.
+      # Opening a script doesn't lock it. Script Runner takes the lock when the
+      # user edits or runs the script (see #lock), so anyone can read a script
+      # without locking out the people who edit it. Report who holds the lock so
+      # the editor opens read-only for everyone else.
       locked = Script.locked?(scope, name)
-      if !locked and authorized?('script_edit')
-        Script.lock(scope, name, username())
-      end
       breakpoints = Script.get_breakpoints(scope, name)
       results = {
         contents: file,
@@ -278,20 +279,57 @@ class ScriptsController < ApplicationController
     render json: { status: 'error', message: e.message }, status: :internal_server_error
   end
 
+  # Script Runner passes the lock_id of its tab when the user edits or runs a
+  # script. The lock is then only taken if no one else holds it, and a 409
+  # names the holder, unless force is set (Force Unlock). Without a lock_id
+  # (script_lock and other API clients) the lock is taken from whoever holds it.
   def lock
     return unless authorization('script_edit')
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
-    Script.lock(scope, name, username())
+    lock_id = lock_id_param
+    return if lock_id == false
+
+    if lock_id.nil? or params[:force].to_s == 'true'
+      Script.lock(scope, name, username(), lock_id: lock_id)
+    else
+      holder = Script.try_lock(scope, name, username(), lock_id: lock_id)
+      if holder != true
+        render json: { status: 'error', message: "#{holder} is editing #{name}", locked_by: holder }, status: :conflict
+        return
+      end
+    end
+    broadcast_lock(scope, name, 'lock', locked_by: username(), lock_id: lock_id)
+    # Script Runner opens a script without locking it, so someone else may have
+    # saved it since. It sends the contents it has open when it takes the lock,
+    # and gets back the saved contents and their breakpoints if they differ,
+    # so it doesn't save or run its old copy over them.
+    contents = params[:contents]
+    if contents.is_a?(String)
+      saved = Script.body(scope, name)
+      if saved and saved.b != contents.b
+        breakpoints = Script.get_breakpoints(scope, name)
+        # See #body for why this isn't render json:
+        render plain: JSON.generate({ contents: saved, breakpoints: breakpoints }, allow_nan: true)
+        return
+      end
+    end
     render status: :ok
   end
 
+  # Releases the lock only if this user holds it, and with a lock_id only if
+  # that Script Runner tab holds it, so closing one tab can't release the lock
+  # another tab (or another browser sharing the Core user) is editing under.
   def unlock
     return unless authorization('script_edit')
     scope, name = sanitize_params([:scope, :name], :allow_forward_slash => true)
     return unless scope
-    locked_by = Script.locked?(scope, name)
-    Script.unlock(scope, name) if username() == locked_by
+    lock_id = lock_id_param
+    return if lock_id == false
+
+    if Script.unlock(scope, name, username: username(), lock_id: lock_id)
+      broadcast_lock(scope, name, 'unlock')
+    end
     render status: :ok
   end
 
@@ -305,6 +343,8 @@ class ScriptsController < ApplicationController
       return
     end
     Script.destroy(scope, name)
+    # Deleting a script releases its lock
+    broadcast_lock(scope, name, 'unlock')
     # Enterprise-only: record the deletion in git history.
     if defined?(::VersionStore)
       ::VersionStore.delete(scope: scope, name: name, username: username())
@@ -369,6 +409,34 @@ class ScriptsController < ApplicationController
   end
 
   private
+
+  # Tells Script Runners a script's lock was taken ('lock') or released
+  # ('unlock'), so one with the script open shows who holds it now: a tab
+  # that lost its lock to a Force Unlock stops showing it as its own. Sent on
+  # all-scripts-channel, which every scope shares, so it carries the scope.
+  # lock_id is the Script Runner tab that took the lock, if any, so a tab can
+  # tell its own lock from another tab of the same user. Lock ids grant
+  # nothing: releasing a lock also needs its user, and anyone who can edit can
+  # force a lock.
+  def broadcast_lock(scope, name, type, locked_by: nil, lock_id: nil)
+    message = { type: type, filename: Script.strip_modified(name), scope: scope, locked_by: locked_by, lock_id: lock_id }
+    ActionCable.server.broadcast(AllScriptsChannel::STREAM, message)
+  rescue StandardError => e
+    # Script Runner also checks the lock when it next edits, saves or reloads,
+    # so a lost notice isn't worth failing the request
+    OpenC3::Logger.error("Script lock broadcast failed: #{e.message}", scope: scope)
+  end
+
+  # Returns the lock_id param, nil if none was given, or false after rendering
+  # a 400 if it isn't a short id (Script Runner sends a UUID)
+  def lock_id_param
+    lock_id = params[:lock_id]
+    return nil if lock_id.blank?
+    return lock_id if lock_id.is_a?(String) and lock_id.match?(LOCK_ID_REGEX)
+
+    render json: { status: 'error', message: 'Invalid lock_id' }, status: :bad_request
+    false
+  end
 
   # Gates the Script writers (create, destroy) that funnel through
   # TargetFile.create/destroy into the targets_modified overlay. Script.all lists

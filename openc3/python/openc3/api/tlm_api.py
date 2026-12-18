@@ -19,7 +19,7 @@ import contextlib
 import json
 import warnings
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, TypeGuard
 
 from openc3.api import WHITELIST
 from openc3.api.api_types import OverrideValueType, ValueType
@@ -36,6 +36,7 @@ from openc3.utilities.extract import (
     extract_fields_from_set_tlm_text,
     extract_fields_from_tlm_text,
 )
+from openc3.utilities.logger import Logger
 from openc3.utilities.questdb_client import TlmItem
 from openc3.utilities.store import Store  # noqa: F401 - kept for star imports
 
@@ -464,7 +465,7 @@ def get_tlm_available(items: list[str], manual: bool = False, scope: str = OPENC
             result_item = "__".join([target_name, orig_packet_name, item_name, available_type])
 
             # Tack on __LIMITS to notify that we have an available limits value
-            if any(item_config.get("limits", {}).get("DEFAULT") for item_config in item_configs):
+            if any(_tlm_limits_values(item_config) for item_config in item_configs):
                 result_item += "__LIMITS"
 
             results.append(result_item)
@@ -506,6 +507,8 @@ def get_tlm_values(
     Raises:
         TypeError: If items is not a non-empty list of strings.
         ValueError: If an item is not formatted as TGT__PKT__ITEM__TYPE.
+        RuntimeError: If a packet or item doesn't exist, or with start_time if the time
+            series database query fails.
     """
     if not isinstance(items, list) or len(items) == 0:
         raise TypeError("items must be array of strings: ['TGT__PKT__ITEM__TYPE', ...]")
@@ -552,7 +555,7 @@ def get_tlm_values(
                 for candidate in _tlm_packet_names(target_name, packet_name, item_name, scope):
                     packets.add((target_name, candidate))
                     candidate_item = _tlm_packet_item(packet_items_by_name, target_name, candidate, item_name, scope)
-                    candidate_limits = limits if limits and candidate_item.get("limits", {}).get("DEFAULT") else None
+                    candidate_limits = limits if limits and _tlm_limits_values(candidate_item) else None
                     candidate_type = _tlm_available_value_type(candidate_item, item_name, value_type)
                     candidates.append(TlmItem(target_name, candidate, item_name, candidate_type, candidate_limits))
                 latest_candidates[len(cvt_items)] = candidates
@@ -715,6 +718,9 @@ def get_item(*args: str, scope: str = OPENC3_SCOPE, cache_timeout: float = 0.1) 
 
 # 2x double underscore since __ is reserved
 SUBSCRIPTION_DELIMITER = "____"
+# Separates a stream's last read ID from the received count of that packet in
+# the subscription ID, e.g. "1700000000000-0@42"
+RECEIVED_COUNT_DELIMITER = "@"
 
 
 def subscribe_packets(packets: list[list[str]], scope: str = OPENC3_SCOPE) -> str:
@@ -745,8 +751,15 @@ def subscribe_packets(packets: list[list[str]], scope: str = OPENC3_SCOPE) -> st
             scope=scope,
         )
         topic = f"{scope}__DECOM__{{{target_name}}}__{packet_name}"
-        id_, _ = Topic.get_newest_message(topic)
-        result[topic] = id_ if id_ else "0-0"
+        id_, msg_hash = Topic.get_newest_message(topic)
+        received_count = None
+        if msg_hash:
+            received_count = msg_hash.get(b"received_count", msg_hash.get("received_count"))
+        if isinstance(id_, bytes):
+            id_ = id_.decode()
+        if isinstance(received_count, bytes):
+            received_count = received_count.decode()
+        result[topic] = _packets_offset(id_ if id_ else "0-0", received_count)
 
     mylist = []
     for k, v in result.items():
@@ -773,23 +786,104 @@ def get_packets(id: str, count: int = 1000, scope: str = OPENC3_SCOPE) -> tuple[
         The ID to pass to the next call, and the decommutated packets found.
     """
     authorize(permission="tlm", scope=scope)
-    # Split the list of topic, ID values and turn it into a hash for easy updates
+    # Split the list of topic, ID values and turn them into dicts for easy
+    # updates. IDs from before received counts were saved have no count, and
+    # an empty or non-numeric count is treated the same way.
     items = id.split(SUBSCRIPTION_DELIMITER)
-    # Convert it back into a dict to create a lookup
-    lookup = dict(zip(items[::2], items[1::2], strict=False))
+    offsets: dict[str, str] = {}
+    received_counts: dict[str, str | None] = {}
+    for topic, value in zip(items[::2], items[1::2], strict=False):
+        offset, _, received_count = value.partition(RECEIVED_COUNT_DELIMITER)
+        offsets[topic] = offset
+        received_counts[topic] = received_count if _is_received_count(received_count) else None
     packets = []
+    # The first entry read from each topic, checked for missed packets after the
+    # read. The read holds a pool connection until it finishes and the pool isn't
+    # reentrant, so checking during the read would take a second connection.
+    first_entries: dict[str, tuple[str, str | None, dict[str, str]]] = {}
     # Topic reads each topic from its target's db_shard. Always don't block.
-    for topic, topic_id, msg_hash, _ in Topic.read_topics(list(lookup.keys()), list(lookup.values()), None, count):
-        lookup[topic] = topic_id  # save the new ID
+    for topic, topic_id, msg_hash, _ in Topic.read_topics(list(offsets.keys()), list(offsets.values()), None, count):
         # decode the binary string keys and values to strings
         msg_hash = {k.decode(): v.decode() for (k, v) in msg_hash.items()}
+        if topic not in first_entries:
+            first_entries[topic] = (offsets[topic], received_counts[topic], dict(msg_hash))
+        offsets[topic] = topic_id.decode() if isinstance(topic_id, bytes) else topic_id  # save the new ID
+        received_counts[topic] = msg_hash.get("received_count")
         json_hash = json.loads(msg_hash["json_data"])
         msg_hash.pop("json_data")
         packets.append(msg_hash | json_hash)
+    for topic, (offset, saved_count, msg_hash) in first_entries.items():
+        _packets_check_missed(topic, offset, saved_count, msg_hash, scope)
     mylist = []
-    for k, v in lookup.items():
-        mylist += [k, v]
+    for topic, offset in offsets.items():
+        mylist += [topic, _packets_offset(offset, received_counts[topic])]
     return (SUBSCRIPTION_DELIMITER.join(mylist), packets)
+
+
+def _packets_offset(offset: str, received_count: str | None) -> str:
+    """Build the value saved for a stream in a subscription ID.
+
+    Args:
+        offset: The stream ID last read.
+        received_count: The received count of that packet, or None if unknown.
+
+    Returns:
+        The offset, followed by the received count when it's known.
+    """
+    if not received_count:
+        return offset
+    return f"{offset}{RECEIVED_COUNT_DELIMITER}{received_count}"
+
+
+def _is_received_count(value: str | None) -> TypeGuard[str]:
+    """Check whether a value read from a subscription ID or stream entry is a received count.
+
+    Args:
+        value: The value to check.
+
+    Returns:
+        True when value is a non-empty string of ASCII digits.
+    """
+    return bool(value) and value.isascii() and value.isdigit()
+
+
+def _packets_check_missed(
+    topic: str, offset: str, saved_count: str | None, msg_hash: dict[str, str], scope: str
+) -> None:
+    """Log a warning when packets may have been trimmed from a DECOM stream before get_packets read them.
+
+    The decom streams only keep recent packets, so a caller that waits too long
+    between calls misses some. received_count goes up by one per packet, so a
+    jump flags missed packets. Several interfaces for one target can also make
+    it jump, so only warn when the stream was trimmed past the saved offset.
+    That trim might only have removed the saved packet itself, so the warning
+    says the packets may have been missed. The check is only a diagnostic, so a
+    failure is logged and never stops get_packets returning packets.
+
+    Args:
+        topic: The DECOM topic read.
+        offset: The stream ID the last call read up to.
+        saved_count: The received count of that packet, or None if unknown.
+        msg_hash: The first entry read after offset.
+        scope: COSMOS scope.
+    """
+    received_count = msg_hash.get("received_count")
+    if saved_count is None or not _is_received_count(received_count):
+        return
+    missed = int(received_count) - int(saved_count) - 1
+    if missed <= 0:
+        return
+    try:
+        trimmed = Topic.trimmed_past(topic, offset)
+    except Exception as error:
+        Logger.warn(f"get_packets could not check {topic} for missed packets: {error}", scope=scope)
+        return
+    if not trimmed:
+        return
+    Logger.warn(
+        f"get_packets may have missed {missed} {msg_hash.get('target_name')} {msg_hash.get('packet_name')} packets that were removed from the stream before they were read. Call get_packets more often to get every packet.",
+        scope=scope,
+    )
 
 
 def get_tlm_cnt(*args: str, scope: str = OPENC3_SCOPE) -> int:
@@ -1001,6 +1095,25 @@ def _tlm_resolve_packet_name(
 
 
 VALUE_TYPE_ORDER = ["RAW", "CONVERTED", "FORMATTED"]
+
+
+def _tlm_limits_values(item_config: dict[str, Any]) -> bool:
+    """Return whether an item defines limits values or change limits.
+
+    Items don't have to define the DEFAULT limits set so any limits set with
+    values (or SEQUENCE, CHANGE, STATIC change limits) counts.
+
+    Args:
+        item_config: The item definition from the packet JSON
+
+    Returns:
+        Whether the item defines limits values in any limits set or change limits
+    """
+    limits = item_config.get("limits") or {}
+    return any(
+        isinstance(values, dict) and ("red_low" in values or "change_type" in values or "custom" in values)
+        for values in limits.values()
+    )
 
 
 # Returns the value type available for an item given the requested value type

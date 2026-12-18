@@ -196,14 +196,39 @@ export default {
         this.$emit('hazardous-change', newVal)
       },
     },
+    // A value that isn't a state, e.g. one loaded from a pasted command, is
+    // a manually entered value
+    modelValue: {
+      immediate: true,
+      handler() {
+        this.checkManualValue()
+      },
+    },
     allowManualEntry(newVal) {
-      if (!newVal) {
+      if (newVal) {
+        this.checkManualValue()
+      } else {
         this.manuallyEntered = false
       }
     },
   },
   methods: {
     tokenizedFilter,
+    // Show a value that isn't a state as MANUALLY_ENTERED, if allowed.
+    // Never turns it off: a manual value can match a state's value.
+    checkManualValue() {
+      if (!this.states || !this.allowManualEntry || this.manuallyEntered) {
+        return
+      }
+      const value = this.modelValue
+      if (value === null || value === undefined || value === '') return
+      const isState = Object.values(this.states).some(
+        (state) => state.value === value,
+      )
+      if (!isState) {
+        this.manuallyEntered = true
+      }
+    },
     // Start each search from scratch and select the current text so typing
     // replaces it
     resetSearchAndFocus() {

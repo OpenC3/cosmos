@@ -304,7 +304,7 @@ module OpenC3
           available_type = packet_items.map { |packet_item| _tlm_available_value_type(packet_item, item_name, value_type) }.max_by { |type| VALUE_TYPE_ORDER.index(type) }
           results << [target_name, orig_packet_name, item_name, available_type].join('__')
           # Tack on __LIMITS to notify that we have an available limits value
-          if packet_items.any? { |packet_item| packet_item['limits']['DEFAULT'] }
+          if packet_items.any? { |packet_item| _tlm_limits_values?(packet_item) }
             results[-1] += '__LIMITS'
           end
         rescue RuntimeError
@@ -360,7 +360,7 @@ module OpenC3
             candidates = _tlm_packet_names(target_name, packet_name, item_name, scope: scope).map do |candidate|
               packets << [target_name, candidate]
               candidate_item = _tlm_packet_item(packet_items_by_name, target_name, candidate, item_name, scope: scope)
-              candidate_limits = (limits and candidate_item['limits']['DEFAULT']) ? limits : nil
+              candidate_limits = (limits and _tlm_limits_values?(candidate_item)) ? limits : nil
               [target_name, candidate, item_name, _tlm_available_value_type(candidate_item, item_name, value_type), candidate_limits]
             end
             cvt_items << [target_name, packet_name, item_name, value_type, limits, candidates]
@@ -458,6 +458,9 @@ module OpenC3
 
     # 2x double underscore since __ is reserved
     SUBSCRIPTION_DELIMITER = '____'
+    # Separates a stream's last read ID from the received count of that packet
+    # in the subscription ID, e.g. '1700000000000-0@42'
+    RECEIVED_COUNT_DELIMITER = '@'
 
     # Subscribe to a list of packets. An ID is returned which is passed to
     # get_packets(id) to return packets.
@@ -476,8 +479,8 @@ module OpenC3
         _tlm_reject_latest(packet_name, 'subscribe_packets')
         authorize(permission: 'tlm', target_name: target_name, packet_name: packet_name, manual: manual, scope: scope, token: token)
         topic = "#{scope}__DECOM__{#{target_name}}__#{packet_name}"
-        id, = Topic.get_newest_message(topic)
-        results[topic] = id ? id : '0-0'
+        id, msg_hash = Topic.get_newest_message(topic)
+        results[topic] = _packets_offset(id || '0-0', msg_hash && msg_hash['received_count'])
       end
       results.to_a.join(SUBSCRIPTION_DELIMITER)
     end
@@ -497,22 +500,33 @@ module OpenC3
     # @return [Array<String, Array<Hash>] Array of the ID and array of all packets found
     def get_packets(id, block: nil, count: 1000, manual: false, scope: $openc3_scope, token: $openc3_token)
       authorize(permission: 'tlm', manual: manual, scope: scope, token: token)
-      # Split the list of topic, ID values and turn it into a hash for easy updates
-      lookup = Hash[*id.split(SUBSCRIPTION_DELIMITER)]
+      # Split the list of topic, ID values and turn them into hashes for easy
+      # updates. IDs from before received counts were saved have no count, and
+      # an empty or non-numeric count is treated the same way.
+      offsets = {}
+      received_counts = {}
+      Hash[*id.split(SUBSCRIPTION_DELIMITER)].each do |topic, value|
+        offset, received_count = value.split(RECEIVED_COUNT_DELIMITER, 2)
+        offsets[topic] = offset
+        received_counts[topic] = received_count if received_count&.match?(/\A\d+\z/)
+      end
       # Topic reads each topic from its target's db_shard
-      xread = Topic.read_topics(lookup.keys, lookup.values, nil, count) || {} # Always don't block
+      xread = Topic.read_topics(offsets.keys, offsets.values, nil, count) || {} # Always don't block
       # Return the original ID and and empty array if we didn't get anything
       packets = []
       return [id, packets] if xread.empty?
       xread.each do |topic, data|
-        data.each do |id, msg_hash|
-          lookup[topic] = id # save the new ID
+        data.each_with_index do |(msg_id, msg_hash), index|
+          _packets_check_missed(topic, offsets[topic], received_counts[topic], msg_hash, scope: scope) if index == 0
+          offsets[topic] = msg_id # save the new ID
+          received_counts[topic] = msg_hash['received_count']
           json_hash = JSON.parse(msg_hash['json_data'], allow_nan: true, create_additions: true)
           msg_hash.delete('json_data')
           packets << msg_hash.merge(json_hash)
         end
       end
-      return lookup.to_a.join(SUBSCRIPTION_DELIMITER), packets
+      results = offsets.map { |topic, offset| [topic, _packets_offset(offset, received_counts[topic])] }
+      return results.join(SUBSCRIPTION_DELIMITER), packets
     end
 
     # Get the receive count for a telemetry packet
@@ -568,6 +582,36 @@ module OpenC3
       end
       _tlm_reject_latest(packet_name, method_name)
       return [target_name, packet_name]
+    end
+
+    # The value saved for a stream in a subscription ID: the last read ID,
+    # followed by the received count of that packet when it's known
+    def _packets_offset(offset, received_count)
+      return offset if received_count.nil? || received_count.to_s.empty?
+
+      return "#{offset}#{RECEIVED_COUNT_DELIMITER}#{received_count}"
+    end
+
+    # Logs a warning when packets may have been trimmed from a DECOM stream
+    # after the last get_packets call and before this one read them. The decom
+    # streams only keep recent packets, so a caller that waits too long between
+    # calls misses some. received_count goes up by one per packet, so a jump
+    # flags missed packets. Several interfaces for one target can also make it
+    # jump, so only warn when the stream was trimmed past the saved offset. That
+    # trim might only have removed the saved packet itself, so the warning says
+    # the packets may have been missed. The check is only a diagnostic, so a
+    # failure is logged and never stops get_packets returning packets.
+    def _packets_check_missed(topic, offset, saved_count, msg_hash, scope:)
+      received_count = Integer(msg_hash['received_count'].to_s, 10, exception: false)
+      return if saved_count.nil? || received_count.nil?
+
+      missed = received_count - saved_count.to_i - 1
+      return if missed <= 0
+      return unless Topic.trimmed_past?(topic, offset)
+
+      Logger.warn("get_packets may have missed #{missed} #{msg_hash['target_name']} #{msg_hash['packet_name']} packets that were removed from the stream before they were read. Call get_packets more often to get every packet.", scope: scope)
+    rescue StandardError => e
+      Logger.warn("get_packets could not check #{topic} for missed packets: #{e.message}", scope: scope)
     end
 
     # LATEST picks a packet per item so it can't identify a whole packet
@@ -688,6 +732,16 @@ module OpenC3
     VALUE_TYPE_ORDER = %w(RAW CONVERTED FORMATTED).freeze
 
     # Returns the value type available for an item given the requested value type
+    # @return [Boolean] Whether the item defines limits values in any limits set
+    #   or change limits (SEQUENCE, CHANGE, STATIC). Items don't have to define
+    #   the DEFAULT limits set.
+    def _tlm_limits_values?(item)
+      limits = item['limits']
+      return false unless limits
+
+      limits.any? { |_limits_set, values| values.is_a?(Hash) && (values.key?('red_low') || values.key?('change_type') || values.key?('custom')) }
+    end
+
     def _tlm_available_value_type(item, item_name, value_type)
       # Must request the raw value when dealing with the reserved items
       return 'RAW' if Packet::RESERVED_ITEM_NAMES.include?(item_name)

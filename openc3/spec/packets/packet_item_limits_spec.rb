@@ -40,8 +40,9 @@ module OpenC3
         expect { @l.values = [] }.to raise_error(ArgumentError, "values must be a Hash but is a Array")
       end
 
-      it "complains about Hash values without a :DEFAULT key" do
-        expect { @l.values = {} }.to raise_error(ArgumentError, "values must be a Hash with a :DEFAULT key")
+      it "allows Hash values without a :DEFAULT key" do
+        @l.values = { TVAC: [1, 2, 3, 4] }
+        expect(@l.values).to eql({ TVAC: [1, 2, 3, 4] })
       end
     end
 
@@ -185,6 +186,123 @@ module OpenC3
       end
     end
 
+    describe "custom" do
+      before(:each) do
+        stub_const("OpenC3::MyLimits", Class.new(CustomLimits))
+        @custom = MyLimits.new
+      end
+
+      it "sets custom limits with their LIMITS definition" do
+        @l.set_custom(:TVAC, @custom, 'my_limits.rb', ['1'])
+        expect(@l.custom[:TVAC]).to be @custom
+        expect(@l.custom_filename(:TVAC)).to eql 'my_limits.rb'
+        expect(@l.custom_params(:TVAC)).to eql ['1']
+        expect(@l.custom_filename(:OTHER)).to be_nil
+        expect(@l.custom_params(:OTHER)).to eql []
+      end
+
+      it "replaces the custom limits of a limits set" do
+        other = MyLimits.new
+        @l.set_custom(:TVAC, @custom, 'my_limits.rb', ['1'])
+        @l.set_custom(:DEFAULT, @custom, 'my_limits.rb', [])
+        @l.set_custom(:TVAC, other, 'other_limits.rb', ['2'])
+        expect(@l.custom).to eql({ DEFAULT: @custom, TVAC: other })
+        expect(@l.custom_filename(:TVAC)).to eql 'other_limits.rb'
+        expect(@l.custom_params(:TVAC)).to eql ['2']
+      end
+
+      it "drops the definitions of limits sets removed from custom" do
+        @l.set_custom(:TVAC, @custom, 'my_limits.rb', ['1'])
+        @l.set_custom(:DEFAULT, @custom, 'default_limits.rb', [])
+        @l.custom = { TVAC: @custom }
+        expect(@l.custom_filename(:TVAC)).to eql 'my_limits.rb'
+        expect(@l.custom_filename(:DEFAULT)).to be_nil
+        @l.custom = nil
+        expect(@l.custom_filename(:TVAC)).to be_nil
+        expect(@l.custom_params(:TVAC)).to eql []
+      end
+
+      it "complains about non CustomLimits in set_custom" do
+        expect { @l.set_custom(:TVAC, 5, 'my_limits.rb', []) }.to raise_error(ArgumentError, /custom must be a Hash of OpenC3::CustomLimits/)
+        expect(@l.custom).to be_nil
+      end
+
+      it "sets the custom Hash" do
+        @l.custom = { TVAC: @custom }
+        expect(@l.custom[:TVAC]).to be @custom
+      end
+
+      it "allows nil custom" do
+        @l.custom = nil
+        expect(@l.custom).to be_nil
+      end
+
+      it "complains about non CustomLimits values" do
+        expect { @l.custom = { DEFAULT: 5 } }.to raise_error(ArgumentError, /custom must be a Hash of OpenC3::CustomLimits/)
+        expect { @l.custom = [] }.to raise_error(ArgumentError, /custom must be a Hash of OpenC3::CustomLimits/)
+      end
+
+      it "accepts a PythonProxy" do
+        proxy = PythonProxy.new('CustomLimits', 'my_limits.py')
+        @l.custom = { DEFAULT: proxy }
+        expect(@l.custom[:DEFAULT]).to be proxy
+      end
+
+      it "resolves the limits set with a DEFAULT fallback" do
+        @l.custom = { TVAC: @custom }
+        expect(@l.resolve_set(:TVAC)).to eql :TVAC
+        expect(@l.resolve_set(:OTHER)).to eql :DEFAULT
+        @l.custom = nil
+        @l.values = { TVAC: [1, 2, 3, 4] }
+        expect(@l.resolve_set(:TVAC)).to eql :TVAC
+        expect(@l.resolve_set(:OTHER)).to eql :DEFAULT
+      end
+
+      it "returns the custom limits for a limits set" do
+        default = MyLimits.new
+        @l.custom = { TVAC: @custom }
+        expect(@l.custom_for(:TVAC)).to be @custom
+        expect(@l.custom_for(:OTHER)).to be_nil
+        @l.custom = { TVAC: @custom, DEFAULT: default }
+        expect(@l.custom_for(:OTHER)).to be default
+        # A set with numeric values has no custom limits even if DEFAULT does
+        @l.values = { NUMERIC: [1, 2, 3, 4] }
+        expect(@l.custom_for(:NUMERIC)).to be_nil
+      end
+
+      it "names the custom limits class" do
+        expect(PacketItemLimits.custom_name(@custom)).to eql 'MyLimits'
+        expect(PacketItemLimits.custom_name(PythonProxy.new('CustomLimits', 'temp_rise_limits.py'))).to eql 'TempRiseLimits'
+      end
+
+      it "defines the states custom limits can return" do
+        expect(PacketItemLimits::CUSTOM_STATES).to include(:RED, :RED_LOW, :YELLOW_HIGH, :GREEN, :BLUE, nil)
+        expect(PacketItemLimits::CUSTOM_STATES).not_to include(:STALE)
+      end
+
+      it "keeps the same custom objects in a clone" do
+        @l.set_custom(:TVAC, @custom, 'my_limits.rb', ['1'])
+        l2 = @l.clone
+        expect(l2.custom[:TVAC]).to be @custom
+        expect(l2.custom_filename(:TVAC)).to eql 'my_limits.rb'
+        expect(l2.custom_params(:TVAC)).to eql ['1']
+        l2.set_custom(:OTHER, MyLimits.new, 'other_limits.rb', [])
+        expect(@l.custom.keys).to eql [:TVAC]
+        expect(@l.custom_filename(:OTHER)).to be_nil
+      end
+
+      it "includes the custom limits in as_json" do
+        @l.set_custom(:TVAC, @custom, 'my_limits.rb', ['1'])
+        expect(@l.as_json['custom']).to eql({ 'TVAC' => { 'custom' => 'MyLimits', 'filename' => 'my_limits.rb', 'params' => ['1'] } })
+        expect(PacketItemLimits.new.as_json).not_to have_key('custom')
+      end
+
+      it "ignores the custom limits in from_json" do
+        @l.custom = { TVAC: @custom }
+        expect(PacketItemLimits.from_json(@l.as_json).custom).to be_nil
+      end
+    end
+
     describe "clone" do
       it "duplicates the entire Limits" do
         l2 = @l.clone
@@ -193,6 +311,26 @@ module OpenC3
         expect(@l.state).to eql l2.state
         expect(@l.persistence_count).to eql l2.persistence_count
         expect(@l.persistence_setting).to eql l2.persistence_setting
+      end
+
+      it "duplicates the state colors of each limits set" do
+        @l.state_colors = { DEFAULT: {}, TVAC: { "ON" => :RED } }
+        l2 = @l.clone
+        expect(l2.state_colors).to eql @l.state_colors
+        l2.state_colors[:TVAC]["OFF"] = :GREEN
+        expect(@l.state_colors[:TVAC]).to eql({ "ON" => :RED })
+      end
+    end
+
+    describe "state_colors=" do
+      it "complains about state_colors that aren't Hashes" do
+        expect { @l.state_colors = [] }.to raise_error(ArgumentError, "state_colors must be a Hash but is a Array")
+      end
+
+      it "sets the state_colors to nil" do
+        @l.state_colors = { DEFAULT: {} }
+        @l.state_colors = nil
+        expect(@l.state_colors).to be_nil
       end
     end
 
@@ -279,6 +417,14 @@ module OpenC3
         # We don't reconsitute the LimitsResponse
         expect(pil.persistence_setting).to eql @l.persistence_setting
         expect(pil.persistence_count).to eql @l.persistence_count
+      end
+
+      it "converts state colors from JSON" do
+        @l.state_colors = { DEFAULT: {}, TVAC: { "ON" => :RED, "OFF" => :BLUE } }
+        json = @l.as_json()
+        expect(json['state_colors']).to eql({ 'DEFAULT' => {}, 'TVAC' => { 'ON' => 'RED', 'OFF' => 'BLUE' } })
+        pil = PacketItemLimits.from_json(JSON.parse(JSON.generate(json)))
+        expect(pil.state_colors).to eql @l.state_colors
       end
     end
   end

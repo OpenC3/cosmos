@@ -13,7 +13,7 @@ import struct
 import unittest
 from unittest.mock import *
 
-from openc3.packets.structure import Structure
+from openc3.packets.structure import Structure, VariableBitSizeError
 from openc3.packets.structure_item import StructureItem
 
 
@@ -604,8 +604,12 @@ class TestStructureBuffer(unittest.TestCase):
         s.append_item("test3", 32, "UINT")
         s.write("test3", 0x05060708)
         self.assertEqual(s.buffer, b"\x01\x02\x03\x04\x05\x06\x07\x08")
-        self.assertIsNot(s.buffer, s.buffer)
-        self.assertIs(s.buffer_no_copy(), s.buffer_no_copy())
+        buffer1 = s.buffer
+        buffer2 = s.buffer
+        self.assertIsNot(buffer1, buffer2)
+        no_copy1 = s.buffer_no_copy()
+        no_copy2 = s.buffer_no_copy()
+        self.assertIs(no_copy1, no_copy2)
 
     def test_complains_if_the_given_buffer_is_too_small(self):
         s = Structure("BIG_ENDIAN")
@@ -1236,6 +1240,37 @@ class TestStructureShortBufferAllowed(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Buffer length less than defined length"):
             s.buffer = b"\x00\x01"
 
+    @patch("openc3.packets.structure.OPENC3_ALLOW_SHORT_ZERO_FILL", True)
+    def test_zero_fills_short_buffer_when_allow_short_zero_fill_enabled(self):
+        s = Structure("BIG_ENDIAN")
+        s.append_item("item1", 16, "UINT")
+        s.append_item("item2", 16, "UINT")
+        s.append_item("item3", 16, "UINT")
+        s.short_buffer_allowed = True
+        s.buffer = b"\x00\x01"
+        self.assertEqual(s.buffer, b"\x00\x01\x00\x00\x00\x00")
+        self.assertEqual(s.read("item1"), 1)
+        self.assertEqual(s.read("item2"), 0)
+        self.assertEqual(s.read("item3"), 0)
+
+    @patch("openc3.packets.structure.OPENC3_ALLOW_SHORT_ZERO_FILL", False)
+    def test_keeps_short_buffer_when_allow_short_zero_fill_disabled(self):
+        s = Structure("BIG_ENDIAN")
+        s.append_item("item1", 16, "UINT")
+        s.append_item("item2", 16, "UINT")
+        s.short_buffer_allowed = True
+        s.buffer = b"\x00\x01"
+        self.assertEqual(len(s.buffer), 2)
+        self.assertIsNone(s.read("item2"))
+
+    @patch("openc3.packets.structure.OPENC3_ALLOW_SHORT_ZERO_FILL", True)
+    def test_raises_when_short_buffer_not_allowed_even_with_zero_fill(self):
+        s = Structure("BIG_ENDIAN")
+        s.append_item("item1", 16, "UINT")
+        s.append_item("item2", 16, "UINT")
+        with self.assertRaisesRegex(ValueError, "Buffer length less than defined length"):
+            s.buffer = b"\x00\x01"
+
     def variable_bit_size_structure(self, short_buffer_allowed):
         s = Structure("BIG_ENDIAN")
         s.append_item("LENGTH", 32, "UINT")
@@ -1259,6 +1294,54 @@ class TestStructureShortBufferAllowed(unittest.TestCase):
             "Variable bit size 2147483616 for item DATA exceeds the 32 bits available in the buffer",
         ):
             s.buffer = struct.pack(">II", 268435452, 0)
+
+    def block_structure(self):
+        s = Structure("BIG_ENDIAN")
+        s.append_item("LENGTH", 32, "UINT")
+        item = s.append_item("DATA", 0, "BLOCK")
+        item.variable_bit_size = {
+            "length_item_name": "LENGTH",
+            "length_bits_per_count": 8,
+            "length_value_bit_offset": 0,
+        }
+        s.set_item(item)
+        s.append_item("TRAILER", 32, "UINT")
+        return s
+
+    def test_keeps_the_previous_buffer_and_offsets_when_a_length_is_larger_than_the_buffer(self):
+        s = self.block_structure()
+        good_buffer = struct.pack(">I", 2) + b"\x01\x02" + struct.pack(">I", 0xDEADBEEF)
+        s.buffer = good_buffer
+        self.assertEqual(s.get_item("TRAILER").bit_offset, 48)
+
+        bad_buffer = struct.pack(">I", 65536) + b"\x03\x04" + struct.pack(">I", 0x11111111)
+        with self.assertRaisesRegex(
+            VariableBitSizeError, "Variable bit size 524288 for item DATA exceeds the 48 bits available"
+        ):
+            s.buffer = bad_buffer
+        self.assertEqual(s.buffer, good_buffer)
+        self.assertEqual(s.read("LENGTH"), 2)
+        self.assertEqual(s.read("DATA"), b"\x01\x02")
+        self.assertEqual(s.get_item("TRAILER").bit_offset, 48)
+        self.assertEqual(s.read("TRAILER"), 0xDEADBEEF)
+
+        # The next good buffer is processed normally
+        s.buffer = struct.pack(">I", 1) + b"\x05" + struct.pack(">I", 0xCAFEBABE)
+        self.assertEqual(s.read("DATA"), b"\x05")
+        self.assertEqual(s.get_item("TRAILER").bit_offset, 40)
+        self.assertEqual(s.read("TRAILER"), 0xCAFEBABE)
+
+    def test_returns_to_the_defined_offsets_when_a_length_is_larger_than_the_first_buffer(self):
+        s = self.block_structure()
+        bad_buffer = struct.pack(">I", 65536) + b"\x03\x04" + struct.pack(">I", 0x11111111)
+        with self.assertRaises(VariableBitSizeError):
+            s.buffer = bad_buffer
+        self.assertEqual(s.get_item("TRAILER").bit_offset, 32)
+        self.assertEqual(s.read("LENGTH"), 0)
+
+    def test_variable_bit_size_error_subclasses_value_error(self):
+        # Existing code that catches ValueError still catches it
+        self.assertTrue(issubclass(VariableBitSizeError, ValueError))
 
     def test_returns_none_for_a_variable_size_outside_the_buffer(self):
         s = self.variable_bit_size_structure(True)

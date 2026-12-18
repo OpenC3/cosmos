@@ -64,6 +64,28 @@ RUNNING_SCRIPT_REPLAY_TTL = 86400 # seconds
 # remaining non-blocking. Applied via set_update_interval in RunningScript's
 # initialize so it only affects this (running script) process.
 RUNNING_SCRIPT_REPLAY_FLUSH_INTERVAL = 0.1 # seconds
+# Output lines published so far to each replay stream. Every entry records the
+# count before and after it (lines_before, lines_after). MAXLEN can trim entries
+# before RunningScriptReplayThread reads them when a fast script writes more
+# than MAXLEN entries in one queue flush, so a reader that sees lines_before
+# above the last lines_after it read knows exactly how many lines it missed.
+# Each script runs in its own process, so this process is the only writer to
+# its stream.
+RUNNING_SCRIPT_REPLAY_LINES = Hash.new(0)
+# Held while counting and queueing so stream order matches the counts
+RUNNING_SCRIPT_REPLAY_MUTEX = Mutex.new
+
+# Output lines an event adds to Script Messages, which splits on newlines and
+# skips blank lines. Anything that isn't a string is shown as one line.
+def running_script_output_line_count(data)
+  return 0 unless (data[:type] || data['type']).to_s == 'output'
+
+  line = data.key?(:line) ? data[:line] : data['line']
+  return 0 if line.nil?
+  return 1 unless line.is_a?(String)
+
+  line.split("\n").count { |text| !text.empty? }
+end
 
 def running_script_publish(channel_name, data)
   stream_name = [SCRIPT_API, channel_name].compact.join(":")
@@ -81,7 +103,13 @@ def running_script_anycable_publish(channel_name, data)
     # execution. Topic (read by the channel) uses the EphemeralStore.
     begin
       replay_key = "#{channel_name}:replay"
-      OpenC3::EphemeralStoreQueued.instance.write_topic(replay_key, { 'data' => json }, '*', RUNNING_SCRIPT_REPLAY_MAXLEN, '~')
+      RUNNING_SCRIPT_REPLAY_MUTEX.synchronize do
+        lines_before = RUNNING_SCRIPT_REPLAY_LINES[replay_key]
+        lines_after = lines_before + running_script_output_line_count(data)
+        RUNNING_SCRIPT_REPLAY_LINES[replay_key] = lines_after
+        msg_hash = { 'data' => json, 'lines_before' => lines_before, 'lines_after' => lines_after }
+        OpenC3::EphemeralStoreQueued.instance.write_topic(replay_key, msg_hash, '*', RUNNING_SCRIPT_REPLAY_MAXLEN, '~')
+      end
       OpenC3::EphemeralStoreQueued.instance.expire(replay_key, RUNNING_SCRIPT_REPLAY_TTL)
     rescue StandardError => e
       OpenC3::Logger.warn("running_script replay write failed: #{e.message}") rescue nil
@@ -156,6 +184,8 @@ module OpenC3
       def start(procedure_name, line_no: 1, end_line_no: nil, bind_variables: false, complete: false)
         RunningScript.instance.execute_while_paused_info = nil
         path = procedure_name
+        # Captured before end_line_no is filled in below for goto / run from line
+        runs_to_end = end_line_no.nil?
 
         # Decide if using script engine
         use_script_engine = false
@@ -244,27 +274,49 @@ module OpenC3
         running = ScriptStatusModel.all(scope: RunningScript.instance.scope, type: 'running')
         running_script_anycable_publish("all-scripts-channel", { type: :start, filename: procedure_name, active_scripts: running.length, scope: RunningScript.instance.scope })
 
-        if use_script_engine
-          if line_no != 1 or !end_line_no.nil?
-            if end_line_no.nil?
-              # Goto line
-              RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no)
+        # A file run by start() (e.g. a procedure calling another) can be returned to by goto.
+        # Goto, Run From Line, and Execute Selection runs (complete or end_line_no) are not.
+        returnable = (!complete and runs_to_end)
+        # The '*' modified marker is ignored so start("x.rb*") and goto("x.rb", 5) match
+        stack_name = OpenC3::TargetFile.strip_modified(procedure_name)
+        RunningScript.instance.start_stack.push(stack_name) if returnable
+        begin
+          if use_script_engine
+            if line_no != 1 or !end_line_no.nil?
+              if end_line_no.nil?
+                # Goto line
+                RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no)
+              else
+                # Execute selection
+                RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no, end_line_no: end_line_no)
+              end
             else
-              # Execute selection
-              RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name, line_no: line_no, end_line_no: end_line_no)
+              RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name)
             end
           else
-            RunningScript.instance.script_engine.run_text(instrumented_script, filename: procedure_name)
+            # eval and class_eval run the user's script, which is what start is for
+            if bind_variables
+              # nosec
+              eval(instrumented_script, RunningScript.instance.script_binding, path, line_no) # rubocop:disable Security/Eval -- runs the user's script
+            else
+              # nosec
+              Object.class_eval(instrumented_script, path, line_no)
+            end
           end
-        else
-          if bind_variables
-            eval(instrumented_script, RunningScript.instance.script_binding, path, line_no)
-          else
-            Object.class_eval(instrumented_script, path, line_no)
-          end
+        rescue RunningScript::GotoReturnError => e
+          # A goto finished the rest of this file, so return to our caller
+          raise unless returnable and e.procedure_name == stack_name
+        ensure
+          RunningScript.instance.start_stack.pop if returnable
         end
 
         if complete
+          # A goto in a file called by start() returns to that start() so its caller keeps
+          # running. Otherwise the goto ran the rest of the script so the script is done.
+          if runs_to_end and RunningScript.instance.start_stack.include?(stack_name)
+            raise RunningScript::GotoReturnError.new(stack_name)
+          end
+
           RunningScript.instance.script_status.state = 'completed'
           RunningScript.instance.script_status.end_time = Time.now.utc.iso8601
           RunningScript.instance.script_status.update(queued: true)
@@ -385,6 +437,18 @@ class RunningScript
   # inside a method or block, so the lines can't run on their own
   class InvalidStartLineError < StandardError; end
 
+  # Raised when a goto finishes the rest of a file that was called with start().
+  # It unwinds the file's original run so start() returns to its caller, which
+  # keeps running instead of the whole script stopping.
+  class GotoReturnError < OpenC3::StopScript
+    attr_reader :procedure_name
+
+    def initialize(procedure_name)
+      super("Goto completed #{procedure_name}")
+      @procedure_name = procedure_name
+    end
+  end
+
   # Goto and Execute Selection run a slice of the file as its own code. A slice
   # that starts inside a method or block leaves a dangling `end`, which used to
   # surface as a confusing SyntaxError. Explain it instead. A whole file that
@@ -426,6 +490,9 @@ class RunningScript
   attr_reader :script_status
   attr_reader :suite_report
   attr_accessor :execute_while_paused_info
+  # Files currently running from start() calls, innermost last. Goto uses it
+  # to return to the caller when it finishes one of them.
+  attr_reader :start_stack
 
   # This REGEX is also found in scripts_controller.rb
   # Matches the following test cases:
@@ -689,6 +756,7 @@ class RunningScript
     @output_io = StringIO.new('', 'r+')
     @capturing_output = false
     @executing_selection = false
+    @start_stack = []
     @output_io_mutex = Mutex.new
     @continue_after_error = true
     @debug_text = nil
@@ -852,6 +920,7 @@ class RunningScript
     @current_file = nil
     @execute_while_paused_info = nil
     @executing_selection = false
+    @start_stack = []
   end
 
   def unique_filename
@@ -1236,7 +1305,7 @@ class RunningScript
     # feeds @output_io, so handle_output_io would publish this line a second
     # time. Log it directly instead so the message log still has it.
     STDOUT.puts line_to_write
-    message_log.write(line_to_write + "\n") if @capturing_output
+    message_log.write(line_to_write + "\n", true) if @capturing_output
     running_script_anycable_publish("running-script-channel:#{@script_status.id}", { type: :output, line: line_to_write, color: color })
   end
 
@@ -1291,8 +1360,9 @@ class RunningScript
         published_lines = lines_to_write
       end
       running_script_anycable_publish("running-script-channel:#{@script_status.id}", { type: :output, line: published_lines.as_json(), color: color })
-      # Add to the message log
-      message_log.write(lines_to_write)
+      # Add to the message log. Flush so the file on disk stays current while
+      # the script is paused or waiting, not only when the log is stopped.
+      message_log.write(lines_to_write, true)
     end
   end
 

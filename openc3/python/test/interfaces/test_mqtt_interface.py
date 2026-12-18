@@ -13,8 +13,19 @@ import unittest
 from unittest.mock import ANY, Mock, patch
 
 from openc3.interfaces.mqtt_interface import MqttInterface
+from openc3.interfaces.protocols.protocol import Protocol
+from openc3.packets.structure import VariableBitSizeError
 from openc3.system.system import System
 from test.test_helper import mock_redis, setup_system
+
+
+class MqttRejectingProtocol(Protocol):
+    """Rejects payloads starting with 0xFF, as CmdResponseProtocol does with a malformed response."""
+
+    def read_packet(self, packet):
+        if packet.buffer.startswith(b"\xff"):
+            raise VariableBitSizeError("bad length")
+        return packet
 
 
 class TestMqttInterface(unittest.TestCase):
@@ -95,8 +106,28 @@ class TestMqttInterface(unittest.TestCase):
         message.payload = b"\x00\x00\x00\x00\x00\x00"
         mock_client_instance.on_message(mock_client_instance, i.pkt_queue, message)
         packet = i.read()
+        assert packet is not None
         self.assertEqual(packet.target_name, "INST")
         self.assertEqual(packet.packet_name, "HEALTH_STATUS")
+
+    @patch("openc3.interfaces.mqtt_interface.mqtt.Client")
+    def test_drops_the_topic_of_a_payload_a_read_protocol_rejects(self, mock_client):
+        mock_client_instance = mock_client.return_value
+        i = MqttInterface("localhost", "1883")
+        i.add_protocol(MqttRejectingProtocol, [], "READ")
+        i.connect()
+        for topic, payload in (("HEALTH_STATUS", b"\xff\x00\x00\x00\x00\x00"), ("ADCS", b"\x00\x00\x00\x00\x00\x00")):
+            message = Mock()
+            message.topic = topic
+            message.payload = payload
+            mock_client_instance.on_message(mock_client_instance, i.pkt_queue, message)
+        with self.assertRaisesRegex(VariableBitSizeError, "bad length"):
+            i.read()
+        # The next payload is identified by its own topic, not the rejected one
+        packet = i.read()
+        assert packet is not None
+        self.assertEqual(packet.target_name, "INST")
+        self.assertEqual(packet.packet_name, "ADCS")
 
     @patch("openc3.interfaces.mqtt_interface.mqtt.Client")
     def test_writes_a_message_to_the_mqtt_client(self, mock_client):

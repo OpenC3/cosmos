@@ -12,17 +12,40 @@
 import copy
 import re
 import sys
+from typing import Any
 
 from openc3.config.config_parser import ConfigParser
 from openc3.conversions.conversion import Conversion
+from openc3.packets.custom_limits import CustomLimits
 from openc3.packets.packet_item_limits import PacketItemLimits
 from openc3.packets.structure_item import StructureItem
 from openc3.utilities.string import quote_if_necessary, simple_formatted
 
 
+def _quote_custom_value(value: str) -> str:
+    """Quote a custom limits filename or parameter so it parses back the same.
+
+    The config parser would otherwise split it (whitespace), drop it (empty),
+    read it as a comment (leading #), or strip its own quotes (leading quote).
+    The parser doesn't unescape, so a value containing double quotes is put in
+    single quotes.
+
+    Args:
+        value: The filename or parameter from the LIMITS keyword.
+
+    Returns:
+        The value, quoted if necessary.
+    """
+    if value and not re.search(r"\s", value) and not value.startswith(("#", '"', "'")):
+        return value
+    if '"' in value:
+        return f"'{value}'"
+    return f'"{value}"'
+
+
 class PacketItem(StructureItem):
     # The allowable state colors
-    VALID_STATE_COLORS = ["GREEN", "YELLOW", "RED"]
+    VALID_STATE_COLORS = ["GREEN", "YELLOW", "RED", "BLUE"]
 
     # Default values (case insensitive) meaning a REQUIRED parameter has no default
     NIL_DEFAULTS = ("NIL", "NONE", "NULL")
@@ -329,6 +352,24 @@ class PacketItem(StructureItem):
     def limits_change_type(self):
         return self.__limits.change_type if self.__limits is not None else None
 
+    @property
+    def limits_custom(self) -> dict[str, CustomLimits] | None:
+        """The custom limits by limits set, without creating PacketItemLimits.
+
+        Returns:
+            The custom limits by limits set, or None if the item has no limits
+        """
+        return self.__limits.custom if self.__limits is not None else None
+
+    @property
+    def limits_state_colors(self) -> dict[str, dict[str, str]] | None:
+        """The state colors by limits set without creating PacketItemLimits.
+
+        Returns:
+            The state colors given as {LIMITS_SET: {STATE_NAME: COLOR}} or None.
+        """
+        return self.__limits.state_colors if self.__limits is not None else None
+
     @limits.setter
     def limits(self, limits):
         if limits is not None:
@@ -359,6 +400,9 @@ class PacketItem(StructureItem):
     # Make a light weight clone of this item
     def clone(self):
         item = copy.copy(self)
+        # Each clone gets its own limits state, as in Ruby
+        if self.__limits is not None:
+            item.limits = self.__limits.clone()
         # Since we're copying and not calling the constructor
         # we have to manually update the create_index
         item.create_index = StructureItem._next_create_index
@@ -381,7 +425,22 @@ class PacketItem(StructureItem):
     #                 last = "MAX"
     #     return [first, last]
 
-    def to_config(self, cmd_or_tlm, default_endianness):
+    def to_config(self, cmd_or_tlm: str, default_endianness: str) -> str:
+        """Return the item definition in the configuration file format.
+
+        Includes STATE, LIMITS (with LIMITS_STATE for the limits sets of an item
+        with STATE) and the other item keywords. Custom limits are written as
+        LIMITS <SET> <PERSISTENCE> <ENABLED/DISABLED> CUSTOM <FILENAME>
+        <PARAMS...>, one line per limits set.
+
+        Args:
+            cmd_or_tlm: COMMAND or TELEMETRY.
+            default_endianness: The packet's default endianness. The item's
+                endianness is only written if it differs.
+
+        Returns:
+            The item's configuration lines.
+        """
         config = ""
         if self.description:
             description = self.description.replace('"', "'")
@@ -445,8 +504,11 @@ class PacketItem(StructureItem):
         if limits:
             if limits.values:
                 for limits_set, limits_values in limits.values.items():
-                    config += f"    LIMITS {limits_set} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} {limits_values[0]} {limits_values[1]} {limits_values[2]} {limits_values[3]}"
-                    if len(limits_values) > 4:
+                    # Undefined red and yellow limits are written as NONE
+                    red_yellow = " ".join("NONE" if value is None else str(value) for value in limits_values[0:4])
+                    # Limits set names can contain spaces when quoted in the config
+                    config += f"    LIMITS {quote_if_necessary(limits_set)} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} {red_yellow}"
+                    if len(limits_values) > 4 and limits_values[4] is not None and limits_values[5] is not None:
                         config += f" {limits_values[4]} {limits_values[5]}\n"
                     else:
                         config += "\n"
@@ -455,6 +517,18 @@ class PacketItem(StructureItem):
                 if limits.change_type == "SEQUENCE" and limits.sequence_step != 1:
                     config += f" {limits.sequence_step}"
                 config += "\n"
+            elif limits.state_colors is not None:
+                # The DEFAULT colors were written on the STATE lines above
+                for limits_set, colors in limits.state_colors.items():
+                    config += f"    LIMITS {quote_if_necessary(limits_set)} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'}\n"
+                    for state_name, color in colors.items():
+                        config += f"      LIMITS_STATE {quote_if_necessary(state_name)} {color}\n"
+            if limits.custom:
+                for limits_set in limits.custom:
+                    config += f"    LIMITS {quote_if_necessary(limits_set)} {limits.persistence_setting} {'ENABLED' if limits.enabled else 'DISABLED'} CUSTOM {_quote_custom_value(str(limits.custom_filename(limits_set)))}"
+                    for param in limits.custom_params(limits_set):
+                        config += f" {_quote_custom_value(str(param))}"
+                    config += "\n"
             if limits.response:
                 config += limits.response.to_config()
 
@@ -465,7 +539,17 @@ class PacketItem(StructureItem):
 
         return config
 
-    def as_json(self):
+    def as_json(self) -> dict[str, Any]:
+        """Return the item as a JSON-serializable dict.
+
+        The limits key holds each limits set's values, or for an item with STATE
+        each named limits set's state colors (the DEFAULT colors are on the
+        states). Custom limits are listed under limits as {limits set:
+        {"custom", "filename", "params"}}.
+
+        Returns:
+            The item's attributes.
+        """
         config = super().as_json()
         config["description"] = self.description
         if self.id_value is not None:
@@ -507,7 +591,12 @@ class PacketItem(StructureItem):
         else:
             config["limits"]["enabled"] = False
         if item_limits:
-            if item_limits.values or item_limits.change_type:
+            if (
+                item_limits.values
+                or item_limits.change_type
+                or item_limits.custom
+                or item_limits.state_colors is not None
+            ):
                 config["limits"]["persistence_setting"] = item_limits.persistence_setting
                 if item_limits.response:
                     config["limits"]["response"] = str(item_limits.response)
@@ -529,6 +618,18 @@ class PacketItem(StructureItem):
                 }
                 if item_limits.change_type == "SEQUENCE":
                     config["limits"]["DEFAULT"]["sequence_step"] = item_limits.sequence_step
+            elif item_limits.state_colors is not None:
+                # The DEFAULT colors are given by each state's color
+                for limits_set, colors in item_limits.state_colors.items():
+                    if limits_set != "DEFAULT":
+                        config["limits"][limits_set] = {"state_colors": dict(colors)}
+            if item_limits.custom:
+                for limits_set, custom in item_limits.custom.items():
+                    config["limits"][limits_set] = {
+                        "custom": PacketItemLimits.custom_name(custom),
+                        "filename": item_limits.custom_filename(limits_set),
+                        "params": item_limits.custom_params(limits_set),
+                    }
             if item_limits.response:
                 config["limits_response"] = item_limits.response.as_json()
 

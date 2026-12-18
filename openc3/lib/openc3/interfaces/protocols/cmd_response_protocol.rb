@@ -54,15 +54,18 @@ module OpenC3
 
     def read_packet(packet)
       if @response_packet
-        # Grab the response packet specified in the command
-        result_packet = System.telemetry.packet(@response_packet[0], @response_packet[1]).clone
-        result_packet.buffer = packet.buffer
-        result_packet.received_time = nil
-        result_packet.stored = packet.stored
-        result_packet.extra = packet.extra
-
-        # Release the write
-        @write_block_queue << nil
+        begin
+          # Grab the response packet specified in the command
+          result_packet = System.telemetry.packet(@response_packet[0], @response_packet[1]).clone
+          result_packet.buffer = packet.buffer
+          result_packet.received_time = nil
+          result_packet.stored = packet.stored
+          result_packet.extra = packet.extra
+        ensure
+          # Release the write, even if the response packet's definition rejects
+          # the response, so a write with no response timeout doesn't wait forever
+          @write_block_queue << nil
+        end
 
         # This returns the fully identified and defined packet
         # Received time is handled by the interface microservice

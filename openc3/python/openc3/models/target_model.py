@@ -46,6 +46,7 @@ class TargetModel(Model):
     item_map_cache = {}
     packet_cache = {}
     packet_cache_lock = threading.Lock()
+    packet_cache_pruned_at = 0.0
     sync_packet_count_data = {}
     sync_packet_count_time = None
     # Decom microservices sharing a process (a MULTI or MULTIGROUP) share these counts
@@ -83,8 +84,21 @@ class TargetModel(Model):
         packet_name: str,
         type: str = "TLM",
         scope: str = OPENC3_SCOPE,
-    ):
-        """@return [Hash] Packet hash or raises an exception"""
+    ) -> dict[str, Any]:
+        """Return a packet definition, cached for PACKET_CACHE_TIMEOUT seconds.
+
+        Args:
+            target_name: Target name.
+            packet_name: Packet name.
+            type: "TLM" or "CMD".
+            scope: Scope the target is in.
+
+        Returns:
+            The packet definition hash.
+
+        Raises:
+            RuntimeError: If the type is unknown or the packet doesn't exist.
+        """
         if type not in cls.VALID_TYPES:
             raise RuntimeError(f"Unknown type {type} for {target_name} {packet_name}")
 
@@ -105,7 +119,19 @@ class TargetModel(Model):
 
         # Store in cache
         with cls.packet_cache_lock:
-            cls.packet_cache[cache_key] = {"packet": packet, "time": time.time()}
+            now = time.time()
+            # A lookup only replaces its own entry, so without this every packet ever
+            # requested stays in memory (hundreds of MB per process on a large target)
+            if (now - cls.packet_cache_pruned_at) >= cls.PACKET_CACHE_TIMEOUT:
+                expired = [
+                    key
+                    for key, cached in cls.packet_cache.items()
+                    if (now - cached["time"]) >= cls.PACKET_CACHE_TIMEOUT
+                ]
+                for key in expired:
+                    del cls.packet_cache[key]
+                cls.packet_cache_pruned_at = now
+            cls.packet_cache[cache_key] = {"packet": packet, "time": now}
 
         return packet
 

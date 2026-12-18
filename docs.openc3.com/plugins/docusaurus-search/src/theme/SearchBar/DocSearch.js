@@ -92,7 +92,7 @@ class DocSearch {
         this.client.search(query).then(hits => {
             const formatted = DocSearch.formatHits(hits);
             this._renderSuggestions(formatted);
-        });
+        }).catch(console.error);
     }
 
     _renderSuggestions(hits) {

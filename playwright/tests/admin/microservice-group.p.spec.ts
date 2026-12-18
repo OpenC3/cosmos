@@ -10,6 +10,7 @@
 
 import type { Page } from '@playwright/test'
 import { expect, test } from './../fixture'
+import { expectMessage } from './../script-runner/helpers'
 
 test.use({
   toolPath: '/tools/admin/plugins',
@@ -117,9 +118,8 @@ puts "PW_GRP2 #{build_cmd("PW_GRP2 EXAMPLE with VALUE 2")['packet_name']}"`)
       'completed',
       { timeout },
     )
-    const output = page.locator('[data-test=output-messages]')
-    await expect(output).toContainText('PW_GRP1 EXAMPLE')
-    await expect(output).toContainText('PW_GRP2 EXAMPLE')
+    await expectMessage(page, 'PW_GRP1 EXAMPLE')
+    await expectMessage(page, 'PW_GRP2 EXAMPLE')
   } finally {
     await uninstall(page)
   }

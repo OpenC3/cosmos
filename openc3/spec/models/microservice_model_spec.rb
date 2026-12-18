@@ -408,6 +408,8 @@ module OpenC3
         )
         venv_dir = "/gems/plugin_venvs/DEFAULT__my-plugin__0/.venv"
         allow(File).to receive(:directory?).with(venv_dir).and_return(true)
+        allow(File).to receive(:exist?).and_call_original
+        allow(File).to receive(:exist?).with(File.join(File.dirname(venv_dir), ".uv_managed")).and_return(true)
         allow(Dir).to receive(:glob).with("#{venv_dir}/lib/python*/site-packages").and_return(["#{venv_dir}/lib/python3.12/site-packages"])
 
         env = model.runtime_python_env
@@ -423,6 +425,22 @@ module OpenC3
         )
         venv_dir = "/gems/plugin_venvs/DEFAULT__my-plugin__0/.venv"
         allow(File).to receive(:directory?).with(venv_dir).and_return(false)
+
+        env = model.runtime_python_env
+        expect(env['VIRTUAL_ENV']).to be_nil
+        expect(env['PYTHONUSERBASE']).to eq('/gems/python_packages')
+      end
+
+      it "falls back to shared python_packages when uvinstall left a partial venv" do
+        model = MicroserviceModel.new(
+          folder_name: "TEST", name: "DEFAULT__TYPE__NAME",
+          scope: "DEFAULT", plugin: "my-plugin__0", needs_dependencies: true
+        )
+        # .venv without .uv_managed: uvinstall started but never finished
+        venv_dir = "/gems/plugin_venvs/DEFAULT__my-plugin__0/.venv"
+        allow(File).to receive(:directory?).with(venv_dir).and_return(true)
+        allow(File).to receive(:exist?).and_call_original
+        allow(File).to receive(:exist?).with(File.join(File.dirname(venv_dir), ".uv_managed")).and_return(false)
 
         env = model.runtime_python_env
         expect(env['VIRTUAL_ENV']).to be_nil

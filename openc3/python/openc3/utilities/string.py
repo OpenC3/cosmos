@@ -14,8 +14,17 @@ import sys
 from datetime import datetime, timezone
 
 
-def quote_if_necessary(string: str):
-    if " " in string:
+def quote_if_necessary(string: str) -> str:
+    """Add quotes to a config parameter the config parser would otherwise split or read as a comment.
+
+    Args:
+        string: The parameter to write to a config file
+
+    Returns:
+        The string in double quotes if it contains a space or starts with #,
+        otherwise the string unchanged
+    """
+    if " " in string or string.startswith("#"):
         return f'"{string}"'
     else:
         return string

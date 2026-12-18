@@ -9,12 +9,15 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import json
+import os
 import sys
 import tempfile
 import threading
 import types
 import unittest
 from io import StringIO
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import openc3.script
@@ -29,8 +32,9 @@ from openc3.io.io_multiplexer import IoMultiplexer
 # don't see a RunningScript with no instance.
 _PATCHED_MODULES = (openc3.script, openc3.script.api_shared)
 _saved_attrs = {}
-running_script = None
-RunningScript = None
+# Set in setUpModule. Any so the type checker doesn't treat them as None in the tests.
+running_script: Any = None
+RunningScript: Any = None
 
 
 def setUpModule():
@@ -249,21 +253,47 @@ class TestGoto(unittest.TestCase):
     )
 
     def test_validate_partial_script_rejects_start_inside_block(self):
-        # Line 5 is the else: of an if that starts above it
-        partial = "".join(self.COLLECT_PY.splitlines(keepends=True)[4:])
+        # Line 3 is the else: of an if that starts above it
+        text = "if ready:\n    a = 1\nelse:\n    b = 2\nprint('done')\n"
+        partial = "else:\n    b = 2\nprint('done')\n"
         with self.assertRaisesRegex(
-            RunningScript.InvalidStartLineError, r"Cannot start at line 5 of collect.py.*inside a method or block"
+            RunningScript.InvalidStartLineError, r"Cannot start at line 3 of if.py.*inside a method or block"
         ):
-            RunningScript.validate_partial_script(self.COLLECT_PY, partial, "collect.py", 5, None)
+            RunningScript.validate_partial_script(text, partial, "if.py", 3, None)
 
     def test_validate_partial_script_rejects_return_outside_function(self):
-        # The dedented slice parses but only compiles inside the function, so it
+        # Selecting just the return parses but only compiles inside the function, so it
         # must be rejected here rather than crash the script in instrument_script
-        partial = "return\nprint('done')\n"
+        with self.assertRaisesRegex(RunningScript.InvalidStartLineError, r"Cannot run lines 4-4 of collect.py"):
+            RunningScript.validate_partial_script(self.COLLECT_PY, "return\n", "collect.py", 4, 4)
+
+    def test_validate_partial_script_rejects_goto_into_method_body(self):
+        # The slice compiles once dedented, but it would run outside the method and
+        # the method would never return to its caller
+        text = "def collect():\n    a = 1\n    b = 2\ncollect()\nprint('done')\n"
+        partial = "b = 2\ncollect()\nprint('done')\n"
         with self.assertRaisesRegex(
-            RunningScript.InvalidStartLineError, r"Cannot start at line 4 of collect.py.*inside a method or block"
+            RunningScript.InvalidStartLineError,
+            r"Cannot start at line 3 of collect.py: it is inside the method 'collect' that starts at line 1",
         ):
-            RunningScript.validate_partial_script(self.COLLECT_PY, partial, "collect.py", 4, None)
+            RunningScript.validate_partial_script(text, partial, "collect.py", 3, None)
+
+    def test_validate_partial_script_rejects_goto_into_nested_method(self):
+        text = "class Collector:\n    async def collect(self):\n        a = 1\nprint('done')\n"
+        partial = "a = 1\nprint('done')\n"
+        with self.assertRaisesRegex(RunningScript.InvalidStartLineError, r"inside the method 'collect'"):
+            RunningScript.validate_partial_script(text, partial, "collect.py", 3, None)
+
+    def test_validate_partial_script_allows_goto_to_def_line(self):
+        text = "@decorator\ndef collect():\n    a = 1\nprint('done')\n"
+        for line_no in (1, 2, 4):
+            partial = "".join(text.splitlines(keepends=True)[line_no - 1 :])
+            RunningScript.validate_partial_script(text, partial, "collect.py", line_no, None)
+
+    def test_validate_partial_script_allows_selection_in_method_body(self):
+        # Execute Selection inside a method runs with the paused method's locals
+        text = "def collect():\n    a = 1\n    b = 2\ncollect()\n"
+        RunningScript.validate_partial_script(text, "b = 2\n", "collect.py", 3, 3)
 
     def test_validate_partial_script_rejects_incomplete_selection(self):
         partial = "".join(self.COLLECT_PY.splitlines(keepends=True)[2:3])
@@ -425,6 +455,121 @@ class TestStartLineValidation(unittest.TestCase):
         mock_instrument.assert_not_called()
 
 
+class TestGotoInStartedFile(unittest.TestCase):
+    """A goto in a file called by start() finishes that file and returns to its caller
+    rather than stopping the whole script"""
+
+    FILES = {
+        "parent.txt": "PRINT P1\nSTART child.txt\nPRINT P3\n",
+        "child.txt": "PRINT C1\nGOTO 4\nPRINT C3\nPRINT C4\n",
+        "parent.py": "lines.append('P1')\nstart('child.py')\nlines.append('P3')\n",
+        "child.py": "lines.append('C1')\ngoto(4)\nlines.append('C3')\nlines.append('C4')\n",
+        "marked_parent.py": "lines.append('P1')\nstart('marked_child.py*')\nlines.append('P3')\n",
+        "marked_child.py": "lines.append('C1')\ngoto('marked_child.py', 4)\nlines.append('C3')\nlines.append('C4')\n",
+    }
+
+    class LineEngine:
+        """Minimal script engine: PRINT records a line, START and GOTO call the script API"""
+
+        def __init__(self, running_script, lines):
+            self.running_script = running_script
+            self.lines = lines
+
+        def run_text(self, text, filename=None, line_no=1, end_line_no=None, bind_variables=False):
+            from openc3.script_engines.script_engine import ScriptEngine
+
+            engine = ScriptEngine(self.running_script)
+            engine.run_line = self.run_line
+            engine.run_text(text, filename, line_no, end_line_no, bind_variables)
+
+        def run_line(self, line, lines, filename, line_no):
+            keyword, arg = line.split(" ", 1)
+            if keyword == "PRINT":
+                self.lines.append(arg)
+            elif keyword == "START":
+                running_script.start(arg)
+            elif keyword == "GOTO":
+                running_script.goto(int(arg))
+            return line_no + 1
+
+    def setUp(self):
+        self.lines = []
+        rs = RunningScript.__new__(RunningScript)
+        rs.script_engine = None
+        rs.execute_while_paused_info = None
+        rs.executing_selection = False
+        rs.use_instrumentation = False
+        rs.start_stack = []
+        rs.line_offset = 0
+        rs.script_status = MagicMock(state="running", current_filename="parent.txt")
+        rs.script_globals = {
+            "RunningScript": RunningScript,
+            "lines": self.lines,
+            "start": running_script.start,
+            "goto": running_script.goto,
+        }
+        rs.script_binding = [rs.script_globals, rs.script_globals]
+        rs.id = MagicMock(return_value=1)
+        rs.scope = MagicMock(return_value="DEFAULT")
+        rs.current_filename = lambda: rs.script_status.current_filename
+        self.running_script = rs
+        RunningScript.instance = rs
+        RunningScript.run_thread = threading.current_thread()
+        for target, attribute, value in (
+            (
+                running_script.TargetFile,
+                "body",
+                # Like the real body, ignore the '*' modified marker
+                MagicMock(side_effect=lambda scope, name: self.FILES[name.removesuffix("*")].encode()),
+            ),
+            (running_script.ScriptStatusModel, "all", MagicMock(return_value=[])),
+            (running_script, "running_script_anycable_publish", MagicMock()),
+            (RunningScript, "instrumented_cache", {}),
+            (RunningScript, "breakpoints", {}),
+        ):
+            patcher = patch.object(target, attribute, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        RunningScript.instance = None
+        RunningScript.run_thread = None
+
+    def test_script_engine_goto_in_started_file_returns_to_caller(self):
+        self.running_script.script_engine = self.LineEngine(self.running_script, self.lines)
+        running_script.start("parent.txt")
+        self.assertEqual(self.lines, ["P1", "C1", "C4", "P3"])
+        self.assertEqual(self.running_script.start_stack, [])
+        self.assertEqual(self.running_script.script_status.state, "running")
+
+    def test_python_goto_in_started_file_returns_to_caller(self):
+        running_script.start("parent.py")
+        self.assertEqual(self.lines, ["P1", "C1", "C4", "P3"])
+        self.assertEqual(self.running_script.start_stack, [])
+        self.assertEqual(self.running_script.script_status.state, "running")
+
+    def test_goto_by_name_in_file_started_with_modified_marker(self):
+        # start("x.py*") runs the modified x.py, so goto("x.py", 4) must still return to the caller
+        running_script.start("marked_parent.py")
+        self.assertEqual(self.lines, ["P1", "C1", "C4", "P3"])
+        self.assertEqual(self.running_script.start_stack, [])
+
+    def test_start_stack_popped_when_started_file_errors(self):
+        self.FILES = dict(self.FILES, **{"child.py": "raise RuntimeError('boom')\n"})
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            running_script.start("parent.py")
+        self.assertEqual(self.running_script.start_stack, [])
+
+    def test_goto_in_top_level_script_completes_script(self):
+        # The top level script is not run by start(), so the goto ends the script
+        self.running_script.script_engine = self.LineEngine(self.running_script, self.lines)
+        with self.assertRaises(running_script.StopScriptError) as context:
+            self.running_script.script_engine.run_text(self.FILES["child.txt"], filename="child.txt")
+        self.assertNotIsInstance(context.exception, RunningScript.GotoReturnError)
+        self.assertEqual(self.lines, ["C1", "C4"])
+        self.assertEqual(self.running_script.script_status.state, "completed")
+
+
 class TestScriptrunnerPuts(unittest.TestCase):
     def setUp(self):
         # Skip __init__ since it redirects stdout/stderr and talks to Redis
@@ -433,15 +578,14 @@ class TestScriptrunnerPuts(unittest.TestCase):
         self.running_script.output_io = StringIO("")
         self.console = StringIO("")
         self.message_log = MagicMock()
+        self.mock_publish = MagicMock()
         for patcher in (
-            patch.object(running_script, "running_script_anycable_publish"),
+            patch.object(running_script, "running_script_anycable_publish", self.mock_publish),
             patch.object(running_script.Stdout, "STDOUT", self.console),
             patch.object(RunningScript, "message_log", return_value=self.message_log),
         ):
-            mock = patcher.start()
+            patcher.start()
             self.addCleanup(patcher.stop)
-            if patcher.attribute == "running_script_anycable_publish":
-                self.mock_publish = mock
 
     def test_publishes_and_logs_once_while_capturing_stdout(self):
         # Like run_thread_body: sys.stdout feeds output_io for handle_output_io
@@ -456,6 +600,8 @@ class TestScriptrunnerPuts(unittest.TestCase):
         self.assertIn("(SCRIPTRUNNER): Cannot start at line 4", self.console.getvalue())
         self.message_log.write.assert_called_once()
         self.assertTrue(self.message_log.write.call_args[0][0].endswith("Cannot start at line 4\n"))
+        # Flushed so the log on disk is current while the script is paused
+        self.assertIs(self.message_log.write.call_args[0][1], True)
         # Nothing left for handle_output_io to publish again
         self.assertEqual(self.running_script.output_io.getvalue(), "")
 
@@ -464,6 +610,93 @@ class TestScriptrunnerPuts(unittest.TestCase):
         self.running_script.scriptrunner_puts("Cannot execute selection")
         self.mock_publish.assert_called_once()
         self.message_log.write.assert_not_called()
+
+    def test_handle_output_io_writes_and_flushes_message_log(self):
+        self.running_script.output_io.write("hello\nworld\n")
+        self.running_script.handle_output_io("test.py", 3)
+
+        self.mock_publish.assert_called_once()
+        # Without the flush the output sits in the file buffer until the script
+        # completes, so a paused script's log on disk is missing its output
+        self.message_log.write.assert_called_once()
+        lines, flush = self.message_log.write.call_args[0]
+        self.assertIn("(test.py:3): hello\n", lines)
+        self.assertIn("(test.py:3): world\n", lines)
+        self.assertIs(flush, True)
+        self.assertEqual(self.running_script.output_io.getvalue(), "")
+
+
+class TestReplayLineCounts(unittest.TestCase):
+    CHANNEL = "running-script-channel:777"
+
+    def setUp(self):
+        running_script.RUNNING_SCRIPT_REPLAY_LINES.clear()
+        self.store = MagicMock()
+        patcher = patch.object(running_script.EphemeralStoreQueued, "instance", return_value=self.store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def counts(self):
+        return [
+            (call.args[1]["lines_before"], call.args[1]["lines_after"])
+            for call in self.store.write_topic.call_args_list
+        ]
+
+    def test_records_output_line_count_before_and_after_each_entry(self):
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": "one\ntwo\n"})
+        running_script.running_script_anycable_publish(
+            self.CHANNEL, {"type": "line", "filename": "a.py", "line_no": 2, "state": "running"}
+        )
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": "three"})
+        # A reader that sees lines_before above the last lines_after it read knows
+        # exactly how many output lines were trimmed before it could read them
+        self.assertEqual(self.counts(), [(0, 2), (2, 2), (2, 3)])
+        first = self.store.write_topic.call_args_list[0].args[1]
+        self.assertEqual(json.loads(first["data"])["line"], "one\ntwo\n")
+
+    def test_counts_lines_like_script_messages_skipping_blank_lines(self):
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": "a\n\nb\n\n"})
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": None})
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": {"key": "value"}})
+        self.assertEqual(self.counts(), [(0, 2), (2, 2), (2, 3)])
+
+    def test_keeps_a_separate_count_for_each_scripts_stream(self):
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": "one"})
+        running_script.running_script_anycable_publish(
+            "running-script-channel:778", {"type": "output", "line": "other"}
+        )
+        running_script.running_script_anycable_publish(self.CHANNEL, {"type": "output", "line": "two"})
+        self.assertEqual(self.counts(), [(0, 1), (0, 1), (1, 2)])
+
+
+class TestMessageLogDir(unittest.TestCase):
+    def setUp(self):
+        # Imported here rather than using the module globals so ty sees the
+        # real types (setUpModule has already imported it)
+        from openc3.utilities import running_script as rs
+
+        self.rs = rs
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved_log = rs.RunningScript.my_message_log
+        self.saved_instance = rs.RunningScript.instance
+        rs.RunningScript.my_message_log = None
+        rs.RunningScript.instance = None
+
+    def tearDown(self):
+        self.rs.RunningScript.my_message_log = self.saved_log
+        self.rs.RunningScript.instance = self.saved_instance
+        self.tmp.cleanup()
+
+    def test_tolerates_log_dir_created_by_another_script(self):
+        # Scripts started at the same time race to create tmp/script_logs. The
+        # loser sees it missing, then finds it exists when it creates it.
+        os.makedirs(os.path.join(self.tmp.name, "tmp", "script_logs"))
+        with (
+            patch.object(self.rs, "RAILS_ROOT", self.tmp.name),
+            patch.object(self.rs.os.path, "exists", return_value=False),
+            patch.object(self.rs, "MessageLog") as message_log,
+        ):
+            self.assertIs(self.rs.RunningScript.message_log(), message_log.return_value)
 
 
 if __name__ == "__main__":

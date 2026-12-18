@@ -18,7 +18,8 @@ from openc3.interfaces.interface import Interface, WriteRejectError
 from openc3.interfaces.protocols.protocol import Protocol
 from openc3.logs.stream_log_pair import StreamLogPair
 from openc3.packets.packet import Packet
-from test.test_helper import BucketMock
+from openc3.packets.structure import VariableBitSizeError
+from test.test_helper import BucketMock, capture_io
 
 
 gvPacket = None
@@ -80,6 +81,29 @@ class InterfaceTestProtocol(Protocol):
         global gvData
         gvData = data
         return (packet, data, extra)
+
+
+class InterfaceTestResponseProtocol(Protocol):
+    """A read protocol that copies the data into a defined packet, as CmdResponseProtocol does."""
+
+    def __init__(self, error=None):
+        super().__init__()
+        self.error = error
+
+    def read_packet(self, packet):
+        if self.error:
+            raise self.error
+        response = Packet("TGT", "RESPONSE")
+        response.append_item("LENGTH", 32, "UINT")
+        item = response.append_item("DATA", 0, "BLOCK")
+        item.variable_bit_size = {
+            "length_item_name": "LENGTH",
+            "length_bits_per_count": 8,
+            "length_value_bit_offset": 0,
+        }
+        response.set_item(item)
+        response.buffer = packet.buffer
+        return response
 
 
 class Initialize(unittest.TestCase):
@@ -341,6 +365,50 @@ class ReadInterface(unittest.TestCase):
         self.assertIsNone(packet)
         self.assertEqual(interface.read_count, 0)
         self.assertEqual(interface.bytes_read, 4)
+
+    def test_raises_a_rejected_packet_from_a_read_protocol_without_disconnecting(self):
+        class MyInterface(Interface):
+            disconnects = 0
+
+            def connected(self):
+                return True
+
+            def read_interface(self):
+                # LENGTH claims 65536 bytes of DATA but only 2 follow
+                data = b"\x00\x01\x00\x00\x03\x04"
+                self.read_interface_base(data)
+                return (data, None)
+
+            def disconnect(self):
+                self.disconnects += 1
+
+        interface = MyInterface()
+        interface.add_protocol(InterfaceTestResponseProtocol, [], "READ")
+        with self.assertRaises(VariableBitSizeError):
+            interface.read()
+        self.assertEqual(interface.disconnects, 0)
+
+    def test_disconnects_if_a_read_protocol_raises_any_other_error(self):
+        class MyInterface(Interface):
+            disconnects = 0
+
+            def connected(self):
+                return True
+
+            def read_interface(self):
+                data = b"\x01\x02\x03\x04"
+                self.read_interface_base(data)
+                return (data, None)
+
+            def disconnect(self):
+                self.disconnects += 1
+
+        interface = MyInterface()
+        interface.add_protocol(InterfaceTestResponseProtocol, [RuntimeError("broken")], "READ")
+        for _stdout in capture_io():
+            with self.assertRaisesRegex(RuntimeError, "broken"):
+                interface.read()
+        self.assertEqual(interface.disconnects, 1)
 
     def test_gets_more_data_if_protocol_read_packet_returns_stop(self):
         class MyInterface(Interface):

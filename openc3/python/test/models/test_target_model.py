@@ -324,6 +324,17 @@ class TestTargetModelPacket(unittest.TestCase):
             # Restore timeout
             TargetModel.PACKET_CACHE_TIMEOUT = original_timeout
 
+    def test_drops_expired_entries_when_it_caches_another_packet(self):
+        TargetModel.packet("INST", "HEALTH_STATUS", type="TLM", scope="DEFAULT")
+        original_timeout = TargetModel.PACKET_CACHE_TIMEOUT
+        TargetModel.PACKET_CACHE_TIMEOUT = 0
+        try:
+            TargetModel.packet("INST", "ADCS", type="TLM", scope="DEFAULT")
+            # HEALTH_STATUS expired and isn't requested again, so it must not stay in memory
+            self.assertEqual(list(TargetModel.packet_cache.keys()), ["DEFAULT__TLM__INST__ADCS"])
+        finally:
+            TargetModel.PACKET_CACHE_TIMEOUT = original_timeout
+
     def test_invalidates_cache_on_set_packet(self):
         # First call populates cache
         pkt1 = TargetModel.packet("INST", "HEALTH_STATUS", type="TLM", scope="DEFAULT")

@@ -169,7 +169,14 @@ module OpenC3
     end
 
     def read
-      packet = super()
+      begin
+        packet = super()
+      rescue VariableBitSizeError
+        # A read protocol rejected the payload and the connection stays up,
+        # so drop its topic to keep the next payload matched with its own
+        @read_topics.shift
+        raise
+      end
       topic = @read_topics.shift
       return nil unless packet
       identified_packet = @read_packets_by_topic[topic]

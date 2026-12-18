@@ -395,7 +395,7 @@ export default {
       // They opened a definition file so create a new binary
       if (file.name.includes('.txt')) {
         if (this.fileNew) {
-          this.checkAndBuildNewBinary(file.name)
+          void this.checkAndBuildNewBinary(file.name)
           this.fileNew = false
         } else {
           this.getDefinition(file.name)
@@ -641,7 +641,7 @@ export default {
       }
     },
     upload() {
-      this.runScript(this.uploadScript)
+      void this.runScript(this.uploadScript)
     },
     download: async function () {
       try {
@@ -657,7 +657,7 @@ export default {
       } catch (error) {
         return // Cancel, do nothing
       }
-      this.runScript(this.downloadScript)
+      void this.runScript(this.downloadScript)
     },
     // TODO: Need to load to tmp dir or something before we can saveAs to rename
     // async loadBinary() {

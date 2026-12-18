@@ -16,6 +16,7 @@
 # if purchased from OpenC3, Inc.
 
 require 'openc3/packets/limits_response'
+require 'openc3/packets/custom_limits'
 require 'openc3/utilities/python_proxy'
 
 module OpenC3
@@ -33,16 +34,71 @@ module OpenC3
     CHANGE_TYPES = [:SEQUENCE, :CHANGE, :STATIC]
     # Array of limits states a change limit can go to when violated
     CHANGE_COLORS = [:RED, :YELLOW]
+    # Limits states which custom limits can return
+    CUSTOM_STATES = LIMITS_STATES - [:STALE]
+    # Words which leave a red or yellow limit undefined in a LIMITS definition
+    NIL_LIMITS_VALUES = ['NIL', 'NULL', 'NONE']
+
+    # @param custom [CustomLimits, PythonProxy] Custom limits object
+    # @return [String] Name of the custom limits class
+    def self.custom_name(custom)
+      if OpenC3::PythonProxy === custom
+        custom.filename.filename_to_class_name
+      else
+        custom.to_s
+      end
+    end
+
+    # Verify a set of limits values. Any of the red and yellow limits can be
+    # nil to leave that limit undefined (e.g. no red limits or only high
+    # limits) but at least one must be defined. The defined limits must be in
+    # order. The green limits are only checked if both are given.
+    #
+    # @param red_low [Numeric, nil] Red low limit
+    # @param yellow_low [Numeric, nil] Yellow low limit
+    # @param yellow_high [Numeric, nil] Yellow high limit
+    # @param red_high [Numeric, nil] Red high limit
+    # @param green_low [Numeric, nil] Green low limit
+    # @param green_high [Numeric, nil] Green high limit
+    # @raise [ArgumentError] If the limits are invalid
+    def self.check_values(red_low, yellow_low, yellow_high, red_high, green_low = nil, green_high = nil)
+      [red_low, yellow_low, yellow_high, red_high, green_low, green_high].each do |value|
+        unless value.nil? || value.is_a?(Numeric)
+          raise ArgumentError, "Invalid limits specified. Limits must be numbers or nil but got #{value.inspect}."
+        end
+      end
+      if [red_low, yellow_low, yellow_high, red_high].compact.empty?
+        raise ArgumentError, "Invalid limits specified. At least one red or yellow limit must be defined."
+      end
+
+      # A missing yellow limit means the item goes straight from green to red
+      low = yellow_low.nil? ? red_low : yellow_low
+      high = yellow_high.nil? ? red_high : yellow_high
+      if (red_low && yellow_low && red_low > yellow_low) || (low && high && low >= high) || (yellow_high && red_high && yellow_high > red_high)
+        raise ArgumentError, "Invalid limits specified. Ensure yellow limits are within red limits."
+      end
+      if green_low && green_high && ((low && low > green_low) || (green_low >= green_high) || (high && green_high > high))
+        raise ArgumentError, "Invalid limits specified. Ensure green limits are within yellow limits."
+      end
+    end
 
     # Hash of arrays - Hash key is uppercase symbol designating limits set.
-    # :DEFAULT limits set is required if item has limits. nil indicates the
-    # item does not have limits. For defined limits, each array in the hash
-    # contains [:RED_LOW, :YELLOW_LOW, :YELLOW_HIGH, :RED_HIGH,
-    # :GREEN_LOW (optional), GREEN_HIGH (optional)].
+    # nil indicates the item does not have limits. The :DEFAULT limits set is
+    # optional. An item without limits for the current limits set falls back
+    # to :DEFAULT and has no limits state if :DEFAULT isn't defined either.
+    # For defined limits, each array in the hash contains [:RED_LOW,
+    # :YELLOW_LOW, :YELLOW_HIGH, :RED_HIGH, :GREEN_LOW (optional),
+    # GREEN_HIGH (optional)]. Any of the red and yellow limits can be nil if
+    # that limit isn't defined.
     # @return [Hash{Symbol=>Array}] Hash of all the limits defined for this
-    #   item. Must include a hash key of :DEFAULT which returns the default
-    #   limits.
+    #   item keyed by limits set
     attr_reader :values
+
+    # Hash of custom limits keyed by uppercase symbol limits set. nil if the
+    # item has no custom limits. A limits set has either values or custom
+    # limits, never both.
+    # @return [Hash{Symbol=>CustomLimits|PythonProxy}, nil] Custom limits by limits set
+    attr_reader :custom
 
     # Whether limits checking is enabled for an item with defined limit values
     # or state colors. When enabled the state transitions from nil to the
@@ -85,7 +141,17 @@ module OpenC3
     #   Negative values count down.
     attr_reader :sequence_step
 
-    # @return [Object, nil] Previous value used to evaluate change limits
+    # State colors for each limits set of an item with STATE, given as
+    # { LIMITS_SET => { STATE_NAME => COLOR } }. A set only holds the states
+    # whose color differs from the item's state_colors (the DEFAULT colors),
+    # so a state it doesn't list falls back to its DEFAULT color. The :DEFAULT
+    # set is always empty because its colors are the item's state_colors.
+    # nil if the item has no LIMITS keyword.
+    # @return [Hash{Symbol=>Hash{String=>Symbol}}, nil] State colors by limits set
+    attr_reader :state_colors
+
+    # @return [Object, nil] Previous value used to evaluate change limits, or
+    #   the last state checked for an item with STATE
     attr_accessor :last_value
 
     # @return [Object, nil] Previous stored (non-realtime) value used to evaluate
@@ -96,6 +162,11 @@ module OpenC3
     # Create a PacketItemLimits
     def initialize
       @values = nil
+      @custom = nil
+      # Filename and params from the LIMITS keyword of each custom limits set.
+      # Kept here rather than on the custom limits object so the user's class
+      # owns all of its own attributes.
+      @custom_definitions = nil
       @enabled = false
       @state = nil
       @response = nil
@@ -104,6 +175,7 @@ module OpenC3
       @change_type = nil
       @change_color = nil
       @sequence_step = 1
+      @state_colors = nil
       @last_value = nil
       @last_stored_value = nil
     end
@@ -111,12 +183,86 @@ module OpenC3
     def values=(values)
       if values
         raise ArgumentError, "values must be a Hash but is a #{values.class}" unless Hash === values
-        raise ArgumentError, "values must be a Hash with a :DEFAULT key" unless values.keys.include?(:DEFAULT)
 
         @values = values.clone
       else
         @values = nil
       end
+    end
+
+    def custom=(custom)
+      if custom
+        unless Hash === custom and custom.values.all? { |value| OpenC3::CustomLimits === value or OpenC3::PythonProxy === value }
+          raise ArgumentError, "custom must be a Hash of OpenC3::CustomLimits but is #{custom.inspect}"
+        end
+
+        @custom = custom.clone
+        @custom_definitions = @custom_definitions&.slice(*@custom.keys)
+      else
+        @custom = nil
+        @custom_definitions = nil
+      end
+    end
+
+    # Set the custom limits of a limits set along with the filename and
+    # parameters given in its LIMITS keyword
+    #
+    # @param limits_set [Symbol] Limits set
+    # @param custom [CustomLimits, PythonProxy] Custom limits object
+    # @param filename [String] Filename from the LIMITS keyword
+    # @param params [Array<String>] Parameters after the filename
+    def set_custom(limits_set, custom, filename, params)
+      custom_hash = @custom ? @custom.reject { |set, _| set == limits_set } : {}
+      custom_hash[limits_set] = custom
+      self.custom = custom_hash
+      @custom_definitions ||= {}
+      @custom_definitions[limits_set] = { filename: filename, params: params }
+    end
+
+    # Replace each custom limits object with a new one created from its LIMITS
+    # definition so it starts without any history. Used when a structure item
+    # is copied for APPEND_STRUCTURE since every copy needs its own history.
+    # PythonProxy objects and custom limits without a definition are kept.
+    def renew_custom
+      return unless @custom
+
+      @custom = @custom.to_h do |limits_set, custom|
+        if OpenC3::CustomLimits === custom && @custom_definitions&.key?(limits_set)
+          [limits_set, custom.class.new(*custom_params(limits_set))]
+        else
+          [limits_set, custom]
+        end
+      end
+    end
+
+    # @param limits_set [Symbol] Limits set
+    # @return [String, nil] Filename from the LIMITS keyword of the custom limits
+    def custom_filename(limits_set)
+      @custom_definitions&.dig(limits_set, :filename)
+    end
+
+    # @param limits_set [Symbol] Limits set
+    # @return [Array<String>] Parameters from the LIMITS keyword of the custom limits
+    def custom_params(limits_set)
+      @custom_definitions&.dig(limits_set, :params) || []
+    end
+
+    # @param limits_set [Symbol] The current limits set
+    # @return [Symbol] The limits set to check: limits_set if the item defines
+    #   values or custom limits for it, otherwise :DEFAULT
+    def resolve_set(limits_set)
+      return limits_set if (@values && @values.key?(limits_set)) || (@custom && @custom.key?(limits_set))
+
+      :DEFAULT
+    end
+
+    # @param limits_set [Symbol] The current limits set
+    # @return [CustomLimits, PythonProxy, nil] The custom limits to check for
+    #   the limits set (falling back to DEFAULT) or nil if it has none
+    def custom_for(limits_set)
+      return nil unless @custom
+
+      @custom[resolve_set(limits_set)]
     end
 
     def state=(state)
@@ -175,10 +321,23 @@ module OpenC3
       @sequence_step = sequence_step
     end
 
+    def state_colors=(state_colors)
+      if state_colors
+        raise ArgumentError, "state_colors must be a Hash but is a #{state_colors.class}" unless Hash === state_colors
+
+        @state_colors = state_colors.transform_values(&:clone)
+      else
+        @state_colors = nil
+      end
+    end
+
     # Make a light weight clone of this limits
     def clone
       limits = super()
       limits.values = self.values.clone if self.values
+      limits.state_colors = self.state_colors if self.state_colors
+      # Keep the same custom limits objects so their history follows the item
+      limits.custom = self.custom.clone if self.custom
       limits.response = self.response.clone if self.response
       limits
     end
@@ -196,10 +355,19 @@ module OpenC3
       end
       hash['persistence_setting'] = self.persistence_setting
       hash['persistence_count'] = self.persistence_count
+      if self.custom
+        hash['custom'] = {}
+        self.custom.each do |limits_set, custom|
+          hash['custom'][limits_set.to_s] = { 'custom' => PacketItemLimits.custom_name(custom), 'filename' => custom_filename(limits_set), 'params' => custom_params(limits_set) }
+        end
+      end
       if self.change_type
         hash['change_type'] = self.change_type.to_s
         hash['change_color'] = self.change_color.to_s
         hash['sequence_step'] = self.sequence_step if self.change_type == :SEQUENCE
+      end
+      if self.state_colors
+        hash['state_colors'] = self.state_colors.to_h { |limits_set, colors| [limits_set.to_s, colors.transform_values(&:to_s)] }
       end
       hash
     end
@@ -209,13 +377,16 @@ module OpenC3
       limits.values = hash['values'].transform_keys(&:to_sym) if hash['values']
       limits.enabled = hash['enabled']
       limits.state = hash['state'] ? hash['state'].to_sym : nil
-      # Can't recreate a LimitsResponse class
+      # Can't recreate a LimitsResponse or custom limits class
       # limits.response = hash['response']
       limits.persistence_setting = hash['persistence_setting'] if hash['persistence_setting']
       limits.persistence_count = hash['persistence_count'] if hash['persistence_count']
       limits.change_type = hash['change_type'].to_sym if hash['change_type']
       limits.change_color = hash['change_color'].to_sym if hash['change_color']
       limits.sequence_step = hash['sequence_step'] if hash['sequence_step']
+      if hash['state_colors']
+        limits.state_colors = hash['state_colors'].to_h { |limits_set, colors| [limits_set.to_sym, colors.transform_values(&:to_sym)] }
+      end
       limits
     end
   end

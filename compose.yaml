@@ -200,6 +200,9 @@ services:
       - OPENC3_PYPI_ALLOW_INSECURE=${OPENC3_PYPI_ALLOW_INSECURE:-}
       - PIP_ENABLE_TRUSTED_HOST=${PIP_ENABLE_TRUSTED_HOST:-}
       - PYTHONUSERBASE=/gems/python_packages
+      # Plugin installs started from Admin run in this container. Unset also
+      # means true; it is set here to match the other services.
+      - OPENC3_USE_UV=true
       - ANYCABLE_REDIS_URL=redis://${OPENC3_REDIS_USERNAME}:${OPENC3_REDIS_PASSWORD}@${OPENC3_REDIS_HOSTNAME}:${OPENC3_REDIS_PORT}
       - SECRET_KEY_BASE=${SECRET_KEY_BASE}
       - WEB_CONCURRENCY=8 # Set to number of cores on your machine
@@ -237,6 +240,7 @@ services:
       - OPENC3_AUTH_RATE_LIMIT_TO
       - OPENC3_AUTH_RATE_LIMIT_WITHIN
       - OPENC3_LOG_STDERR
+      - OPENC3_ALLOW_SHORT_ZERO_FILL
       - OPENC3_SECRET_FILE_DIR
       - OPENC3_LOG_LEVEL
     extra_hosts:
@@ -315,6 +319,7 @@ services:
       # Optional: bare pass-through (only forwarded if set in host env or .env)
       - OPENC3_LOCAL_ONLY_TARGETS
       - OPENC3_LOG_STDERR
+      - OPENC3_ALLOW_SHORT_ZERO_FILL
       - OPENC3_SECRET_FILE_DIR
       - OPENC3_LOG_LEVEL
 
@@ -400,6 +405,7 @@ services:
       # Optional: bare pass-through (only forwarded if set in host env or .env)
       - OPENC3_LOCAL_ONLY_TARGETS
       - OPENC3_LOG_STDERR
+      - OPENC3_ALLOW_SHORT_ZERO_FILL
       - OPENC3_SECRET_FILE_DIR
       - OPENC3_LOG_LEVEL
       - OPENC3_STREAM_MAX_AGE_SECONDS

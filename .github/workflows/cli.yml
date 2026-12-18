@@ -41,7 +41,7 @@ jobs:
       id-token: write # required for Docker Hub OIDC login
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -148,7 +148,7 @@ jobs:
           # Uses the plugin gem built by the generate step above
           cd openc3-cosmos-cli-test
           ### EXPORT ###
-          # Exports are validated against the OMG XTCE 1.2 schema by default, so this
+          # Exports are validated against the OMG XTCE 1.3 schema by default, so this
           # fails the build if the exporter writes something the schema rejects
           ../openc3.sh cli xtce_converter --plugin openc3-cosmos-cli-test-1.0.5.gem --output xtce | tee /dev/tty | grep "Validated 1 .xtce file"
           ls xtce/MY_CLI/cmd_tlm | grep my_cli.xtce
@@ -160,13 +160,13 @@ jobs:
           ! ../openc3.sh cli xtce_converter --plugin openc3-cosmos-cli-test-1.0.5.gem --output xtce_inside --no-validate 2>&1 | grep "is outside the current directory"
           ### IMPORT ###
           # Round trip: what we just exported imports back into COSMOS config files
-          ../openc3.sh cli xtce_converter --import xtce/MY_CLI/cmd_tlm/my_cli.xtce --output config --validate | tee /dev/tty | grep "my_cli.xtce is valid XTCE 1.2"
+          ../openc3.sh cli xtce_converter --import xtce/MY_CLI/cmd_tlm/my_cli.xtce --output config --validate | tee /dev/tty | grep "my_cli.xtce is valid XTCE 1.3"
           ls config/MY_CLI/cmd_tlm | grep my_cli_cmd.txt
           ls config/MY_CLI/cmd_tlm | grep my_cli_tlm.txt
           # A schema invalid file is reported but still imports: 'twosCompliment' is the
-          # XTCE 1.0 misspelling the 1.2 schema rejects and the COSMOS parser ignores
+          # XTCE 1.0 misspelling the 1.3 schema rejects and the COSMOS parser ignores
           sed 's/twosComplement/twosCompliment/' xtce/MY_CLI/cmd_tlm/my_cli.xtce > invalid.xtce
-          ../openc3.sh cli xtce_converter --import invalid.xtce --output config_invalid --validate 2>&1 | tee /dev/tty | grep "is not valid XTCE 1.2"
+          ../openc3.sh cli xtce_converter --import invalid.xtce --output config_invalid --validate 2>&1 | tee /dev/tty | grep "is not valid XTCE 1.3"
           ls config_invalid/MY_CLI/cmd_tlm | grep my_cli_cmd.txt
       - name: openc3.sh cli lock, bundlewheels, verifywheels
         shell: 'script -q -e -c "bash {0}"'
@@ -404,7 +404,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 

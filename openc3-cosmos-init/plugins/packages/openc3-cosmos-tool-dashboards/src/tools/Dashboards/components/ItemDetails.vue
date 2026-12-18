@@ -205,7 +205,10 @@ const limitRows = computed(() => {
       ['normal', 'Green high', l.green_high],
     )
   }
-  return rows.map(([level, label, value]) => ({ level, label, value }))
+  // Undefined (null) red and yellow limits are left out
+  return rows
+    .filter(([, , value]) => value !== null && value !== undefined)
+    .map(([level, label, value]) => ({ level, label, value }))
 })
 const graphLabel = computed(() => timeRangeLabel(timeRange.seconds))
 const graphable = computed(() => number.value !== null || !converted.value)

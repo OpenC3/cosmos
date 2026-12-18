@@ -206,14 +206,29 @@ module OpenC3
         expect { @limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4, nil, nil, :DEFAULT) }.to raise_error(RuntimeError, "Cannot set numeric limits on TGT1 PKT1 ITEM5 which has SEQUENCE limits")
       end
 
-      it "enforces setting DEFAULT limits first" do
-        expect { @limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4) }.to raise_error(RuntimeError, "DEFAULT limits must be defined for TGT1 PKT1 ITEM5 before setting limits set CUSTOM")
-        expect(@limits.set("TGT1", "PKT1", "ITEM5", 5, 6, 7, 8, nil, nil, :DEFAULT)).to eql [:DEFAULT, 1, true, 5.0, 6.0, 7.0, 8.0, nil, nil]
+      it "complains about a limits set with custom limits" do
+        item = @tlm.packet("TGT1", "PKT1").get_item("ITEM5")
+        item.limits.custom = { TVAC: CustomLimits.new }
+        expect { @limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4, nil, nil, :TVAC) }.to raise_error(RuntimeError, "Cannot set numeric limits on TGT1 PKT1 ITEM5 which has custom limits in TVAC")
+        expect(@limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4, nil, nil, :DEFAULT)).to eql [:DEFAULT, 1, true, 1.0, 2.0, 3.0, 4.0, nil, nil]
+      ensure
+        item&.limits&.custom = nil
+      end
+
+      it "sets a limits set on an item without DEFAULT limits" do
         expect(@limits.set("TGT1", "PKT1", "ITEM5", 1, 2, 3, 4)).to eql [:CUSTOM, 1, true, 1.0, 2.0, 3.0, 4.0, nil, nil]
+        expect(@tlm.packet("TGT1", "PKT1").get_item("ITEM5").limits.values).to eql({ CUSTOM: [1.0, 2.0, 3.0, 4.0] })
+        expect(@limits.set("TGT1", "PKT1", "ITEM5", 5, 6, 7, 8, nil, nil, :DEFAULT)).to eql [:DEFAULT, 1, true, 5.0, 6.0, 7.0, 8.0, nil, nil]
+        expect(@tlm.packet("TGT1", "PKT1").limits_items).to include(@tlm.packet("TGT1", "PKT1").get_item("ITEM5"))
       end
 
       it "allows setting other limits sets" do
         expect(@limits.set("TGT1", "PKT1", "ITEM1", 1, 2, 3, 4, nil, nil, :TVAC)).to eql [:TVAC, 1, true, 1.0, 2.0, 3.0, 4.0, nil, nil]
+      end
+
+      it "keeps undefined (nil) red and yellow limits" do
+        expect(@limits.set("TGT1", "PKT1", "ITEM1", nil, 2, 3, nil, nil, nil, :TVAC)).to eql [:TVAC, 1, true, nil, 2.0, 3.0, nil, nil, nil]
+        expect(@limits.set("TGT1", "PKT1", "ITEM1", nil, nil, 3, 4, nil, nil, :TVAC)).to eql [:TVAC, 1, true, nil, nil, 3.0, 4.0, nil, nil]
       end
 
       it "handles green limits" do
@@ -245,7 +260,7 @@ module OpenC3
       end
 
       it "complains about invalid colors" do
-        expect { @limits.set_state_color("TGT1", "PKT1", "STATE1", "CONNECTED", "PURPLE") }.to raise_error(RuntimeError, "Invalid state color 'PURPLE'. Must be one of GREEN, YELLOW, RED.")
+        expect { @limits.set_state_color("TGT1", "PKT1", "STATE1", "CONNECTED", "PURPLE") }.to raise_error(RuntimeError, "Invalid state color 'PURPLE'. Must be one of GREEN, YELLOW, RED, BLUE.")
       end
 
       it "clears the color of a state when passed nil" do

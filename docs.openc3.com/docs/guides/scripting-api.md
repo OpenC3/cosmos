@@ -774,11 +774,13 @@ These methods notify the user that something has occurred.
 
 Displays a message to the user and waits for them to press an ok button. If the user clicks Cancel instead, the script is paused but remains at the prompt line. Pressing Go re-displays the prompt.
 
+To show the user a large block of text, such as a CSV or JSON file, save it to a bucket and pass its path as `bucket_file`. Script Runner widens the dialog and displays the file in a scrollable monospace area that keeps newlines and leading whitespace.
+
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
 ```python
-prompt("<Message>")
+prompt("<Message>", bucket_file=<bucket_file>)
 ```
 
 </TabItem>
@@ -786,21 +788,26 @@ prompt("<Message>")
 <TabItem value="ruby" label="Ruby Syntax">
 
 ```ruby
-prompt("<Message>")
+prompt("<Message>", bucket_file: <bucket_file>)
 ```
 
 </TabItem>
 </Tabs>
 
-| Parameter | Description                      |
-| --------- | -------------------------------- |
-| Message   | Message to prompt the user with. |
+| Parameter | Description |
+| --------- | ----------- |
+| Message | Message to prompt the user with. |
+| bucket_file <span class="badge badge--secondary">Since _Coming Soon_</span> | Path of a text file to display, in the form `bucket/path/to/file.ext` (e.g. `config/DEFAULT/targets_modified/INST/data/dump.csv`). The file is read by the user's browser, so per-scope bucket permissions apply. Optional parameter, defaults to nil. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
 prompt("Press OK to continue")
+
+# Write a file to the bucket and show it to the user
+put_target_file("INST/data/dump.csv", csv_text)
+prompt("Review the dump", bucket_file="config/DEFAULT/targets_modified/INST/data/dump.csv")
 ```
 
 </TabItem>
@@ -809,6 +816,10 @@ prompt("Press OK to continue")
 
 ```ruby
 prompt("Press OK to continue")
+
+# Write a file to the bucket and show it to the user
+put_target_file("INST/data/dump.csv", csv_text)
+prompt("Review the dump", bucket_file: "config/DEFAULT/targets_modified/INST/data/dump.csv")
 ```
 
 </TabItem>
@@ -3476,20 +3487,34 @@ values = get_tlm_values(<Items>, stale_time: 30, cache_timeout: 0.1, start_time:
 </TabItem>
 </Tabs>
 
-| Parameter     | Description                                                                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| items         | Array of strings of the form ['TGT__PKT__ITEM__TYPE', ... ]                                                                       |
-| stale_time    | Time in seconds from now that data will be marked stale. Default is 30.                                                           |
-| cache_timeout | Time in seconds to cache the current value table lookup. Default is 0.1.                                                          |
-| start_time    | Optional start of a historical query. If given, values are read from the time series database instead of the current value table. |
-| end_time      | Optional end of a historical query. If not given, the latest single row is returned.                                              |
+| Parameter     | Description                                                                                                                                                                                                                       |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| items         | Array of strings of the form ['TGT__PKT__ITEM__TYPE', ... ]. A `None` (Python) or `nil` (Ruby) entry, as returned by [get_tlm_available](#get_tlm_available) for an item that doesn't exist, returns `[None, None]` in its place. |
+| stale_time    | Time in seconds from now that data will be marked stale. Default is 30.                                                                                                                                                           |
+| cache_timeout | Time in seconds to cache the current value table lookup. Default is 0.1.                                                                                                                                                          |
+| start_time    | Optional ISO 8601 time string, such as `"2026-12-03T00:00:00Z"`. If given, values are read from the time series database instead of the current value table.                                                                      |
+| end_time      | Optional ISO 8601 time string. If not given, the last row recorded before `start_time` is returned. If given, rows from `start_time` up to, but not including, `end_time` are returned. See below for how rows are chosen.        |
+
+The result has one `[value, limits_state]` pair for each requested item, in the same order as `items`. The limits state is the item's limits state, such as `GREEN` or `RED_LOW`, or `None` (`nil` in Ruby) if the item has no limits. If the packet was last received more than `stale_time` seconds ago, the limits state is `STALE`, even for an item without limits. An item in a packet that hasn't been received yet returns `[None, None]` (`[nil, nil]` in Ruby). A target or packet that doesn't exist raises an error. An item that doesn't exist in a packet returns `[None, None]` in a current value lookup, but raises an error with `start_time`. Check item names with [get_tlm_available](#get_tlm_available) if you aren't sure of them.
+
+With `start_time`, pass the items through [get_tlm_available](#get_tlm_available) first. It replaces each value type with one the time series database has, and adds `__LIMITS` to items that have limits. A value type the item doesn't have, such as `CONVERTED` for an item without a conversion, raises a time series database error such as `Invalid column`. The time series database returns a limits state only for items that end in `__LIMITS`. Without `end_time`, the result has the same shape as a current value lookup. With `end_time`, the result is a list of rows, each a list of `[value, limits_state]` pairs; if the range holds only one row, that row is returned on its own. If the time series database has no data for the query, the result is empty: `{}` in Python and Ruby.
+
+In a range lookup, the packet of the first item sets the rows: there is one row each time that packet was received in the range. Every other item shows its latest value at or before that row's time, which can be from before `start_time`. Changes to other packets between those times don't add rows.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
 values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED", "INST__HEALTH_STATUS__TEMP2__RAW"])
-print(values) # [[-100.0, 'RED_LOW'], [0, None]]
+print(values) # [[-100.0, 'RED_LOW'], [0, None]] (TEMP1 is -100.0 and RED_LOW, TEMP2 is 0 with no limits state)
+
+# Last value recorded before a time, read from the time series database
+items = get_tlm_available(["INST__HEALTH_STATUS__TEMP1__CONVERTED"]) # ['INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS']
+values = get_tlm_values(items, start_time="2026-12-03T00:00:00Z")
+if values:
+    print(values) # [[-100.0, 'RED_LOW']]
+else:
+    print("No data recorded before that time")
 ```
 
 </TabItem>
@@ -3498,7 +3523,16 @@ print(values) # [[-100.0, 'RED_LOW'], [0, None]]
 
 ```ruby
 values = get_tlm_values(["INST__HEALTH_STATUS__TEMP1__CONVERTED", "INST__HEALTH_STATUS__TEMP2__RAW"])
-puts values.inspect # [[-100.0, :RED_LOW], [0, nil]]
+puts values.inspect # [[-100.0, :RED_LOW], [0, nil]] (TEMP1 is -100.0 and RED_LOW, TEMP2 is 0 with no limits state)
+
+# Last value recorded before a time, read from the time series database
+items = get_tlm_available(["INST__HEALTH_STATUS__TEMP1__CONVERTED"]) # ["INST__HEALTH_STATUS__TEMP1__CONVERTED__LIMITS"]
+values = get_tlm_values(items, start_time: "2026-12-03T00:00:00Z")
+if values.empty?
+  puts "No data recorded before that time"
+else
+  puts values.inspect # [[-100.0, "RED_LOW"]]
+end
 ```
 
 </TabItem>
@@ -4159,7 +4193,7 @@ subscribe_packets(packets)
 | --------- | ----------------------------------------------------------------------------------- |
 | packets   | Nested array of target name/packet name pairs that the user wishes to subscribe to. |
 
-Returns a unique id string which should be passed to [get_packets](#get_packets) to retrieve the subscribed data.
+Returns a unique id string which should be passed to [get_packets](#get_packets) to retrieve the subscribed data. Treat the id as opaque: pass it to `get_packets` unchanged rather than building or editing it.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
@@ -4222,6 +4256,14 @@ id, packets = get_packets(id)
 packets.sort_by! { |p| p['time'].to_i }
 ```
 
+:::
+
+:::warning[Call get_packets at least once a minute]
+COSMOS only keeps recent packets for `get_packets`. The TSDB microservice removes packets older than 60 seconds once a minute, so packets are kept for 60 to 120 seconds. Without TSDB, packets older than about `OPENC3_STREAM_MAX_AGE_SECONDS` (default 600, and values below 120 are raised to 120) are removed when the next packet is written to the same stream, so an idle stream can keep older packets. Packets removed before your next call are never returned.
+
+Each call also returns at most `count` packets (default 1000) from each stream. If a packet arrives faster than `count` packets per call, unread packets pile up until they're removed. At 20 packets per second, for example, 1,200 arrive each minute, so call more often or pass a larger `count`. When that happens COSMOS usually logs a warning in the Log Messages such as `get_packets may have missed 12 INST HEALTH_STATUS packets that were removed from the stream before they were read`.
+
+The warning is logged by the `get_packets` call that reads the first packet after the missing ones, so it waits for the next packet to arrive. It isn't logged when the packet's received count was reset. If the stream was empty when you subscribed, or the id came from an earlier COSMOS version, it also isn't logged until `get_packets` has returned a packet from that stream. A target with more than one interface can also raise the warning when no packets were missed, so it says the packets may have been missed.
 :::
 
 Returns a two element array containing the updated id and an array of packet hashes/dictionaries. Each packet hash/dictionary contains the following keys:
@@ -5047,7 +5089,7 @@ elapsed = wait_check_packet('INST', 'HEALTH_STATUS', 5, 10) # Wait for 5 INST HE
 
 ## Limits
 
-These methods deal with handling telemetry limits.
+Use these methods to select a limits set, enable or disable checks, and inspect limits settings and events. See [Telemetry Limits](telemetry-limits.md) for an example that uses sets and groups together.
 
 Each limits group is also published as telemetry in the LIMITS_GROUP packet of the target which defines the group. For a group named THERMAL defined by the INST target, `INST LIMITS_GROUP THERMAL` is the most severe limits state (GREEN, YELLOW or RED) of the group's members with limits enabled. It's BLUE only when every member which counts is BLUE, and DISABLED when limits are disabled on every member. `INST LIMITS_GROUP THERMAL_ENABLED` is TRUE when limits are enabled on every member, FALSE when they're disabled on every member, and PARTIAL otherwise, for example when a nested group is disabled. Read them with `tlm` and wait on them with `wait_check` like any other item. The LIMITS_GROUP packet is computed by COSMOS, so `set_tlm`, `inject_tlm` and `override_tlm` reject it. A packet name of LATEST never resolves to the LIMITS_GROUP packet, so always name the packet to read a group, as in `INST LIMITS_GROUP THERMAL`.
 
@@ -5285,6 +5327,10 @@ Disables limits monitoring on a set of telemetry items specified in a limits gro
 
 The target name and cascade parameters are available since 7.6.0. Without a target name the group name must only be defined by one target.
 
+To check a group's saved state, read its `_ENABLED` item in the LIMITS_GROUP packet (see [Limits](#limits)). It's FALSE once limits are disabled on every item in the group, or right away for a group disabled with `cascade=False` (`cascade: false` in Ruby), even if its nested groups still have limits enabled. COSMOS updates this packet shortly after the call, so wait for the value with `wait_check` rather than reading it right away. The decom microservices apply the change separately, so they can still check limits for a moment after the value is FALSE. The call is also logged in the Limits Monitor [Limits Log](../tools/limits-monitor.md#limits-log).
+
+Disabled limits stay disabled, including across COSMOS restarts, until they're enabled again. Uninstalling a target removes the saved state of that target's own items, but items of other targets in its groups keep their saved state. Deleting all data with `openc3.sh cleanup` removes the saved state of every item. Disable the group again after the target is installed.
+
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
@@ -5319,6 +5365,8 @@ disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
 # Only SYSTEM PAYLOAD itself and its own items, not its nested groups
 disable_limits_group("SYSTEM", "PAYLOAD", cascade=False)
+# Confirm every item in INST SAFE_MODE has limits disabled
+wait_check("INST LIMITS_GROUP SAFE_MODE_ENABLED == 'FALSE'", 5)
 ```
 
 </TabItem>
@@ -5330,6 +5378,8 @@ disable_limits_group("INST", "SAFE_MODE")
 disable_limits_group("SAFE_MODE")
 # Only SYSTEM PAYLOAD itself and its own items, not its nested groups
 disable_limits_group("SYSTEM", "PAYLOAD", cascade: false)
+# Confirm every item in INST SAFE_MODE has limits disabled
+wait_check("INST LIMITS_GROUP SAFE_MODE_ENABLED == 'FALSE'", 5)
 ```
 
 </TabItem>
@@ -5417,7 +5467,7 @@ puts inst_groups  # =>
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Sets the current limits set. The default limits set is DEFAULT.
+Selects the active limits set for the scope. The initial set is `DEFAULT`. Each numeric item uses its thresholds from the active set if it defines them, then falls back to its `DEFAULT` thresholds. If neither definition exists, the item has no numeric limits state.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5557,7 +5607,7 @@ limits_sets = get_limits_sets()
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Returns hash / dict of all the limits settings for a telemetry point. Items with SEQUENCE, CHANGE, or STATIC change limits have no numeric limits values so an empty hash / dict is returned. Use [get_item](#get_item) to see their change limits settings.
+Returns hash / dict of all the limits settings for a telemetry point. Each limits set is an array / list of red low, yellow low, yellow high, red high, and the optional green low and green high limits. A red or yellow limit that isn't defined is `None` (Python) or `nil` (Ruby). Only the limits sets the item defines are returned, which might not include DEFAULT. Items with SEQUENCE, CHANGE, or STATIC change limits have no numeric limits values so an empty hash / dict is returned. Limits sets which use custom limits code are left out. Use [get_item](#get_item) to see change and custom limits settings.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5611,7 +5661,7 @@ puts result['DEFAULT'] # => [-80.0, -70.0, 60.0, 80.0, -20.0, 20.0]
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-The set_limits method sets limits settings for a telemetry point. Note: In most cases it would be better to update your config files or use different limits sets rather than changing limits settings in realtime. Items with SEQUENCE, CHANGE, or STATIC change limits can't be changed with set_limits and raise an error.
+Updates the numeric thresholds for an item that already has limits configured. Pass `None` (Python) or `nil` (Ruby) to leave a red or yellow threshold undefined. Supply at least one red or yellow threshold. To use the new thresholds, activate the updated set with [`set_limits_set`](#set_limits_set) if it is not already active. For repeatable operating modes, define the sets in the plugin. Items with SEQUENCE, CHANGE, or STATIC change limits raise an error. A limits set that uses custom limits code also raises an error, but the item's other limits sets can still be updated. The CUSTOM limits set that set_limits uses by default is only a set name and is unrelated to the LIMITS CUSTOM keyword. If an item's CUSTOM set uses custom limits code, pass a different Limits Set.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5636,14 +5686,14 @@ set_limits(<Target Name>, <Packet Name>, <Item Name>, <Red Low>, <Yellow Low>, <
 | Target Name | Name of the target of the telemetry item.                                                                                                                                           |
 | Packet Name | Name of the telemetry packet of the telemetry item.                                                                                                                                 |
 | Item Name   | Name of the telemetry item.                                                                                                                                                         |
-| Red Low     | Red Low setting for this limits set. Any value below this value will be make the item red.                                                                                          |
-| Yellow Low  | Yellow Low setting for this limits set. Any value below this value but greater than Red Low will be make the item yellow.                                                           |
-| Yellow High | Yellow High setting for this limits set. Any value above this value but less than Red High will be make the item yellow.                                                            |
-| Red High    | Red High setting for this limits set. Any value above this value will be make the item red.                                                                                         |
+| Red Low     | Values at or below this threshold are red. Use None / nil to omit it.                                                                                                                |
+| Yellow Low  | Values at or below this threshold are yellow unless they reach Red Low. Use None / nil to omit it.                                                                                  |
+| Yellow High | Values at or above this threshold are yellow unless they reach Red High. Use None / nil to omit it.                                                                                 |
+| Red High    | Values at or above this threshold are red. Use None / nil to omit it.                                                                                                                |
 | Green Low   | Optional. If given, any value greater than Green Low and less than Green_High will make the item blue indicating a good operational value.                                          |
 | Green High  | Optional. If given, any value greater than Green Low and less than Green_High will make the item blue indicating a good operational value.                                          |
 | Limits Set  | Optional. Set the limits for a specific limits set. If not given then it defaults to setting limits for the CUSTOM limits set.                                                      |
-| Persistence | Optional. Set the number of samples this item must be out of limits before changing limits state. Defaults to no change. Note: This affects all limits settings across limits sets. |
+| Persistence | Optional. Number of consecutive samples that must evaluate to a different state before the reported state updates. Defaults to no change and applies to all sets for this item.       |
 | Enabled     | Optional. Whether or not limits are enabled for this item. Defaults to true. Note: This affects all limits settings across limits sets.                                             |
 
 <Tabs groupId="script-language">
@@ -5651,6 +5701,10 @@ set_limits(<Target Name>, <Packet Name>, <Item Name>, <Red Low>, <Yellow Low>, <
 
 ```python
 set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0, 'TVAC', 1, True)
+# Yellow limits only so TEMP1 never goes red
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', None, 0.0, 50.0, None)
+# High limits only so any value below 50 is green
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', None, None, 50.0, 60.0)
 ```
 
 </TabItem>
@@ -5659,6 +5713,10 @@ set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0,
 
 ```ruby
 set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0, 'TVAC', 1, true)
+# Yellow limits only so TEMP1 never goes red
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', nil, 0.0, 50.0, nil)
+# High limits only so any value below 50 is green
+set_limits('INST', 'HEALTH_STATUS', 'TEMP1', nil, nil, 50.0, 60.0)
 ```
 
 </TabItem>
@@ -5668,7 +5726,7 @@ set_limits('INST', 'HEALTH_STATUS', 'TEMP1', -10.0, 0.0, 50.0, 60.0, 30.0, 40.0,
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 7.2.1</span></span>
 
-The set_state_color method changes the color associated with a telemetry item's state in realtime. Items with states (e.g. CONNECTED, UNAVAILABLE) use a state color (GREEN, YELLOW, or RED) to determine their limits state rather than numeric red/yellow/green limits. Pass `None` (Python) or `nil` (Ruby) as the color to clear (remove) the state color. Setting a color also enables limits for the item, but clearing the color (passing `None`/`nil`) does not change whether limits are enabled. Note: In most cases it would be better to update your config files rather than changing state colors in realtime.
+The set_state_color method changes the color associated with a telemetry item's state in realtime. Items with states (e.g. CONNECTED, UNAVAILABLE) use a state color (GREEN, YELLOW, RED, or BLUE) to determine their limits state rather than numeric red/yellow/green limits. This sets the state's DEFAULT color, which also applies in limits sets that don't give the state a color with LIMITS_STATE. Pass `None` (Python) or `nil` (Ruby) as the color to clear (remove) the state color. Setting a color also enables limits for the item, but clearing the color (passing `None`/`nil`) does not change whether limits are enabled. Note: In most cases it would be better to update your config files rather than changing state colors in realtime.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5694,7 +5752,7 @@ set_state_color(<Target Name>, <Packet Name>, <Item Name>, <State Name>, <Color>
 | Packet Name | Name of the telemetry packet of the telemetry item.                                                    |
 | Item Name   | Name of the telemetry item.                                                                            |
 | State Name  | Name of the state to change, e.g. 'CONNECTED'.                                                         |
-| Color       | New color for the state. Must be one of GREEN, YELLOW, or RED. Pass None/nil to clear the state color. |
+| Color       | New color for the state. Must be one of GREEN, YELLOW, RED, or BLUE. Pass None/nil to clear the state color. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
@@ -8426,7 +8484,7 @@ stash_delete("run_count")
 
 ## Telemetry Screens
 
-These methods allow the user to open, close or create unique telemetry screens from within a test procedure.
+These methods allow the user to open, close or create unique telemetry screens from within a test procedure. A screen in a subdirectory of the target's screens directory includes the subdirectory in its name, e.g. `display_screen("INST", "SUBSYSTEMS/THERMAL")` opens `INST/screens/subsystems/thermal.txt`.
 
 ### display_screen
 
@@ -8599,13 +8657,13 @@ delete_screen("INST", "ADCS")
 
 <span class="since-heading"><span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.6.0</span></span>
 
-Returns a hash of available telemetry screens keyed by target name, where each value is a list of screen names for that target.
+Returns a hash of available telemetry screens keyed by target name, where each value is a list of screen names for that target. A screen in a subdirectory of the target's screens directory includes the subdirectory in its name, e.g. `POWER/BATTERY` for `TARGET/screens/power/battery.txt`.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
-get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ...], 'INST2': [...]}
+get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ..., 'SUBSYSTEMS/THERMAL'], 'INST2': [...]}
 ```
 
 </TabItem>
@@ -8613,7 +8671,7 @@ get_screen_list() # => {'INST': ['ADCS', 'COMMANDING', ...], 'INST2': [...]}
 <TabItem value="ruby" label="Ruby Example">
 
 ```ruby
-get_screen_list() # => {"INST" => ["ADCS", "COMMANDING", ...], "INST2" => [...]}
+get_screen_list() # => {"INST" => ["ADCS", "COMMANDING", ..., "SUBSYSTEMS/THERMAL"], "INST2" => [...]}
 ```
 
 </TabItem>

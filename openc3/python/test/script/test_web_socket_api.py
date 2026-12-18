@@ -988,6 +988,7 @@ class TestStreamingWebSocketApiActions(unittest.TestCase):
         api = self._make_api()
         api.add(items=["ITEM"], include_times=True)
         self.assertIs(self._action_data(api)[0]["include_times"], True)
+
     def test_remove_omits_the_time_type_when_not_given(self):
         api = self._make_api()
         api.remove(items=["ITEM"])

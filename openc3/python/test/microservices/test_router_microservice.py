@@ -24,6 +24,7 @@ from openc3.models.router_model import RouterModel
 from openc3.models.router_status_model import RouterStatusModel
 from openc3.models.target_model import TargetModel
 from openc3.packets.packet import Packet
+from openc3.packets.structure import VariableBitSizeError
 from openc3.system.system import System
 from openc3.topics.router_topic import RouterTopic
 from openc3.topics.telemetry_topic import TelemetryTopic
@@ -194,6 +195,52 @@ class TestRouterMicroservice(unittest.TestCase):
         # JSON null connects with no params, as in Ruby
         self.assertEqual(results[3], "SUCCESS")
         self.assertEqual(tlm.attempting.call_args_list, [call("host", 1), call()])
+
+    def test_acks_a_telemetry_packet_its_definition_rejects_with_an_error_and_keeps_forwarding(self):
+        # Don't start the microservice's own handler thread so the handler below is
+        # the only one reading from the patched RouterTopic and System.telemetry.
+        # Shutting it down instead races its first read: a shutdown written before
+        # that read is behind its starting offset, so it never sees it.
+        def never_start(handler):
+            handler.thread = None  # So shutdown has no thread to stop
+
+        with patch.object(RouterTlmHandlerThread, "start", autospec=True, side_effect=never_start) as start:
+            im = RouterMicroservice("DEFAULT__ROUTER__TEST_INT")
+        start.assert_called_once()
+        self.addCleanup(im.shutdown)
+        im.interface.tlm_target_enabled["INST"] = True
+        bad_packet = Mock()
+        type(bad_packet).buffer = PropertyMock(side_effect=VariableBitSizeError("bad length"))
+        good_packet = Mock()
+        handler = RouterTlmHandlerThread(im.interface, Mock(), scope="DEFAULT")
+        topic = "DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS"
+        msg_id = f"{int(time.time() * 1000)}-0"
+        msg_hash = {
+            b"target_name": b"INST",
+            b"packet_name": b"HEALTH_STATUS",
+            b"stored": b"false",
+            b"time": b"0",
+            b"received_count": b"1",
+            b"buffer": b"\x00",
+        }
+        results = []
+
+        def receive_telemetry(*args, **kwargs):
+            results.append((yield (topic, msg_id, msg_hash, None)))
+            results.append((yield (topic, msg_id, msg_hash, None)))
+            yield ("{DEFAULT__CMD}ROUTER__TEST_INT", msg_id, {b"shutdown": b"true"}, None)
+
+        with (
+            patch.object(RouterTopic, "receive_telemetry", side_effect=receive_telemetry),
+            patch.object(RouterTopic, "clear_topics"),
+            patch.object(System.telemetry, "packet", side_effect=[bad_packet, good_packet]),
+            patch.object(im.interface, "connected", return_value=True),
+            patch.object(im.interface, "write") as write,
+        ):
+            handler.run()
+        self.assertIn("VariableBitSizeError: bad length", results[0])
+        self.assertEqual(results[1], "SUCCESS")
+        write.assert_called_once_with(good_packet)
 
     def test_shutdown_clears_only_its_own_command_topic_on_its_db_shard(self):
         im = RouterMicroservice("DEFAULT__ROUTER__TEST_INT")

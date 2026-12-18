@@ -580,7 +580,7 @@ export default {
             initial_updated_at: initialUpdatedAt,
             time_started: Date.now(),
           }
-          this.startService(name)
+          void this.startService(name)
         })
       } catch {
         // User cancelled
@@ -619,7 +619,7 @@ export default {
             enabled_states: [currentEnabled],
             time_started: Date.now(),
           }
-          this.stopService(name)
+          void this.stopService(name)
         })
       } catch {
         // User cancelled
@@ -643,7 +643,7 @@ export default {
           enabled_states: [currentEnabled],
           time_started: Date.now(),
         }
-        this.stopService(name)
+        void this.stopService(name)
       } catch {
         // User cancelled
       }
@@ -667,7 +667,7 @@ export default {
           initial_updated_at: this.microservice_status[name]?.updated_at,
           time_started: Date.now(),
         }
-        this.startService(name)
+        void this.startService(name)
       } catch {
         // User cancelled
       }

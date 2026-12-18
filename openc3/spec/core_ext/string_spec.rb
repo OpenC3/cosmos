@@ -297,6 +297,18 @@ describe String do
     end
   end
 
+  describe "quote_if_necessary" do
+    it "quotes strings with whitespace" do
+      expect("HelloWorld".quote_if_necessary).to eql "HelloWorld"
+      expect("Hello World".quote_if_necessary).to eql '"Hello World"'
+    end
+
+    it "quotes strings starting with a comment character" do
+      expect("#TVAC".quote_if_necessary).to eql '"#TVAC"'
+      expect("TV#AC".quote_if_necessary).to eql "TV#AC"
+    end
+  end
+
   describe "comment_erb" do
     it "comments out ERB syntax" do
       input = "\n<%= ERB1 %>\n\n"

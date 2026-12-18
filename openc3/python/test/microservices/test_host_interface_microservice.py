@@ -5,9 +5,9 @@ import asyncio
 import io
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
-from openc3.microservices.host_interface_microservice import HostInterfaceMicroservice, _PipeSafeStream
+from openc3.microservices.host_interface_microservice import BRIDGE_GO, HostInterfaceMicroservice, _PipeSafeStream
 
 
 class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
@@ -34,6 +34,173 @@ class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
         await timer
         self.assertTrue(timer_fired)
 
+    async def test_status_reports_the_failure_until_the_next_attempt(self):
+        service = HostInterfaceMicroservice.__new__(HostInterfaceMicroservice)
+        service.name = "HOST"
+        service._interface = None
+        service._desired_connected = False
+        service._last_error = None
+        service._connect_requests = 0
+        service._connect_event = asyncio.Event()
+        service._disconnect_event = asyncio.Event()
+        service._status_ping = asyncio.Event()
+
+        service._set_desired(True)
+        self.assertNotIn("error", service._status_snapshot())
+        service._last_error = "RuntimeError: no device"
+        service._set_desired(False)
+        status = service._status_snapshot()
+        self.assertEqual(status["state"], "DISCONNECTED")
+        self.assertFalse(status["desired"])
+        self.assertEqual(status["error"], "RuntimeError: no device")
+        # COSMOS's next attempt clears the stale error
+        service._set_desired(True)
+        self.assertNotIn("error", service._status_snapshot())
+
+    def _failing_session(self):
+        """A host whose device fails to open and then closes slowly.
+
+        Returns:
+            The service, the endpoint for `_data_loop`, the mock interface, and
+            the events set when the close starts and that let it finish.
+        """
+        service = HostInterfaceMicroservice.__new__(HostInterfaceMicroservice)
+        service.name = "HOST"
+        service.channel = "HOST"
+        service.shutdown = False
+        service._interface = None
+        service._desired_connected = True
+        service._last_error = None
+        service._connect_requests = 1
+        service._connect_event = asyncio.Event()
+        service._connect_event.set()
+        service._disconnect_event = asyncio.Event()
+        service._status_ping = asyncio.Event()
+
+        close_started = threading.Event()
+        release_close = threading.Event()
+
+        def slow_disconnect():
+            close_started.set()
+            release_close.wait(5)
+
+        interface = Mock()
+        interface.connect.side_effect = OSError("no such port")
+        interface.disconnect.side_effect = slow_disconnect
+        service.build_interface = Mock(return_value=interface)
+        service._read_exact = AsyncMock(return_value=BRIDGE_GO)
+
+        bi = Mock()
+        bi.send.return_value = Mock(write_all=AsyncMock())
+        bi.recv.return_value = Mock(read=AsyncMock(return_value=b"\x00"))
+        connection = Mock(accept_bi=AsyncMock(return_value=bi), close=Mock(return_value=None))
+        endpoint = Mock(connect=AsyncMock(return_value=connection))
+        return service, endpoint, interface, close_started, release_close
+
+    @staticmethod
+    async def _wait_for(condition):
+        for _ in range(200):
+            if condition():
+                return True
+            await asyncio.sleep(0.01)
+        return False
+
+    @staticmethod
+    async def _stop(loop_task, *blocked):
+        """Cancel the data loop, then release the device calls it left blocked.
+
+        The loop is stopped first: on Python 3.11 a cancel that arrives as a
+        device call finishes can be lost, and the loop would then wait forever
+        for the next connect request.
+        """
+        loop_task.cancel()
+        await asyncio.gather(loop_task, return_exceptions=True)
+        for event in blocked:
+            event.set()
+
+    async def test_reports_a_failed_open_before_a_slow_device_close_finishes(self):
+        service, endpoint, _interface, close_started, release_close = self._failing_session()
+        loop_task = asyncio.create_task(service._data_loop(endpoint, "addr"))
+        try:
+            self.assertTrue(await self._wait_for(close_started.is_set))
+            # The device is still closing, yet COSMOS has already been sent the
+            # failure while the host is still desired=True
+            self.assertTrue(service._status_ping.is_set())
+            status = service._status_snapshot()
+            self.assertTrue(status["desired"])
+            self.assertEqual(status["state"], "DISCONNECTED")
+            self.assertEqual(status["error"], "OSError: no such port")
+        finally:
+            await self._stop(loop_task, release_close)
+
+    async def test_a_connect_requested_during_a_slow_close_still_starts(self):
+        service, endpoint, _interface, close_started, release_close = self._failing_session()
+        loop_task = asyncio.create_task(service._data_loop(endpoint, "addr"))
+        try:
+            self.assertTrue(await self._wait_for(close_started.is_set))
+            # COSMOS saw the failure, disconnected and asked again, all before the
+            # old device finished closing
+            service._set_desired(False)
+            service._set_desired(True)
+            close_started.clear()
+            release_close.set()
+            # The old session's cleanup must not park the new request: the loop
+            # starts it, opening the device a second time
+            self.assertTrue(await self._wait_for(lambda: service.build_interface.call_count >= 2))
+        finally:
+            await self._stop(loop_task, release_close)
+
+    async def test_a_disconnect_and_connect_in_one_read_is_a_new_request(self):
+        service, _endpoint, _interface, _close_started, _release_close = self._failing_session()
+        service._last_error = "OSError: no such port"
+        chunks = [b'{"cmd": "disconnect"}\n{"cmd": "connect"}\n', b""]
+
+        class Recv:
+            async def read(self, _size):
+                return chunks.pop(0)
+
+        await service._read_commands(Recv())
+        # Still desired=True and not interrupted, but counted as a new request
+        # with the old error cleared
+        self.assertTrue(service._desired_connected)
+        self.assertFalse(service._disconnect_event.is_set())
+        self.assertEqual(service._connect_requests, 2)
+        self.assertNotIn("error", service._status_snapshot())
+
+    async def test_an_old_sessions_failure_is_not_reported_for_a_newer_request(self):
+        service, endpoint, interface, _close_started, release_close = self._failing_session()
+        release_close.set()
+        open_started = threading.Event()
+        release_open = threading.Event()
+        hold_newer_open = threading.Event()
+        opens = []
+
+        def slow_failing_open():
+            opens.append(1)
+            if len(opens) > 1:
+                hold_newer_open.wait(5)  # the newer session's open is still going
+                return
+            open_started.set()
+            release_open.wait(5)
+            raise OSError("no such port")
+
+        interface.connect.side_effect = slow_failing_open
+        loop_task = asyncio.create_task(service._data_loop(endpoint, "addr"))
+        try:
+            self.assertTrue(await self._wait_for(open_started.is_set))
+            # COSMOS gave up waiting, disconnected and asked again while the old
+            # open was still running
+            service._set_desired(False)
+            service._set_desired(True)
+            service._status_ping.clear()
+            release_open.set()
+            self.assertTrue(await self._wait_for(lambda: service.build_interface.call_count >= 2))
+            # The old failure was only logged: the newer request's status doesn't
+            # carry it
+            self.assertNotIn("error", service._status_snapshot())
+        finally:
+            await self._stop(loop_task, release_open, hold_newer_open)
+
     def _control_service(self):
         service = HostInterfaceMicroservice.__new__(HostInterfaceMicroservice)
         service.name = "HOST"
@@ -41,6 +208,7 @@ class TestHostInterfaceMicroservice(unittest.IsolatedAsyncioTestCase):
         service.shutdown = False
         service._interface = None
         service._desired_connected = False
+        service._connect_requests = 0
         service._status_ping = asyncio.Event()
         return service
 

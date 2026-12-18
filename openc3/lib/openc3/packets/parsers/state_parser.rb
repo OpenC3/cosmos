@@ -26,7 +26,7 @@ module OpenC3
     # @param warnings [Array<String>] Array of string warnings which will be
     #   appended with any warnings found when parsing the limits
     def self.parse(parser, packet, cmd_or_tlm, item, warnings)
-      raise parser.error("Items with LIMITS can't define STATE") if item.limits_values || item.limits_change_type
+      raise parser.error("Items with LIMITS can't define STATE") if item.limits_values || item.limits_change_type || item.limits_custom
       raise parser.error("Items with UNITS can't define STATE") if item.units
 
       parser = StateParser.new(parser)
@@ -46,7 +46,7 @@ module OpenC3
         @usage << "<HAZARDOUS / DISABLE_MESSAGES (Optional)> <Hazardous Description (Optional)>"
         @parser.verify_num_parameters(2, 4, @usage)
       else
-        @usage << "<COLOR: GREEN/YELLOW/RED (Optional)>"
+        @usage << "<COLOR: #{PacketItem::STATE_COLORS.join('/')} (Optional)>"
         @parser.verify_num_parameters(2, 3, @usage)
       end
     end
@@ -127,7 +127,8 @@ module OpenC3
         raise @parser.error("Invalid state color '#{color}'. Must be one of #{PacketItem::STATE_COLORS.join(', ')}.", @usage)
       end
 
-      item.limits.enabled = true
+      # A LIMITS keyword sets whether limits are enabled
+      item.limits.enabled = true unless item.limits.state_colors
       item.state_colors ||= {}
       item.state_colors[get_state_name()] = color
     end

@@ -54,6 +54,7 @@ from openc3.microservices.microservice import Microservice
 from openc3.models.bridge_interface_model import BridgeInterfaceModel
 from openc3.models.bridge_model import BridgeModel
 from openc3.models.host_interface_microservice_model import HostInterfaceMicroserviceModel
+from openc3.models.interface_status_model import InterfaceStatusModel
 from openc3.models.model import Model
 from openc3.models.scope_model import ScopeModel
 from openc3.topics.config_topic import ConfigTopic
@@ -754,11 +755,38 @@ class BridgeMicroservice(Microservice):
         recv = bi.recv()
         with contextlib.suppress(Exception):
             await recv.read(PUMP_CHUNK_BYTES)  # consume the request
-        payload = json.dumps(self._interface_status).encode()
+        statuses = await asyncio.to_thread(self._effective_interface_status)
+        payload = json.dumps(statuses).encode()
         await send.write_all(payload)
         with contextlib.suppress(Exception):
             await send.finish()
         await self._drain_close(conn)
+
+    def _effective_interface_status(self):
+        """The host-reported statuses with each state reconciled against COSMOS.
+
+        The host only knows whether its device is open, so it reports
+        DISCONNECTED between attempts while COSMOS is still trying to connect:
+        a failed device open parks the host until COSMOS re-commands it after its
+        reconnect delay. COSMOS's InterfaceMicroservice is authoritative here, so
+        while it is ATTEMPTING (or CONNECTED to the hub but still waiting on the
+        device), report ATTEMPTING. DISCONNECTED then means COSMOS really is
+        disconnected, matching CmdTlmServer."""
+        statuses = dict(self._interface_status)
+        if not statuses:
+            return statuses
+        try:
+            cosmos_statuses = InterfaceStatusModel.all(scope=self.scope)
+        except Exception as error:
+            self.logger.debug(f"Bridge '{self.bridge_name}': interface status lookup failed: {error}")
+            return statuses
+        for name, status in statuses.items():
+            if status.get("state") == "CONNECTED":
+                continue
+            cosmos_state = (cosmos_statuses.get(name) or {}).get("state")
+            if cosmos_state in ("ATTEMPTING", "CONNECTED"):
+                statuses[name] = {**status, "state": "ATTEMPTING"}
+        return statuses
 
     # --- Control APIs -------------------------------------------------------
 

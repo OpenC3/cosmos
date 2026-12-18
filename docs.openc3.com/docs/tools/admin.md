@@ -64,6 +64,8 @@ The Python packages section is organized into the following subsections:
   - plugins whose uv install failed and fell back to the shared folder (see [plugin Python dependencies](/docs/configuration/plugins#phase-2-deploy));
   - wheels installed with [`cli pkginstall`](/docs/getting-started/cli#pkginstall-and-pkguninstall) or the `package_install` script method, which always install here.
 
+  The shared folder can't upgrade or replace a package that is already in the system environment (`/openc3/python/.venv`). The system environment comes first on `PYTHONPATH`, so scripts and microservices keep importing the system version. The upload dialog warns when a wheel you install into the shared folder is one of these, and opens to show the warning even when there is no plugin venv to choose. To use a different version, install the wheel into a plugin venv, which comes before the system environment.
+
   Use the **Migrate to UV** button on the Plugins tab to move a plugin's dependencies into its own virtual environment.
 
 ![Packages](/img/admin/packages.png)
@@ -91,7 +93,8 @@ When multiple plugins install different versions of the same package, the Cached
 #### Python Venv Lifecycle
 
 - A plugin's venv folder, `/gems/plugin_venvs/<SCOPE>__<plugin name>`, holds the `.venv`. For a plugin that ships a `uv.lock`, it also holds a copy of the plugin's `pyproject.toml` and `uv.lock`.
-- COSMOS writes a `.uv_managed` marker file into that folder when the uv install succeeds. Script Runner's [Python Venv selector](/docs/tools/script-runner#temp-scripts-and-the-python-venv-selector) lists only venvs that have the marker, and the **Migrate to UV** button appears for plugins that lack it.
+- COSMOS writes a `.uv_managed` marker file into that folder when the uv install succeeds. A reinstall deletes the marker before it changes the venv, so a failed reinstall leaves the venv without it. COSMOS also deletes it when it can't remove a reserved package such as `openc3` from the venv.
+- Scripts and microservices use a plugin venv only when it has the marker. The **Plugin venvs** section, the upload dialog, and Script Runner's [Python Venv selector](/docs/tools/script-runner#temp-scripts-and-the-python-venv-selector) list only venvs that have it, and the **Migrate to UV** button appears for plugins that lack it.
 - Uninstalling a plugin deletes its whole venv folder, including any packages you added to it on this tab.
 - Nothing removes wheels from the UV cache (`/gems/uv`). The **Cached** section keeps listing a wheel after the plugin that downloaded it is uninstalled.
 

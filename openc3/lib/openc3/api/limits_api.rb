@@ -18,6 +18,7 @@
 require 'openc3/api/target_api'
 require 'openc3/models/cvt_model'
 require 'openc3/packets/packet_item'
+require 'openc3/packets/packet_item_limits'
 require 'openc3/utilities/limits_rollup'
 
 module OpenC3
@@ -147,9 +148,9 @@ module OpenC3
     end
 
     # Get a Hash of all the limits sets defined for an item. Hash keys are the limit
-    # set name in uppercase (note there is always a DEFAULT) and the value is an array
+    # set name in uppercase (DEFAULT is optional) and the value is an array
     # of limit values: red low, yellow low, yellow high, red high, <green low, green high>.
-    # Green low and green high are optional.
+    # Green low and green high are optional. A red or yellow limit is nil if it isn't defined.
     #
     # For example: {'DEFAULT' => [-80, -70, 60, 80, -20, 20],
     #               'TVAC' => [-25, -10, 50, 55] }
@@ -178,7 +179,9 @@ module OpenC3
 
     # Change the limits settings for a given item. By default, a new limits set called 'CUSTOM'
     # is created to avoid overriding existing limits. A packet name of LATEST
-    # applies to every packet which contains the item.
+    # applies to every packet which contains the item. Each changed packet logs a message naming
+    # every limit (red_low: 0.0, yellow_low: 1.0, ...) and writes the same text as the message
+    # of a LIMITS_SETTINGS event.
     def set_limits(target_name, packet_name, item_name, red_low, yellow_low, yellow_high, red_high,
                    green_low = nil, green_high = nil, limits_set = 'CUSTOM', persistence = nil, enabled = true,
                    manual: false, scope: $openc3_scope, token: $openc3_token)
@@ -189,11 +192,10 @@ module OpenC3
       packet_names.each do |name|
         authorize(permission: 'tlm_set', target_name: target_name, packet_name: name, manual: manual, scope: scope, token: token)
       end
-      if (red_low > yellow_low) || (yellow_low >= yellow_high) || (yellow_high > red_high)
-        raise "Invalid limits specified. Ensure yellow limits are within red limits."
-      end
-      if (green_low && green_high) && ((yellow_low > green_low) || (green_low >= green_high) || (green_high > yellow_high))
-        raise "Invalid limits specified. Ensure green limits are within yellow limits."
+      begin
+        PacketItemLimits.check_values(red_low, yellow_low, yellow_high, red_high, green_low, green_high)
+      rescue ArgumentError => e
+        raise e.message
       end
       # Validate every packet before changing any so an error doesn't leave a partial update.
       # TargetModel.packet returns a cached hash so it must not be modified until validated.
@@ -206,6 +208,10 @@ module OpenC3
         default = item['limits']['DEFAULT']
         if default.is_a?(Hash) && default['change_type']
           raise "Cannot set_limits on item '#{target_name} #{name} #{item_name}' with #{default['change_type']} limits"
+        end
+        existing = item['limits'][limits_set.to_s.upcase]
+        if existing.is_a?(Hash) && existing['custom']
+          raise "Cannot set_limits on item '#{target_name} #{name} #{item_name}' with custom limits in #{limits_set}"
         end
 
         [name, packet, item]
@@ -222,8 +228,9 @@ module OpenC3
         limits['green_high'] = green_high if green_low && green_high
         item['limits'][limits_set] = limits
 
-        message = "Setting '#{target_name} #{name} #{item_name}' limits to #{red_low} #{yellow_low} #{yellow_high} #{red_high}"
-        message << " #{green_low} #{green_high}" if green_low && green_high
+        message = "Setting '#{target_name} #{name} #{item_name}' limits to red_low: #{red_low.inspect}, " \
+                  "yellow_low: #{yellow_low.inspect}, yellow_high: #{yellow_high.inspect}, red_high: #{red_high.inspect}"
+        message << ", green_low: #{green_low}, green_high: #{green_high}" if green_low && green_high
         message << " in set #{limits_set} with persistence #{persistence} as enabled #{enabled}"
         Logger.info(message, scope: scope)
 
@@ -238,15 +245,17 @@ module OpenC3
     end
 
     # Change the color associated with a telemetry item state in realtime.
-    # Items with states use the state color (GREEN, YELLOW, RED) to determine
-    # their limits state rather than numeric red/yellow/green limits.
+    # Items with states use the state color (GREEN, YELLOW, RED, BLUE) to determine
+    # their limits state rather than numeric red/yellow/green limits. This sets
+    # the DEFAULT color, which also applies in limits sets that don't give the
+    # state a color with LIMITS_STATE.
     #
     # @param target_name [String] Target name
     # @param packet_name [String] Packet name
     # @param item_name [String] Item name
     # @param state_name [String] Name of the state to change (e.g. 'CONNECTED')
     # @param color [String, nil] New color for the state. Must be GREEN, YELLOW,
-    #   or RED. Pass nil to clear (remove) the state color. Setting a color also
+    #   RED, or BLUE. Pass nil to clear (remove) the state color. Setting a color also
     #   enables limits for the item, but clearing the color (nil) does not change
     #   whether limits are enabled.
     # A packet name of LATEST applies to every packet which contains the item.

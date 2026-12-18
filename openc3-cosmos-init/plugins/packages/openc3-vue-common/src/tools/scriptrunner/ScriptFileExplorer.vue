@@ -55,6 +55,22 @@
         </template>
       </v-tooltip>
       <v-divider vertical class="explorer-divider my-2" />
+      <v-tooltip :open-delay="600" location="bottom" :text="showAllLabel">
+        <template #activator="{ props: tooltipProps }">
+          <v-btn
+            v-bind="tooltipProps"
+            :icon="
+              showAllFiles ? 'mdi-filter-off-outline' : 'mdi-filter-outline'
+            "
+            variant="text"
+            size="x-small"
+            :color="showAllFiles ? 'primary' : undefined"
+            :aria-label="showAllLabel"
+            data-test="explorer-show-all"
+            @click="showAllFiles = !showAllFiles"
+          />
+        </template>
+      </v-tooltip>
       <v-tooltip
         :open-delay="600"
         location="bottom"
@@ -222,13 +238,12 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { fileIcon } from '@/util/fileIcon'
 import {
   isBinary,
-  isListed,
-  isProcedure,
-  loadProcedures,
+  isShown,
+  loadFiles,
   loadTargets,
 } from '@/tools/scriptrunner/scriptFiles'
 import { useProcedures } from '@/tools/scriptrunner/useProcedures'
@@ -272,15 +287,20 @@ const tree = ref(null)
 // 'files' shows the folder tree, 'library' lists procedures by name
 const mode = ref(localStorage[MODE_KEY] === 'library' ? 'library' : 'files')
 const {
-  procedures,
   loading: libraryLoading,
   load: loadLibrary,
+  hasFile: libraryHasFile,
+  showAllFiles,
 } = useProcedures()
-const items = ref([])
+// Every file of each target as { target, files }, in target order. The
+// tree is built from these so Show All Files doesn't reload.
+const targetFiles = shallowRef([])
 const search = ref(null)
 const loading = ref(false)
 const expanded = ref(loadExpanded())
 const contextMenu = ref({ show: false, x: 0, y: 0, path: null })
+// File last clicked in the tree, which is already in view
+let clickedFile = null
 
 // Files get our menu, folders keep the browser's
 function rowContextMenu(event, node) {
@@ -304,6 +324,18 @@ function loadExpanded() {
 function saveExpanded() {
   localStorage[EXPANDED_KEY] = JSON.stringify([...expanded.value])
 }
+
+const showAllLabel = computed(() =>
+  showAllFiles.value ? 'Show Procedures and Scripts Only' : 'Show All Files',
+)
+
+// Target nodes, leaving out targets with no shown files
+const items = computed(() =>
+  targetFiles.value.flatMap(({ target, files }) => {
+    const shown = files.filter((file) => isShown(file.path, showAllFiles.value))
+    return shown.length ? [buildTarget(target, shown)] : []
+  }),
+)
 
 const runningSet = computed(() => new Set(props.runningFiles))
 
@@ -387,6 +419,7 @@ function rowClick(node) {
     if (!matching.value) toggle(node)
     return
   }
+  clickedFile = node.path
   emit('select', node.path)
 }
 
@@ -432,16 +465,18 @@ function collapseAll() {
   saveExpanded()
 }
 
-// Build the children of a target node from its flat list of procedures
+// Build a target node from its flat list of files
 function buildTarget(target, files) {
   const root = { name: target, path: target, children: [] }
+  // Look nodes up by path, Show All Files can put many in one folder
+  const nodes = new Map()
   for (const { path, modified } of files) {
     const parts = path.split('/')
     let parent = root
     for (let i = 1; i < parts.length; i++) {
       const partPath = parts.slice(0, i + 1).join('/')
       const isFile = i === parts.length - 1
-      let child = parent.children.find((c) => c.name === parts[i])
+      let child = nodes.get(partPath)
       if (!child) {
         child = { name: parts[i], path: partPath }
         if (isFile) {
@@ -450,6 +485,7 @@ function buildTarget(target, files) {
           child.children = []
         }
         parent.children.push(child)
+        nodes.set(partPath, child)
       }
       parent = child
     }
@@ -467,17 +503,13 @@ function buildTarget(target, files) {
 }
 
 async function loadTarget(target) {
-  const files = await loadProcedures(target)
-  const index = items.value.findIndex((item) => item.path === target)
-  if (files.length === 0) {
-    if (index !== -1) items.value.splice(index, 1)
-    return
-  }
-  const node = buildTarget(target, files)
+  const files = await loadFiles(target)
+  const entry = { target, files }
+  const index = targetFiles.value.findIndex((e) => e.target === target)
   if (index === -1) {
-    items.value.push(node)
+    targetFiles.value = [...targetFiles.value, entry]
   } else {
-    items.value[index] = node
+    targetFiles.value = targetFiles.value.with(index, entry)
   }
 }
 
@@ -490,10 +522,12 @@ async function refresh(target = null) {
     } else {
       const targets = await loadTargets()
       // Keep the target order stable regardless of load order
-      items.value = items.value.filter((item) => targets.includes(item.path))
+      targetFiles.value = targetFiles.value.filter((e) =>
+        targets.includes(e.target),
+      )
       await Promise.all(targets.map(loadTarget))
-      items.value.sort(
-        (a, b) => targets.indexOf(a.path) - targets.indexOf(b.path),
+      targetFiles.value = targetFiles.value.toSorted(
+        (a, b) => targets.indexOf(a.target) - targets.indexOf(b.target),
       )
     }
   } catch (error) {
@@ -515,16 +549,22 @@ function findNode(path) {
   return node
 }
 
-// Make sure a file that was just saved shows up in the tree
+// Make sure a file that was just saved shows up in the tree. Files that
+// aren't shown are reloaded too so they're current when Show All Files
+// is turned on.
 async function refreshFile(path) {
-  if (!path || !isProcedure(path)) return
-  if (isListed(path) && !procedures.value.some((p) => p.path === path)) {
+  if (!path) return
+  if (!isBinary(path) && !libraryHasFile(path)) {
     loadLibrary().catch(() => {}) // Library shows its own load errors
   }
   // Saving a plugin file creates a modified copy on the server, so reload
   // the target to pick up the 'M' marker the first time it's saved
-  if (findNode(path)?.modified) return
-  await refresh(path.split('/')[0])
+  const target = path.split('/')[0]
+  const file = targetFiles.value
+    .find((e) => e.target === target)
+    ?.files.find((f) => f.path === path)
+  if (file?.modified) return
+  await refresh(target)
 }
 
 // Expand the parents of the active file and scroll it into view.
@@ -547,7 +587,17 @@ async function revealActive() {
   if (index !== -1) scroller.value?.scrollToIndex(index)
 }
 
-watch(() => props.activeFile, revealActive)
+// A clicked row is already in view, only reveal files opened another way
+watch(
+  () => props.activeFile,
+  (path) => {
+    if (path !== clickedFile) void revealActive()
+    clickedFile = null
+  },
+)
+
+// Showing all files can show the active file for the first time
+watch(showAllFiles, () => revealActive())
 
 watch(mode, (value) => {
   localStorage[MODE_KEY] = value
@@ -573,7 +623,7 @@ defineExpose({ refresh, refreshFile })
 .explorer-divider {
   margin-inline: 4px;
 }
-@container (max-width: 260px) {
+@container (max-width: 290px) {
   .explorer-title {
     display: none;
   }

@@ -10,6 +10,7 @@
 
 require "rails_helper"
 require "tempfile"
+require "openc3/script_engines/script_engine"
 
 RSpec.describe RunningScript, type: :model do
   let(:script_status) {
@@ -40,6 +41,48 @@ RSpec.describe RunningScript, type: :model do
     allow($stderr).to receive(:puts)
     allow_any_instance_of(IO).to receive(:puts)
     allow_any_instance_of(StringIO).to receive(:puts)
+  end
+
+  describe "running_script_anycable_publish" do
+    let(:channel) { "running-script-channel:777" }
+    let(:entries) { [] }
+
+    before(:each) do
+      RUNNING_SCRIPT_REPLAY_LINES.clear
+      # EphemeralStoreQueued forwards write_topic through method_missing, which
+      # a verified partial double rejects, so stand in a plain double
+      store = double("EphemeralStoreQueued", expire: nil)
+      allow(store).to receive(:write_topic) { |_topic, msg_hash, *_args| entries << msg_hash }
+      allow(OpenC3::EphemeralStoreQueued).to receive(:instance).and_return(store)
+    end
+
+    def counts
+      entries.map { |entry| [entry['lines_before'], entry['lines_after']] }
+    end
+
+    it "records the output line count before and after each replay entry" do
+      running_script_anycable_publish(channel, { type: :output, line: "one\ntwo\n", color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: :line, filename: 'a.rb', line_no: 2, state: :running })
+      running_script_anycable_publish(channel, { type: :output, line: "three", color: 'BLACK' })
+      # A reader that sees lines_before above the last lines_after it read knows
+      # exactly how many output lines were trimmed before it could read them
+      expect(counts).to eq([[0, 2], [2, 2], [2, 3]])
+      expect(JSON.parse(entries[0]['data'])['line']).to eq("one\ntwo\n")
+    end
+
+    it "counts lines the way Script Messages shows them, skipping blank lines" do
+      running_script_anycable_publish(channel, { type: :output, line: "a\n\nb\n\n", color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: 'output', line: nil, color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: :output, line: { 'key' => 'value' }, color: 'BLACK' })
+      expect(counts).to eq([[0, 2], [2, 2], [2, 3]])
+    end
+
+    it "keeps a separate count for each script's stream" do
+      running_script_anycable_publish(channel, { type: :output, line: "one", color: 'BLACK' })
+      running_script_anycable_publish("running-script-channel:778", { type: :output, line: "other", color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: :output, line: "two", color: 'BLACK' })
+      expect(counts).to eq([[0, 1], [0, 1], [1, 2]])
+    end
   end
 
   describe "self.spawn" do
@@ -370,6 +413,8 @@ RSpec.describe RunningScript, type: :model do
         venv_dir = "/gems/plugin_venvs/#{sanitized_name}/.venv"
         allow(File).to receive(:directory?).and_call_original
         allow(File).to receive(:directory?).with(venv_dir).and_return(true)
+        allow(File).to receive(:exist?).and_call_original
+        allow(File).to receive(:exist?).with(File.join(File.dirname(venv_dir), ".uv_managed")).and_return(true)
 
         RunningScript.spawn("DEFAULT", "INST/script.py")
 
@@ -420,6 +465,8 @@ RSpec.describe RunningScript, type: :model do
         venv_dir = "/gems/plugin_venvs/#{plugin_name}/.venv"
         allow(File).to receive(:directory?).and_call_original
         allow(File).to receive(:directory?).with(venv_dir).and_return(true)
+        allow(File).to receive(:exist?).and_call_original
+        allow(File).to receive(:exist?).with(File.join(File.dirname(venv_dir), ".uv_managed")).and_return(true)
 
         RunningScript.spawn("DEFAULT", "__TEMP__/temp_script.py", nil, false, nil, nil, nil, nil, nil, plugin_name)
 
@@ -612,6 +659,9 @@ RSpec.describe RunningScript, type: :model do
       # Prevent actual message logging
       @message_log_double = double("message_log", write: nil, stop: "log_file_path")
       allow(OpenC3::MessageLog).to receive(:new).and_return(@message_log_double)
+      # message_log caches in a class variable, which would hand a later example
+      # an earlier example's (expired) double
+      RunningScript.class_variable_set(:@@message_log, nil)
 
       # Prevent actual IO redirection
       allow_any_instance_of(RunningScript).to receive(:redirect_io)
@@ -904,6 +954,92 @@ RSpec.describe RunningScript, type: :model do
         expect(script_api).to receive(:start).with("other.rb", line_no: 3, bind_variables: true, complete: true)
         script_api.send(:goto, "other.rb", 3)
       end
+
+      # A goto in a file called by start() finishes that file and returns to its
+      # caller rather than stopping the whole script
+      describe "in a file called by start" do
+        # Minimal script engine: PRINT records a line, START and GOTO call the
+        # script API, RAISE raises
+        let(:engine_class) {
+          Class.new(OpenC3::ScriptEngine) do
+            include OpenC3::Script
+
+            def lines
+              @lines ||= []
+            end
+
+            def run_line(line, _lines, _filename, line_no)
+              keyword, arg = line.strip.split(" ", 2)
+              case keyword
+              when "PRINT"
+                lines << arg
+              when "START"
+                start(arg)
+              when "GOTO"
+                # GOTO <line> or GOTO <file> <line>
+                args = arg.split(" ")
+                (args.length == 1) ? goto(args[0].to_i) : goto(args[0], args[1].to_i)
+              when "RAISE"
+                raise arg
+              else
+                raise ArgumentError, "Unknown keyword #{keyword}"
+              end
+              line_no + 1
+            end
+          end
+        }
+        let(:files) {
+          {
+            "parent.txt" => "PRINT P1\nSTART child.txt\nPRINT P3\n",
+            "child.txt" => "PRINT C1\nGOTO 4\nPRINT C3\nPRINT C4\n",
+            "marked_parent.txt" => "PRINT P1\nSTART marked_child.txt*\nPRINT P3\n",
+            "marked_child.txt" => "PRINT C1\nGOTO marked_child.txt 4\nPRINT C3\nPRINT C4\n",
+            "error_parent.txt" => "PRINT P1\nSTART error_child.txt\nPRINT P3\n",
+            "error_child.txt" => "RAISE boom\n"
+          }
+        }
+
+        before do
+          @running_script = RunningScript.new(script_status)
+          # Skip the pause, line delay, and store updates of full instrumentation
+          @running_script.use_instrumentation = false
+          @engine = engine_class.new(@running_script)
+          @running_script.script_engine = @engine
+          RunningScript.class_variable_set(:@@run_thread, Thread.current)
+          # Like the real body, ignore the '*' modified marker
+          allow(::Script).to receive(:body) { |_scope, name| files[name.chomp("*")] }
+          allow(OpenC3::ScriptStatusModel).to receive(:all).and_return([])
+          allow(@engine).to receive(:running_script_anycable_publish)
+        end
+
+        it "returns to the caller after the started file finishes" do
+          @engine.send(:start, "parent.txt")
+          expect(@engine.lines).to eq(%w[P1 C1 C4 P3])
+          expect(@running_script.start_stack).to eq([])
+          expect(script_status.state).not_to eq("completed")
+        end
+
+        it "matches a file started with the modified marker" do
+          # start("x*") runs the modified x, so goto("x", 4) must still return to the caller
+          @engine.send(:start, "marked_parent.txt")
+          expect(@engine.lines).to eq(%w[P1 C1 C4 P3])
+          expect(@running_script.start_stack).to eq([])
+        end
+
+        it "pops the start stack when the started file raises" do
+          expect { @engine.send(:start, "error_parent.txt") }.to raise_error(RuntimeError, "boom")
+          expect(@running_script.start_stack).to eq([])
+        end
+
+        it "completes the script for a goto in the top level script" do
+          # The top level script is not run by start(), so the goto ends the script
+          expect { @engine.run_text(files["child.txt"], filename: "child.txt") }.to raise_error(OpenC3::StopScript) { |error|
+            expect(error).not_to be_a(RunningScript::GotoReturnError)
+          }
+          expect(@engine.lines).to eq(%w[C1 C4])
+          expect(script_status.state).to eq("completed")
+        end
+      end
     end
 
     describe "scriptrunner_puts" do
@@ -925,7 +1061,8 @@ RSpec.describe RunningScript, type: :model do
 
         expect(STDOUT).to receive(:puts).with(/\(SCRIPTRUNNER\): Cannot start at line 4/)
         expect(running_script).to receive(:running_script_anycable_publish).once
-        expect(@message_log_double).to receive(:write).with(/\(SCRIPTRUNNER\): Cannot start at line 4\n/).once
+        # Flushed so the log on disk is current while the script is paused
+        expect(@message_log_double).to receive(:write).with(/\(SCRIPTRUNNER\): Cannot start at line 4\n/, true).once
         running_script.scriptrunner_puts("Cannot start at line 4", "RED")
 
         # Nothing left for handle_output_io to publish again
@@ -937,6 +1074,20 @@ RSpec.describe RunningScript, type: :model do
         allow(STDOUT).to receive(:puts)
         expect(@message_log_double).not_to receive(:write)
         running_script.scriptrunner_puts("Cannot execute selection")
+      end
+    end
+
+    describe "handle_output_io" do
+      it "writes script output to the message log and flushes it" do
+        running_script = RunningScript.new(script_status)
+        output_io = running_script.instance_variable_get(:@output_io)
+        output_io.write("hello\nworld\n")
+        allow(running_script).to receive(:running_script_anycable_publish)
+        # Without the flush the output sits in the file buffer until the script
+        # completes, so a paused script's log on disk is missing its output
+        expect(@message_log_double).to receive(:write).with(/\(test\.rb:3\): hello\n.*\(test\.rb:3\): world\n/m, true).once
+        running_script.handle_output_io("test.rb", 3)
+        expect(output_io.string).to eql ""
       end
     end
 

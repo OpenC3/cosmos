@@ -1,0 +1,26 @@
+# VARIABLE_MULTIPLE selects several states, and each one's VARIABLE_STATE_SET
+# applies. A discovery that no shown state fills in uses the values they set.
+VARIABLE service _demo._tcp.local.
+VARIABLE host ""
+  VARIABLE_DISCOVERY openc3/discovery/zeroconf_discovery.py ${service}
+VARIABLE features "logging, printing"
+  VARIABLE_MULTIPLE
+  VARIABLE_STATE Logging logging
+    VARIABLE_STATE_SHOW host
+  VARIABLE_STATE Printing printing
+    VARIABLE_STATE_SET service _printer._tcp.local.
+
+# A state sets a VARIABLE_MULTIPLE, whose selected states then apply theirs
+VARIABLE mode office
+  VARIABLE_STATE Office office
+    VARIABLE_STATE_SET extras "faxing,scanning"
+  VARIABLE_STATE Lab lab
+VARIABLE extras ""
+  VARIABLE_MULTIPLE
+  VARIABLE_STATE Faxing faxing
+    VARIABLE_STATE_SHOW scan_host
+  VARIABLE_STATE Scanning scanning
+    VARIABLE_STATE_SET scanner _scanner._tcp.local.
+VARIABLE scanner _none._tcp.local.
+VARIABLE scan_host ""
+  VARIABLE_DISCOVERY openc3/discovery/zeroconf_discovery.py ${scanner}

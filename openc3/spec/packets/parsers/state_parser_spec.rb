@@ -21,6 +21,12 @@ require 'openc3/packets/packet_config'
 require 'openc3/packets/parsers/state_parser'
 require 'tempfile'
 
+class StateSpecCustomLimits < OpenC3::CustomLimits
+  def call(_value, _packet, _item, _limits_set)
+    :GREEN
+  end
+end
+
 module OpenC3
   describe StateParser do
     describe "process_file" do
@@ -58,6 +64,17 @@ module OpenC3
         tf.puts '  ITEM myitem 0 8 UINT "Test Item"'
         tf.puts '    LIMITS DEFAULT 3 ENABLED 1 2 6 7 3 5'
         tf.puts '    STATE ONE 1'
+        tf.close
+        expect { @pc.process_file(tf.path, "TGT1") }.to raise_error(ConfigParser::Error, /Items with LIMITS can't define STATE/)
+        tf.unlink
+      end
+
+      it "complains if custom LIMITS defined" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Packet"'
+        tf.puts '  ITEM myitem 0 8 UINT "Test Item"'
+        tf.puts '    LIMITS TVAC 1 ENABLED CUSTOM state_spec_custom_limits.rb'
+        tf.puts '    STATE ONE 1 GREEN'
         tf.close
         expect { @pc.process_file(tf.path, "TGT1") }.to raise_error(ConfigParser::Error, /Items with LIMITS can't define STATE/)
         tf.unlink
@@ -186,7 +203,7 @@ module OpenC3
           tf.unlink
         end
 
-        it "only allows GREEN YELLOW or RED" do
+        it "only allows GREEN YELLOW RED or BLUE" do
           tf = Tempfile.new('unittest')
           tf.puts 'TELEMETRY tgt1 pkt1 LITTLE_ENDIAN "Description"'
           tf.puts '  APPEND_ITEM item1 8 UINT "state item"'
@@ -203,11 +220,12 @@ module OpenC3
           tf.puts '    STATE STATE1 1 RED'
           tf.puts '    STATE STATE2 2 YELLOW'
           tf.puts '    STATE STATE3 3 GREEN'
-          tf.puts '    STATE STATE4 4'
+          tf.puts '    STATE STATE4 4 BLUE'
+          tf.puts '    STATE STATE5 5'
           tf.close
           @pc.process_file(tf.path, "TGT1")
           index = 1
-          colors = [:RED, :YELLOW, :GREEN]
+          colors = [:RED, :YELLOW, :GREEN, :BLUE, nil]
           @pc.telemetry["TGT1"]["PKT1"].items["ITEM1"].states.each do |name, val|
             expect(name).to eql "STATE#{index}"
             expect(val).to eql index

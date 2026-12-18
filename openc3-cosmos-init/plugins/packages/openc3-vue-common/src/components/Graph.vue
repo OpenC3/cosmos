@@ -333,6 +333,7 @@ import {
 } from '@openc3/js-common/services'
 import { useStore } from '@/plugins/store'
 import { TimeFilters } from '@/util'
+import { FrameBudgetQueue } from '@/util/frameBudgetQueue'
 import 'uplot/dist/uPlot.min.css'
 
 const DEFAULT_X_AXIS_ITEM = '__time'
@@ -515,8 +516,6 @@ export default {
       cable: new Cable(),
       subscription: null,
       needToUpdate: false,
-      pendingData: [],
-      processingRAF: null,
       scrollingRAF: null,
       realtimeXAxisAnchor: null,
       realtimeXAxisAnchorTime: null,
@@ -636,9 +635,8 @@ export default {
       }
       return this.actualXAxisItem.split('__').at(-2)
     },
-    xAxisIsDefault: function () {
-      return this.actualXAxisItem === DEFAULT_X_AXIS_ITEM
-    },
+    // Vue passes the component instance to computed getters
+    xAxisIsDefault: (vm) => vm.actualXAxisItem === DEFAULT_X_AXIS_ITEM,
     xAxisIsTime: function () {
       const timeItems = ['PACKET_TIMESECONDS', 'RECEIVED_TIMESECONDS']
       return (
@@ -693,8 +691,8 @@ export default {
           break
       }
     },
-    playbackMode: function (_newState, _oldState) {
-      if (this.playbackMode === 'playback') {
+    playbackMode: function (newMode) {
+      if (newMode === 'playback') {
         this.setupPlaybackMode()
       } else {
         // realtime
@@ -703,8 +701,8 @@ export default {
         this.startGraph()
       }
     },
-    playbackDateTime: function (_newState, _oldState) {
-      if (this.playbackMode === 'playback') {
+    playbackDateTime: function () {
+      if (this.store.playback.playbackMode === 'playback') {
         if (
           this.lastPlaybackDateTime === null ||
           this.lastPlaybackDateTime > this.playbackDateTime
@@ -845,6 +843,13 @@ export default {
   },
   created() {
     this.api = new OpenC3Api()
+    // Created here rather than in data() so Vue doesn't make the buffered
+    // messages reactive. Each message is processed on an animation frame,
+    // or right away while the tab is hidden.
+    this.dataQueue = new FrameBudgetQueue(
+      (data) => this.processDataBatch(data),
+      { budgetMs: MAX_PROCESSING_MS },
+    )
     this.title = `Graph ${this.id}`
     for (const [index, item] of this.items.entries()) {
       this.data.push([]) // initialize the empty data arrays
@@ -1124,6 +1129,7 @@ export default {
       // Allow the charts to dynamically resize when the window resizes
       window.addEventListener('resize', this.resize)
     }
+    document.addEventListener('visibilitychange', this.visibilityChanged)
 
     if (this.playbackMode !== 'playback') {
       if (this.state !== 'stop') {
@@ -1137,8 +1143,17 @@ export default {
     this.stopGraph()
     this.cable.disconnect()
     window.removeEventListener('resize', this.resize)
+    document.removeEventListener('visibilitychange', this.visibilityChanged)
   },
   methods: {
+    visibilityChanged: function () {
+      // Animation frames stop while the tab is hidden, so a frame scheduled
+      // to process buffered data won't run. Process it now, later messages
+      // are processed as they arrive until the tab is shown again.
+      if (document.hidden) {
+        this.dataQueue.flush()
+      }
+    },
     setupPlaybackMode: function () {
       this.stopGraph()
       this.clearAllData()
@@ -1205,11 +1220,7 @@ export default {
     },
     stopGraph: function () {
       this.stopRealtimeScrolling()
-      if (this.processingRAF !== null) {
-        cancelAnimationFrame(this.processingRAF)
-        this.processingRAF = null
-      }
-      this.pendingData = []
+      this.dataQueue.clear()
       if (this.subscription) {
         this.subscription.unsubscribe()
         this.subscription = null
@@ -1247,7 +1258,7 @@ export default {
         return
       }
 
-      if (this.pendingData.length > 0 || this.processingRAF !== null) {
+      if (this.dataQueue.busy) {
         // Data is still being buffered or processed. updateGraphData() throttles
         // renders during bursts and processDataBatch mutates the arrays uPlot
         // holds, so leave both the data and the scale alone this frame.
@@ -1432,7 +1443,7 @@ export default {
       }
       // Throttle renders while still receiving/processing burst data
       // to avoid expensive re-renders every 200ms during historical data floods
-      if (this.pendingData.length > 0 || this.processingRAF !== null) {
+      if (this.dataQueue.busy) {
         if (performance.now() - this.lastRenderTime < 1000) {
           return
         }
@@ -1569,7 +1580,7 @@ export default {
         // so rebuild, which also resubscribes all the items with the new type.
         // removeItems only unsubscribes the graphed items so also drop a
         // custom x axis item or it keeps streaming with the old type.
-        this.pendingData = []
+        this.dataQueue.clear()
         // The realtime x axis anchor is a time in the old time type
         this.resetRealtimeXAxis()
         if (!this.xAxisIsDefault) {
@@ -1866,18 +1877,39 @@ export default {
       this.selectedItem.limits = limits
       this.limitsValues = limits
     },
+    // The limits to draw with undefined (null) red and yellow limits moved to
+    // the edge of the graph so their zones aren't drawn. A missing yellow limit
+    // goes to the red limit (no yellow zone) and a missing red limit goes to
+    // the edge (yellow to the edge, or green if both are missing).
+    drawnLimits: function (min, max) {
+      if (this.limitsValues.length === 0) {
+        return this.limitsValues
+      }
+      const [redLow, yellowLow, yellowHigh, redHigh, ...green] =
+        this.limitsValues
+      const yl = yellowLow ?? redLow ?? Math.min(min, ...green)
+      const yh = yellowHigh ?? redHigh ?? Math.max(max, ...green)
+      return [
+        redLow ?? Math.min(min, yl),
+        yl,
+        yh,
+        redHigh ?? Math.max(max, yh),
+        ...green,
+      ]
+    },
     linesPlugin: function () {
       return {
         hooks: {
           draw: (u) => {
             const { ctx, bbox } = u
+            const limits = this.drawnLimits(u.scales.y.min, u.scales.y.max)
             // These are all in canvas units
             const yMin = u.valToPos(u.scales.y.min, 'y', true)
             const yMax = u.valToPos(u.scales.y.max, 'y', true)
-            const redLow = u.valToPos(this.limitsValues[0], 'y', true)
-            const yellowLow = u.valToPos(this.limitsValues[1], 'y', true)
-            const yellowHigh = u.valToPos(this.limitsValues[2], 'y', true)
-            const redHigh = u.valToPos(this.limitsValues[3], 'y', true)
+            const redLow = u.valToPos(limits[0], 'y', true)
+            const yellowLow = u.valToPos(limits[1], 'y', true)
+            const yellowHigh = u.valToPos(limits[2], 'y', true)
+            const redHigh = u.valToPos(limits[3], 'y', true)
 
             // NOTE: These comparisons are tricky because the canvas
             // starts in the upper left with 0,0. Thus it grows downward
@@ -1910,11 +1942,11 @@ export default {
 
             // Draw red limits
             ctx.fillStyle = 'rgba(255,0,0,0.15)'
-            if (u.scales.y.min < this.limitsValues[0]) {
+            if (u.scales.y.min < limits[0]) {
               let start = redLow < yMax ? yMax : redLow
               ctx.fillRect(bbox.left, redLow, bbox.width, yMin - start)
             }
-            if (u.scales.y.max > this.limitsValues[3]) {
+            if (u.scales.y.max > limits[3]) {
               let end = yMin < redHigh ? yMin : redHigh
               ctx.fillRect(bbox.left, yMax, bbox.width, end - yMax)
             }
@@ -1922,15 +1954,15 @@ export default {
             // Draw yellow limits
             ctx.fillStyle = 'rgba(255,255,0,0.15)'
             if (
-              u.scales.y.min < this.limitsValues[1] && // yellowLow
-              u.scales.y.max > this.limitsValues[0] // redLow
+              u.scales.y.min < limits[1] && // yellowLow
+              u.scales.y.max > limits[0] // redLow
             ) {
               let start = yellowLow < yMax ? yMax : yellowLow
               ctx.fillRect(bbox.left, start, bbox.width, redLow - start)
             }
             if (
-              u.scales.y.max > this.limitsValues[2] && // yellowHigh
-              u.scales.y.min < this.limitsValues[3] // redHigh
+              u.scales.y.max > limits[2] && // yellowHigh
+              u.scales.y.min < limits[3] // redHigh
             ) {
               let start = yMin < redHigh ? yMin : redHigh
               let end = yMin < yellowHigh ? yMin : yellowHigh
@@ -1940,11 +1972,11 @@ export default {
             // Draw green limits & operational limits
             ctx.fillStyle = 'rgba(0,255,0,0.15)'
             // If there are no operational limits the interior is all green
-            if (this.limitsValues.length === 4) {
+            if (limits.length === 4) {
               // Determine if we show any green
               if (
-                u.scales.y.min < this.limitsValues[2] && // yellowHigh
-                u.scales.y.max > this.limitsValues[1] // yellowLow
+                u.scales.y.min < limits[2] && // yellowHigh
+                u.scales.y.max > limits[1] // yellowLow
               ) {
                 let start = yellowHigh < yMax ? yMax : yellowHigh
                 let end = yMin < yellowLow ? yMin : yellowLow
@@ -1952,18 +1984,18 @@ export default {
               }
             } else {
               // Operational limits
-              const greenLow = u.valToPos(this.limitsValues[4], 'y', true)
-              const greenHigh = u.valToPos(this.limitsValues[5], 'y', true)
+              const greenLow = u.valToPos(limits[4], 'y', true)
+              const greenHigh = u.valToPos(limits[5], 'y', true)
               if (
-                u.scales.y.min < this.limitsValues[4] && // greenLow
-                u.scales.y.max > this.limitsValues[1] // yellowLow
+                u.scales.y.min < limits[4] && // greenLow
+                u.scales.y.max > limits[1] // yellowLow
               ) {
                 let start = greenLow < yMax ? yMax : greenLow
                 ctx.fillRect(bbox.left, start, bbox.width, yellowLow - start)
               }
               if (
-                u.scales.y.max > this.limitsValues[5] && // greenHigh
-                u.scales.y.min < this.limitsValues[2] // yellowHigh
+                u.scales.y.max > limits[5] && // greenHigh
+                u.scales.y.min < limits[2] // yellowHigh
               ) {
                 let start = yMin < yellowHigh ? yMin : yellowHigh
                 let end = yMin < greenHigh ? yMin : greenHigh
@@ -2211,14 +2243,9 @@ export default {
         this.receivedNotice(data)
         return
       }
-      // Buffer incoming data and schedule processing via requestAnimationFrame
-      // to prevent blocking the main thread during historical data floods
-      this.pendingData.push(data)
-      if (this.processingRAF === null) {
-        this.processingRAF = requestAnimationFrame(() =>
-          this.processReceivedData(),
-        )
-      }
+      // Buffer incoming data and process it on animation frames to prevent
+      // blocking the main thread during historical data floods
+      this.dataQueue.push(data)
     },
     receivedNotice: function (notice) {
       // Ignore anything we don't understand so new notice types added on the
@@ -2259,29 +2286,6 @@ export default {
           count: count,
           emitted: now,
         })
-      }
-    },
-    // Drains the pendingData buffer in a time-boxed loop. Each call is
-    // triggered by a single requestAnimationFrame scheduled in received().
-    // When processing exceeds MAX_PROCESSING_MS we schedule another frame
-    // so the browser can paint and handle user input between batches.
-    processReceivedData: function () {
-      // The rAF that invoked us has already fired, so clear the handle
-      this.processingRAF = null
-      const startTime = performance.now()
-      while (this.pendingData.length > 0) {
-        const batch = this.pendingData.shift()
-        this.processDataBatch(batch)
-        // Yield to the browser if processing is taking too long
-        if (
-          performance.now() - startTime > MAX_PROCESSING_MS &&
-          this.pendingData.length > 0
-        ) {
-          this.processingRAF = requestAnimationFrame(() =>
-            this.processReceivedData(),
-          )
-          break
-        }
       }
     },
     processDataBatch: function (data) {
