@@ -98,9 +98,12 @@ export default class MnemonicChecker {
           return result
         }
 
-        let mnemonicMatch = matchStr
-          .substring(parenOrSpaceMatch.index + 1) // Trim off leading `(` or space
-          .replace(/\).*$/, '') // and the closing )s
+        // Trim off leading `(` or space and everything from the first `)`
+        let mnemonicMatch = matchStr.substring(parenOrSpaceMatch.index + 1)
+        const closeParenIndex = mnemonicMatch.indexOf(')')
+        if (closeParenIndex !== -1) {
+          mnemonicMatch = mnemonicMatch.substring(0, closeParenIndex)
+        }
 
         if (mnemonicMatch.match(interpolatedStringRegex)) {
           result.linesToSkip.push(index + 1)

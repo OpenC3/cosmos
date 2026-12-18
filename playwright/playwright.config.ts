@@ -36,7 +36,7 @@ export default defineConfig({
   // Allows multiple tests from each file to be run at the same time
   fullyParallel: true,
   workers: process.env.WORKERS
-    ? parseInt(process.env.WORKERS) // Use explicit worker count if given
+    ? Number.parseInt(process.env.WORKERS) // Use explicit worker count if given
     : process.env.CI
       ? 2
       : '50%', // Otherwise use 2 on CI/CD. The COSMOS Docker stack runs on the same

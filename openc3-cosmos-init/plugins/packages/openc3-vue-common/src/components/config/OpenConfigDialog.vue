@@ -137,7 +137,7 @@ export default {
       return null
     },
     error: function () {
-      if (this.selectedItem === '' || this.selectedItem === null) {
+      if (!this.selectedItem) {
         return 'Must select a config'
       }
       return null

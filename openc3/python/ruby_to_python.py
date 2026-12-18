@@ -66,26 +66,26 @@ with open(py_file_name, "w+") as out, source_path.open() as file:
         line = re.sub(r":([A-Z_]+)", r"'\1'", line)
         # Ruby:   var.length
         # Python: len(var)
-        line = re.sub(r"((?:[@a-z_]*\.)*[@a-z_]+)\.length", r"len(\1)", line)
+        line = re.sub(r"([@a-z_]+(?:\.[@a-z_]+)*)\.length", r"len(\1)", line)
         # Ruby:   var.abs
         # Python: abs(var)
-        line = re.sub(r"((?:[@a-z_]*\.)*[@a-z_]+)\.abs", r"abs(\1)", line)
+        line = re.sub(r"([@a-z_]+(?:\.[@a-z_]+)*)\.abs", r"abs(\1)", line)
         # Ruby:   param: value
         # Python: param = value
         line = re.sub(r"([a-z_]):", r"\1=", line)
         # Add a ':' to the end of if lines
-        line = re.sub(r"(?<!\s)(\s*if .*)", r"\1:", line)
+        line = re.sub(r"if .*", r"\g<0>:", line)
         m = re.compile(r"(\s*)def self\.([^(]*)\((.*)\)").match(line)
         if m:
             name = m.group(2).replace("self.", "")
             out.write(f"{m.group(1)}@classmethod\n")
             line = f"{m.group(1)}def {name}(cls, {m.group(3)}):\n"
         else:
-            line = re.sub(r"(?<!\s)(\s*def .*)", r"\1:", line)
+            line = re.sub(r"def .*", r"\g<0>:", line)
 
-        line = re.sub(r"(?<!\s)\s*(\w*)\.to_s", r" str(\1)", line)
-        line = re.sub(r"(?<!\s)\s*(\w*)\.to_f", r" float(\1)", line)
-        line = re.sub(r"(?<!\s)\s*(\w*)\.to_i", r" int(\1)", line)
+        line = re.sub(r"\b(\w+)\.to_s", r"str(\1)", line)
+        line = re.sub(r"\b(\w+)\.to_f", r"float(\1)", line)
+        line = re.sub(r"\b(\w+)\.to_i", r"int(\1)", line)
 
         line = line.replace("initialize(", "__init__(self, ")
 
@@ -163,7 +163,7 @@ with open(py_file_name, "w+") as out, source_path.open() as file:
             .replace("tf.close", "tf.seek(0)")
             .replace("tf.unlink", "tf.close()")
         )
-        line = re.sub(r"(?<!\s)(\s*)tf.puts '(.*)'", r"\1tf.write('\2\\n')", line)
+        line = re.sub(r"tf\.puts '(.*)'", r"tf.write('\1\\n')", line)
         # Usually << means append to a list
         line = re.sub(r"(?m)^(.*) << ([^<\n]*)", r"\1.append(\2)", line)
         line = re.sub(r"(?m)^(\s*)case (.*)", r"\1match \2:", line)

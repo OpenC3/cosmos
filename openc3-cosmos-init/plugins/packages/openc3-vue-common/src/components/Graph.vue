@@ -635,9 +635,8 @@ export default {
       }
       return this.actualXAxisItem.split('__').at(-2)
     },
-    xAxisIsDefault: function () {
-      return this.actualXAxisItem === DEFAULT_X_AXIS_ITEM
-    },
+    // Vue passes the component instance to computed getters
+    xAxisIsDefault: (vm) => vm.actualXAxisItem === DEFAULT_X_AXIS_ITEM,
     xAxisIsTime: function () {
       const timeItems = ['PACKET_TIMESECONDS', 'RECEIVED_TIMESECONDS']
       return (
@@ -692,8 +691,8 @@ export default {
           break
       }
     },
-    playbackMode: function (_newState, _oldState) {
-      if (this.playbackMode === 'playback') {
+    playbackMode: function (newMode) {
+      if (newMode === 'playback') {
         this.setupPlaybackMode()
       } else {
         // realtime
@@ -702,8 +701,8 @@ export default {
         this.startGraph()
       }
     },
-    playbackDateTime: function (_newState, _oldState) {
-      if (this.playbackMode === 'playback') {
+    playbackDateTime: function () {
+      if (this.store.playback.playbackMode === 'playback') {
         if (
           this.lastPlaybackDateTime === null ||
           this.lastPlaybackDateTime > this.playbackDateTime

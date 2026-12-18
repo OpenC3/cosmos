@@ -133,7 +133,7 @@ export default class OpenC3Api {
     if (val !== null && typeof val === 'object') {
       if (val.json_class == 'Float' && val.raw) {
         if (val.raw == 'NaN') {
-          return NaN
+          return Number.NaN
         } else if (val.raw == 'Infinity') {
           return Infinity
         } else if (val.raw == '-Infinity') {
