@@ -15,7 +15,7 @@ import { test, expect } from './fixture'
 
 test.use({
   toolPath: '/tools/dashboards',
-  toolName: 'Dashboards (Beta)',
+  toolName: 'Dashboards',
 })
 
 test.beforeEach(({ page }) => {
