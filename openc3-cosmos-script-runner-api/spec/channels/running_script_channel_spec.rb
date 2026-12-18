@@ -105,6 +105,22 @@ RSpec.describe RunningScriptChannel, type: :channel do
       expect(transmissions).to eq([[{ 'type' => 'line', 'line_no' => 1 }]])
     end
 
+    it 'transmits backlog events holding NaN or Infinity, which the Python writer allows' do
+      # A script prompt's arguments are written as is, e.g. ask("Value?", float("nan"))
+      prompt = '{"type": "script", "method": "ask", "args": ["Value?", NaN, Infinity, -Infinity]}'
+      OpenC3::Topic.write_topic("running-script-channel:42:replay", { 'data' => prompt }, '101-0')
+
+      subscribe id: '42'
+
+      expect(subscription).to be_confirmed
+      events = transmissions.flatten
+      expect(events.length).to eq(1)
+      _question, nan, infinity, negative_infinity = events[0]['args']
+      expect(nan).to be_nan
+      expect(infinity).to eq(Float::INFINITY)
+      expect(negative_infinity).to eq(-Float::INFINITY)
+    end
+
     it 'replays only the newest events that fit under the size cap' do
       stub_const('RunningScriptChannel::MAX_REPLAY_BYTES', 100)
       # Each event is ~40 bytes of JSON so only the newest two fit

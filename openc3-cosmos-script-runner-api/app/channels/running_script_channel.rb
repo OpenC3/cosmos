@@ -184,7 +184,8 @@ class RunningScriptChannel < ApplicationCable::Channel
   private
 
   def parse_replay_event(data)
-    JSON.parse(data)
+    # The Python writer's json.dumps writes NaN and Infinity as is
+    JSON.parse(data, allow_nan: true)
   rescue StandardError => e
     OpenC3::Logger.warn("running_script replay skipped bad event: #{e.message}") rescue nil
     nil

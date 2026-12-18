@@ -139,6 +139,26 @@ RSpec.describe RunningScriptReplayThread, type: :model do
       expect(broadcasts).to eq([[subscription_key, [event]]])
     end
 
+    it 'streams events holding NaN or Infinity, which the Python writer allows' do
+      broadcasts = []
+      allow(ActionCable.server).to receive(:broadcast) { |_key, events| broadcasts << events }
+      # A script prompt's arguments are written as is, e.g. ask("Value?", float("nan"))
+      prompt = '{"type": "script", "method": "ask", "args": ["Value?", NaN, Infinity, -Infinity]}'
+      allow(OpenC3::Topic).to receive(:read_topics) do |_topics, _offsets, &block|
+        block.call(topic, '101-0', { 'data' => prompt }, nil)
+        block.call(topic, '102-0', { 'data' => { 'type' => 'complete' }.to_json }, nil)
+      end
+
+      thread = start_thread
+      expect(thread.instance_variable_get(:@thread).join(2)).not_to be_nil
+      events = broadcasts.flatten
+      expect(events.map { |event| event['type'] }).to eq(%w(script complete))
+      _question, nan, infinity, negative_infinity = events[0]['args']
+      expect(nan).to be_nan
+      expect(infinity).to eq(Float::INFINITY)
+      expect(negative_infinity).to eq(-Float::INFINITY)
+    end
+
     it 'caps batches and flushes the terminal partial batch in order' do
       broadcasts = []
       allow(ActionCable.server).to receive(:broadcast) { |_key, events| broadcasts << events }

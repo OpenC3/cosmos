@@ -100,7 +100,8 @@ class RunningScriptReplayThread
             end
             data = msg_hash['data']
             if data
-              event = JSON.parse(data)
+              # The Python writer's json.dumps writes NaN and Infinity as is
+              event = JSON.parse(data, allow_nan: true)
               events << event
               transmit_events(events) if events.length >= MAX_BATCH_SIZE
               # 'complete' is the script's terminal event: nothing is written to
