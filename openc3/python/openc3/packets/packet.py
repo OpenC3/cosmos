@@ -283,7 +283,21 @@ class Packet(Structure):
         return self.allocate_buffer_if_needed()[:]
 
     @buffer.setter
-    def buffer(self, buffer):
+    def buffer(self, buffer: bytes | bytearray) -> None:
+        """Set the packet buffer.
+
+        A buffer whose length doesn't match the defined length, or whose
+        VARIABLE_BIT_SIZE length field lies outside the buffer, is kept and an
+        error is logged.
+
+        Args:
+            buffer: The new buffer. A copy is stored.
+
+        Raises:
+            TypeError: If the buffer is not bytes or a bytearray.
+            VariableBitSizeError: If a VARIABLE_BIT_SIZE length field claims more
+                data than the buffer holds. The packet keeps its previous buffer.
+        """
         with self.synchronize():
             try:
                 self.internal_buffer_equals(buffer)
@@ -300,7 +314,18 @@ class Packet(Structure):
                 Logger.error(
                     f"{self.target_name} {self.packet_name} buffer ({type(buffer)}) received with actual packet length of {len(buffer)} but defined length of {self.defined_length}"
                 )
-            self.read_conversion_cache = {}
+            finally:
+                self.read_conversion_cache = {}
+
+    def recalculate_bit_offsets(self) -> None:
+        """Recalculate the item offsets for the current buffer.
+
+        Clears the read conversion cache first, because a converted length
+        value cached for another buffer would give the wrong offsets. Called
+        with the packet synchronized.
+        """
+        self.read_conversion_cache = {}
+        super().recalculate_bit_offsets()
 
     # Sets the received time of the packet (without cloning)
     #

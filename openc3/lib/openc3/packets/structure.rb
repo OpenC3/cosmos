@@ -679,6 +679,9 @@ module OpenC3
       end
     end
 
+    # Put back a previous buffer and recalculate the item offsets for it
+    #
+    # @param previous_buffer [String|nil] The buffer to restore, or nil for no buffer
     def restore_buffer(previous_buffer)
       @buffer = previous_buffer
       begin
@@ -686,9 +689,9 @@ module OpenC3
           recalculate_bit_offsets()
           return
         end
-      rescue VariableBitSizeError
-        # The previous buffer no longer fits either (for example it was changed
-        # in place), so fall back to an unset buffer
+      rescue StandardError
+        # The previous buffer can't be laid out either (it was short or was
+        # changed in place), so fall back to an unset buffer
         @buffer = nil
       end
       # With no buffer every item is back at its defined offset
@@ -714,12 +717,12 @@ module OpenC3
       if not @fixed_size
         begin
           recalculate_bit_offsets()
-        rescue VariableBitSizeError
+        rescue VariableBitSizeError => e
           # The offsets were updated partway through, so put back the previous
           # buffer and its offsets rather than leave items pointing at the
           # wrong data
           restore_buffer(previous_buffer)
-          raise
+          raise e
         end
       end
       if @accessor.enforce_length

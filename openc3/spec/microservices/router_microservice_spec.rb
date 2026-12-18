@@ -168,6 +168,38 @@ module OpenC3
       sleep 0.1 # Allow threads to exit
     end
 
+    it "acks a telemetry packet its definition rejects with an error and keeps forwarding" do
+      rm = RouterMicroservice.new("DEFAULT__ROUTER__TEST_INT")
+      router = rm.instance_variable_get(:@interface)
+      allow(router).to receive(:connected?).and_return(true)
+      router.tlm_target_enabled["INST"] = true
+      bad_packet = double("bad_packet").as_null_object
+      allow(bad_packet).to receive(:buffer=).and_raise(VariableBitSizeError, "bad length")
+      good_packet = double("good_packet").as_null_object
+      allow(System.telemetry).to receive(:packet).with("INST", "HEALTH_STATUS").and_return(bad_packet, good_packet)
+      written = []
+      allow(router).to receive(:write) { |packet| written << packet }
+      handler = RouterTlmHandlerThread.new(router, double("tlm").as_null_object, db_shard: 1, scope: "DEFAULT")
+      results = []
+      allow(RouterTopic).to receive(:receive_telemetry) do |*_args, **kwargs, &block|
+        # rm's own handler thread (db_shard 0) also reads the stubbed topic
+        next unless kwargs[:db_shard] == 1
+
+        msg_id = "#{(Time.now.to_f * 1000).to_i}-0"
+        msg_hash = { 'target_name' => 'INST', 'packet_name' => 'HEALTH_STATUS', 'stored' => 'false', 'time' => '0', 'received_count' => '1', 'buffer' => "\x00" }
+        2.times { results << block.call("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS", msg_id, msg_hash, nil) }
+      end
+      capture_io do |stdout|
+        handler.run
+        expect(stdout.string).to include("TEST_INT: VariableBitSizeError : bad length")
+      end
+      expect(results[0]).to eql "bad length"
+      expect(results[1]).to eql 'SUCCESS'
+      expect(written).to eql [good_packet]
+      rm.shutdown
+      sleep 0.1 # Allow threads to exit
+    end
+
     it "clears only its own command topic on its db_shard when shut down" do
       rm = RouterMicroservice.new("DEFAULT__ROUTER__TEST_INT")
       router = rm.instance_variable_get(:@interface)

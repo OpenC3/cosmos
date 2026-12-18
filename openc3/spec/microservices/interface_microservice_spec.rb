@@ -675,17 +675,68 @@ module OpenC3
         allow(TelemetryTopic).to receive(:write_packet) { written += 1 }
 
         capture_io do |stdout|
-          Thread.new { im.run }
-          sleep 0.5 # Read a few packets
+          thread = Thread.new { im.run }
+          end_time = Time.now + 5
+          sleep 0.01 while written < 2 && Time.now < end_time # Packets after the bad ones are published
           expect(stdout.string).to include("INST_INT: Dropping packet of 1 bytes starting with: 00 due to VariableBitSizeError : bad length")
           # The backtrace is only logged for the first error of each class
           expect(stdout.string.scan("INST_INT: VariableBitSizeError : bad length").length).to eql 1
           expect(stdout.string).to_not include("Connection Lost")
           expect($disconnect_count).to eql 0
-          expect(calls).to be > 2
-          expect(written).to eql(calls - 2) # Packets after the bad ones are published
-          expect(im.instance_variable_get(:@count)).to eql(calls - 2)
           expect(InterfaceStatusModel.all(scope: "DEFAULT")["INST_INT"]["state"]).to eql "CONNECTED"
+          im.shutdown
+          thread.join(5)
+          expect(thread.alive?).to be false
+          # Compare the counters once the reader has stopped
+          expect(written).to be >= 2
+          expect(written).to eql(calls - 2)
+          expect(im.instance_variable_get(:@count)).to eql(calls - 2)
+        end
+      end
+
+      it "drops a packet the interface rejects while reading without disconnecting" do
+        im = InterfaceMicroservice.new("DEFAULT__INTERFACE__INST_INT")
+        interface = im.instance_variable_get(:@interface)
+        interface.reconnect_delay = 0.01
+        reads = 0
+        allow(interface).to receive(:read).and_wrap_original do |original|
+          reads += 1
+          # An MQTT topic or CmdResponseProtocol response sets the buffer while reading
+          raise VariableBitSizeError, "bad length" if reads <= 2
+
+          original.call
+        end
+        written = 0
+        allow(TelemetryTopic).to receive(:write_packet) { written += 1 }
+
+        capture_io do |stdout|
+          thread = Thread.new { im.run }
+          end_time = Time.now + 5
+          sleep 0.01 while written < 1 && Time.now < end_time
+          expect(stdout.string).to include("INST_INT: Dropping packet due to VariableBitSizeError : bad length")
+          expect(stdout.string.scan("INST_INT: VariableBitSizeError : bad length").length).to eql 1
+          expect(stdout.string).to_not include("Connection Lost")
+          expect($disconnect_count).to eql 0
+          expect(written).to be >= 1
+          im.shutdown
+          thread.join(5)
+        end
+      end
+
+      it "logs a packet error backtrace again after reconnecting" do
+        im = InterfaceMicroservice.new("DEFAULT__INTERFACE__INST_INT")
+        error = begin
+          raise VariableBitSizeError, "bad length"
+        rescue VariableBitSizeError => e
+          e
+        end
+        capture_io do |stdout|
+          2.times { im.handle_packet_error(nil, error) }
+          expect(stdout.string.scan("INST_INT: VariableBitSizeError : bad length").length).to eql 1
+          im.connect
+          im.handle_packet_error(nil, error)
+          expect(stdout.string.scan("INST_INT: VariableBitSizeError : bad length").length).to eql 2
+          expect(stdout.string.scan("INST_INT: Dropping packet due to VariableBitSizeError : bad length").length).to eql 3
           im.shutdown
         end
       end

@@ -285,7 +285,7 @@ class TestInterfaceMicroservice(unittest.TestCase):
             ),
         ):
             for stdout in capture_io():
-                self.start_microservice(im)
+                thread = self.start_microservice(im)
                 self.wait_for_output(
                     stdout,
                     "INST_INT: Dropping packet of 1 bytes starting with: 00 due to VariableBitSizeError('bad length')",
@@ -293,16 +293,69 @@ class TestInterfaceMicroservice(unittest.TestCase):
                 end_time = time.time() + 5
                 while len(written) < 2 and time.time() < end_time:
                     time.sleep(0.01)
+                output = stdout.getvalue()  # Before the shutdown's own disconnect
+                self.assertEqual(im.interface.disconnect_count, 0)
                 im.shutdown()
-                output = stdout.getvalue()
+                thread.join(5)
+                self.assertFalse(thread.is_alive())
                 # The traceback is only logged for the first error of each class
                 self.assertEqual(output.count("VariableBitSizeError: bad length"), 1)
                 self.assertNotIn("Connection Lost", output)
-                self.assertEqual(im.interface.disconnect_count, 1)  # Only the shutdown
-                # Packets after the bad ones are published and counted
+                # Packets after the bad ones are published and counted, compared
+                # once the reader has stopped
                 self.assertGreaterEqual(len(written), 2)
                 self.assertEqual(len(written), len(calls) - 2)
                 self.assertEqual(im.count, len(written))
+
+    def test_drops_a_packet_the_interface_rejects_while_reading_without_disconnecting(self):
+        im = InterfaceMicroservice("DEFAULT__INTERFACE__INST_INT")
+        im.interface.reconnect_delay = 0.1
+        original_read = im.interface.read
+        reads = []
+
+        def read():
+            reads.append(1)
+            # An MQTT topic or CmdResponseProtocol response sets the buffer while reading
+            if len(reads) <= 2:
+                raise VariableBitSizeError("bad length")
+            return original_read()
+
+        written = []
+        with (
+            patch.object(im.interface, "read", side_effect=read),
+            patch(
+                "openc3.microservices.interface_microservice.TelemetryTopic.write_packet",
+                side_effect=lambda packet, *args, **kwargs: written.append(packet),
+            ),
+        ):
+            for stdout in capture_io():
+                thread = self.start_microservice(im)
+                self.wait_for_output(stdout, "INST_INT: Dropping packet due to VariableBitSizeError('bad length')")
+                end_time = time.time() + 5
+                while len(written) < 1 and time.time() < end_time:
+                    time.sleep(0.01)
+                output = stdout.getvalue()  # Before the shutdown's own disconnect
+                self.assertEqual(im.interface.disconnect_count, 0)
+                im.shutdown()
+                thread.join(5)
+                self.assertEqual(output.count("VariableBitSizeError: bad length"), 1)
+                self.assertNotIn("Connection Lost", output)
+                self.assertGreaterEqual(len(written), 1)
+
+    def test_logs_a_packet_error_traceback_again_after_reconnecting(self):
+        im = InterfaceMicroservice("DEFAULT__INTERFACE__INST_INT")
+        self.addCleanup(im.shutdown)
+        error = self._raised(VariableBitSizeError("bad length"))
+        for stdout in capture_io():
+            im.handle_packet_error(None, error)
+            im.handle_packet_error(None, error)
+            self.assertEqual(stdout.getvalue().count("VariableBitSizeError: bad length"), 1)
+            im.connect()
+            im.handle_packet_error(None, error)
+            self.assertEqual(stdout.getvalue().count("VariableBitSizeError: bad length"), 2)
+            self.assertEqual(
+                stdout.getvalue().count("INST_INT: Dropping packet due to VariableBitSizeError('bad length')"), 3
+            )
 
     @staticmethod
     def _raised(error):
