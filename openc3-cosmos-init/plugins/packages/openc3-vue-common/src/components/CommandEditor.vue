@@ -177,6 +177,7 @@ export default {
     'command-changed',
     'build-cmd',
     'command-loaded',
+    'loading-changed',
     'params-changed',
     'update:showIgnoredParams',
   ],
@@ -245,6 +246,11 @@ export default {
     // for commands with many parameters and states
     paramValues() {
       this.$emit('params-changed')
+    },
+    // Lets a parent with its own send button (e.g. a queue dialog) disable it
+    // while the parameters load, as this editor does with its Send button
+    commandLoading(loading) {
+      this.$emit('loading-changed', loading)
     },
   },
   created() {
