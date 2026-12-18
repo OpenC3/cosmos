@@ -1801,7 +1801,11 @@ RSpec.describe StreamingApi, type: :model do
       data_sent = false
       allow(mock_conn).to receive(:exec) do |query|
         queries << query
-        if query.include?('min(PACKET_TIMESECONDS)')
+        if query.include?('SHOW COLUMNS')
+          rows = [["VALUE1", "FLOAT"]]
+          rows.define_singleton_method(:values) { self }
+          rows
+        elsif query.include?('min(PACKET_TIMESECONDS)')
           bounds_result
         elsif !data_sent
           data_sent = true
@@ -1880,8 +1884,11 @@ RSpec.describe StreamingApi, type: :model do
       mock_conn = instance_double(PG::Connection)
       allow(OpenC3::QuestDBClient).to receive(:connection).and_return(mock_conn)
       allow(mock_conn).to receive(:type_map_for_results).and_return(Object.new)
-      pg_data = [[["RECEIVED_TIMESECONDS", @file_start_time], ["VALUE1__A", 2.5]]]
-      pg_data.define_singleton_method(:ntuples) { 1 }
+      pg_data = [
+        [["RECEIVED_TIMESECONDS", @file_start_time], ["VALUE1__A", 2.5]],
+        [["RECEIVED_TIMESECONDS", @file_start_time + 60_000_000_000], ["VALUE1__A", nil]],
+      ]
+      pg_data.define_singleton_method(:ntuples) { 2 }
       queries = mock_received_queries(mock_conn, pg_data, [10, 20])
       allow(OpenC3::EphemeralStore.instance).to receive(:get_oldest_message).and_return(["#{@start_time.to_i - 100}000-0", { 'time' => (@start_time.to_i - 100) * 1_000_000_000 }])
 
@@ -1890,10 +1897,13 @@ RSpec.describe StreamingApi, type: :model do
         'start_time' => @file_start_time, 'end_time' => @file_start_time + 120_000_000_000 })
       sleep 1.5
 
-      expect(queries[1]).to start_with('SELECT CAST(RECEIVED_TIMESECONDS AS LONG) as RECEIVED_TIMESECONDS')
-      expect(queries[1]).to include('AND PACKET_TIMESECONDS >= 10 AND PACKET_TIMESECONDS <= 20 ORDER BY RECEIVED_TIMESECONDS) timestamp(RECEIVED_TIMESECONDS) SAMPLE BY 1m')
+      expect(queries[0]).to start_with('SHOW COLUMNS')
+      expect(queries[2]).to start_with('SELECT CAST(RECEIVED_TIMESECONDS AS LONG) as RECEIVED_TIMESECONDS')
+      expect(queries[2]).to include('CAST("VALUE1" AS DOUBLE) IN (')
+      expect(queries[2]).to include('AND PACKET_TIMESECONDS >= 10 AND PACKET_TIMESECONDS <= 20 ORDER BY RECEIVED_TIMESECONDS) timestamp(RECEIVED_TIMESECONDS) SAMPLE BY 1m')
       expect(@messages[0][0]['__time']).to eq(@file_start_time)
       expect(@messages[0][0][key]).to eq(2.5)
+      expect(@messages[0][1]).to include('__time' => @file_start_time + 60_000_000_000, key => nil)
     end
   end
 
