@@ -51,6 +51,21 @@ class TestPacket(unittest.TestCase):
             p.template = 1
 
 
+class Packed(unittest.TestCase):
+    def test_is_true_when_each_item_starts_where_the_one_before_it_ends(self):
+        p = Packet("tgt", "pkt")
+        p.append_item("LEN", 8, "UINT")
+        p.append_item("VALUE", 16, "UINT")
+        self.assertTrue(p.packed())
+
+    def test_is_false_when_an_item_after_a_zero_sized_item_doesnt_start_where_it_does(self):
+        p = Packet("tgt", "pkt")
+        p.append_item("LEN", 8, "UINT")
+        p.append_item("DATA", 0, "BLOCK")
+        p.define_item("TAIL", 24, 8, "UINT")
+        self.assertFalse(p.packed())
+
+
 class Buffer(unittest.TestCase):
     def setUp(self):
         mock_redis(self)

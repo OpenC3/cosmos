@@ -166,7 +166,8 @@ module OpenC3
       # Handle .xtce files
       extension = File.extname(filename).to_s.downcase
       if extension == ".xtce" or extension == ".xml"
-        target_name = XtceParser.process(@commands, @telemetry, @warnings, filename, process_target_name)
+        target_name = XtceParser.process(@commands, @telemetry, @warnings, filename, process_target_name, @limits_sets)
+        @limits_sets.uniq!
         # XtceParser adds packets straight into @commands / @telemetry without
         # going through finish_packet, so the ID lookup metadata finish_packet
         # builds has to be built here instead. Without it Telemetry#identify
