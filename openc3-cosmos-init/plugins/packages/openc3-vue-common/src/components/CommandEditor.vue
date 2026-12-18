@@ -108,6 +108,7 @@ import TargetPacketItemChooser from './TargetPacketItemChooser.vue'
 import CommandParameterEditor from './CommandParameterEditor.vue'
 import DetailsDialog from './DetailsDialog.vue'
 import { CmdUtilities } from '../util'
+import { checkRowsLoaded } from '../util/cmdUtilities'
 import {
   paramValueFromText,
   parseCmdTextLenient,
@@ -432,19 +433,14 @@ export default {
     triggerUpdateCmdParams() {
       this.updateCmdParams()
     },
+    // Throws while the parameters load (see checkRowsLoaded)
     getRows() {
+      checkRowsLoaded(this)
       return this.computedRows
     },
     getCmdString() {
+      checkRowsLoaded(this)
       let cmd = `${this.targetName} ${this.commandName}`
-      // The rows are empty while they load (see updateCmdParams), which would
-      // build the command without its parameters and skip the required check
-      if (this.commandLoading) {
-        throw new Error('Command parameters are still loading')
-      }
-      if (this.rowsCommand !== cmd) {
-        throw new Error(`Command parameters for ${cmd} did not load`)
-      }
       if (this.computedRows.length === 0) return cmd
       cmd += ' with'
       for (const row of this.computedRows) {
