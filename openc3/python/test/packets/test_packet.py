@@ -31,6 +31,7 @@ from openc3.conversions.received_time_seconds_conversion import (
 from openc3.packets.custom_limits import CustomLimits
 from openc3.packets.packet import Packet
 from openc3.packets.packet_item import PacketItem
+from openc3.packets.structure import VariableBitSizeError
 from openc3.processors.processor import Processor
 from openc3.utilities.logger import Logger
 from test.test_helper import *
@@ -74,6 +75,85 @@ class Buffer(unittest.TestCase):
         p = Packet("tgt", "pkt")
         p.buffer = b"\x00\x01\x02\x03"
         self.assertEqual(p.buffer, b"\x00\x01\x02\x03")
+
+    def test_raises_and_keeps_the_previous_buffer_when_a_variable_size_is_larger_than_the_buffer(self):
+        p = Packet("tgt", "pkt")
+        p.append_item("LENGTH", 32, "UINT")
+        item = p.append_item("DATA", 0, "BLOCK")
+        item.variable_bit_size = {
+            "length_item_name": "LENGTH",
+            "length_bits_per_count": 8,
+            "length_value_bit_offset": 0,
+        }
+        p.set_item(item)
+        p.append_item("TRAILER", 32, "UINT")
+        p.buffer = b"\x00\x00\x00\x02\x01\x02\xde\xad\xbe\xef"
+
+        with self.assertRaises(VariableBitSizeError):
+            p.buffer = b"\x00\x01\x00\x00\x03\x04\x11\x11\x11\x11"
+        self.assertEqual(p.read("LENGTH"), 2)
+        self.assertEqual(p.read("TRAILER"), 0xDEADBEEF)
+
+    def converted_length_packet(self):
+        p = Packet("tgt", "pkt")
+        length = p.append_item("LENGTH", 32, "UINT")
+        length.read_conversion = GenericConversion("value")
+        item = p.append_item("DATA", 0, "BLOCK")
+        item.variable_bit_size = {
+            "length_item_name": "LENGTH",
+            "length_bits_per_count": 8,
+            "length_value_bit_offset": 0,
+        }
+        p.set_item(item)
+        p.append_item("TRAILER", 32, "UINT")
+        return p
+
+    def test_keeps_the_previous_buffer_when_a_converted_length_is_larger_than_the_buffer(self):
+        p = self.converted_length_packet()
+        good_buffer = b"\x00\x00\x00\x02\x01\x02\xde\xad\xbe\xef"
+        p.buffer = good_buffer
+
+        bad_buffer = b"\x00\x01\x00\x00\x03\x04\x11\x11\x11\x11"
+        with self.assertRaises(VariableBitSizeError):
+            p.buffer = bad_buffer
+        self.assertEqual(p.buffer, good_buffer)
+        self.assertEqual(p.read("LENGTH"), 2)
+        self.assertEqual(p.read("TRAILER"), 0xDEADBEEF)
+
+        # The next good buffer is laid out with its own length
+        p.buffer = b"\x00\x00\x00\x01\x05\xca\xfe\xba\xbe"
+        self.assertEqual(p.read("DATA"), b"\x05")
+        self.assertEqual(p.read("TRAILER"), 0xCAFEBABE)
+
+    def test_lays_out_a_new_buffer_with_its_own_converted_length_after_the_old_one_was_read(self):
+        p = self.converted_length_packet()
+        p.buffer = b"\x00\x00\x00\x02\x01\x02\xde\xad\xbe\xef"
+        self.assertEqual(p.read("LENGTH"), 2)  # Caches the converted length
+
+        p.buffer = b"\x00\x00\x00\x01\x05\xca\xfe\xba\xbe"
+        self.assertEqual(p.read("DATA"), b"\x05")
+        self.assertEqual(p.read("TRAILER"), 0xCAFEBABE)
+
+    def test_raises_and_unsets_the_buffer_when_the_previous_buffer_cant_be_restored(self):
+        p = Packet("tgt", "pkt")
+        p.append_item("LENGTH", 32, "UINT")
+        item = p.append_item("DATA", 0, "BLOCK")
+        item.variable_bit_size = {
+            "length_item_name": "LENGTH",
+            "length_bits_per_count": 8,
+            "length_value_bit_offset": 0,
+        }
+        p.set_item(item)
+        p.append_item("TRAILER", 32, "UINT")
+        for _stdout in capture_io():
+            # Too short to hold LENGTH, which is logged and kept
+            p.buffer = b"\x00\x01"
+        self.assertEqual(p.buffer_no_copy(), b"\x00\x01")
+
+        with self.assertRaises(VariableBitSizeError):
+            p.buffer = b"\x00\x01\x00\x00\x03\x04\x11\x11\x11\x11"
+        self.assertEqual(p.get_item("TRAILER").bit_offset, 32)
+        self.assertNotIn(b"\x03\x04", p.buffer_no_copy())
 
     def test_complains_if_the_given_buffer_is_too_big(self):
         for stdout in capture_io():

@@ -20,6 +20,7 @@ from openc3.interfaces.protocols.cmd_response_protocol import CmdResponseProtoco
 from openc3.interfaces.stream_interface import StreamInterface
 from openc3.packets.packet import Packet
 from openc3.packets.packet_config import PacketConfig
+from openc3.packets.structure import VariableBitSizeError
 from openc3.packets.telemetry import Telemetry
 from openc3.streams.stream import Stream
 from test.test_helper import *
@@ -27,7 +28,7 @@ from test.test_helper import *
 
 class TestCmdResponseProtocol(unittest.TestCase):
     write_buffer = ""
-    read_buffer = ""
+    read_buffer: str | bytes = ""
 
     class CmdResponseStream(Stream):
         def connect(self):
@@ -183,6 +184,47 @@ class TestCmdResponseProtocol(unittest.TestCase):
         time.sleep(0.003)
         self.assertEqual(TestCmdResponseProtocol.write_buffer, b"SOUR:VOLT 11, (@1)")
         self.assertEqual(self.read_result.read("VOLTAGE"), (10))
+
+    @patch("openc3.interfaces.protocols.cmd_response_protocol.System")
+    def test_releases_a_write_with_no_response_timeout_when_its_response_is_rejected(self, mock_system):
+        response = Packet("TGT", "READ_VOLTAGE")
+        response.append_item("LENGTH", 32, "UINT")
+        item = response.append_item("DATA", 0, "BLOCK")
+        item.variable_bit_size = {
+            "length_item_name": "LENGTH",
+            "length_bits_per_count": 8,
+            "length_value_bit_offset": 0,
+        }
+        response.set_item(item)
+        mock_system.telemetry.packet.return_value = response
+
+        self.interface.stream = self.CmdResponseStream()
+        # No response timeout so the write waits until a response arrives
+        self.interface.add_protocol(CmdResponseProtocol, [None], "READ_WRITE")
+        protocol = self.interface.read_protocols[0]
+        self.interface.target_names = ["TGT"]
+        packet = Packet("TGT", "CMD")
+        packet.template = b"GO"
+        packet.response = ["TGT", "READ_VOLTAGE"]
+        packet.restore_defaults()
+        # LENGTH claims 65536 bytes of DATA but only 2 follow
+        TestCmdResponseProtocol.read_buffer = b"\x00\x01\x00\x00\x03\x04"
+        self.interface.connect()
+        write_thread = threading.Thread(target=self.interface.write, args=(packet,))
+        write_thread.start()
+        try:
+            deadline = time.time() + 5
+            while protocol.response_packet is None and time.time() < deadline:
+                time.sleep(0.01)
+            with self.assertRaises(VariableBitSizeError):
+                self.interface.read()
+            write_thread.join(5)
+            self.assertFalse(write_thread.is_alive())
+            self.assertEqual(TestCmdResponseProtocol.write_buffer, b"GO")
+        finally:
+            # Without the fix the write never returns, so disconnect to release it
+            self.interface.disconnect()
+            write_thread.join(5)
 
     def test_write_details_returns_correct_information(self):
         self.interface.add_protocol(CmdResponseProtocol, [0.5, 0.02, True], "READ_WRITE")

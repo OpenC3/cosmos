@@ -31,6 +31,7 @@ require 'openc3/topics/command_decom_topic'
 require 'openc3/topics/interface_topic'
 require 'openc3/topics/router_topic'
 require 'openc3/interfaces/interface'
+require 'openc3/packets/structure'
 
 begin
   require 'openc3-enterprise/models/critical_cmd_model'
@@ -597,9 +598,10 @@ module OpenC3
             packet.stored = ConfigParser.handle_true_false(msg_hash["stored"])
             packet.received_time = Time.from_nsec_from_epoch(msg_hash["time"].to_i)
             packet.received_count = msg_hash["received_count"].to_i
-            packet.buffer = msg_hash["buffer"]
 
             begin
+              # Setting the buffer raises if the packet definition rejects it
+              packet.buffer = msg_hash["buffer"]
               @router.write(packet)
               RouterStatusModel.set(@router.as_json(), queued: true, scope: @scope)
               next 'SUCCESS'
@@ -686,6 +688,7 @@ module OpenC3
       @cancel_thread = false
       @connection_failed_messages = []
       @connection_lost_messages = []
+      @packet_error_classes = []
       if @interface_or_router == 'INTERFACE'
         @handler_thread = InterfaceCmdHandlerThread.new(@interface, self, logger: @logger, metric: @metric, lag_monitor: topic_lag_monitor, db_shard: @db_shard, scope: @scope)
       else
@@ -798,12 +801,15 @@ module OpenC3
               begin
                 packet = @interface.read
                 if packet
-                  handle_packet(packet)
-                  @count += 1
-                  if @interface_or_router == 'INTERFACE'
-                    @metric.set(name: 'interface_tlm_total', value: @count, type: 'counter')
-                  else
-                    @metric.set(name: 'router_cmd_total', value: @count, type: 'counter')
+                  # A packet that can't be processed is dropped. Only a failed read
+                  # means the connection was lost.
+                  if process_packet(packet)
+                    @count += 1
+                    if @interface_or_router == 'INTERFACE'
+                      @metric.set(name: 'interface_tlm_total', value: @count, type: 'counter')
+                    else
+                      @metric.set(name: 'router_cmd_total', value: @count, type: 'counter')
+                    end
                   end
                   set_read_queue_bytes_metric()
                 else
@@ -811,6 +817,11 @@ module OpenC3
                   handle_connection_lost()
                   break if @cancel_thread
                 end
+              rescue VariableBitSizeError => e
+                # The interface set the buffer of a packet whose definition rejects
+                # it (MQTT topics and CmdResponseProtocol responses do this while
+                # reading). Drop the packet and keep the connection.
+                handle_packet_error(nil, e)
               rescue Exception => e
                 handle_connection_lost(e)
                 break if @cancel_thread
@@ -849,6 +860,40 @@ module OpenC3
       else
         @metric.set(name: 'router_read_queue_bytes', value: @interface.read_queue_bytes, type: 'gauge',
                     unit: 'bytes', help: 'Bytes buffered on the router read queue waiting to be processed')
+      end
+    end
+
+    # Handle a packet read from the interface, dropping it if it can't be processed
+    #
+    # @param packet [Packet] The packet read from the interface
+    # @return [Boolean] Whether the packet was handled
+    def process_packet(packet)
+      handle_packet(packet)
+      true
+    rescue StandardError => e
+      handle_packet_error(packet, e)
+      false
+    end
+
+    # Log a packet that couldn't be processed. The backtrace is logged the
+    # first time each error class is seen on a connection so a stream of bad
+    # packets doesn't flood the log with them.
+    #
+    # @param packet [Packet|nil] The packet that couldn't be processed, or nil
+    #   if the interface raised the error while reading it
+    # @param err [StandardError] The error raised while processing it
+    def handle_packet_error(packet, err)
+      @error = err
+      if packet
+        buffer = packet.buffer(false)
+        prefix = buffer[0, UNKNOWN_BYTES_TO_PRINT].each_byte.map { |byte| sprintf("%02X", byte) }.join()
+        @logger.error "#{@interface.name}: Dropping packet of #{buffer.length} bytes starting with: #{prefix} due to #{err.formatted(false, false)}"
+      else
+        @logger.error "#{@interface.name}: Dropping packet due to #{err.formatted(false, false)}"
+      end
+      unless @packet_error_classes.include?(err.class)
+        @logger.error "#{@interface.name}: #{err.formatted}"
+        @packet_error_classes << err.class
       end
     end
 
@@ -1007,6 +1052,8 @@ module OpenC3
         raise e
       end
       @interface.state = 'CONNECTED'
+      # Log the backtrace of the first packet error of each class again on this connection
+      @packet_error_classes = []
       if @interface_or_router == 'INTERFACE'
         InterfaceStatusModel.set(@interface.as_json(), queued: true, scope: @scope)
       else

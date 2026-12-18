@@ -21,6 +21,12 @@ require 'openc3/ext/packet' if RUBY_ENGINE == 'ruby' and !ENV['OPENC3_NO_EXT']
 require 'openc3/utilities/env_helper'
 
 module OpenC3
+  # Raised when a buffer's VARIABLE_BIT_SIZE length field claims more data
+  # than the buffer holds. The structure keeps its previous buffer and item
+  # offsets, so the bad buffer can be dropped. Subclasses ArgumentError,
+  # which this error was before it had its own class.
+  class VariableBitSizeError < ArgumentError; end
+
   # Maintains knowledge of a raw binary structure. Uses structure_item to
   # create individual structure items which are read and written by
   # binary_accessor.
@@ -622,7 +628,7 @@ module OpenC3
             available_bit_size = (@buffer.length * 8) - item.bit_offset
             if total_bit_size < 0 ||
                (!@short_buffer_allowed && (available_bit_size < 0 || total_bit_size > available_bit_size))
-              raise ArgumentError, "Variable bit size #{total_bit_size} for item #{item.name} exceeds the #{[available_bit_size, 0].max} bits available in the buffer"
+              raise VariableBitSizeError, "Variable bit size #{total_bit_size} for item #{item.name} exceeds the #{[available_bit_size, 0].max} bits available in the buffer"
             end
             return total_bit_size
           end
@@ -673,9 +679,33 @@ module OpenC3
       end
     end
 
+    # Put back a previous buffer and recalculate the item offsets for it
+    #
+    # @param previous_buffer [String|nil] The buffer to restore, or nil for no buffer
+    def restore_buffer(previous_buffer)
+      @buffer = previous_buffer
+      begin
+        if @buffer
+          recalculate_bit_offsets()
+          return
+        end
+      rescue StandardError
+        # The previous buffer can't be laid out either (it was short or was
+        # changed in place), so fall back to an unset buffer
+        @buffer = nil
+      end
+      # With no buffer every item is back at its defined offset
+      @sorted_items.each do |item|
+        next if item.parent_item
+
+        item.bit_offset = item.original_bit_offset if item.original_bit_offset >= 0
+      end
+    end
+
     def internal_buffer_equals(buffer)
       raise ArgumentError, "Buffer class is #{buffer.class} but must be String" unless String === buffer
 
+      previous_buffer = @buffer
       if buffer.frozen?
         @buffer = buffer
       else
@@ -685,7 +715,15 @@ module OpenC3
         @buffer.force_encoding(@accessor.enforce_encoding)
       end
       if not @fixed_size
-        recalculate_bit_offsets()
+        begin
+          recalculate_bit_offsets()
+        rescue VariableBitSizeError => e
+          # The offsets were updated partway through, so put back the previous
+          # buffer and its offsets rather than leave items pointing at the
+          # wrong data
+          restore_buffer(previous_buffer)
+          raise e
+        end
       end
       if @accessor.enforce_length
         if @buffer.length != @defined_length

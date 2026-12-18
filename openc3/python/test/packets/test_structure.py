@@ -13,7 +13,7 @@ import struct
 import unittest
 from unittest.mock import *
 
-from openc3.packets.structure import Structure
+from openc3.packets.structure import Structure, VariableBitSizeError
 from openc3.packets.structure_item import StructureItem
 
 
@@ -1294,6 +1294,54 @@ class TestStructureShortBufferAllowed(unittest.TestCase):
             "Variable bit size 2147483616 for item DATA exceeds the 32 bits available in the buffer",
         ):
             s.buffer = struct.pack(">II", 268435452, 0)
+
+    def block_structure(self):
+        s = Structure("BIG_ENDIAN")
+        s.append_item("LENGTH", 32, "UINT")
+        item = s.append_item("DATA", 0, "BLOCK")
+        item.variable_bit_size = {
+            "length_item_name": "LENGTH",
+            "length_bits_per_count": 8,
+            "length_value_bit_offset": 0,
+        }
+        s.set_item(item)
+        s.append_item("TRAILER", 32, "UINT")
+        return s
+
+    def test_keeps_the_previous_buffer_and_offsets_when_a_length_is_larger_than_the_buffer(self):
+        s = self.block_structure()
+        good_buffer = struct.pack(">I", 2) + b"\x01\x02" + struct.pack(">I", 0xDEADBEEF)
+        s.buffer = good_buffer
+        self.assertEqual(s.get_item("TRAILER").bit_offset, 48)
+
+        bad_buffer = struct.pack(">I", 65536) + b"\x03\x04" + struct.pack(">I", 0x11111111)
+        with self.assertRaisesRegex(
+            VariableBitSizeError, "Variable bit size 524288 for item DATA exceeds the 48 bits available"
+        ):
+            s.buffer = bad_buffer
+        self.assertEqual(s.buffer, good_buffer)
+        self.assertEqual(s.read("LENGTH"), 2)
+        self.assertEqual(s.read("DATA"), b"\x01\x02")
+        self.assertEqual(s.get_item("TRAILER").bit_offset, 48)
+        self.assertEqual(s.read("TRAILER"), 0xDEADBEEF)
+
+        # The next good buffer is processed normally
+        s.buffer = struct.pack(">I", 1) + b"\x05" + struct.pack(">I", 0xCAFEBABE)
+        self.assertEqual(s.read("DATA"), b"\x05")
+        self.assertEqual(s.get_item("TRAILER").bit_offset, 40)
+        self.assertEqual(s.read("TRAILER"), 0xCAFEBABE)
+
+    def test_returns_to_the_defined_offsets_when_a_length_is_larger_than_the_first_buffer(self):
+        s = self.block_structure()
+        bad_buffer = struct.pack(">I", 65536) + b"\x03\x04" + struct.pack(">I", 0x11111111)
+        with self.assertRaises(VariableBitSizeError):
+            s.buffer = bad_buffer
+        self.assertEqual(s.get_item("TRAILER").bit_offset, 32)
+        self.assertEqual(s.read("LENGTH"), 0)
+
+    def test_variable_bit_size_error_subclasses_value_error(self):
+        # Existing code that catches ValueError still catches it
+        self.assertTrue(issubclass(VariableBitSizeError, ValueError))
 
     def test_returns_none_for_a_variable_size_outside_the_buffer(self):
         s = self.variable_bit_size_structure(True)

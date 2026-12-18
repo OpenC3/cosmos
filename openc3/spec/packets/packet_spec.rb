@@ -92,6 +92,75 @@ module OpenC3
         end
       end
 
+      it "raises and keeps the previous buffer when a variable size is larger than the buffer" do
+        p = Packet.new("tgt", "pkt")
+        p.append_item("LENGTH", 32, :UINT)
+        item = p.append_item("DATA", 0, :BLOCK)
+        item.variable_bit_size = { 'length_item_name' => 'LENGTH', 'length_bits_per_count' => 8, 'length_value_bit_offset' => 0 }
+        p.set_item(item)
+        p.append_item("TRAILER", 32, :UINT)
+        p.buffer = [2].pack("N") + "\x01\x02" + [0xDEADBEEF].pack("N")
+
+        expect { p.buffer = [65536].pack("N") + "\x03\x04" + [0x11111111].pack("N") }.to raise_error(VariableBitSizeError)
+        expect(p.read("LENGTH")).to eql 2
+        expect(p.read("TRAILER")).to eql 0xDEADBEEF
+      end
+
+      def converted_length_packet
+        p = Packet.new("tgt", "pkt")
+        length = p.append_item("LENGTH", 32, :UINT)
+        length.read_conversion = GenericConversion.new("value")
+        item = p.append_item("DATA", 0, :BLOCK)
+        item.variable_bit_size = { 'length_item_name' => 'LENGTH', 'length_bits_per_count' => 8, 'length_value_bit_offset' => 0 }
+        p.set_item(item)
+        p.append_item("TRAILER", 32, :UINT)
+        p
+      end
+
+      it "keeps the previous buffer when a converted length is larger than the buffer" do
+        p = converted_length_packet()
+        good_buffer = [2].pack("N") + "\x01\x02" + [0xDEADBEEF].pack("N")
+        p.buffer = good_buffer
+
+        expect { p.buffer = [65536].pack("N") + "\x03\x04" + [0x11111111].pack("N") }.to raise_error(VariableBitSizeError)
+        expect(p.buffer).to eql good_buffer
+        expect(p.read("LENGTH")).to eql 2
+        expect(p.read("TRAILER")).to eql 0xDEADBEEF
+
+        # The next good buffer is laid out with its own length
+        p.buffer = [1].pack("N") + "\x05" + [0xCAFEBABE].pack("N")
+        expect(p.read("DATA")).to eql "\x05"
+        expect(p.read("TRAILER")).to eql 0xCAFEBABE
+      end
+
+      it "lays out a new buffer with its own converted length after the old one was read" do
+        p = converted_length_packet()
+        p.buffer = [2].pack("N") + "\x01\x02" + [0xDEADBEEF].pack("N")
+        expect(p.read("LENGTH")).to eql 2 # Caches the converted length
+
+        p.buffer = [1].pack("N") + "\x05" + [0xCAFEBABE].pack("N")
+        expect(p.read("DATA")).to eql "\x05"
+        expect(p.read("TRAILER")).to eql 0xCAFEBABE
+      end
+
+      it "raises and unsets the buffer when the previous buffer can't be restored" do
+        p = Packet.new("tgt", "pkt")
+        p.append_item("LENGTH", 32, :UINT)
+        item = p.append_item("DATA", 0, :BLOCK)
+        item.variable_bit_size = { 'length_item_name' => 'LENGTH', 'length_bits_per_count' => 8, 'length_value_bit_offset' => 0 }
+        p.set_item(item)
+        p.append_item("TRAILER", 32, :UINT)
+        capture_io do |_stdout|
+          # Too short to hold LENGTH, which is logged and kept
+          p.buffer = "\x00\x01"
+        end
+        expect(p.buffer(false)).to eql "\x00\x01"
+
+        expect { p.buffer = [65536].pack("N") + "\x03\x04" + [0x11111111].pack("N") }.to raise_error(VariableBitSizeError)
+        expect(p.get_item("TRAILER").bit_offset).to eql 32
+        expect(p.buffer(false)).to_not include("\x03\x04")
+      end
+
       it "does not complain if array with size 0" do
         capture_io do |stdout|
           p = Packet.new("tgt", "pkt")
