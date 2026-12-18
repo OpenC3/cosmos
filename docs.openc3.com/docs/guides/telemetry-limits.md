@@ -129,7 +129,7 @@ One set is active per scope. To switch between `DEFAULT` and `TVAC`, use [File �
 The Demo's `TVAC_HIGH_ONLY` reads `TEMP3` and defines just one set, with a yellow high threshold of 30 °C and a red high threshold of 40 °C. In COSMOS 7.6.0 and earlier, put `DEFAULT` first and supply numeric values in all four red and yellow positions.
 
 ## Change state colors with a limits set
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.7.0</span>
 
 An item with [`STATE`](../configuration/telemetry#state) values has no thresholds. Each state's color is the limits state COSMOS reports while the item reads that state: `GREEN`, `YELLOW`, `RED`, or `BLUE`. A state without a color has no limits state. The colors on the `STATE` lines are the item's `DEFAULT` colors.
 
@@ -164,7 +164,7 @@ APPEND_ITEM GROUND2STATUS 8 UINT "Ground station #2 status"
 ```
 
 ## Decide the state with custom code
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.7.0</span>
 
 When thresholds can't express the rule, such as how fast a temperature rises, decide the limits state with a Ruby or Python class. In place of the threshold values, give `LIMITS` the keyword `CUSTOM`, the class's filename, and its parameters. The Demo's `TEMP4` keeps numeric `DEFAULT` limits and uses `TempRiseLimits` in `TVAC`. It goes yellow after a 1.5 °C rise and red after a 2.0 °C rise within 60 seconds.
 

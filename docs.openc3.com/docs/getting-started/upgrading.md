@@ -58,14 +58,14 @@ You can also manually download the [`openc3_upgrade.sh`](https://github.com/Open
 For step by step instructions see our [COSMOS Upgrade](https://youtu.be/Z3o1RACKE74?si=ngoo9tmrmB2O2OgC) video on our [YouTube Channel](https://www.youtube.com/@openc3).
 :::
 
-:::warning[Enterprise: one-time step when upgrading from before _Coming Soon_]
-Upgrade scripts before _Coming Soon_ fetch Enterprise releases from a private GitHub repository instead of `repos.openc3.com`, so `git fetch cosmos` fails. This applies to Enterprise projects and to Core projects [upgrading to Enterprise](#upgrading-from-cosmos-core-to-cosmos-enterprise). Run this once in your project, then upgrade as usual:
+:::warning[Enterprise: one-time step when upgrading from before 7.7.0]
+Upgrade scripts before 7.7.0 fetch Enterprise releases from a private GitHub repository instead of `repos.openc3.com`, so `git fetch cosmos` fails. This applies to Enterprise projects and to Core projects [upgrading to Enterprise](#upgrading-from-cosmos-core-to-cosmos-enterprise). Run this once in your project, then upgrade as usual:
 
 ```sh
 git config url.https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git.insteadOf https://github.com/OpenC3/cosmos-enterprise-project.git
 ```
 
-The upgrade then fetches from `repos.openc3.com` and switches the `cosmos` remote to it, so later upgrades need nothing extra. From _Coming Soon_ the upgrade script keeps a `cosmos` remote you set yourself, such as a mirror, unless it is the official URL of the other edition. Upgrading from Core to Enterprise replaces it with `repos.openc3.com`, since a Core remote serves Core releases with the same tag names.
+The upgrade then fetches from `repos.openc3.com` and switches the `cosmos` remote to it, so later upgrades need nothing extra. From 7.7.0 the upgrade script keeps a `cosmos` remote you set yourself, such as a mirror, unless it is the official URL of the other edition. Upgrading from Core to Enterprise replaces it with `repos.openc3.com`, since a Core remote serves Core releases with the same tag names.
 
 To fetch Enterprise from your own mirror instead, skip the command above: `insteadOf` rules don't chain, so the old URL would still go to `repos.openc3.com`. Replace `MIRROR_URL` with your mirror's URL and run both of these, which send the old GitHub URL and `repos.openc3.com` to your mirror:
 
@@ -204,7 +204,7 @@ git commit -m "Upgrade to vX.Y.Z"
 
 6. Upgrade to Enterprise (assumes PAT has been created)
 
-If your Core project is on a version before _Coming Soon_, its upgrade script fetches Enterprise releases from a private GitHub repository, so first run the [one-time step](#cosmos-upgrades) above (or the mirror rules, if you use a mirror):
+If your Core project is on a version before 7.7.0, its upgrade script fetches Enterprise releases from a private GitHub repository, so first run the [one-time step](#cosmos-upgrades) above (or the mirror rules, if you use a mirror):
 
 ```sh
 git config url.https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git.insteadOf https://github.com/OpenC3/cosmos-enterprise-project.git
