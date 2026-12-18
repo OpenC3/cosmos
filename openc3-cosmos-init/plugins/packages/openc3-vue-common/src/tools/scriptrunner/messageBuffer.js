@@ -42,14 +42,19 @@ export function loadMessageBufferSize(storage = globalThis.localStorage) {
 }
 
 // Saves the clamped size and returns it, or returns null and saves nothing if
-// the value isn't a number.
+// the value isn't a number. If the browser refuses the write (storage full or
+// blocked), the size is still returned so it applies to this session.
 export function saveMessageBufferSize(
   value,
   storage = globalThis.localStorage,
 ) {
   const size = clampMessageBufferSize(value)
   if (size !== null) {
-    storage?.setItem(MESSAGE_BUFFER_KEY, String(size))
+    try {
+      storage?.setItem(MESSAGE_BUFFER_KEY, String(size))
+    } catch {
+      // Not saved, so the next visit uses the default or the old size
+    }
   }
   return size
 }

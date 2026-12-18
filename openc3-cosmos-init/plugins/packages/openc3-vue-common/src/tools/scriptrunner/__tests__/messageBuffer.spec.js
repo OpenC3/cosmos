@@ -95,4 +95,14 @@ describe('saveMessageBufferSize', () => {
     expect(saveMessageBufferSize('abc', storage)).toBeNull()
     expect(storage.items[MESSAGE_BUFFER_KEY]).toBe('3000')
   })
+
+  it('returns the size when storage refuses the write', () => {
+    const storage = {
+      getItem: () => null,
+      setItem: () => {
+        throw new DOMException('full', 'QuotaExceededError')
+      },
+    }
+    expect(saveMessageBufferSize('5000', storage)).toBe(5000)
+  })
 })

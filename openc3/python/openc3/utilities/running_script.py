@@ -902,7 +902,17 @@ class RunningScript:
                 "Cannot goto unless script is running, paused, breakpoint, or in error state."
             )
 
-    def scriptrunner_puts(self, string, color="BLACK"):
+    def scriptrunner_puts(self, string: str, color: str = "BLACK") -> None:
+        """Write a timestamped Script Runner status line to the script's output.
+
+        The line goes to the real stdout and to clients watching the script.
+        While output is being captured it is also written to the message log
+        and flushed right away, so the log file on disk stays current.
+
+        Args:
+            string: The text of the line, without the timestamp prefix
+            color: Color the browser shows the line in
+        """
         line_to_write = (
             cdatetime.now(timezone.utc).strftime(RunningScript.STRFTIME_FORMAT) + " (SCRIPTRUNNER): " + string
         )
@@ -926,7 +936,20 @@ class RunningScript:
             return json.loads(breakpoints)
         return []
 
-    def handle_output_io(self, filename=None, line_number=None):
+    def handle_output_io(self, filename: str | None = None, line_number: int | None = None) -> None:
+        """Publish captured script output and write it to the message log.
+
+        Does nothing until the captured output ends in a newline. Each line is
+        prefixed with a timestamp and the file and line it came from. The lines
+        are written to the message log and flushed right away, so the log file
+        on disk stays current while the script is paused or waiting.
+
+        Args:
+            filename: Script file the output came from. Defaults to the
+                script's current file.
+            line_number: Line the output came from. Defaults to the script's
+                current line.
+        """
         if not filename:
             filename = self.script_status.current_filename
         if not line_number:
