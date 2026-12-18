@@ -66,5 +66,51 @@ module OpenC3
         ss.disconnect
       end
     end
+
+    # Linux never reports EISCONN on the first check after a connect completes,
+    # so these stub the sequence macOS produces: in progress, then EISCONN.
+    describe "connect when the check reports EISCONN" do
+      def stub_eisconn(stream)
+        socket = stream.write_socket
+        calls = 0
+        allow(socket).to receive(:connect_nonblock) do
+          calls += 1
+          raise IO::EINPROGRESSWaitWritable if calls == 1
+
+          raise Errno::EISCONN
+        end
+        allow(IO).to receive(:select).and_return([nil, [socket], nil])
+        socket
+      end
+
+      def so_error(value)
+        Socket::Option.int(:INET, :SOCKET, :ERROR, value)
+      end
+
+      it "connects when SO_ERROR is 0" do
+        ss = TcpipClientStream.new('localhost', 8888, 8888, 10.0, nil)
+        socket = stub_eisconn(ss)
+        allow(socket).to receive(:getsockopt).with(Socket::SOL_SOCKET, Socket::SO_ERROR).and_return(so_error(0))
+        ss.connect
+        expect(ss.connected?).to be true
+        ss.disconnect
+      end
+
+      it "raises the SO_ERROR error when the connect failed" do
+        ss = TcpipClientStream.new('localhost', 8888, 8888, 10.0, nil)
+        socket = stub_eisconn(ss)
+        allow(socket).to receive(:getsockopt).with(Socket::SOL_SOCKET, Socket::SO_ERROR).and_return(so_error(Errno::ECONNREFUSED::Errno))
+        expect { ss.connect }.to raise_error(Errno::ECONNREFUSED)
+        expect(ss.connected?).to be false
+      end
+
+      it "raises Connect canceled if the socket closes before SO_ERROR is read" do
+        ss = TcpipClientStream.new('localhost', 8888, 8888, 10.0, nil)
+        socket = stub_eisconn(ss)
+        allow(socket).to receive(:getsockopt).and_raise(IOError)
+        expect { ss.connect }.to raise_error("Connect canceled")
+        expect(ss.connected?).to be false
+      end
+    end
   end
 end
