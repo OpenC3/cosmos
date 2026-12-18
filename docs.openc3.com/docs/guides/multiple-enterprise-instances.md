@@ -123,7 +123,7 @@ Keycloak is now shared by every installation, so plan for it to be highly availa
 ### Point Each COSMOS Installation at the Shared Keycloak
 
 :::note
-These steps are for COSMOS Enterprise _Coming Soon_ and later, where Grafana reads its Keycloak settings from the same environment variables as the rest of COSMOS. In earlier versions, also change the Keycloak URLs and `client_secret` in `openc3-enterprise-grafana/grafana.ini`.
+These steps are for COSMOS Enterprise 7.7.0 and later, where Grafana reads its Keycloak settings from the same environment variables as the rest of COSMOS. In earlier versions, also change the Keycloak URLs and `client_secret` in `openc3-enterprise-grafana/grafana.ini`.
 :::
 
 Each installation needs to know the Keycloak URL that browsers use, the Keycloak URL that the COSMOS containers and Grafana use, the realm, the client ID, and the `grafana` client secret. Usually both URLs are the shared Keycloak's public URL. They differ only if the containers have to reach Keycloak through a different address than browsers do.

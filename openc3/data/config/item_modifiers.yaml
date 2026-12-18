@@ -311,7 +311,7 @@ LIMITS_STATE:
       LIMITS THRUSTER_MANEUVER 1 ENABLED
         LIMITS_STATE STANDBY YELLOW
         LIMITS_STATE MVT_BURN GREEN
-  since: _Coming Soon_
+  since: 7.7.0
   parameters:
     - name: State Name
       required: true
