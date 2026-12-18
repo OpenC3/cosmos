@@ -206,7 +206,12 @@ export default {
       return `${this.header}\nReceived Time: ${this.receivedTime}\nCount: ${this.receivedCount}\n${this.formattedData}`
     },
     copyRawData: function () {
-      navigator.clipboard.writeText(this.buildRawData())
+      navigator.clipboard.writeText(this.buildRawData()).catch((error) => {
+        this.$notify.serious({
+          title: 'Unable to copy to clipboard',
+          body: error.message,
+        })
+      })
     },
     downloadRawData: function () {
       const blob = new Blob([this.buildRawData()], {

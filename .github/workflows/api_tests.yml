@@ -50,7 +50,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -59,7 +59,7 @@ jobs:
         # with:
         #   fetch-depth: 0 # all history for all branches and tags
       - name: Set up Ruby ${{ matrix.ruby-version }}
-        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: ${{ matrix.ruby-version }}
           bundler-cache: true # runs 'bundle install' and caches installed gems automatically
@@ -67,6 +67,10 @@ jobs:
       - name: Build OpenC3
         run: bundle install; bundle exec rake build
         working-directory: openc3
+        env:
+          # Install exactly what openc3/Gemfile.lock pins and fail if it is
+          # stale; the env var replaces the deprecated --frozen flag
+          BUNDLE_FROZEN: "true"
       - name: Run cmd-tlm-api tests
         run: bundle exec rspec
         working-directory: openc3-cosmos-cmd-tlm-api
@@ -94,7 +98,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -103,7 +107,7 @@ jobs:
         # with:
         #   fetch-depth: 0
       - name: Set up Ruby ${{ matrix.ruby-version }}
-        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: ${{ matrix.ruby-version }}
           bundler-cache: true # runs 'bundle install' and caches installed gems automatically
@@ -111,6 +115,10 @@ jobs:
       - name: Build OpenC3
         run: bundle install; bundle exec rake build
         working-directory: openc3
+        env:
+          # Install exactly what openc3/Gemfile.lock pins and fail if it is
+          # stale; the env var replaces the deprecated --frozen flag
+          BUNDLE_FROZEN: "true"
       - name: Run script-runner-api tests
         run: bundle exec rspec
         working-directory: openc3-cosmos-script-runner-api
@@ -136,7 +144,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -151,8 +159,8 @@ jobs:
           cache-suffix: ${{ matrix.python-version }}
       - name: Run unit tests
         run: |
-          uv run --frozen coverage run -m pytest ../../openc3-cosmos-script-runner-api/test/
-          uv run --frozen coverage xml -i
+          uv run --no-sync --no-build coverage run -m pytest ../../openc3-cosmos-script-runner-api/test/
+          uv run --no-sync --no-build coverage xml -i
         working-directory: openc3/python
       - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:

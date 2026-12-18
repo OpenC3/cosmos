@@ -35,16 +35,32 @@ jobs:
       contents: read
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: codespell-project/actions-codespell@8f01853be192eb0f849a5c7d721450e7a467c579 # v2.2
+      # Run codespell with uv rather than codespell-project/actions-codespell.
+      # That action is a Docker container action whose image is built from
+      # python:3.13-alpine on every run, so each run pulls from Docker Hub and
+      # fails when Docker Hub rate limits the runner's shared IP (429 on
+      # auth.docker.io), which has nothing to do with the code being checked.
+      - name: Setup uv
+        uses: ./.github/actions/setup-uv-python
         with:
-          # Skip generated code as well as cstol_converter which has false
-          # positives on ADN and Adn. *.xsd covers vendored third party schemas
-          # (e.g. the OMG XTCE schemas) which must stay byte for byte identical
-          # to the published versions, typos included.
-          skip: "*.map,*.min.js,*.pem,*.bin,*.xsd,pnpm-lock.yaml,cstol_converter,vue.global*,vuetify-labs*"
-          ignore_words_file: .whitelist
+          sync: "false"
+
+      # The matcher is the action's own (codespell-problem-matcher/), so typos
+      # still show up as inline annotations on the PR.
+      # Skip generated code as well as cstol_converter which has false
+      # positives on ADN and Adn. *.xsd covers vendored third party schemas
+      # (e.g. the OMG XTCE schemas) which must stay byte for byte identical
+      # to the published versions, typos included.
+      - name: Check spelling
+        env:
+          CODESPELL_VERSION: "2.4.3"
+        run: |
+          echo "::add-matcher::.github/codespell-matcher.json"
+          uvx --no-build "codespell==${CODESPELL_VERSION}" --count \
+            --skip "*.map,*.min.js,*.pem,*.bin,*.xsd,pnpm-lock.yaml,cstol_converter,vue.global*,vuetify-labs*" \
+            --ignore-words .whitelist

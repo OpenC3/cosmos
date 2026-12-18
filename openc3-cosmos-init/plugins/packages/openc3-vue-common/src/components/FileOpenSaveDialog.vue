@@ -396,7 +396,7 @@ export default {
         })
         .then((response) => {
           this.$emit('clear-temp')
-          this.loadFiles('__TEMP__')
+          void this.loadFiles('__TEMP__')
         })
         .catch((error) => {
           this.$notify.serious({

@@ -54,7 +54,7 @@ If you're on Linux (recommended for production), we recommend installing Docker 
 Docker by default will break idle (no data) connections after a period of 5 minutes. This "feature" will eventually cause you problems if you don't adjust the Docker settings. This may manifest as idle connections dropping or simply failing to resume after data should have started flowing again. Find the file at C:\\Users\\username\\AppData\\Roaming\\Docker\\settings.json on Windows or ~/Library/Group Containers/group.com.docker/settings.json on MacOS. Modify the value `vpnKitMaxPortIdleTime` to change the timeout (recommend setting to 0). **Note:** 0 means no timeout (idle connections not dropped)
 :::
 
-**Note:** As of December 2021 the COSMOS Docker containers are based on the Alpine Docker image.
+**Note:** As of COSMOS 7.4.0 the COSMOS Docker containers are based on the Debian 13 (`trixie-slim`) image instead of Alpine, with [Red Hat UBI](https://catalog.redhat.com/software/base-images) minimal images available as an alternative. See [Architecture](architecture) for details.
 
 ### Clone Project
 

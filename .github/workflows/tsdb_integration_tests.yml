@@ -63,7 +63,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -98,7 +98,7 @@ jobs:
           sync: "false"
 
       - name: Set up Ruby
-        uses: ruby/setup-ruby@b3aaceaef7e0ee231b499e7b5f49c03fc1d32199 # v1.338.0
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: "3.4"
           bundler-cache: true # runs 'bundle install' and caches installed gems automatically
@@ -110,9 +110,13 @@ jobs:
         env:
           OPENC3_DEVEL: ${GITHUB_WORKSPACE}/openc3
 
+      # --no-build refuses to build any source distribution, so no third-party
+      # build backend executes here. Every locked dependency ships a wheel; the
+      # only build would be the editable openc3 install, which these tests don't
+      # need because conftest.py puts openc3/python on sys.path.
       - name: Install Python dependencies
         working-directory: openc3/python
-        run: uv sync --frozen
+        run: uv sync --frozen --no-install-project --no-build
 
       - name: Install Ruby dependencies
         working-directory: openc3/test/integration/tsdb/ruby
@@ -135,7 +139,7 @@ jobs:
       - name: Run Python integration tests
         working-directory: openc3/python
         run: |
-          uv run --frozen pytest ../test/integration/tsdb/python/ -v --tb=short
+          uv run --no-sync --no-build pytest ../test/integration/tsdb/python/ -v --tb=short
 
       - name: Run Ruby CvtModel integration tests
         working-directory: openc3/test/integration/tsdb/ruby

@@ -18,6 +18,8 @@ A target communicates with COSMOS through an [Interface](interfaces). Targets ar
 
 When COSMOS receives telemetry through a normal real-time interface, limits are evaluated, state changes are logged, and any configured [limits responses](limits-response) are triggered. However, when telemetry arrives with the **stored** flag set (e.g. from a [File Interface](interfaces#file-interface) or historical data replay), you may not want limits processing to behave the same way. The `STORED_LIMITS_MODE` plugin.txt setting controls this behavior per target.
 
+Numeric limits checks on stored packets use the limits set active when COSMOS ingests them. See [Choose how to handle stored packets](../guides/telemetry-limits.md#choose-how-to-handle-stored-packets) for guidance on choosing a mode.
+
 :::info
 Please see [Historical Data Ingest](/docs/guides/historical-data.md) for how to handle historical data in COSMOS.
 :::

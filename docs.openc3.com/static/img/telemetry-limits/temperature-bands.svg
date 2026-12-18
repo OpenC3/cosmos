@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 152" width="560" height="152" role="img" aria-labelledby="title desc">
+  <title id="title">INST HEALTH_STATUS TEMP1 limits in the DEFAULT set</title>
+  <desc id="desc">From cold to hot, red low at minus 80 degrees Celsius or colder, yellow low above minus 80 through minus 70, green low above minus 70 through minus 20, blue strictly between minus 20 and 20, green high from 20 to below 60, yellow high from 60 to below 80, and red high at 80 or hotter.</desc>
+  <defs>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #172734; }
+      .heading { font-size: 17px; font-weight: 650; }
+      .band { font-size: 16px; font-weight: 650; text-anchor: middle; }
+      .tick { font-size: 16px; text-anchor: middle; }
+      .direction { font-size: 15px; fill: #425764; }
+    </style>
+    <clipPath id="bands">
+      <rect x="10" y="43" width="540" height="52" rx="6"/>
+    </clipPath>
+  </defs>
+
+  <rect width="560" height="152" rx="12" fill="#f8fafc"/>
+  <text class="heading" x="16" y="28">INST HEALTH_STATUS TEMP1 · DEFAULT · °C</text>
+
+  <g clip-path="url(#bands)">
+    <path d="M10 43H87V95H10Z M472 43H550V95H472Z" fill="#ffc2c0"/>
+    <path d="M87 43H164V95H87Z M395 43H472V95H395Z" fill="#ffdf94"/>
+    <path d="M164 43H241V95H164Z M318 43H395V95H318Z" fill="#b9e8cc"/>
+    <rect x="241" y="43" width="77" height="52" fill="#b9ddfb"/>
+  </g>
+
+  <g class="band">
+    <text x="48.5" y="65">Red<tspan x="48.5" dy="18">low</tspan></text>
+    <text x="125.5" y="65">Yellow<tspan x="125.5" dy="18">low</tspan></text>
+    <text x="202.5" y="65">Green<tspan x="202.5" dy="18">low</tspan></text>
+    <text x="279.5" y="74">Blue</text>
+    <text x="356.5" y="65">Green<tspan x="356.5" dy="18">high</tspan></text>
+    <text x="433.5" y="65">Yellow<tspan x="433.5" dy="18">high</tspan></text>
+    <text x="511" y="65">Red<tspan x="511" dy="18">high</tspan></text>
+  </g>
+
+  <path d="M87 43V102 M164 43V102 M241 43V102 M318 43V102 M395 43V102 M472 43V102"
+        fill="none" stroke="#516776"/>
+  <g class="tick">
+    <text x="87" y="121">−80</text>
+    <text x="164" y="121">−70</text>
+    <text x="241" y="121">−20</text>
+    <text x="318" y="121">20</text>
+    <text x="395" y="121">60</text>
+    <text x="472" y="121">80</text>
+  </g>
+  <text class="direction" x="16" y="139">← Colder</text>
+  <text class="direction" x="544" y="139" text-anchor="end">Hotter →</text>
+</svg>

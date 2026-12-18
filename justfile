@@ -13,8 +13,8 @@ rubygems_url := env("RUBYGEMS_URL", "https://rubygems.org")
 rubocop_src_config := ".rubocop-src.yml"
 
 # Bundler version in the Docker images (openc3-ruby runs gem update --system
-# 3.7.2). Lock with the same version so the images don't switch Bundler.
-bundler_version := "2.7.2"
+# 4.1.2). Lock with the same version so the images don't switch Bundler.
+bundler_version := "4.1.2"
 
 # Component command namespaces
 mod playwright 'playwright/justfile'

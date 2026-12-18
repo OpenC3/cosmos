@@ -1017,6 +1017,45 @@ module OpenC3
         expect { s.buffer = "\x00\x01" }.to raise_error(RuntimeError, /Buffer length less than defined length/)
       end
 
+      context "with OPENC3_ALLOW_SHORT_ZERO_FILL" do
+        before(:each) { @saved_zero_fill = ENV['OPENC3_ALLOW_SHORT_ZERO_FILL'] }
+        after(:each) { ENV['OPENC3_ALLOW_SHORT_ZERO_FILL'] = @saved_zero_fill }
+
+        it "zero fills a short buffer to the defined length when enabled" do
+          ENV['OPENC3_ALLOW_SHORT_ZERO_FILL'] = 'true'
+          s = Structure.new(:BIG_ENDIAN)
+          s.append_item("item1", 16, :UINT)
+          s.append_item("item2", 16, :UINT)
+          s.append_item("item3", 16, :UINT)
+          s.short_buffer_allowed = true
+          s.buffer = "\x00\x01"
+          expect(s.buffer.length).to eq(6)
+          expect(s.buffer).to eql("\x00\x01\x00\x00\x00\x00")
+          expect(s.read("item1")).to eq(1)
+          expect(s.read("item2")).to eq(0)
+          expect(s.read("item3")).to eq(0)
+        end
+
+        it "keeps the buffer short when disabled" do
+          ENV['OPENC3_ALLOW_SHORT_ZERO_FILL'] = 'false'
+          s = Structure.new(:BIG_ENDIAN)
+          s.append_item("item1", 16, :UINT)
+          s.append_item("item2", 16, :UINT)
+          s.short_buffer_allowed = true
+          s.buffer = "\x00\x01"
+          expect(s.buffer.length).to eq(2)
+          expect(s.read("item2")).to be_nil
+        end
+
+        it "still raises when short_buffer_allowed is false" do
+          ENV['OPENC3_ALLOW_SHORT_ZERO_FILL'] = '1'
+          s = Structure.new(:BIG_ENDIAN)
+          s.append_item("item1", 16, :UINT)
+          s.append_item("item2", 16, :UINT)
+          expect { s.buffer = "\x00\x01" }.to raise_error(RuntimeError, /Buffer length less than defined length/)
+        end
+      end
+
       it "returns nil for STRING and BLOCK items outside buffer bounds" do
         s = Structure.new(:BIG_ENDIAN)
         s.append_item("ID", 16, :UINT)

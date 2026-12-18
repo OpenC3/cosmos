@@ -1432,5 +1432,533 @@ module OpenC3
         expect { mode_id_value('<xtce:Comparison parameterRef="MODE" value="BOGUS"/>') }.to raise_error(ArgumentError, "Comparison value 'BOGUS' for MODE is not a state of MODE or an integer")
       end
     end
+
+    describe "references to definitions later in the file" do
+      before(:each) do
+        @pc = PacketConfig.new
+      end
+
+      def later_reference_file(containers, space_system = "TGT")
+        telemetry_file(space_system) do |file|
+          file.puts '<xtce:ParameterTypeSet>'
+          file.puts '  <xtce:IntegerParameterType name="U8_Type" signed="false">'
+          file.puts '    <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>'
+          file.puts '  </xtce:IntegerParameterType>'
+          file.puts '</xtce:ParameterTypeSet>'
+          file.puts '<xtce:ParameterSet>'
+          file.puts '  <xtce:Parameter name="APID" parameterTypeRef="U8_Type"/>'
+          file.puts '  <xtce:Parameter name="SEQ" parameterTypeRef="U8_Type"/>'
+          file.puts '  <xtce:Parameter name="DATA" parameterTypeRef="U8_Type"/>'
+          file.puts '</xtce:ParameterSet>'
+          file.puts '<xtce:ContainerSet>'
+          file.puts containers
+          file.puts '</xtce:ContainerSet>'
+        end
+      end
+
+      it "resolves a ContainerRefEntry to a later container through a chain of references" do
+        tf = later_reference_file(<<~XML)
+          <xtce:SequenceContainer name="PKT">
+            <xtce:EntryList>
+              <xtce:ContainerRefEntry containerRef="PRIMARY"/>
+              <xtce:ParameterRefEntry parameterRef="DATA"/>
+            </xtce:EntryList>
+          </xtce:SequenceContainer>
+          <xtce:SequenceContainer name="PRIMARY" abstract="true">
+            <xtce:EntryList>
+              <xtce:ParameterRefEntry parameterRef="SEQ"/>
+            </xtce:EntryList>
+            <xtce:BaseContainer containerRef="HEADER"/>
+          </xtce:SequenceContainer>
+          <xtce:SequenceContainer name="HEADER" abstract="true">
+            <xtce:EntryList>
+              <xtce:ParameterRefEntry parameterRef="APID"/>
+            </xtce:EntryList>
+          </xtce:SequenceContainer>
+        XML
+        @pc.process_file(tf.path, 'TGT')
+        expect(@pc.telemetry['TGT'].keys).to eql ['PKT']
+        packet = @pc.telemetry['TGT']['PKT']
+        expect(packet.get_item('APID').bit_offset).to eql 0
+        expect(packet.get_item('SEQ').bit_offset).to eql 8
+        expect(packet.get_item('DATA').bit_offset).to eql 16
+        tf.unlink
+      end
+
+      it "resolves a BaseContainer to a later container" do
+        tf = later_reference_file(<<~XML)
+          <xtce:SequenceContainer name="PKT">
+            <xtce:EntryList>
+              <xtce:ParameterRefEntry parameterRef="DATA"/>
+            </xtce:EntryList>
+            <xtce:BaseContainer containerRef="HEADER">
+              <xtce:RestrictionCriteria>
+                <xtce:ComparisonList>
+                  <xtce:Comparison parameterRef="APID" value="5"/>
+                </xtce:ComparisonList>
+              </xtce:RestrictionCriteria>
+            </xtce:BaseContainer>
+          </xtce:SequenceContainer>
+          <xtce:SequenceContainer name="HEADER" abstract="true">
+            <xtce:EntryList>
+              <xtce:ParameterRefEntry parameterRef="APID"/>
+            </xtce:EntryList>
+          </xtce:SequenceContainer>
+        XML
+        @pc.process_file(tf.path, 'TGT')
+        packet = @pc.telemetry['TGT']['PKT']
+        expect(packet.get_item('APID').bit_offset).to eql 0
+        expect(packet.get_item('APID').id_value).to eql 5
+        expect(packet.get_item('DATA').bit_offset).to eql 8
+        tf.unlink
+      end
+
+      it "resolves a container, parameter, and type in a later SpaceSystem" do
+        tf = Tempfile.new(['unittest', '.xtce'])
+        tf.puts <<~XML
+          <?xml version="1.0" encoding="UTF-8"?>
+          <xtce:SpaceSystem name="ROOT" xmlns:xtce="http://www.omg.org/spec/XTCE/20180204">
+            <xtce:TelemetryMetaData>
+              <xtce:ParameterTypeSet>
+                <xtce:IntegerParameterType name="U8_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+                </xtce:IntegerParameterType>
+              </xtce:ParameterTypeSet>
+              <xtce:ParameterSet>
+                <xtce:Parameter name="DATA" parameterTypeRef="U8_Type"/>
+              </xtce:ParameterSet>
+              <xtce:ContainerSet>
+                <xtce:SequenceContainer name="PKT">
+                  <xtce:EntryList>
+                    <xtce:ContainerRefEntry containerRef="SUB_HEADER"/>
+                    <xtce:ParameterRefEntry parameterRef="DATA"/>
+                  </xtce:EntryList>
+                </xtce:SequenceContainer>
+              </xtce:ContainerSet>
+            </xtce:TelemetryMetaData>
+            <xtce:SpaceSystem name="SUB">
+              <xtce:TelemetryMetaData>
+                <xtce:ParameterTypeSet>
+                  <xtce:IntegerParameterType name="U16_Type" signed="false">
+                    <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>
+                  </xtce:IntegerParameterType>
+                </xtce:ParameterTypeSet>
+                <xtce:ParameterSet>
+                  <xtce:Parameter name="APID" parameterTypeRef="U16_Type"/>
+                </xtce:ParameterSet>
+                <xtce:ContainerSet>
+                  <xtce:SequenceContainer name="SUB_HEADER" abstract="true">
+                    <xtce:EntryList>
+                      <xtce:ParameterRefEntry parameterRef="APID"/>
+                    </xtce:EntryList>
+                  </xtce:SequenceContainer>
+                  <xtce:SequenceContainer name="SUB_PKT">
+                    <xtce:EntryList/>
+                    <xtce:BaseContainer containerRef="SUB_HEADER"/>
+                  </xtce:SequenceContainer>
+                </xtce:ContainerSet>
+              </xtce:TelemetryMetaData>
+            </xtce:SpaceSystem>
+          </xtce:SpaceSystem>
+        XML
+        tf.close
+        @pc.process_file(tf.path, nil)
+        packet = @pc.telemetry['ROOT']['PKT']
+        expect(packet.get_item('APID').bit_offset).to eql 0
+        expect(packet.get_item('APID').bit_size).to eql 16
+        expect(packet.get_item('DATA').bit_offset).to eql 16
+        expect(@pc.telemetry['SUB'].keys).to eql ['SUB_PKT']
+        expect(@pc.telemetry['SUB']['SUB_PKT'].get_item('APID').bit_size).to eql 16
+        tf.unlink
+      end
+
+      it "defines a later container under the target name given to process_file" do
+        tf = later_reference_file(<<~XML, "XTCE_NAME")
+          <xtce:SequenceContainer name="PKT">
+            <xtce:EntryList>
+              <xtce:ParameterRefEntry parameterRef="DATA"/>
+            </xtce:EntryList>
+            <xtce:BaseContainer containerRef="HEADER"/>
+          </xtce:SequenceContainer>
+          <xtce:SequenceContainer name="HEADER">
+            <xtce:EntryList>
+              <xtce:ParameterRefEntry parameterRef="APID"/>
+            </xtce:EntryList>
+          </xtce:SequenceContainer>
+        XML
+        @pc.process_file(tf.path, 'TGT')
+        expect(@pc.telemetry.keys).to_not include('XTCE_NAME')
+        expect(@pc.telemetry['TGT'].keys.sort).to eql ['HEADER', 'PKT']
+        tf.unlink
+      end
+
+      it "resolves a BaseMetaCommand to a later MetaCommand" do
+        tf = command_file("TGT") do |file|
+          file.puts <<~XML
+            <xtce:ArgumentTypeSet>
+              <xtce:IntegerArgumentType name="U8_Type" signed="false">
+                <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+              </xtce:IntegerArgumentType>
+            </xtce:ArgumentTypeSet>
+            <xtce:MetaCommandSet>
+              <xtce:MetaCommand name="CMD">
+                <xtce:BaseMetaCommand metaCommandRef="CMD_BASE"/>
+              </xtce:MetaCommand>
+              <xtce:MetaCommand name="CMD_BASE" abstract="true">
+                <xtce:ArgumentList>
+                  <xtce:Argument name="OPCODE" argumentTypeRef="U8_Type"/>
+                </xtce:ArgumentList>
+                <xtce:CommandContainer name="CMD_BASE_Container">
+                  <xtce:EntryList>
+                    <xtce:ArgumentRefEntry argumentRef="OPCODE"/>
+                  </xtce:EntryList>
+                </xtce:CommandContainer>
+              </xtce:MetaCommand>
+            </xtce:MetaCommandSet>
+          XML
+        end
+        @pc.process_file(tf.path, 'TGT')
+        expect(@pc.commands['TGT'].keys).to eql ['CMD']
+        expect(@pc.commands['TGT']['CMD'].get_item('OPCODE').bit_size).to eql 8
+        tf.unlink
+      end
+
+      it "sorts the items of a packet once rather than per item copied out of order" do
+        comparisons = 0
+        allow_any_instance_of(StructureItem).to receive(:<=>).and_wrap_original do |method, other|
+          comparisons += 1
+          method.call(other)
+        end
+        tf = telemetry_file("TGT") do |file|
+          file.puts '<xtce:ParameterTypeSet>'
+          file.puts '  <xtce:IntegerParameterType name="U8_Type" signed="false">'
+          file.puts '    <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>'
+          file.puts '  </xtce:IntegerParameterType>'
+          file.puts '</xtce:ParameterTypeSet>'
+          file.puts '<xtce:ParameterSet>'
+          201.times { |i| file.puts "  <xtce:Parameter name=\"P#{i}\" parameterTypeRef=\"U8_Type\"/>" }
+          file.puts '</xtce:ParameterSet>'
+          file.puts '<xtce:ContainerSet>'
+          file.puts '  <xtce:SequenceContainer name="SUB" abstract="true">'
+          file.puts '    <xtce:EntryList>'
+          200.times { |i| file.puts "      <xtce:ParameterRefEntry parameterRef=\"P#{i}\"/>" }
+          file.puts '    </xtce:EntryList>'
+          file.puts '  </xtce:SequenceContainer>'
+          file.puts '  <xtce:SequenceContainer name="PKT">'
+          file.puts '    <xtce:EntryList>'
+          file.puts '      <xtce:ParameterRefEntry parameterRef="P200">'
+          file.puts '        <xtce:LocationInContainerInBits referenceLocation="containerStart"><xtce:FixedValue>1600</xtce:FixedValue></xtce:LocationInContainerInBits>'
+          file.puts '      </xtce:ParameterRefEntry>'
+          file.puts '      <xtce:ContainerRefEntry containerRef="SUB"/>'
+          file.puts '    </xtce:EntryList>'
+          file.puts '  </xtce:SequenceContainer>'
+          file.puts '</xtce:ContainerSet>'
+        end
+        @pc.process_file(tf.path, 'TGT')
+        offsets = @pc.telemetry['TGT']['PKT'].sorted_items.reject { |item| item.data_type == :DERIVED }.map(&:bit_offset)
+        expect(offsets).to eql((0..200).map { |i| i * 8 })
+        expect(comparisons).to be < 10_000
+        tf.unlink
+      end
+
+      it "still raises on a reference to a container that doesn't exist" do
+        tf = later_reference_file(<<~XML)
+          <xtce:SequenceContainer name="PKT">
+            <xtce:EntryList>
+              <xtce:ContainerRefEntry containerRef="MISSING"/>
+            </xtce:EntryList>
+          </xtce:SequenceContainer>
+        XML
+        expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(RuntimeError, "Unknown ContainerRefEntry: MISSING")
+        tf.unlink
+      end
+
+      def xtce_tempfile(xml)
+        tf = Tempfile.new(['unittest', '.xtce'])
+        tf.puts '<?xml version="1.0" encoding="UTF-8"?>'
+        tf.puts xml
+        tf.close
+        tf
+      end
+
+      it "uses the type defined before a packet when a later SpaceSystem reuses the type name" do
+        tf = xtce_tempfile(<<~XML)
+          <xtce:SpaceSystem name="ROOT" xmlns:xtce="http://www.omg.org/spec/XTCE/20180204">
+            <xtce:TelemetryMetaData>
+              <xtce:ParameterTypeSet>
+                <xtce:IntegerParameterType name="U_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+                </xtce:IntegerParameterType>
+              </xtce:ParameterTypeSet>
+              <xtce:ParameterSet>
+                <xtce:Parameter name="P" parameterTypeRef="U_Type"/>
+              </xtce:ParameterSet>
+              <xtce:ContainerSet>
+                <xtce:SequenceContainer name="PKT">
+                  <xtce:EntryList>
+                    <xtce:ParameterRefEntry parameterRef="P"/>
+                  </xtce:EntryList>
+                </xtce:SequenceContainer>
+              </xtce:ContainerSet>
+            </xtce:TelemetryMetaData>
+            <xtce:CommandMetaData>
+              <xtce:ArgumentTypeSet>
+                <xtce:IntegerArgumentType name="U_Arg_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+                </xtce:IntegerArgumentType>
+              </xtce:ArgumentTypeSet>
+              <xtce:MetaCommandSet>
+                <xtce:MetaCommand name="CMD">
+                  <xtce:ArgumentList>
+                    <xtce:Argument name="A" argumentTypeRef="U_Arg_Type"/>
+                  </xtce:ArgumentList>
+                  <xtce:CommandContainer name="CMD_Container">
+                    <xtce:EntryList>
+                      <xtce:ArgumentRefEntry argumentRef="A"/>
+                    </xtce:EntryList>
+                  </xtce:CommandContainer>
+                </xtce:MetaCommand>
+              </xtce:MetaCommandSet>
+            </xtce:CommandMetaData>
+            <xtce:SpaceSystem name="SUB">
+              <xtce:TelemetryMetaData>
+                <xtce:ParameterTypeSet>
+                  <xtce:IntegerParameterType name="U_Type" signed="false">
+                    <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>
+                  </xtce:IntegerParameterType>
+                </xtce:ParameterTypeSet>
+                <xtce:ParameterSet>
+                  <xtce:Parameter name="Q" parameterTypeRef="U_Type"/>
+                </xtce:ParameterSet>
+                <xtce:ContainerSet>
+                  <xtce:SequenceContainer name="SUB_PKT">
+                    <xtce:EntryList>
+                      <xtce:ParameterRefEntry parameterRef="Q"/>
+                    </xtce:EntryList>
+                  </xtce:SequenceContainer>
+                </xtce:ContainerSet>
+              </xtce:TelemetryMetaData>
+              <xtce:CommandMetaData>
+                <xtce:ArgumentTypeSet>
+                  <xtce:IntegerArgumentType name="U_Arg_Type" signed="false">
+                    <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>
+                  </xtce:IntegerArgumentType>
+                </xtce:ArgumentTypeSet>
+                <xtce:MetaCommandSet>
+                  <xtce:MetaCommand name="SUB_CMD">
+                    <xtce:ArgumentList>
+                      <xtce:Argument name="B" argumentTypeRef="U_Arg_Type"/>
+                    </xtce:ArgumentList>
+                    <xtce:CommandContainer name="SUB_CMD_Container">
+                      <xtce:EntryList>
+                        <xtce:ArgumentRefEntry argumentRef="B"/>
+                      </xtce:EntryList>
+                    </xtce:CommandContainer>
+                  </xtce:MetaCommand>
+                </xtce:MetaCommandSet>
+              </xtce:CommandMetaData>
+            </xtce:SpaceSystem>
+          </xtce:SpaceSystem>
+        XML
+        @pc.process_file(tf.path, nil)
+        expect(@pc.telemetry['ROOT']['PKT'].get_item('P').bit_size).to eql 8
+        expect(@pc.telemetry['SUB']['SUB_PKT'].get_item('Q').bit_size).to eql 16
+        expect(@pc.commands['ROOT']['CMD'].get_item('A').bit_size).to eql 8
+        expect(@pc.commands['SUB']['SUB_CMD'].get_item('B').bit_size).to eql 16
+        tf.unlink
+      end
+
+      it "uses the parameter defined before a packet when a later SpaceSystem reuses the parameter name" do
+        tf = xtce_tempfile(<<~XML)
+          <xtce:SpaceSystem name="ROOT" xmlns:xtce="http://www.omg.org/spec/XTCE/20180204">
+            <xtce:TelemetryMetaData>
+              <xtce:ParameterTypeSet>
+                <xtce:IntegerParameterType name="U8_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+                </xtce:IntegerParameterType>
+                <xtce:IntegerParameterType name="U16_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>
+                </xtce:IntegerParameterType>
+              </xtce:ParameterTypeSet>
+              <xtce:ParameterSet>
+                <xtce:Parameter name="P" parameterTypeRef="U8_Type"/>
+              </xtce:ParameterSet>
+              <xtce:ContainerSet>
+                <xtce:SequenceContainer name="PKT">
+                  <xtce:EntryList>
+                    <xtce:ParameterRefEntry parameterRef="P"/>
+                  </xtce:EntryList>
+                  <xtce:BaseContainer containerRef="PKT_BASE">
+                    <xtce:RestrictionCriteria>
+                      <xtce:Comparison parameterRef="P" value="1"/>
+                    </xtce:RestrictionCriteria>
+                  </xtce:BaseContainer>
+                </xtce:SequenceContainer>
+                <xtce:SequenceContainer name="PKT_BASE" abstract="true">
+                  <xtce:EntryList/>
+                </xtce:SequenceContainer>
+              </xtce:ContainerSet>
+            </xtce:TelemetryMetaData>
+            <xtce:SpaceSystem name="SUB">
+              <xtce:TelemetryMetaData>
+                <xtce:ParameterSet>
+                  <xtce:Parameter name="P" parameterTypeRef="U16_Type"/>
+                </xtce:ParameterSet>
+                <xtce:ContainerSet>
+                  <xtce:SequenceContainer name="SUB_PKT">
+                    <xtce:EntryList>
+                      <xtce:ParameterRefEntry parameterRef="P"/>
+                    </xtce:EntryList>
+                  </xtce:SequenceContainer>
+                </xtce:ContainerSet>
+              </xtce:TelemetryMetaData>
+            </xtce:SpaceSystem>
+          </xtce:SpaceSystem>
+        XML
+        @pc.process_file(tf.path, nil)
+        packet = @pc.telemetry['ROOT']['PKT']
+        expect(packet.get_item('P').bit_size).to eql 8
+        expect(packet.get_item('P').id_value).to eql 1
+        expect(@pc.telemetry['SUB']['SUB_PKT'].get_item('P').bit_size).to eql 16
+        tf.unlink
+      end
+
+      it "raises on containers that are each based on the other" do
+        tf = later_reference_file(<<~XML)
+          <xtce:SequenceContainer name="A">
+            <xtce:EntryList>
+              <xtce:ParameterRefEntry parameterRef="APID"/>
+            </xtce:EntryList>
+            <xtce:BaseContainer containerRef="B"/>
+          </xtce:SequenceContainer>
+          <xtce:SequenceContainer name="B">
+            <xtce:EntryList>
+              <xtce:ParameterRefEntry parameterRef="SEQ"/>
+            </xtce:EntryList>
+            <xtce:BaseContainer containerRef="A"/>
+          </xtce:SequenceContainer>
+        XML
+        expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(RuntimeError, "Circular reference to SequenceContainer: A")
+        tf.unlink
+      end
+
+      it "raises on a MetaCommand based on itself" do
+        tf = command_file("TGT") do |file|
+          file.puts <<~XML
+            <xtce:MetaCommandSet>
+              <xtce:MetaCommand name="CMD">
+                <xtce:BaseMetaCommand metaCommandRef="CMD"/>
+              </xtce:MetaCommand>
+            </xtce:MetaCommandSet>
+          XML
+        end
+        expect { @pc.process_file(tf.path, 'TGT') }.to raise_error(RuntimeError, "Circular reference to MetaCommand: CMD")
+        tf.unlink
+      end
+
+      it "resolves a later BaseMetaCommand in its own SpaceSystem when an earlier SpaceSystem uses the same name" do
+        tf = xtce_tempfile(<<~XML)
+          <xtce:SpaceSystem name="ROOT" xmlns:xtce="http://www.omg.org/spec/XTCE/20180204">
+            <xtce:CommandMetaData>
+              <xtce:ArgumentTypeSet>
+                <xtce:IntegerArgumentType name="U8_Type" signed="false">
+                  <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+                </xtce:IntegerArgumentType>
+              </xtce:ArgumentTypeSet>
+              <xtce:MetaCommandSet>
+                <xtce:MetaCommand name="CMD_BASE" abstract="true">
+                  <xtce:ArgumentList>
+                    <xtce:Argument name="ROOT_ARG" argumentTypeRef="U8_Type"/>
+                  </xtce:ArgumentList>
+                  <xtce:CommandContainer name="ROOT_CMD_BASE_Container">
+                    <xtce:EntryList>
+                      <xtce:ArgumentRefEntry argumentRef="ROOT_ARG"/>
+                    </xtce:EntryList>
+                  </xtce:CommandContainer>
+                </xtce:MetaCommand>
+              </xtce:MetaCommandSet>
+            </xtce:CommandMetaData>
+            <xtce:SpaceSystem name="SUB">
+              <xtce:CommandMetaData>
+                <xtce:MetaCommandSet>
+                  <xtce:MetaCommand name="CMD">
+                    <xtce:BaseMetaCommand metaCommandRef="CMD_BASE"/>
+                  </xtce:MetaCommand>
+                  <xtce:MetaCommand name="CMD_BASE" abstract="true">
+                    <xtce:ArgumentList>
+                      <xtce:Argument name="SUB_ARG" argumentTypeRef="U8_Type"/>
+                    </xtce:ArgumentList>
+                    <xtce:CommandContainer name="SUB_CMD_BASE_Container">
+                      <xtce:EntryList>
+                        <xtce:ArgumentRefEntry argumentRef="SUB_ARG"/>
+                      </xtce:EntryList>
+                    </xtce:CommandContainer>
+                  </xtce:MetaCommand>
+                </xtce:MetaCommandSet>
+              </xtce:CommandMetaData>
+            </xtce:SpaceSystem>
+          </xtce:SpaceSystem>
+        XML
+        @pc.process_file(tf.path, nil)
+        command = @pc.commands['SUB']['CMD']
+        expect(command.get_item('SUB_ARG').bit_offset).to eql 0
+        expect { command.get_item('ROOT_ARG') }.to raise_error(RuntimeError, /does not exist/)
+        tf.unlink
+      end
+    end
+
+    describe "warnings" do
+      it "adds bit overlap warnings to the PacketConfig" do
+        pc = PacketConfig.new
+        tf = telemetry_file("TGT") do |file|
+          file.puts <<~XML
+            <xtce:ParameterTypeSet>
+              <xtce:IntegerParameterType name="U8_Type" signed="false">
+                <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+              </xtce:IntegerParameterType>
+            </xtce:ParameterTypeSet>
+            <xtce:ParameterSet>
+              <xtce:Parameter name="A" parameterTypeRef="U8_Type"/>
+              <xtce:Parameter name="B" parameterTypeRef="U8_Type"/>
+            </xtce:ParameterSet>
+            <xtce:ContainerSet>
+              <xtce:SequenceContainer name="PKT">
+                <xtce:EntryList>
+                  <xtce:ParameterRefEntry parameterRef="A"/>
+                  <xtce:ParameterRefEntry parameterRef="B">
+                    <xtce:LocationInContainerInBits referenceLocation="containerStart">
+                      <xtce:FixedValue>0</xtce:FixedValue>
+                    </xtce:LocationInContainerInBits>
+                  </xtce:ParameterRefEntry>
+                </xtce:EntryList>
+              </xtce:SequenceContainer>
+            </xtce:ContainerSet>
+          XML
+        end
+        pc.process_file(tf.path, 'TGT')
+        expect(pc.warnings).to include("Bit definition overlap at bit offset 0 for packet TGT PKT items B and A")
+        tf.unlink
+      end
+
+      it "reports each unknown element once" do
+        pc = PacketConfig.new
+        tf = telemetry_file("TGT") do |file|
+          file.puts <<~XML
+            <xtce:ParameterTypeSet>
+              <xtce:IntegerParameterType name="U8_Type" signed="false">
+                <xtce:IntegerDataEncoding sizeInBits="8" encoding="unsigned"/>
+                <xtce:UnknownThing/>
+              </xtce:IntegerParameterType>
+              <xtce:IntegerParameterType name="U16_Type" signed="false">
+                <xtce:IntegerDataEncoding sizeInBits="16" encoding="unsigned"/>
+                <xtce:UnknownThing/>
+              </xtce:IntegerParameterType>
+            </xtce:ParameterTypeSet>
+          XML
+        end
+        expect { pc.process_file(tf.path, 'TGT') }.to output("  Ignoring Unknown: <UnknownThing>\n").to_stdout
+        tf.unlink
+      end
+    end
   end
 end
