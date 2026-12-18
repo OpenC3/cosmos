@@ -19,6 +19,15 @@ from openc3.packets.structure_item import StructureItem
 from openc3.utilities.string import formatted
 
 
+class VariableBitSizeError(ValueError):
+    """A buffer's VARIABLE_BIT_SIZE length field claims more data than the buffer holds.
+
+    The structure keeps its previous buffer and item offsets, so the bad buffer
+    can be dropped. Subclasses ValueError, which this error was before it had
+    its own class.
+    """
+
+
 class Structure:
     """Maintains knowledge of a raw binary structure. Uses structure_item to
     create individual structure items which are read and written by
@@ -567,7 +576,7 @@ class Structure:
                         not self.short_buffer_allowed
                         and (available_bit_size < 0 or total_bit_size > available_bit_size)
                     ):
-                        raise ValueError(
+                        raise VariableBitSizeError(
                             f"Variable bit size {total_bit_size} for item {item.name} exceeds the {max(available_bit_size, 0)} bits available in the buffer"
                         )
                     return total_bit_size
@@ -610,13 +619,41 @@ class Structure:
                         # because it started out at zero bit_size
                         adjustment += new_bit_size - item.original_bit_size
 
+    def restore_buffer(self, previous_buffer: bytearray | None) -> None:
+        """Put back a previous buffer and recalculate the item offsets for it.
+
+        Args:
+            previous_buffer: The buffer to restore, or None for no buffer.
+        """
+        self._buffer = previous_buffer
+        if self._buffer is not None:
+            try:
+                self.recalculate_bit_offsets()
+                return
+            except VariableBitSizeError:
+                # The previous buffer no longer fits either (for example it was changed
+                # in place), so fall back to an unset buffer
+                self._buffer = None
+        # With no buffer every item is back at its defined offset
+        for item in self.sorted_items:
+            if item.parent_item is None and item.original_bit_offset >= 0:
+                item.bit_offset = item.original_bit_offset
+
     def internal_buffer_equals(self, buffer):
         if not isinstance(buffer, bytes | bytearray):
             raise TypeError(f"Buffer class is {buffer.__class__.__name__} but must be bytearray")
 
+        previous_buffer = self._buffer
         self._buffer = bytearray(buffer[:])
         if not self.fixed_size:
-            self.recalculate_bit_offsets()
+            try:
+                self.recalculate_bit_offsets()
+            except VariableBitSizeError:
+                # The offsets were updated partway through, so put back the previous
+                # buffer and its offsets rather than leave items pointing at the
+                # wrong data
+                self.restore_buffer(previous_buffer)
+                raise
 
         if self.accessor.enforce_length() and len(self._buffer) != self.defined_length:
             if len(self._buffer) < self.defined_length:

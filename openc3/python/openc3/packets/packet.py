@@ -42,7 +42,7 @@ from openc3.utilities.string import (
 
 from .packet_item import PacketItem
 from .packet_item_limits import PacketItemLimits
-from .structure import Structure
+from .structure import Structure, VariableBitSizeError
 
 
 class Packet(Structure):
@@ -287,9 +287,12 @@ class Packet(Structure):
         with self.synchronize():
             try:
                 self.internal_buffer_equals(buffer)
-            # Catch and re-raise the TypeError thrown by internal_buffer_equals
-            except TypeError as error:
-                raise error
+            # Re-raise the TypeError thrown by internal_buffer_equals, and the
+            # VariableBitSizeError raised when a length field claims more data than
+            # the buffer holds. The packet keeps its previous buffer so the caller
+            # can drop the bad one (matching Ruby).
+            except (TypeError, VariableBitSizeError):
+                raise
             # RuntimeError is raised when a variable_bit_size length item falls
             # outside an undersized buffer. Swallow it here (matching Ruby) so the
             # error surfaces at read time rather than on buffer assignment.

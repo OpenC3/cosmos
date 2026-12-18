@@ -36,6 +36,7 @@ from openc3.models.router_model import RouterModel
 from openc3.models.router_status_model import RouterStatusModel
 from openc3.models.scope_model import ScopeModel
 from openc3.models.target_model import TargetModel
+from openc3.packets.packet import Packet
 from openc3.system.system import System
 from openc3.top_level import kill_thread
 from openc3.topics.command_decom_topic import CommandDecomTopic
@@ -759,6 +760,7 @@ class InterfaceMicroservice(Microservice):
         self.cancel_thread = False
         self.connection_failed_messages = []
         self.connection_lost_messages = []
+        self.packet_error_classes: list[type[Exception]] = []
         self.handler_thread = None
 
         super().__init__(name)
@@ -927,20 +929,22 @@ class InterfaceMicroservice(Microservice):
                             try:
                                 packet = self.interface.read()
                                 if packet is not None:
-                                    self.handle_packet(packet)
-                                    self.count += 1
-                                    if self.interface_or_router == "INTERFACE":
-                                        self.metric.set(
-                                            name="interface_tlm_total",
-                                            value=self.count,
-                                            type="counter",
-                                        )
-                                    else:
-                                        self.metric.set(
-                                            name="router_cmd_total",
-                                            value=self.count,
-                                            type="counter",
-                                        )
+                                    # A packet that can't be processed is dropped. Only a failed read
+                                    # means the connection was lost.
+                                    if self.process_packet(packet):
+                                        self.count += 1
+                                        if self.interface_or_router == "INTERFACE":
+                                            self.metric.set(
+                                                name="interface_tlm_total",
+                                                value=self.count,
+                                                type="counter",
+                                            )
+                                        else:
+                                            self.metric.set(
+                                                name="router_cmd_total",
+                                                value=self.count,
+                                                type="counter",
+                                            )
                                     self.set_read_queue_bytes_metric()
                                 else:
                                     self.logger.info(
@@ -990,6 +994,42 @@ class InterfaceMicroservice(Microservice):
                 unit="bytes",
                 help="Bytes buffered on the router read queue waiting to be processed",
             )
+
+    def process_packet(self, packet: Packet) -> bool:
+        """Handle a packet read from the interface, dropping it if it can't be processed.
+
+        Args:
+            packet: The packet read from the interface.
+
+        Returns:
+            Whether the packet was handled.
+        """
+        try:
+            self.handle_packet(packet)
+            return True
+        except Exception as error:
+            self.handle_packet_error(packet, error)
+            return False
+
+    def handle_packet_error(self, packet: Packet, error: Exception) -> None:
+        """Log a packet that couldn't be processed.
+
+        The traceback is logged the first time each error class is seen so a
+        stream of bad packets doesn't flood the log with them.
+
+        Args:
+            packet: The packet that couldn't be processed.
+            error: The error raised while processing it.
+        """
+        self.error = error
+        buffer = packet.buffer_no_copy()
+        prefix = "".join([format(x, "02X") for x in buffer[: InterfaceMicroservice.UNKNOWN_BYTES_TO_PRINT]])
+        self.logger.error(
+            f"{self.interface.name}: Dropping packet of {len(buffer)} bytes starting with: {prefix} due to {repr(error)}"
+        )
+        if type(error) not in self.packet_error_classes:
+            self.logger.error(f"{self.interface.name}: {''.join(traceback.format_exception(error))}")
+            self.packet_error_classes.append(type(error))
 
     def handle_packet(self, packet):
         # Skip status update if stop() has been called to avoid re-creating the status model

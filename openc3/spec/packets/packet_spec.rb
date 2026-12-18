@@ -75,6 +75,20 @@ module OpenC3
         end
       end
 
+      it "raises and keeps the previous buffer when a variable size is larger than the buffer" do
+        p = Packet.new("tgt", "pkt")
+        p.append_item("LENGTH", 32, :UINT)
+        item = p.append_item("DATA", 0, :BLOCK)
+        item.variable_bit_size = { 'length_item_name' => 'LENGTH', 'length_bits_per_count' => 8, 'length_value_bit_offset' => 0 }
+        p.set_item(item)
+        p.append_item("TRAILER", 32, :UINT)
+        p.buffer = [2].pack("N") + "\x01\x02" + [0xDEADBEEF].pack("N")
+
+        expect { p.buffer = [65536].pack("N") + "\x03\x04" + [0x11111111].pack("N") }.to raise_error(VariableBitSizeError)
+        expect(p.read("LENGTH")).to eql 2
+        expect(p.read("TRAILER")).to eql 0xDEADBEEF
+      end
+
       it "does not complain if array with size 0" do
         capture_io do |stdout|
           p = Packet.new("tgt", "pkt")

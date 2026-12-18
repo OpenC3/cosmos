@@ -573,6 +573,32 @@ module OpenC3
           expect(@written[0].stored).to be true
         end
 
+        it "drops a packet whose variable size is larger than the packet and keeps the previous values" do
+          varpkt = Packet.new('INST', 'VARPKT')
+          varpkt.append_item("LENGTH", 32, :UINT)
+          item = varpkt.append_item("DATA", 0, :BLOCK)
+          item.variable_bit_size = { 'length_item_name' => 'LENGTH', 'length_bits_per_count' => 8, 'length_value_bit_offset' => 0 }
+          varpkt.set_item(item)
+          varpkt.append_item("TRAILER", 32, :UINT)
+          System.telemetry.config.telemetry['INST']['VARPKT'] = varpkt
+          errors = []
+          allow(@im.instance_variable_get(:@logger)).to receive(:error) { |msg| errors << msg }
+
+          good_buffer = [2].pack("N") + "\x01\x02" + [0xDEADBEEF].pack("N")
+          packet = Packet.new('INST', 'VARPKT')
+          packet.buffer = good_buffer
+          expect(@im.send(:process_packet, packet)).to be true
+          expect(@written.length).to eql 1
+
+          packet = Packet.new('INST', 'VARPKT')
+          packet.buffer = [65536].pack("N") + "\x03\x04" + [0x11111111].pack("N")
+          expect(@im.send(:process_packet, packet)).to be false
+          expect(@written.length).to eql 1 # Not published
+          expect(errors[0]).to match(/INST_INT: Dropping packet of 10 bytes starting with: 00010000030411111111 due to VariableBitSizeError : Variable bit size 524288/)
+          expect(varpkt.buffer).to eql good_buffer
+          expect(varpkt.read("TRAILER")).to eql 0xDEADBEEF
+        end
+
         it "publishes an unidentified stored packet as UNKNOWN without updating the CVT" do
           expect(CvtModel).to_not receive(:set)
           expect(System.telemetry).to_not receive(:update!)
@@ -630,6 +656,36 @@ module OpenC3
           sleep 0.01 # Allow to reconnect
           all = InterfaceStatusModel.all(scope: "DEFAULT")
           expect(all["INST_INT"]["state"]).to eql "CONNECTED"
+          im.shutdown
+        end
+      end
+
+      it "drops a packet that can't be processed without disconnecting" do
+        im = InterfaceMicroservice.new("DEFAULT__INTERFACE__INST_INT")
+        interface = im.instance_variable_get(:@interface)
+        interface.reconnect_delay = 0.01
+        calls = 0
+        allow(System.telemetry).to receive(:identify!).and_wrap_original do |original, *args, **kwargs|
+          calls += 1
+          raise VariableBitSizeError, "bad length" if calls <= 2
+
+          original.call(*args, **kwargs)
+        end
+        written = 0
+        allow(TelemetryTopic).to receive(:write_packet) { written += 1 }
+
+        capture_io do |stdout|
+          Thread.new { im.run }
+          sleep 0.5 # Read a few packets
+          expect(stdout.string).to include("INST_INT: Dropping packet of 1 bytes starting with: 00 due to VariableBitSizeError : bad length")
+          # The backtrace is only logged for the first error of each class
+          expect(stdout.string.scan("INST_INT: VariableBitSizeError : bad length").length).to eql 1
+          expect(stdout.string).to_not include("Connection Lost")
+          expect($disconnect_count).to eql 0
+          expect(calls).to be > 2
+          expect(written).to eql(calls - 2) # Packets after the bad ones are published
+          expect(im.instance_variable_get(:@count)).to eql(calls - 2)
+          expect(InterfaceStatusModel.all(scope: "DEFAULT")["INST_INT"]["state"]).to eql "CONNECTED"
           im.shutdown
         end
       end
