@@ -1515,7 +1515,7 @@ module OpenC3
           @p.clear_limits_states_without_set(:DEFAULT)
         end
 
-        it "clears the state of an item without colors in the limits set when it can't be read" do
+        it "clears the state of an item without colors in the limits set without reading the packet" do
           test1 = @p.get_item("TEST1")
           test1.states = { "ON" => 1, "OFF" => 0 }
           test1.limits.state_colors = { TVAC: { "ON" => :RED } }
@@ -1525,10 +1525,56 @@ module OpenC3
           @p.check_limits(:TVAC)
           expect(test1.limits.state).to eql :RED
 
-          # e.g. a short packet
-          allow(@p).to receive(:read_item).and_return(nil)
+          # e.g. a short packet or a read conversion that raises
+          expect(@p).not_to receive(:read_item)
           @p.clear_limits_states_without_set(:DEFAULT)
           expect(test1.limits.state).to be_nil
+        end
+
+        it "checks the last limits checked state rather than a stored packet in the buffer" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.state_colors = { "ON" => :RED }
+          test1.limits.state_colors = { TVAC: { "ON" => :GREEN } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          @p.check_limits(:DEFAULT)
+          expect(test1.limits.state).to eql :RED
+
+          # A stored packet decommutated without limits checking (stored limits
+          # mode DISABLE) leaves OFF, which has no color, in the buffer
+          @p.stored = true
+          @p.write("TEST1", 0)
+          @p.clear_limits_states_without_set(:TVAC)
+          # The realtime ON still has a color so its state isn't cleared
+          expect(test1.limits.state).to eql :RED
+        end
+
+        it "clears later items when an item with STATE can't be read" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.state_colors = { "ON" => :RED }
+          test1.limits.state_colors = { TVAC: { "ON" => :GREEN } }
+          test1.read_conversion = GenericConversion.new("raise 'bad buffer' if value == 0; value")
+          test2 = @p.get_item("TEST2")
+          test2.states = { "ON" => 1, "OFF" => 0 }
+          test2.limits.state_colors = { TVAC: { "ON" => :RED } }
+          @p.update_limits_items_cache(test1)
+          @p.update_limits_items_cache(test2)
+          @p.enable_limits("TEST1")
+          @p.enable_limits("TEST2")
+          @p.write("TEST1", 1)
+          @p.write("TEST2", 1)
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :GREEN
+          expect(test2.limits.state).to eql :RED
+
+          # The conversion raises on the buffer, e.g. one that is all zeros
+          @p.write("TEST1", 0)
+          @p.clear_limits_states_without_set(:DEFAULT)
+          expect(test1.limits.state).to eql :GREEN
+          expect(test2.limits.state).to be_nil
         end
 
         it "resets a pending persistence count when the limits set has no colors" do

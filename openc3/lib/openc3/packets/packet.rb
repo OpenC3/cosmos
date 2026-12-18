@@ -1513,6 +1513,10 @@ module OpenC3
     # Determine the limits state of an item with STATE from the color of its
     # current state
     def handle_limits_states(item, value, limits_set, ignore_persistence)
+      # Remember the state the limits state comes from so a limits set change
+      # can check its color without reading the buffer, which may hold a stored
+      # packet that wasn't limits checked
+      item.limits.last_value = value
       update_limits_state(item, value, state_limits_color(item, value, limits_set), ignore_persistence)
     end
 
@@ -1528,14 +1532,17 @@ module OpenC3
 
     # Whether changing to the limits set leaves an item with STATE without a
     # color for its current state, so its limits state (and any pending
-    # persistence count) should be cleared
+    # persistence count) should be cleared. The current state is the last one
+    # check_limits evaluated, not the buffer, because the buffer may hold a
+    # stored packet that wasn't limits checked, and reading it runs conversions
+    # that can raise.
     def state_limits_cleared_by_set?(item, limits_set)
-      # Without colors in the limits set or DEFAULT no state has a color, even
-      # if the item can't be read (e.g. a short packet)
+      # Without colors in the limits set or DEFAULT no state has a color
       set_colors = item.limits.state_colors ? item.limits.state_colors[limits_set] : nil
       return true if (item.state_colors.nil? || item.state_colors.empty?) && (set_colors.nil? || set_colors.empty?)
 
-      value = read_item(item)
+      # Not checked since limits were enabled so there's no state to clear
+      value = item.limits.last_value
       !value.nil? && state_limits_color(item, value, limits_set).nil?
     end
 

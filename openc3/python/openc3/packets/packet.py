@@ -538,9 +538,8 @@ class Packet(Structure):
             cloned_item.name = f"{item.name}.{cloned_item.name}"
             cloned_item.parent_item = item.name
             cloned_item.bit_offset = item.bit_offset
-            # Each copy of the structure gets its own limits and custom limits history
-            if sorted_item.limits_custom:
-                cloned_item.limits = sorted_item.limits.clone()
+            # Each copy of the structure gets its own custom limits history
+            if cloned_item.limits_custom:
                 cloned_item.limits.renew_custom()
             if sorted_item.bit_size <= 0:
                 cloned_item.bit_size = item.bit_size
@@ -1442,6 +1441,10 @@ class Packet(Structure):
             ignore_persistence: Whether to change the limits state without waiting
                 for the persistence setting
         """
+        # Remember the state the limits state comes from so a limits set change
+        # can check its color without reading the buffer, which may hold a stored
+        # packet that wasn't limits checked
+        item.limits.last_value = value
         self.update_limits_state(item, value, self._state_limits_color(item, value, limits_set), ignore_persistence)
 
     def _state_limits_color(self, item: PacketItem, value: Any, limits_set: str) -> str | None:
@@ -1470,8 +1473,10 @@ class Packet(Structure):
     def _state_limits_cleared_by_set(self, item: PacketItem, limits_set: str) -> bool:
         """Check whether changing to a limits set leaves an item with STATE without a color for its current state.
 
-        Without colors in the limits set or DEFAULT no state has a color, even
-        if the item can't be read (e.g. a short packet).
+        The current state is the last one check_limits evaluated, not the
+        buffer, because the buffer may hold a stored packet that wasn't limits
+        checked, and reading it runs conversions that can raise. Without colors
+        in the limits set or DEFAULT no state has a color.
 
         Args:
             item: The PacketItem with states
@@ -1484,7 +1489,8 @@ class Packet(Structure):
         set_colors = item.limits.state_colors.get(limits_set) if item.limits.state_colors else None
         if not item.state_colors and not set_colors:
             return True
-        value = self.read_item(item)
+        # Not checked since limits were enabled so there's no state to clear
+        value = item.limits.last_value
         return value is not None and self._state_limits_color(item, value, limits_set) is None
 
     def handle_limits_values(self, item: PacketItem, value: Any, limits_set: str, ignore_persistence: bool) -> None:

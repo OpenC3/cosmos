@@ -150,7 +150,8 @@ module OpenC3
     # @return [Hash{Symbol=>Hash{String=>Symbol}}, nil] State colors by limits set
     attr_reader :state_colors
 
-    # @return [Object, nil] Previous value used to evaluate change limits
+    # @return [Object, nil] Previous value used to evaluate change limits, or
+    #   the last state checked for an item with STATE
     attr_accessor :last_value
 
     # @return [Object, nil] Previous stored (non-realtime) value used to evaluate

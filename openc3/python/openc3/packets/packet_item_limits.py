@@ -144,7 +144,7 @@ class PacketItemLimits:
         # always empty because its colors are the item's state_colors. None if the
         # item has no LIMITS keyword.
         self.state_colors = None
-        # Previous value used to evaluate change limits
+        # Previous value used to evaluate change limits, or the last state checked for an item with STATE
         self.last_value = None
         # Previous stored (non-realtime) value used to evaluate change limits. Kept separate
         # so interleaved stored and realtime packets are each compared against their own stream.

@@ -400,6 +400,9 @@ class PacketItem(StructureItem):
     # Make a light weight clone of this item
     def clone(self):
         item = copy.copy(self)
+        # Each clone gets its own limits state, as in Ruby
+        if self.__limits is not None:
+            item.limits = self.__limits.clone()
         # Since we're copying and not calling the constructor
         # we have to manually update the create_index
         item.create_index = StructureItem._next_create_index
