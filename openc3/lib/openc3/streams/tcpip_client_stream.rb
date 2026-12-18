@@ -106,6 +106,13 @@ module OpenC3
         rescue Errno::EINPROGRESS
           retry
         rescue Errno::EISCONN, Errno::EALREADY
+          # macOS also reports EISCONN after a failed connect; SO_ERROR holds the real result
+          begin
+            error = socket.getsockopt(Socket::SOL_SOCKET, Socket::SO_ERROR).int
+          rescue IOError, Errno::ENOTSOCK
+            raise "Connect canceled"
+          end
+          raise SystemCallError.new(nil, error) if error != 0
         end
       else
         raise "Connect timeout"
