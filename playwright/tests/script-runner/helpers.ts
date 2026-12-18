@@ -30,7 +30,8 @@ export async function openFile(page: Page, utils: Utilities, filename: string) {
 
   // Check for potential "<User> is editing this script"
   // This can happen if we had to do a retry on this test
-  const someone = page.getByText('is editing this script')
+  // Both the read-only banner and the lock button's tooltip say this
+  const someone = page.getByText('is editing this script').first()
   if (await someone.isVisible()) {
     await page.locator('[data-test="unlock-button"]').click()
     await page.locator('[data-test="confirm-dialog-force unlock"]').click()

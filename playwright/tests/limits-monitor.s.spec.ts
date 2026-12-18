@@ -81,7 +81,8 @@ async function runProcedure(page: Page, filename: string) {
   await scriptRunner.locator('[data-test=file-open-save-submit-btn]').click()
   await expect(scriptRunner.locator('.v-dialog')).not.toBeVisible()
   // Check for potential "<User> is editing this script" from a retry
-  const someone = scriptRunner.getByText('is editing this script')
+  // Both the read-only banner and the lock button's tooltip say this
+  const someone = scriptRunner.getByText('is editing this script').first()
   if (await someone.isVisible()) {
     await scriptRunner.locator('[data-test="unlock-button"]').click()
     await scriptRunner

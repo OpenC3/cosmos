@@ -171,6 +171,49 @@
       </v-card>
     </v-dialog>
 
+    <!-- Values a loaded command gave that aren't states, so weren't set -->
+    <v-dialog v-model="displayNotStatesDialog" max-width="600">
+      <v-card class="cs-dialog" data-test="not-states-dialog">
+        <v-toolbar height="24">
+          <v-spacer />
+          <span> Values Not Loaded </span>
+          <v-spacer />
+        </v-toolbar>
+        <v-card-text class="mt-2">
+          <div class="d-flex align-center mb-2">
+            <v-icon color="warning" class="mr-2">mdi-alert</v-icon>
+            {{ notStatesCommand }} was loaded without these values. They aren't
+            states of their parameters, so those parameters were left at their
+            defaults (or unset, if required):
+          </div>
+          <ul class="ml-8">
+            <li
+              v-for="item in notStates"
+              :key="item.name"
+              data-test="not-states-item"
+            >
+              <span class="font-weight-bold">{{ item.name }}</span>
+              {{ item.value }} (states: {{ item.states.join(', ') }})
+            </li>
+          </ul>
+          <div class="mt-2">
+            To send other values, turn on Mode &gt; Ignore Range Checks and load
+            the command again.
+          </div>
+        </v-card-text>
+        <v-card-actions class="px-2">
+          <v-spacer />
+          <v-btn
+            variant="flat"
+            data-test="not-states-ok"
+            @click="displayNotStatesDialog = false"
+          >
+            Ok
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <v-dialog
       v-model="displaySendHazardous"
       max-width="600"
@@ -298,6 +341,11 @@ export default {
       hazardousDialogHazardousDescription: '',
       displaySendHazardous: false,
       displayErrorDialog: false,
+      // Values a loaded command gave that aren't states (see
+      // CommandEditor.applyParameters) and the command they were for
+      displayNotStatesDialog: false,
+      notStates: [],
+      notStatesCommand: '',
       displayCriticalCmd: false,
       criticalCmdUuid: null,
       criticalCmdString: null,
@@ -491,6 +539,7 @@ export default {
         this.helpOpen ||
         this.displaySendHazardous ||
         this.displayErrorDialog ||
+        this.displayNotStatesDialog ||
         this.displayCriticalCmd
       )
     },
@@ -1091,6 +1140,7 @@ export default {
           this.commandReady = true
           this.updateRoute()
           this.status = this.loadedStatus(parsed, result)
+          this.showNotStates(`${targetName} ${commandName}`, result.notStates)
           this.checkHazard()
           return null
         })
@@ -1108,6 +1158,16 @@ export default {
         })
       this.loadPromise = load
       return load
+    },
+
+    // Warn of values a loaded command gave that weren't set because they
+    // aren't states. The form may be scrolled so the parameters can't be
+    // seen, so it's a dialog rather than only the status.
+    showNotStates(command, notStates) {
+      if (!notStates.length) return
+      this.notStatesCommand = command
+      this.notStates = notStates
+      this.displayNotStatesDialog = true
     },
 
     loadedStatus(parsed, result) {
@@ -1150,6 +1210,12 @@ export default {
       if (result.unknown.length) {
         notes.push(
           `${result.unknown.join(', ')} not parameters of ${name}, skipped`,
+        )
+      }
+      if (result.notStates.length) {
+        const names = result.notStates.map((item) => item.name)
+        notes.push(
+          `${names.join(', ')} not loaded, the values aren't states (Mode > Ignore Range Checks allows them)`,
         )
       }
       if (result.obfuscated.length) {

@@ -137,6 +137,12 @@
               <code>INST COLLECT with TYPE 'NORMAL'</code> both work.
             </li>
             <li class="mb-1">
+              A value that isn't one of a parameter's states is listed in a
+              warning and not loaded. With
+              <strong>Mode &gt; Ignore Range Checks</strong> on, it's loaded as
+              MANUALLY_ENTERED.
+            </li>
+            <li class="mb-1">
               A <code>queue</code> keyword selects that queue.
             </li>
             <li class="mb-1">
