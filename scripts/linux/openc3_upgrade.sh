@@ -66,25 +66,61 @@ case "$1" in
   *) tag="$1" ;;
 esac
 
-# OPENC3_UPGRADE_REEXEC is set when this script was started by an older
-# version of itself (see below), which already set up the remote and fetched.
-if [[ -z "$OPENC3_UPGRADE_REEXEC" ]]; then
-  # Setup the 'cosmos' remote for core or enterprise
-  if [[ "$UPGRADING_TO_ENTERPRISE" == true ]]; then
-    COSMOS_URL="https://github.com/OpenC3/cosmos-enterprise-project.git"
-    REMOTE_DESC="enterprise"
+# Setup the 'cosmos' remote for core or enterprise. Keep a URL the user set
+# (e.g. a mirror) unless it is the official URL of the other edition. Going
+# from Core to Enterprise sets the Enterprise URL even then: the Core project's
+# remote serves Core, which has the same tag names, so keeping it would apply
+# Core files. An Enterprise mirror can take over the official URL with an
+# 'insteadOf' rule. Move projects off the private GitHub enterprise repo that
+# older versions of this script set, unless an 'insteadOf' rule sends that URL
+# somewhere else, like a mirror. That check comes first: an older script going
+# from Core to Enterprise sets that URL, fetches through the rule and then
+# hands off to this one.
+CORE_URL="https://github.com/OpenC3/cosmos-project.git"
+ENTERPRISE_URL="https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git"
+OLD_ENTERPRISE_URL="https://github.com/OpenC3/cosmos-enterprise-project.git"
+if [[ "$UPGRADING_TO_ENTERPRISE" == true ]]; then
+  COSMOS_URL="$ENTERPRISE_URL"
+  REMOTE_DESC="enterprise"
+else
+  COSMOS_URL="$CORE_URL"
+  REMOTE_DESC="core"
+fi
+# The configured URL, before any 'insteadOf' rewrite ('git remote get-url' applies them)
+CURRENT_URL="$(git config --get remote.cosmos.url || true)"
+SET_REMOTE=false
+if [[ -n "$CURRENT_URL" && "$CURRENT_URL" != "$COSMOS_URL" ]]; then
+  if [[ "$CURRENT_URL" == "$OLD_ENTERPRISE_URL" ]]; then
+    if [[ "$UPGRADING_TO_ENTERPRISE" == false ]]; then
+      SET_REMOTE=true # The other edition
+    else
+      case "$(git remote get-url cosmos)" in
+        "$OLD_ENTERPRISE_URL" | "$COSMOS_URL") SET_REMOTE=true ;;
+        *) ;; # Rewritten to a mirror, keep it
+      esac
+    fi
+  elif [[ "$IS_ENTERPRISE" == false && "$UPGRADING_TO_ENTERPRISE" == true ]]; then
+    SET_REMOTE=true
   else
-    COSMOS_URL="https://github.com/OpenC3/cosmos-project.git"
-    REMOTE_DESC="core"
+    case "$CURRENT_URL" in
+      "$CORE_URL" | "$ENTERPRISE_URL") SET_REMOTE=true ;; # The other edition
+      *) ;; # Custom URL, keep it
+    esac
   fi
-  if git remote -v | grep -q '^cosmos[[:space:]]'; then
-    echo "Setting 'cosmos' remote to the $REMOTE_DESC repository."
-    git remote set-url cosmos "$COSMOS_URL"
-  else
-    echo "Adding 'cosmos' remote for the $REMOTE_DESC repository."
-    git remote add cosmos "$COSMOS_URL"
-  fi
+fi
+if [[ -z "$CURRENT_URL" ]]; then
+  echo "Adding 'cosmos' remote for the $REMOTE_DESC repository."
+  git remote add cosmos "$COSMOS_URL"
+elif [[ "$SET_REMOTE" == true ]]; then
+  echo "Setting 'cosmos' remote to the $REMOTE_DESC repository."
+  git remote set-url cosmos "$COSMOS_URL"
+else
+  echo "Using 'cosmos' remote: $CURRENT_URL"
+fi
 
+# OPENC3_UPGRADE_REEXEC is set when this script was started by an older
+# version of itself (see below), which already fetched.
+if [[ -z "$OPENC3_UPGRADE_REEXEC" ]]; then
   # Fetch the latest changes from the 'cosmos' remote
   echo "Fetching latest changes from 'cosmos' remote."
   git fetch cosmos
@@ -98,8 +134,14 @@ if ! git tag | grep -q "^$tag$"; then
   usage $0
 fi
 
-# Get the commit hash for the tag
+# Get the commit hash for the tag from the 'cosmos' remote. The fetch doesn't
+# replace a local tag of the same name, like a Core tag when upgrading to
+# Enterprise, so 'refs/tags/<tag>' could still be the Core release.
 hash="$(git ls-remote cosmos refs/tags/$tag | awk '{print $1}')"
+if [[ -z "$hash" ]]; then
+  echo "Error: '$tag' was not found on the 'cosmos' remote." >&2
+  exit 1
+fi
 
 # Run the upgrade logic from the version being installed rather than this
 # (older) copy, so fixes to the upgrade itself - like new files to exclude -

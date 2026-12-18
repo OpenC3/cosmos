@@ -117,6 +117,70 @@ check_user_files "$UPGRADE" "upgrade"
 [[ ! -e "$UPGRADE/dropped.txt" ]] || fail "upgrade did not delete a file v2 removed"
 [[ "$upgrade_out" == *UPGRADE_SCRIPT_FROM_V2* ]] || fail "upgrade did not hand off to the v2 upgrade script"
 
+# --- 'cosmos' remote ------------------------------------------------------
+ENT_URL="https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git"
+OLD_ENT_URL="https://github.com/OpenC3/cosmos-enterprise-project.git"
+MIRROR_URL="https://mirror.example.com/OpenC3/cosmos-project.git"
+# A mirror whose URL doesn't name either edition
+CUSTOM_URL="https://git.example.com/ops/openc3.git"
+
+# Runs 'upgrade <tag> --preview' in a new project and checks the 'cosmos'
+# remote's configured URL (not the insteadOf rewrite) afterwards.
+#
+# Usage: check_remote <label> <start_url> <tag> <want_url> [old_ent_rewrite] [edition]
+#   label            names the project directory and failure messages
+#   start_url        the 'cosmos' remote before the upgrade ("" for none)
+#   tag              the tag to upgrade to
+#   want_url         the 'cosmos' remote expected after the upgrade
+#   old_ent_rewrite  if given, an insteadOf rule sends the old GitHub
+#                    enterprise URL here
+#   edition          'enterprise' makes the project an Enterprise one;
+#                    default core
+check_remote() {
+  local label="$1" start_url="$2" tag="$3" want_url="$4" old_ent_rewrite="${5:-}" edition="${6:-core}" project out url
+  project="$WORK/remote-$label"
+  make_project "$project"
+  [[ "$edition" != enterprise ]] || mkdir "$project/openc3-enterprise-traefik"
+  for url in "$ENT_URL" "$MIRROR_URL" "$CUSTOM_URL"; do
+    git -C "$project" config --add url."file://$UPSTREAM".insteadOf "$url"
+  done
+  [[ -z "$old_ent_rewrite" ]] || git -C "$project" config --add url."$old_ent_rewrite".insteadOf "$OLD_ENT_URL"
+  [[ -z "$start_url" ]] || git -C "$project" remote add cosmos "$start_url"
+  out="$(cd "$project" && ./scripts/linux/openc3_upgrade.sh "$tag" --preview 2>&1)" ||
+    fail "$label: upgrade exited non-zero: $out"
+  url="$(git -C "$project" config --get remote.cosmos.url || true)"
+  [[ "$url" == "$want_url" ]] || fail "$label: cosmos remote is '$url', expected '$want_url'"
+}
+
+check_remote no-remote "" v2 "$CORE_URL"
+check_remote no-remote-enterprise "" enterprise-v2 "$ENT_URL"
+check_remote core-to-enterprise "$CORE_URL" enterprise-v2 "$ENT_URL"
+check_remote mirror-kept "$MIRROR_URL" v2 "$MIRROR_URL"
+check_remote custom-kept "$CUSTOM_URL" v2 "$CUSTOM_URL"
+# Going from Core to Enterprise always needs the Enterprise repo, whatever the
+# Core project's remote was. A Core mirror would apply Core files instead.
+check_remote core-custom-to-enterprise "$CUSTOM_URL" enterprise-v2 "$ENT_URL"
+check_remote core-mirror-to-enterprise "$MIRROR_URL" enterprise-v2 "$ENT_URL"
+# An Enterprise project's mirror is kept, even if its URL looks like Core's.
+check_remote enterprise-mirror-kept "$MIRROR_URL" v2 "$MIRROR_URL" "" enterprise
+check_remote enterprise-custom-kept "$CUSTOM_URL" v2 "$CUSTOM_URL" "" enterprise
+# An Enterprise project on the official Core URL moves to Enterprise.
+check_remote enterprise-from-core-url "$CORE_URL" v2 "$ENT_URL" "" enterprise
+# A Core project on an official Enterprise URL moves back to Core.
+check_remote enterprise-url-to-core "$ENT_URL" v2 "$CORE_URL"
+check_remote enterprise-kept "$ENT_URL" enterprise-v2 "$ENT_URL" "" enterprise
+check_remote old-enterprise-migrated "$OLD_ENT_URL" enterprise-v2 "$ENT_URL" "" enterprise
+# The documented one-time step for older scripts: a rule sending the old URL
+# to repos.openc3.com lets the old script fetch, and it hands off with the
+# remote still on the old URL. The handed-off script moves it.
+OPENC3_UPGRADE_REEXEC=1 check_remote old-enterprise-handoff "$OLD_ENT_URL" enterprise-v2 "$ENT_URL" "$ENT_URL" enterprise
+# A rule sending the old URL to the user's own mirror is kept.
+check_remote old-enterprise-mirror-kept "$OLD_ENT_URL" enterprise-v2 "$OLD_ENT_URL" "file://$UPSTREAM" enterprise
+# The same for a Core project going to Enterprise with an older script, which
+# sets the old URL before it hands off.
+OPENC3_UPGRADE_REEXEC=1 check_remote core-old-enterprise-handoff "$OLD_ENT_URL" enterprise-v2 "$ENT_URL" "$ENT_URL"
+OPENC3_UPGRADE_REEXEC=1 check_remote core-old-enterprise-mirror-handoff "$OLD_ENT_URL" enterprise-v2 "$OLD_ENT_URL" "file://$UPSTREAM"
+
 if [[ "$FAILED" -ne 0 ]]; then
   exit 1
 fi
