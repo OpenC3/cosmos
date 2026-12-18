@@ -515,7 +515,6 @@ class TestOpenC3KeycloakAuthentication(unittest.TestCase):
         call_args = auth.http.post.call_args
         self.assertIn("client_id=custom_client", call_args.kwargs["data"])
 
-
     @patch("openc3.utilities.authentication.OPENC3_API_CLIENT_SECRET", "m2m_secret")
     @patch("openc3.utilities.authentication.OPENC3_API_CLIENT", "cosmos-m2m")
     @patch("openc3.utilities.authentication.OPENC3_API_USER", None)
@@ -686,18 +685,14 @@ class TestOpenC3KeycloakAuthentication(unittest.TestCase):
     def test_json_api_object_generate_auth_delegates_to_shared_factory(self):
         """Delegates authentication selection to the shared factory."""
         expected_auth = Mock()
-        with patch(
-            "openc3.io.json_api_object.authentication_from_environment", return_value=expected_auth
-        ) as factory:
+        with patch("openc3.io.json_api_object.authentication_from_environment", return_value=expected_auth) as factory:
             self.assertIs(JsonApiObject.generate_auth(), expected_auth)
             factory.assert_called_once_with()
 
     def test_api_server_proxy_generate_auth_delegates_to_shared_factory(self):
         """Delegates authentication selection to the shared factory."""
         expected_auth = Mock()
-        with patch(
-            "openc3.script.server_proxy.authentication_from_environment", return_value=expected_auth
-        ) as factory:
+        with patch("openc3.script.server_proxy.authentication_from_environment", return_value=expected_auth) as factory:
             proxy = object.__new__(ApiServerProxy)
             self.assertIs(proxy.generate_auth(), expected_auth)
             factory.assert_called_once_with()

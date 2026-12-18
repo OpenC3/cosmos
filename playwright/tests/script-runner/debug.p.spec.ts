@@ -14,6 +14,7 @@
 
 import type { Page } from '@playwright/test'
 import { test, expect } from './../fixture'
+import { expectMessage } from './helpers'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -37,17 +38,13 @@ puts "two"`)
   await expect(page.locator('[data-test=debug-text]')).toBeVisible()
   await page.locator('[data-test=debug-text]').locator('input').fill('x')
   await page.keyboard.press('Enter')
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    '12345',
-  )
+  await expectMessage(page, '12345')
   await page
     .locator('[data-test=debug-text]')
     .locator('input')
     .fill('puts "abc123!"')
   await page.keyboard.press('Enter')
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'abc123!',
-  )
+  await expectMessage(page, 'abc123!')
   await page
     .locator('[data-test=debug-text]')
     .locator('input')
@@ -96,9 +93,7 @@ puts "two"`)
   await page.locator('[data-test=go-button]').click()
   await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
   // Verify we were able to change the 'x' variable
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'x:67890',
-  )
+  await expectMessage(page, 'x:67890')
 
   await page.locator('[data-test=debug-button]').click()
   await expect(page.locator('[data-test=debug-text]')).not.toBeVisible()
@@ -136,22 +131,14 @@ test('goto button moves execution without running the line', async ({
     /paused \d+s/,
   )
   await expect(page.locator('.ace_gutter-active-line')).toHaveText('3')
-  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
-    'line three',
-  )
+  await expectMessage(page, 'line three', { not: true })
   // Step runs the line we jumped to
   await page.locator('[data-test=step-button]').click()
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'line three',
-  )
+  await expectMessage(page, 'line three')
   await page.locator('[data-test=go-button]').click()
   await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'line four',
-  )
-  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
-    'line two',
-  )
+  await expectMessage(page, 'line four')
+  await expectMessage(page, 'line two', { not: true })
 })
 
 test('GOTO at the debug prompt moves execution', async ({ page, utils }) => {
@@ -164,15 +151,9 @@ test('GOTO at the debug prompt moves execution', async ({ page, utils }) => {
   )
   await page.locator('[data-test=go-button]').click()
   await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'line four',
-  )
-  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
-    'line two',
-  )
-  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
-    'line three',
-  )
+  await expectMessage(page, 'line four')
+  await expectMessage(page, 'line two', { not: true })
+  await expectMessage(page, 'line three', { not: true })
 })
 
 test('goto before start runs the script from that line', async ({
@@ -192,15 +173,9 @@ puts "line three"`)
     'completed',
     { timeout: 20000 },
   )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'line three',
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'line two',
-  )
-  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
-    'line one',
-  )
+  await expectMessage(page, 'line three')
+  await expectMessage(page, 'line two')
+  await expectMessage(page, 'line one', { not: true })
 })
 
 test('GOTO at the debug prompt before start sets the start line', async ({
@@ -219,12 +194,8 @@ puts "line three"`)
     'completed',
     { timeout: 20000 },
   )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'line three',
-  )
-  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
-    'line two',
-  )
+  await expectMessage(page, 'line three')
+  await expectMessage(page, 'line two', { not: true })
 })
 
 test('editing the script clears a goto start line', async ({ page, utils }) => {
@@ -269,9 +240,7 @@ puts "line two"`)
     'completed',
     { timeout: 20000 },
   )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'line one',
-  )
+  await expectMessage(page, 'line one')
 })
 
 // The parent script writes a child procedure, calls it with start(), and keeps
@@ -325,9 +294,7 @@ for (const { language, parent, child } of gotoInStartedFile) {
       /waiting \d+s/,
       { timeout: 20000 },
     )
-    await expect(page.locator('[data-test=output-messages]')).toContainText(
-      'child one',
-    )
+    await expectMessage(page, 'child one')
 
     // Step pauses on the wait line (line 2 of the child)
     await page.locator('[data-test=debug-button]').click()
@@ -350,11 +317,10 @@ for (const { language, parent, child } of gotoInStartedFile) {
       'completed',
       { timeout: 20000 },
     )
-    const output = page.locator('[data-test=output-messages]')
-    await expect(output).toContainText('child four')
+    await expectMessage(page, 'child four')
     // The parent kept running after the child finished
-    await expect(output).toContainText('parent done')
-    await expect(output).not.toContainText('child skipped')
+    await expectMessage(page, 'parent done')
+    await expectMessage(page, 'child skipped', { not: true })
   })
 }
 
@@ -418,19 +384,18 @@ for (const {
 
     await page.locator('[data-test=goto-line] input').fill(gotoLine)
     await page.locator('[data-test=goto-button]').click()
-    const output = page.locator('[data-test=output-messages]')
-    await expect(output).toContainText(error)
+    await expectMessage(page, error)
     if (language === 'python') {
-      await expect(output).toContainText("inside the method 'collect'")
+      await expectMessage(page, "inside the method 'collect'")
     } else {
-      await expect(output).toContainText('inside a method or block')
+      await expectMessage(page, 'inside a method or block')
     }
     // Nothing ran and the script is still paused where it was
     await expect(page.locator('[data-test=state] input')).toHaveValue(
       /paused \d+s/,
     )
     await expect(page.locator('.ace_gutter-active-line')).toHaveText(pausedLine)
-    await expect(output).not.toContainText('method end')
+    await expectMessage(page, 'method end', { not: true })
 
     // Go runs the rest of the method, then returns to the caller
     await page.locator('[data-test=go-button]').click()
@@ -438,9 +403,9 @@ for (const {
       'completed',
       { timeout: 20000 },
     )
-    await expect(output).toContainText('method skipped')
-    await expect(output).toContainText('method end')
-    await expect(output).toContainText('script done')
+    await expectMessage(page, 'method skipped')
+    await expectMessage(page, 'method end')
+    await expectMessage(page, 'script done')
   })
 }
 
@@ -451,14 +416,17 @@ test('retries failed checks', async ({ page, utils }) => {
     timeout: 20000,
   })
   // Check for the initial check message
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    '1 == 2 is FALSE',
-  )
+  await expectMessage(page, '1 == 2 is FALSE')
   await page.locator('[data-test=pause-retry-button]').click() // Retry
-  // Now we should have two error messages
+  // Now we should have two error messages. Filter so both rows are rendered
+  // in the virtual messages table.
+  await page
+    .locator('[data-test=search-messages] input')
+    .fill('1 == 2 is FALSE')
   await expect(
     page.locator('[data-test=output-messages] td:has-text("1 == 2 is FALSE")'),
   ).toHaveCount(2)
+  await page.locator('[data-test=search-messages] input').fill('')
   await expect(page.locator('[data-test=state] input')).toHaveValue('error')
   await page.locator('[data-test=go-button]').click()
   await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
@@ -662,15 +630,9 @@ puts "disconnect:#{val}"`)
       timeout: 20000,
     },
   )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    "CHECK: INST PARAMS VALUE1 == 'BAD' failed",
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    "CHECK: INST PARAMS VALUE2 == 'BAD' success",
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'disconnect:100',
-  )
+  await expectMessage(page, "CHECK: INST PARAMS VALUE1 == 'BAD' failed")
+  await expectMessage(page, "CHECK: INST PARAMS VALUE2 == 'BAD' success")
+  await expectMessage(page, 'disconnect:100')
 
   await page.locator('[data-test=script-runner-script]').click()
   await page.locator('text=Toggle Disconnect').click()
@@ -687,14 +649,8 @@ print(os.environ)`)
       timeout: 20000,
     },
   )
-  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
-    'username',
-    { ignoreCase: true },
-  )
-  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
-    'password',
-    { ignoreCase: true },
-  )
+  await expectMessage(page, 'username', { not: true, ignoreCase: true })
+  await expectMessage(page, 'password', { not: true, ignoreCase: true })
 })
 
 // If this fails update openc3-cosmos-script-runner-api/scripts/run_script.rb
@@ -707,12 +663,6 @@ test('does not expose secrets in ruby', async ({ page, utils }) => {
       timeout: 20000,
     },
   )
-  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
-    'username',
-    { ignoreCase: true },
-  )
-  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
-    'password',
-    { ignoreCase: true },
-  )
+  await expectMessage(page, 'username', { not: true, ignoreCase: true })
+  await expectMessage(page, 'password', { not: true, ignoreCase: true })
 })

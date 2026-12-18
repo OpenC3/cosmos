@@ -13,6 +13,7 @@
 */
 
 import { test, expect } from './../fixture'
+import { expectMessage } from './helpers'
 import { format } from 'date-fns'
 
 test.use({
@@ -104,12 +105,9 @@ test('sets environment variables', async ({ page, utils }) => {
       timeout: 20000,
     },
   )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    '"KEY" => "VALUE"',
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    '"USER" => "JASON"', // JASON not RYAN because it was overridden locally
-  )
+  await expectMessage(page, '"KEY" => "VALUE"')
+  // JASON not RYAN because it was overridden locally
+  await expectMessage(page, '"USER" => "JASON"')
   await page.locator('[data-test=clear-log]').click()
   await page.locator('button:has-text("Clear")').click()
 
@@ -132,12 +130,8 @@ test('sets environment variables', async ({ page, utils }) => {
       timeout: 20000,
     },
   )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    '"KEY" => "VALUE"',
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    '"USER" => "RYAN"',
-  )
+  await expectMessage(page, '"KEY" => "VALUE"')
+  await expectMessage(page, '"USER" => "RYAN"')
 
   // Clear the globals
   await page.locator('[data-test=script-runner-script]').click()
@@ -174,9 +168,7 @@ test('shows when a script fails to start', async ({ page, utils }) => {
     /script-state-red/,
   )
   await expect(page.locator('[data-test=start-button]')).toBeEnabled()
-  await expect(page.locator('[data-test=output-messages]')).not.toContainText(
-    'never runs',
-  )
+  await expectMessage(page, 'never runs', { not: true })
 })
 
 test('show overrides', async ({ page, utils }) => {
@@ -211,19 +203,18 @@ override_tlm("INST", "HEALTH_STATUS", "DURATION", "10", type: :CONVERTED)`)
       timeout: 20000,
     },
   )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'The following overrides were present',
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'INST HEALTH_STATUS COLLECTS = 10, type: :RAW',
-  )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
+  await expectMessage(page, 'The following overrides were present')
+  await expectMessage(page, 'INST HEALTH_STATUS COLLECTS = 10, type: :RAW')
+  await expectMessage(
+    page,
     'INST HEALTH_STATUS COLLECTS = 10, type: :CONVERTED',
   )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
+  await expectMessage(
+    page,
     'INST HEALTH_STATUS COLLECTS = 10, type: :FORMATTED',
   )
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
+  await expectMessage(
+    page,
     'INST HEALTH_STATUS DURATION = 10, type: :CONVERTED',
   )
 
