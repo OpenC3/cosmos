@@ -82,7 +82,20 @@ def running_script_publish(channel_name, data):
     Store.publish(stream_name, json.dumps(data))
 
 
-def running_script_anycable_publish(channel_name, data):
+def running_script_anycable_publish(channel_name: str, data: dict[str, Any]) -> None:
+    """Publish a Script Runner event to the frontend.
+
+    Events for a running script go to its replay stream. Each entry holds the
+    event JSON as "data" and the script's cumulative output line count before
+    and after the event as "lines_before" and "lines_after", so a reader can
+    tell how many output lines are missing when entries are trimmed or dropped.
+    The replay write is best-effort: a failure is ignored so it can never affect
+    the script. Events for other channels are broadcast over AnyCable pub/sub.
+
+    Args:
+        channel_name: The AnyCable channel, e.g. "running-script-channel:42".
+        data: The event to publish, e.g. {"type": "output", "line": "text"}.
+    """
     data_json = json.dumps(data)
     if channel_name.startswith(RUNNING_SCRIPT_CHANNEL_PREFIX):
         # Per-script events are delivered to the frontend by RunningScriptChannel

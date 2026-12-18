@@ -103,20 +103,28 @@ class RunningScriptChannel < ApplicationCable::Channel
           next
         end
         replay_bytes += data.bytesize
-        backlog << [data, msg_hash['lines_before']]
+        backlog << [data, msg_hash['lines_before'], msg_hash['lines_after']]
       end
 
       events = []
       # Output lines published before the oldest entry replayed, whether MAXLEN
       # trimmed them or the size cap left them out. With nothing replayed that's
       # every line up to the newest entry.
-      earlier_lines = backlog.empty? ? output_lines.to_i : backlog.last.last.to_i
+      earlier_lines = backlog.empty? ? output_lines.to_i : backlog.last[1].to_i
       if earlier_lines > 0
         events << RunningScriptReplayThread.output_notice("#{RunningScriptReplayThread.lines_text(earlier_lines, 'earlier')} of output not shown. The script's message log has the full output")
       elsif omitted > 0
         events << RunningScriptReplayThread.output_notice("Script history too large to replay, #{omitted} earlier events omitted")
       end
-      backlog.reverse_each do |data, _lines_before|
+      # Output line count after the previous entry replayed, to spot lines
+      # missing between two entries (e.g. a failed queue flush in the writer).
+      # nil when an entry doesn't record counts.
+      previous_lines = nil
+      backlog.reverse_each do |data, lines_before, lines_after|
+        if previous_lines && lines_before && lines_before.to_i > previous_lines
+          events << RunningScriptReplayThread.skipped_notice(lines_before.to_i - previous_lines)
+        end
+        previous_lines = lines_after&.to_i
         # Parse individually so one corrupt entry cannot take the rest with it
         event = parse_replay_event(data)
         events << event if event

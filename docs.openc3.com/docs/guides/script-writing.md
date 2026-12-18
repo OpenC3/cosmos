@@ -649,7 +649,7 @@ When writing COSMOS scripts, checking the most recent value of a telemetry point
 
 Note: when subscribing to multiple packets, packets returned from `get_packets` are ordered within each packet stream but are NOT interleaved by time across streams. Sort the returned array by the `time` field if you need chronological order across packets from different streams.
 
-COSMOS only keeps recent packets for `get_packets`, so call it at least once a minute. Packets removed before you read them are never returned, and COSMOS logs a `get_packets missed` warning in the Log Messages when that happens. See [get_packets](scripting-api.md#get_packets) for details.
+COSMOS only keeps recent packets for `get_packets`, so call it at least once a minute. Packets removed before you read them are never returned. COSMOS usually logs a `get_packets may have missed` warning in the Log Messages when that happens, but not always. See [get_packets](scripting-api.md#get_packets) for details.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python">

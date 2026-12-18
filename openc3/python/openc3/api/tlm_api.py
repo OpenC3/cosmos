@@ -19,7 +19,7 @@ import contextlib
 import json
 import warnings
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, TypeGuard
 
 from openc3.api import WHITELIST
 from openc3.api.api_types import OverrideValueType, ValueType
@@ -787,14 +787,15 @@ def get_packets(id: str, count: int = 1000, scope: str = OPENC3_SCOPE) -> tuple[
     """
     authorize(permission="tlm", scope=scope)
     # Split the list of topic, ID values and turn them into dicts for easy
-    # updates. IDs from before received counts were saved have no count.
+    # updates. IDs from before received counts were saved have no count, and
+    # an empty or non-numeric count is treated the same way.
     items = id.split(SUBSCRIPTION_DELIMITER)
     offsets: dict[str, str] = {}
     received_counts: dict[str, str | None] = {}
     for topic, value in zip(items[::2], items[1::2], strict=False):
         offset, _, received_count = value.partition(RECEIVED_COUNT_DELIMITER)
         offsets[topic] = offset
-        received_counts[topic] = received_count or None
+        received_counts[topic] = received_count if _is_received_count(received_count) else None
     packets = []
     # The first entry read from each topic, checked for missed packets after the
     # read. The read holds a pool connection until it finishes and the pool isn't
@@ -834,15 +835,30 @@ def _packets_offset(offset: str, received_count: str | None) -> str:
     return f"{offset}{RECEIVED_COUNT_DELIMITER}{received_count}"
 
 
+def _is_received_count(value: str | None) -> TypeGuard[str]:
+    """Check whether a value read from a subscription ID or stream entry is a received count.
+
+    Args:
+        value: The value to check.
+
+    Returns:
+        True when value is a non-empty string of ASCII digits.
+    """
+    return bool(value) and value.isascii() and value.isdigit()
+
+
 def _packets_check_missed(
     topic: str, offset: str, saved_count: str | None, msg_hash: dict[str, str], scope: str
 ) -> None:
-    """Log a warning when packets were trimmed from a DECOM stream before get_packets read them.
+    """Log a warning when packets may have been trimmed from a DECOM stream before get_packets read them.
 
     The decom streams only keep recent packets, so a caller that waits too long
     between calls misses some. received_count goes up by one per packet, so a
     jump flags missed packets. Several interfaces for one target can also make
     it jump, so only warn when the stream was trimmed past the saved offset.
+    That trim might only have removed the saved packet itself, so the warning
+    says the packets may have been missed. The check is only a diagnostic, so a
+    failure is logged and never stops get_packets returning packets.
 
     Args:
         topic: The DECOM topic read.
@@ -852,18 +868,20 @@ def _packets_check_missed(
         scope: COSMOS scope.
     """
     received_count = msg_hash.get("received_count")
-    if saved_count is None or received_count is None:
+    if saved_count is None or not _is_received_count(received_count):
         return
-    try:
-        missed = int(received_count) - int(saved_count) - 1
-    except ValueError:
-        return
+    missed = int(received_count) - int(saved_count) - 1
     if missed <= 0:
         return
-    if not Topic.trimmed_past(topic, offset):
+    try:
+        trimmed = Topic.trimmed_past(topic, offset)
+    except Exception as error:
+        Logger.warn(f"get_packets could not check {topic} for missed packets: {error}", scope=scope)
+        return
+    if not trimmed:
         return
     Logger.warn(
-        f"get_packets missed {missed} {msg_hash.get('target_name')} {msg_hash.get('packet_name')} packets that were removed from the stream before they were read. Call get_packets more often to get every packet.",
+        f"get_packets may have missed {missed} {msg_hash.get('target_name')} {msg_hash.get('packet_name')} packets that were removed from the stream before they were read. Call get_packets more often to get every packet.",
         scope=scope,
     )
 

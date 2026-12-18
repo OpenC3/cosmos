@@ -192,6 +192,29 @@ RSpec.describe RunningScriptChannel, type: :channel do
       expect(replayed[0]['line']).to include('2 earlier lines of output not shown')
     end
 
+    it 'says how many output lines are missing between two backlog entries' do
+      # A failed queue flush in the writer dropped the entry for line two
+      counted_backlog(
+        [{ 'type' => 'output', 'line' => "one\n" }, 0, 1],
+        [{ 'type' => 'output', 'line' => "three\n" }, 2, 3],
+      )
+      subscribe id: '42'
+
+      replayed = transmissions.flatten
+      expect(replayed.length).to eq(3)
+      expect(replayed[0]).to eq({ 'type' => 'output', 'line' => "one\n" })
+      expect(replayed[1]['line']).to include('(SCRIPTRUNNER): 1 line of output skipped')
+      expect(replayed[2]).to eq({ 'type' => 'output', 'line' => "three\n" })
+    end
+
+    it 'does not check for missing lines after a backlog entry without counts' do
+      OpenC3::Topic.write_topic("running-script-channel:42:replay", { 'data' => { 'type' => 'output', 'line' => "one\n" }.to_json }, "100-0")
+      OpenC3::Topic.write_topic("running-script-channel:42:replay", { 'data' => { 'type' => 'output', 'line' => "three\n" }.to_json, 'lines_before' => 2, 'lines_after' => 3 }, "101-0")
+      subscribe id: '42'
+
+      expect(transmissions.flatten.map { |event| event['line'] }).to eq(["one\n", "three\n"])
+    end
+
     it 'says nothing when every output line is in the backlog' do
       counted_backlog([{ 'type' => 'output', 'line' => "one\n" }, 0, 1])
       subscribe id: '42'

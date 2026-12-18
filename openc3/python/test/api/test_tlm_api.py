@@ -1661,7 +1661,7 @@ class TestGetPacketsMissed(unittest.TestCase):
         EphemeralStore.instance().xtrim(self.TOPIC, length, approximate=False)
 
     def missed_warnings(self):
-        return [call for call in self.warn.call_args_list if "get_packets missed" in str(call.args[0])]
+        return [call for call in self.warn.call_args_list if "get_packets may have missed" in str(call.args[0])]
 
     def test_warns_with_the_number_of_packets_missed(self):
         self.write_entry(1)
@@ -1675,7 +1675,7 @@ class TestGetPacketsMissed(unittest.TestCase):
         self.assertEqual([packet["COUNT"] for packet in packets], [4])
         warnings = self.missed_warnings()
         self.assertEqual(len(warnings), 1)
-        self.assertIn("get_packets missed 2 INST HEALTH_STATUS packets", warnings[0].args[0])
+        self.assertIn("get_packets may have missed 2 INST HEALTH_STATUS packets", warnings[0].args[0])
         self.assertEqual(warnings[0].kwargs["scope"], "DEFAULT")
 
     def test_keeps_finding_missed_packets_on_later_calls(self):
@@ -1693,7 +1693,7 @@ class TestGetPacketsMissed(unittest.TestCase):
         self.trim_to(1)
         _, packets = get_packets(id)
         self.assertEqual([packet["COUNT"] for packet in packets], [6])
-        self.assertIn("get_packets missed 3 INST HEALTH_STATUS packets", self.missed_warnings()[0].args[0])
+        self.assertIn("get_packets may have missed 3 INST HEALTH_STATUS packets", self.missed_warnings()[0].args[0])
 
     def test_does_not_warn_when_the_received_count_jumps_but_nothing_was_trimmed(self):
         # Another interface for the same target can advance the count
@@ -1703,6 +1703,48 @@ class TestGetPacketsMissed(unittest.TestCase):
         _, packets = get_packets(id)
         self.assertEqual([packet["COUNT"] for packet in packets], [5])
         self.assertEqual(self.missed_warnings(), [])
+
+    def test_says_packets_may_have_been_missed_when_the_count_jumps_and_only_the_saved_packet_was_trimmed(self):
+        # The trim only removed the packet already read, so a count jump from
+        # another interface looks the same as missed packets
+        self.write_entry(1)
+        id = subscribe_packets([["INST", "HEALTH_STATUS"]])
+        self.write_entry(5)
+        self.trim_to(1)
+        _, packets = get_packets(id)
+        self.assertEqual([packet["COUNT"] for packet in packets], [5])
+        self.assertIn("get_packets may have missed 3 INST HEALTH_STATUS packets", self.missed_warnings()[0].args[0])
+
+    def test_treats_an_empty_or_non_numeric_saved_count_as_no_count(self):
+        for bad_count in ["", "abc"]:
+            with self.subTest(bad_count=bad_count):
+                mock_redis(self)
+                setup_system()
+                self.warn.reset_mock()
+                self.write_entry(1)
+                id = subscribe_packets([["INST", "HEALTH_STATUS"]])
+                offset = id.split("____")[1].split("@")[0]
+                self.write_entry(2)
+                self.write_entry(3)
+                self.trim_to(1)
+                next_id, packets = get_packets(f"{self.TOPIC}____{offset}@{bad_count}")
+                self.assertEqual([packet["COUNT"] for packet in packets], [3])
+                self.assertEqual(next_id, f"{self.TOPIC}____{self.base_ms + 3}-0@3")
+                self.assertEqual(self.missed_warnings(), [])
+
+    def test_returns_the_packets_when_checking_for_missed_packets_fails(self):
+        self.write_entry(1)
+        id = subscribe_packets([["INST", "HEALTH_STATUS"]])
+        for count in range(2, 5):
+            self.write_entry(count)
+        self.trim_to(1)
+
+        with patch.object(Topic, "trimmed_past", side_effect=RuntimeError("lookup failed")):
+            next_id, packets = get_packets(id)
+        self.assertEqual([packet["COUNT"] for packet in packets], [4])
+        self.assertEqual(next_id, f"{self.TOPIC}____{self.base_ms + 4}-0@4")
+        messages = [call.args[0] for call in self.warn.call_args_list]
+        self.assertIn(f"get_packets could not check {self.TOPIC} for missed packets: lookup failed", messages)
 
     def test_accepts_an_id_saved_before_received_counts_were_kept_in_it(self):
         self.write_entry(1)
@@ -1717,7 +1759,7 @@ class TestGetPacketsMissed(unittest.TestCase):
         self.trim_to(1)
         _, packets = get_packets(id)
         self.assertEqual([packet["COUNT"] for packet in packets], [4])
-        self.assertIn("get_packets missed 1 INST HEALTH_STATUS packets", self.missed_warnings()[0].args[0])
+        self.assertIn("get_packets may have missed 1 INST HEALTH_STATUS packets", self.missed_warnings()[0].args[0])
 
     def test_checks_for_trimming_after_releasing_the_read_connection(self):
         # The read holds a pool connection while it yields entries, and the pool
@@ -1803,7 +1845,9 @@ class TestTlmApiMultipleDbShards(unittest.TestCase):
         with patch.object(Logger.instance(), "warn") as warn:
             get_packets(id)
         messages = [call.args[0] for call in warn.call_args_list]
-        self.assertTrue(any("get_packets missed 1 INST HEALTH_STATUS packets" in message for message in messages))
+        self.assertTrue(
+            any("get_packets may have missed 1 INST HEALTH_STATUS packets" in message for message in messages)
+        )
 
 
 class TestTlmLimitsValues(unittest.TestCase):

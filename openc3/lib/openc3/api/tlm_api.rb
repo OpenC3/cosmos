@@ -501,13 +501,14 @@ module OpenC3
     def get_packets(id, block: nil, count: 1000, manual: false, scope: $openc3_scope, token: $openc3_token)
       authorize(permission: 'tlm', manual: manual, scope: scope, token: token)
       # Split the list of topic, ID values and turn them into hashes for easy
-      # updates. IDs from before received counts were saved have no count.
+      # updates. IDs from before received counts were saved have no count, and
+      # an empty or non-numeric count is treated the same way.
       offsets = {}
       received_counts = {}
       Hash[*id.split(SUBSCRIPTION_DELIMITER)].each do |topic, value|
         offset, received_count = value.split(RECEIVED_COUNT_DELIMITER, 2)
         offsets[topic] = offset
-        received_counts[topic] = received_count
+        received_counts[topic] = received_count if received_count&.match?(/\A\d+\z/)
       end
       # Topic reads each topic from its target's db_shard
       xread = Topic.read_topics(offsets.keys, offsets.values, nil, count) || {} # Always don't block
@@ -591,20 +592,26 @@ module OpenC3
       return "#{offset}#{RECEIVED_COUNT_DELIMITER}#{received_count}"
     end
 
-    # Logs a warning when packets were trimmed from a DECOM stream after the
-    # last get_packets call and before this one read them. The decom streams
-    # only keep recent packets, so a caller that waits too long between calls
-    # misses some. received_count goes up by one per packet, so a jump flags
-    # missed packets. Several interfaces for one target can also make it jump,
-    # so only warn when the stream was trimmed past the saved offset.
+    # Logs a warning when packets may have been trimmed from a DECOM stream
+    # after the last get_packets call and before this one read them. The decom
+    # streams only keep recent packets, so a caller that waits too long between
+    # calls misses some. received_count goes up by one per packet, so a jump
+    # flags missed packets. Several interfaces for one target can also make it
+    # jump, so only warn when the stream was trimmed past the saved offset. That
+    # trim might only have removed the saved packet itself, so the warning says
+    # the packets may have been missed. The check is only a diagnostic, so a
+    # failure is logged and never stops get_packets returning packets.
     def _packets_check_missed(topic, offset, saved_count, msg_hash, scope:)
-      return if saved_count.nil? || msg_hash['received_count'].nil?
+      received_count = Integer(msg_hash['received_count'].to_s, 10, exception: false)
+      return if saved_count.nil? || received_count.nil?
 
-      missed = msg_hash['received_count'].to_i - saved_count.to_i - 1
+      missed = received_count - saved_count.to_i - 1
       return if missed <= 0
       return unless Topic.trimmed_past?(topic, offset)
 
-      Logger.warn("get_packets missed #{missed} #{msg_hash['target_name']} #{msg_hash['packet_name']} packets that were removed from the stream before they were read. Call get_packets more often to get every packet.", scope: scope)
+      Logger.warn("get_packets may have missed #{missed} #{msg_hash['target_name']} #{msg_hash['packet_name']} packets that were removed from the stream before they were read. Call get_packets more often to get every packet.", scope: scope)
+    rescue StandardError => e
+      Logger.warn("get_packets could not check #{topic} for missed packets: #{e.message}", scope: scope)
     end
 
     # LATEST picks a packet per item so it can't identify a whole packet

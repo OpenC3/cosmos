@@ -44,6 +44,11 @@ class RunningScriptReplayThread
     [count, adjective, noun].compact.join(' ')
   end
 
+  # The notice for output lines missing between two entries
+  def self.skipped_notice(count)
+    output_notice("#{lines_text(count)} of output skipped. The script's message log has the full output")
+  end
+
   # output_lines is the script's output line count after the last entry the
   # channel transmitted (see RUNNING_SCRIPT_REPLAY_LINES in running_script.rb),
   # or nil if unknown
@@ -91,7 +96,7 @@ class RunningScriptReplayThread
             @offsets[0] = msg_id
             skipped = skipped_output_lines(msg_hash)
             if skipped > 0
-              events << self.class.output_notice("#{self.class.lines_text(skipped)} of output skipped. The script's message log has the full output")
+              events << self.class.skipped_notice(skipped)
             end
             data = msg_hash['data']
             if data

@@ -1263,7 +1263,7 @@ module OpenC3
 
           _, packets = @api.get_packets(id)
           expect(counts(packets)).to eql [4]
-          expect(Logger).to have_received(:warn).with(/get_packets missed 2 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
+          expect(Logger).to have_received(:warn).with(/get_packets may have missed 2 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
         end
 
         it "keeps finding missed packets on later calls" do
@@ -1274,13 +1274,13 @@ module OpenC3
           trim_to(1)
           id, packets = @api.get_packets(id)
           expect(counts(packets)).to eql [2]
-          expect(Logger).not_to have_received(:warn).with(/get_packets missed/, any_args)
+          expect(Logger).not_to have_received(:warn).with(/get_packets may have missed/, any_args)
 
           (3..6).each { |count| write_entry(count) }
           trim_to(1)
           _, packets = @api.get_packets(id)
           expect(counts(packets)).to eql [6]
-          expect(Logger).to have_received(:warn).with(/get_packets missed 3 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
+          expect(Logger).to have_received(:warn).with(/get_packets may have missed 3 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
         end
 
         it "does not warn when the received count jumps but nothing was trimmed" do
@@ -1290,7 +1290,47 @@ module OpenC3
           write_entry(5)
           _, packets = @api.get_packets(id)
           expect(counts(packets)).to eql [5]
-          expect(Logger).not_to have_received(:warn).with(/get_packets missed/, any_args)
+          expect(Logger).not_to have_received(:warn).with(/get_packets may have missed/, any_args)
+        end
+
+        it "says packets may have been missed when the count jumps and only the saved packet was trimmed" do
+          # The trim only removed the packet already read, so a count jump from
+          # another interface looks the same as missed packets
+          write_entry(1)
+          id = @api.subscribe_packets([["INST", "HEALTH_STATUS"]])
+          write_entry(5)
+          trim_to(1)
+          _, packets = @api.get_packets(id)
+          expect(counts(packets)).to eql [5]
+          expect(Logger).to have_received(:warn).with(/get_packets may have missed 3 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
+        end
+
+        ['', 'abc'].each do |bad_count|
+          it "treats the saved count '#{bad_count}' as no count" do
+            write_entry(1)
+            id = @api.subscribe_packets([["INST", "HEALTH_STATUS"]])
+            offset = id.split('____')[1].split('@')[0]
+            write_entry(2)
+            write_entry(3)
+            trim_to(1)
+            next_id, packets = @api.get_packets("#{topic}____#{offset}@#{bad_count}")
+            expect(counts(packets)).to eql [3]
+            expect(next_id).to eql "#{topic}____#{base_ms + 3}-0@3"
+            expect(Logger).not_to have_received(:warn).with(/get_packets may have missed/, any_args)
+          end
+        end
+
+        it "returns the packets when checking for missed packets fails" do
+          write_entry(1)
+          id = @api.subscribe_packets([["INST", "HEALTH_STATUS"]])
+          (2..4).each { |count| write_entry(count) }
+          trim_to(1)
+          allow(Topic).to receive(:trimmed_past?).and_raise(RuntimeError, 'lookup failed')
+
+          next_id, packets = @api.get_packets(id)
+          expect(counts(packets)).to eql [4]
+          expect(next_id).to eql "#{topic}____#{base_ms + 4}-0@4"
+          expect(Logger).to have_received(:warn).with(/get_packets could not check .* for missed packets: lookup failed/, scope: 'DEFAULT')
         end
 
         it "accepts an ID saved before received counts were kept in it" do
@@ -1299,14 +1339,14 @@ module OpenC3
           trim_to(1)
           id, packets = @api.get_packets("#{topic}____999-0")
           expect(counts(packets)).to eql [2]
-          expect(Logger).not_to have_received(:warn).with(/get_packets missed/, any_args)
+          expect(Logger).not_to have_received(:warn).with(/get_packets may have missed/, any_args)
 
           write_entry(3)
           write_entry(4)
           trim_to(1)
           _, packets = @api.get_packets(id)
           expect(counts(packets)).to eql [4]
-          expect(Logger).to have_received(:warn).with(/get_packets missed 1 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
+          expect(Logger).to have_received(:warn).with(/get_packets may have missed 1 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
         end
       end
     end
@@ -1427,7 +1467,7 @@ module OpenC3
       EphemeralStore.instance(db_shard: 0).write_topic(topic, { 'json_data' => '{}' }, '1-0')
 
       @api.get_packets(id)
-      expect(Logger).to have_received(:warn).with(/get_packets missed 1 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
+      expect(Logger).to have_received(:warn).with(/get_packets may have missed 1 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
     end
 
     it "returns packet counts from each target's db_shard" do
