@@ -337,6 +337,10 @@ module OpenC3
         end
         return packet
       end
+    rescue VariableBitSizeError
+      # A protocol set the buffer of a packet whose definition rejects it.
+      # The connection is fine, so the caller drops the packet and reads on.
+      raise
     rescue Exception => e
       Logger.error("#{@name}: Error reading from interface")
       disconnect()

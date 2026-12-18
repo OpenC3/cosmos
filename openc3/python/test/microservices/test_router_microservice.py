@@ -198,7 +198,12 @@ class TestRouterMicroservice(unittest.TestCase):
 
     def test_acks_a_telemetry_packet_its_definition_rejects_with_an_error_and_keeps_forwarding(self):
         im = RouterMicroservice("DEFAULT__ROUTER__TEST_INT")
-        self.addCleanup(im.shutdown)
+        # Stop the microservice's own handler thread so the handler below is the
+        # only one reading from the patched RouterTopic and System.telemetry
+        im.shutdown()
+        assert isinstance(im.handler_thread, RouterTlmHandlerThread)
+        im.handler_thread.thread.join(5)
+        self.assertFalse(im.handler_thread.thread.is_alive())
         im.interface.tlm_target_enabled["INST"] = True
         bad_packet = Mock()
         type(bad_packet).buffer = PropertyMock(side_effect=VariableBitSizeError("bad length"))

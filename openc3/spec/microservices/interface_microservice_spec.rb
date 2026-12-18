@@ -660,24 +660,38 @@ module OpenC3
         end
       end
 
-      it "drops a packet that can't be processed without disconnecting" do
-        im = InterfaceMicroservice.new("DEFAULT__INTERFACE__INST_INT")
-        interface = im.instance_variable_get(:@interface)
-        interface.reconnect_delay = 0.01
+      # Fails the first two calls to receiver's method with a VariableBitSizeError,
+      # then calls through. Returns a lambda giving the number of calls so far.
+      def reject_first_two(receiver, method)
         calls = 0
-        allow(System.telemetry).to receive(:identify!).and_wrap_original do |original, *args, **kwargs|
+        allow(receiver).to receive(method).and_wrap_original do |original, *args, **kwargs|
           calls += 1
           raise VariableBitSizeError, "bad length" if calls <= 2
 
           original.call(*args, **kwargs)
         end
+        -> { calls }
+      end
+
+      # Runs microservice in a thread until count packets are published. Returns the thread
+      # and a lambda giving the number of packets published so far.
+      def run_until_written(microservice, count)
         written = 0
         allow(TelemetryTopic).to receive(:write_packet) { written += 1 }
+        thread = Thread.new { microservice.run }
+        end_time = Time.now + 5
+        sleep 0.01 while written < count && Time.now < end_time
+        [thread, -> { written }]
+      end
+
+      it "drops a packet that can't be processed without disconnecting" do
+        im = InterfaceMicroservice.new("DEFAULT__INTERFACE__INST_INT")
+        im.instance_variable_get(:@interface).reconnect_delay = 0.01
+        calls = reject_first_two(System.telemetry, :identify!)
 
         capture_io do |stdout|
-          thread = Thread.new { im.run }
-          end_time = Time.now + 5
-          sleep 0.01 while written < 2 && Time.now < end_time # Packets after the bad ones are published
+          # Packets after the bad ones are published
+          thread, written = run_until_written(im, 2)
           expect(stdout.string).to include("INST_INT: Dropping packet of 1 bytes starting with: 00 due to VariableBitSizeError : bad length")
           # The backtrace is only logged for the first error of each class
           expect(stdout.string.scan("INST_INT: VariableBitSizeError : bad length").length).to eql 1
@@ -688,9 +702,9 @@ module OpenC3
           thread.join(5)
           expect(thread.alive?).to be false
           # Compare the counters once the reader has stopped
-          expect(written).to be >= 2
-          expect(written).to eql(calls - 2)
-          expect(im.instance_variable_get(:@count)).to eql(calls - 2)
+          expect(written.call).to be >= 2
+          expect(written.call).to eql(calls.call - 2)
+          expect(im.instance_variable_get(:@count)).to eql(calls.call - 2)
         end
       end
 
@@ -698,26 +712,16 @@ module OpenC3
         im = InterfaceMicroservice.new("DEFAULT__INTERFACE__INST_INT")
         interface = im.instance_variable_get(:@interface)
         interface.reconnect_delay = 0.01
-        reads = 0
-        allow(interface).to receive(:read).and_wrap_original do |original|
-          reads += 1
-          # An MQTT topic or CmdResponseProtocol response sets the buffer while reading
-          raise VariableBitSizeError, "bad length" if reads <= 2
-
-          original.call
-        end
-        written = 0
-        allow(TelemetryTopic).to receive(:write_packet) { written += 1 }
+        # An MQTT topic or CmdResponseProtocol response sets the buffer while reading
+        reject_first_two(interface, :read)
 
         capture_io do |stdout|
-          thread = Thread.new { im.run }
-          end_time = Time.now + 5
-          sleep 0.01 while written < 1 && Time.now < end_time
+          thread, written = run_until_written(im, 1)
           expect(stdout.string).to include("INST_INT: Dropping packet due to VariableBitSizeError : bad length")
           expect(stdout.string.scan("INST_INT: VariableBitSizeError : bad length").length).to eql 1
           expect(stdout.string).to_not include("Connection Lost")
           expect($disconnect_count).to eql 0
-          expect(written).to be >= 1
+          expect(written.call).to be >= 1
           im.shutdown
           thread.join(5)
         end

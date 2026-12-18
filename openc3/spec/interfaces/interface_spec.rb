@@ -323,6 +323,45 @@ module OpenC3
         expect(interface.bytes_read).to eq 4
       end
 
+      # A read protocol that copies the data into a defined packet, as
+      # CmdResponseProtocol does with a response
+      class InterfaceTestResponseProtocol < Protocol
+        def initialize(error = nil)
+          @error = error
+        end
+
+        def read_packet(packet)
+          raise @error if @error
+
+          response = Packet.new("TGT", "RESPONSE")
+          response.append_item("LENGTH", 32, :UINT)
+          item = response.append_item("DATA", 0, :BLOCK)
+          item.variable_bit_size = { 'length_item_name' => 'LENGTH', 'length_bits_per_count' => 8, 'length_value_bit_offset' => 0 }
+          response.set_item(item)
+          response.buffer = packet.buffer
+          response
+        end
+      end
+
+      it "raises a rejected packet from a read protocol without disconnecting" do
+        allow(interface).to receive(:connected?).and_return(true)
+        # LENGTH claims 65536 bytes of DATA but only 2 follow
+        allow(interface).to receive(:read_interface).and_return([65536].pack("N") + "\x03\x04")
+        expect(interface).to_not receive(:disconnect)
+        interface.add_protocol(InterfaceTestResponseProtocol, [], :READ)
+        expect { interface.read }.to raise_error(VariableBitSizeError)
+      end
+
+      it "disconnects if a read protocol raises any other error" do
+        allow(interface).to receive(:connected?).and_return(true)
+        allow(interface).to receive(:read_interface).and_return("\x01\x02\x03\x04")
+        expect(interface).to receive(:disconnect).once
+        interface.add_protocol(InterfaceTestResponseProtocol, [RuntimeError.new("broken")], :READ)
+        capture_io do |_stdout|
+          expect { interface.read }.to raise_error(RuntimeError, "broken")
+        end
+      end
+
       it "gets more data if protocol read_packet returns :STOP" do
         class << interface
           def connected?; true; end
