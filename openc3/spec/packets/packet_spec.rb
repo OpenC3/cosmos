@@ -1472,6 +1472,241 @@ module OpenC3
           expect(callback).to receive(:call).once.with(@p, test2, :RED, 2, false)
           @p.check_limits
         end
+
+        it "uses the state colors of the limits set and falls back to DEFAULT" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0, "ERROR" => 2 }
+          test1.state_colors = { "ON" => :GREEN, "OFF" => :YELLOW }
+          test1.limits.state_colors = { TVAC: { "ON" => :RED, "ERROR" => :BLUE } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+
+          {
+            [1, :DEFAULT] => :GREEN,
+            [1, :TVAC] => :RED,
+            [0, :TVAC] => :YELLOW, # Not in TVAC so uses the DEFAULT color
+            [2, :DEFAULT] => nil,
+            [2, :TVAC] => :BLUE,
+            [1, :UNKNOWN] => :GREEN, # A set without state colors uses DEFAULT
+          }.each do |(value, limits_set), state|
+            @p.write("TEST1", value)
+            @p.check_limits(limits_set)
+            expect(test1.limits.state).to eql(state), "value #{value} in #{limits_set} was #{test1.limits.state.inspect}"
+          end
+        end
+
+        it "checks an item whose only state colors are in a limits set" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          # LIMITS TVAC with LIMITS_STATE and no STATE colors or DEFAULT set
+          test1.limits.state_colors = { TVAC: { "ON" => :RED } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          @p.check_limits(:DEFAULT)
+          expect(test1.limits.state).to be_nil
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :RED
+          @p.check_limits(:DEFAULT)
+          expect(test1.limits.state).to be_nil
+        end
+
+        it "clears the state of an item whose only state colors are in another limits set" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.limits.state_colors = { TVAC: { "ON" => :RED } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :RED
+
+          callback = double("callback")
+          expect(callback).to receive(:call).with(@p, test1, :RED, nil, false).once
+          @p.limits_change_callback = callback
+          @p.clear_limits_states_without_set(:TVAC)
+          expect(test1.limits.state).to eql :RED
+          @p.clear_limits_states_without_set(:DEFAULT)
+          expect(test1.limits.state).to be_nil
+          # Already cleared so the callback isn't called again
+          @p.clear_limits_states_without_set(:DEFAULT)
+        end
+
+        it "clears the state of an item without colors in the limits set without reading the packet" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.limits.state_colors = { TVAC: { "ON" => :RED } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :RED
+
+          # e.g. a short packet or a read conversion that raises
+          expect(@p).not_to receive(:read_item)
+          @p.clear_limits_states_without_set(:DEFAULT)
+          expect(test1.limits.state).to be_nil
+        end
+
+        it "checks the last limits checked state rather than a stored packet in the buffer" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.state_colors = { "ON" => :RED }
+          test1.limits.state_colors = { TVAC: { "ON" => :GREEN } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          @p.check_limits(:DEFAULT)
+          expect(test1.limits.state).to eql :RED
+
+          # A stored packet decommutated without limits checking (stored limits
+          # mode DISABLE) leaves OFF, which has no color, in the buffer
+          @p.stored = true
+          @p.write("TEST1", 0)
+          @p.clear_limits_states_without_set(:TVAC)
+          # The realtime ON still has a color so its state isn't cleared
+          expect(test1.limits.state).to eql :RED
+        end
+
+        it "clears later items when an item with STATE can't be read" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.state_colors = { "ON" => :RED }
+          test1.limits.state_colors = { TVAC: { "ON" => :GREEN } }
+          test1.read_conversion = GenericConversion.new("raise 'bad buffer' if value == 0; value")
+          test2 = @p.get_item("TEST2")
+          test2.states = { "ON" => 1, "OFF" => 0 }
+          test2.limits.state_colors = { TVAC: { "ON" => :RED } }
+          @p.update_limits_items_cache(test1)
+          @p.update_limits_items_cache(test2)
+          @p.enable_limits("TEST1")
+          @p.enable_limits("TEST2")
+          @p.write("TEST1", 1)
+          @p.write("TEST2", 1)
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :GREEN
+          expect(test2.limits.state).to eql :RED
+
+          # The conversion raises on the buffer, e.g. one that is all zeros
+          @p.write("TEST1", 0)
+          @p.clear_limits_states_without_set(:DEFAULT)
+          expect(test1.limits.state).to eql :GREEN
+          expect(test2.limits.state).to be_nil
+        end
+
+        it "resets a pending persistence count when the limits set has no colors" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.limits.state_colors = { TVAC: { "ON" => :RED } }
+          test1.limits.persistence_setting = 3
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          2.times { @p.check_limits(:TVAC) }
+          expect(test1.limits.persistence_count).to eql 2
+
+          @p.clear_limits_states_without_set(:DEFAULT)
+          expect(test1.limits.persistence_count).to eql 0
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to be_nil
+        end
+
+        it "clears the state of an item whose current state has no color in the limits set" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0, "ERROR" => 2 }
+          test1.state_colors = { "ON" => :GREEN }
+          test1.limits.state_colors = { TVAC: { "ON" => :RED, "ERROR" => :BLUE } }
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+
+          # ON has a DEFAULT color so it keeps its state until its next check
+          @p.write("TEST1", 1)
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :RED
+          @p.clear_limits_states_without_set(:DEFAULT)
+          expect(test1.limits.state).to eql :RED
+
+          # ERROR only has a TVAC color
+          @p.write("TEST1", 2)
+          @p.check_limits(:TVAC)
+          expect(test1.limits.state).to eql :BLUE
+          @p.clear_limits_states_without_set(:SAFE)
+          expect(test1.limits.state).to be_nil
+        end
+
+        it "restarts persistence when limits are disabled and re-enabled" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.state_colors = { "ON" => :RED }
+          test1.limits.persistence_setting = 3
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          @p.write("TEST1", 1)
+          2.times { @p.check_limits }
+          expect(test1.limits.state).to be_nil
+          expect(test1.limits.persistence_count).to eql 2
+
+          @p.disable_limits("TEST1")
+          expect(test1.limits.persistence_count).to eql 0
+          @p.enable_limits("TEST1")
+          @p.check_limits
+          expect(test1.limits.state).to be_nil
+          2.times { @p.check_limits }
+          expect(test1.limits.state).to eql :RED
+        end
+
+        it "doesn't color array items with STATE" do
+          @p.append_item("ARR", 8, :UINT, 16)
+          arr = @p.get_item("ARR")
+          arr.states = { "ON" => 1, "OFF" => 0 }
+          arr.state_colors = { "ON" => :RED }
+          arr.limits.state_colors = { TVAC: { "OFF" => :YELLOW } }
+          @p.update_limits_items_cache(arr)
+          @p.enable_limits("ARR")
+          @p.write("ARR", [1, 0])
+          @p.check_limits(:DEFAULT)
+          expect(arr.limits.state).to be_nil
+          @p.check_limits(:TVAC)
+          expect(arr.limits.state).to be_nil
+        end
+
+        it "applies persistence to state colors" do
+          test1 = @p.get_item("TEST1")
+          test1.states = { "ON" => 1, "OFF" => 0 }
+          test1.state_colors = { "ON" => :GREEN, "OFF" => :RED }
+          test1.limits.state_colors = { DEFAULT: {} }
+          test1.limits.persistence_setting = 3
+          @p.update_limits_items_cache(test1)
+          @p.enable_limits("TEST1")
+          calls = []
+          @p.limits_change_callback = ->(packet, item, old_state, value, log_change) { calls << [packet, item, old_state, value, log_change] }
+
+          @p.write("TEST1", 0)
+          2.times { @p.check_limits }
+          expect(calls).to be_empty
+          expect(test1.limits.state).to be_nil
+          expect(test1.limits.persistence_count).to eql 2
+
+          @p.check_limits
+          expect(calls).to eql [[@p, test1, nil, "OFF", true]]
+          expect(test1.limits.state).to eql :RED
+          expect(test1.limits.persistence_count).to eql 0
+
+          # A value back in the current state clears the persistence count
+          @p.write("TEST1", 1)
+          @p.check_limits
+          expect(test1.limits.persistence_count).to eql 1
+          @p.write("TEST1", 0)
+          @p.check_limits
+          expect(test1.limits.persistence_count).to eql 0
+
+          # ignore_persistence changes the state on the first sample
+          @p.write("TEST1", 1)
+          @p.check_limits(:DEFAULT, true)
+          expect(calls.length).to eql 2
+          expect(calls[-1]).to eql [@p, test1, :RED, "ON", true]
+          expect(test1.limits.state).to eql :GREEN
+        end
       end
 
       context "with values" do

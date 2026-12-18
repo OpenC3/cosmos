@@ -354,12 +354,13 @@ class String
     klass
   end
 
-  # Adds quotes if the string contains whitespace
+  # Adds quotes if the string contains whitespace or starts with # (which
+  # the config parser would read as a comment)
   #
   # @param quote_char [String] The quote character to add if necessary
   # @return [String] quoted string if necessary
   def quote_if_necessary(quote_char = '"')
-    if /\s/.match?(self)
+    if /\s/.match?(self) || start_with?('#')
       return quote_char + self + quote_char
     else
       return self

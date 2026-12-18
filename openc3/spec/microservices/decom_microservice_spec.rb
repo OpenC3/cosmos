@@ -168,6 +168,21 @@ module OpenC3
         temp4&.limits&.values = original
       end
 
+      it "reports an item with STATE without a color in the current limits set" do
+        packet = System.telemetry.packet('INST', 'HEALTH_STATUS')
+        packet.received_time = Time.now.sys
+        item = packet.get_item("GROUND1STATUS")
+        item.limits.enabled = true
+        item.limits.state = nil
+        System.limits_set = :DEFAULT
+        events = LimitsEventTopic.read(nil, scope: "DEFAULT")
+        @dm.limits_change_callback(packet, item, :BLUE, nil, false)
+        events = LimitsEventTopic.read(events[-1] ? events[-1][0] : '0-0', scope: "DEFAULT")
+        expect(events[-1][1]['old_limits_state']).to eql("BLUE")
+        expect(events[-1][1]['new_limits_state']).to eql("")
+        expect(events[-1][1]['message']).to eql("INST HEALTH_STATUS GROUND1STATUS has no DEFAULT color for its state")
+      end
+
       it "shows the GREEN range of undefined (nil) limits" do
         packet = System.telemetry.packet('INST', 'HEALTH_STATUS')
         packet.received_time = Time.now.sys

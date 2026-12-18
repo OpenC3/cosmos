@@ -46,7 +46,7 @@ module OpenC3
         @usage << "<HAZARDOUS / DISABLE_MESSAGES (Optional)> <Hazardous Description (Optional)>"
         @parser.verify_num_parameters(2, 4, @usage)
       else
-        @usage << "<COLOR: GREEN/YELLOW/RED (Optional)>"
+        @usage << "<COLOR: #{PacketItem::STATE_COLORS.join('/')} (Optional)>"
         @parser.verify_num_parameters(2, 3, @usage)
       end
     end
@@ -127,7 +127,8 @@ module OpenC3
         raise @parser.error("Invalid state color '#{color}'. Must be one of #{PacketItem::STATE_COLORS.join(', ')}.", @usage)
       end
 
-      item.limits.enabled = true
+      # A LIMITS keyword sets whether limits are enabled
+      item.limits.enabled = true unless item.limits.state_colors
       item.state_colors ||= {}
       item.state_colors[get_state_name()] = color
     end

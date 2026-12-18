@@ -5718,7 +5718,7 @@ set_limits('INST', 'HEALTH_STATUS', 'TEMP1', nil, nil, 50.0, 60.0)
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 7.2.1</span></span>
 
-The set_state_color method changes the color associated with a telemetry item's state in realtime. Items with states (e.g. CONNECTED, UNAVAILABLE) use a state color (GREEN, YELLOW, or RED) to determine their limits state rather than numeric red/yellow/green limits. Pass `None` (Python) or `nil` (Ruby) as the color to clear (remove) the state color. Setting a color also enables limits for the item, but clearing the color (passing `None`/`nil`) does not change whether limits are enabled. Note: In most cases it would be better to update your config files rather than changing state colors in realtime.
+The set_state_color method changes the color associated with a telemetry item's state in realtime. Items with states (e.g. CONNECTED, UNAVAILABLE) use a state color (GREEN, YELLOW, RED, or BLUE) to determine their limits state rather than numeric red/yellow/green limits. This sets the state's DEFAULT color, which also applies in limits sets that don't give the state a color with LIMITS_STATE. Pass `None` (Python) or `nil` (Ruby) as the color to clear (remove) the state color. Setting a color also enables limits for the item, but clearing the color (passing `None`/`nil`) does not change whether limits are enabled. Note: In most cases it would be better to update your config files rather than changing state colors in realtime.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5744,7 +5744,7 @@ set_state_color(<Target Name>, <Packet Name>, <Item Name>, <State Name>, <Color>
 | Packet Name | Name of the telemetry packet of the telemetry item.                                                    |
 | Item Name   | Name of the telemetry item.                                                                            |
 | State Name  | Name of the state to change, e.g. 'CONNECTED'.                                                         |
-| Color       | New color for the state. Must be one of GREEN, YELLOW, or RED. Pass None/nil to clear the state color. |
+| Color       | New color for the state. Must be one of GREEN, YELLOW, RED, or BLUE. Pass None/nil to clear the state color. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
