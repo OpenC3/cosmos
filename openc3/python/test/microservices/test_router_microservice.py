@@ -197,13 +197,17 @@ class TestRouterMicroservice(unittest.TestCase):
         self.assertEqual(tlm.attempting.call_args_list, [call("host", 1), call()])
 
     def test_acks_a_telemetry_packet_its_definition_rejects_with_an_error_and_keeps_forwarding(self):
-        im = RouterMicroservice("DEFAULT__ROUTER__TEST_INT")
-        # Stop the microservice's own handler thread so the handler below is the
-        # only one reading from the patched RouterTopic and System.telemetry
-        im.shutdown()
-        assert isinstance(im.handler_thread, RouterTlmHandlerThread)
-        im.handler_thread.thread.join(5)
-        self.assertFalse(im.handler_thread.thread.is_alive())
+        # Don't start the microservice's own handler thread so the handler below is
+        # the only one reading from the patched RouterTopic and System.telemetry.
+        # Shutting it down instead races its first read: a shutdown written before
+        # that read is behind its starting offset, so it never sees it.
+        def never_start(handler):
+            handler.thread = None  # So shutdown has no thread to stop
+
+        with patch.object(RouterTlmHandlerThread, "start", autospec=True, side_effect=never_start) as start:
+            im = RouterMicroservice("DEFAULT__ROUTER__TEST_INT")
+        start.assert_called_once()
+        self.addCleanup(im.shutdown)
         im.interface.tlm_target_enabled["INST"] = True
         bad_packet = Mock()
         type(bad_packet).buffer = PropertyMock(side_effect=VariableBitSizeError("bad length"))

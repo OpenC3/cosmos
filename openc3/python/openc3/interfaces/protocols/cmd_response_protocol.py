@@ -14,6 +14,7 @@ from queue import Empty, SimpleQueue
 
 from openc3.config.config_parser import ConfigParser
 from openc3.interfaces.protocols.protocol import Protocol
+from openc3.packets.packet import Packet
 from openc3.system.system import System
 from openc3.utilities.logger import Logger
 
@@ -56,17 +57,34 @@ class CmdResponseProtocol(Protocol):
         super().disconnect_reset()
         self.write_block_queue.put(None)  # Unblock the write block queue
 
-    def read_packet(self, packet):
-        if self.response_packet is not None:
-            # Grab the response packet specified in the command
-            result_packet = System.telemetry.packet(self.response_packet[0], self.response_packet[1]).clone()
-            result_packet.buffer = packet.buffer
-            result_packet.received_time = None
-            result_packet.stored = packet.stored
-            result_packet.extra = packet.extra
+    def read_packet(self, packet: Packet) -> Packet:
+        """Turn the packet into the response packet of the command waiting for one.
 
-            # Release the write
-            self.write_block_queue.put(None)
+        Releases the waiting write whether or not the response packet's
+        definition accepts the data.
+
+        Args:
+            packet: The packet read from the interface.
+
+        Returns:
+            A copy of the command's response packet holding the packet's data,
+            or the packet unchanged if no command is waiting for a response.
+
+        Raises:
+            VariableBitSizeError: The response packet's definition rejected the data.
+        """
+        if self.response_packet is not None:
+            try:
+                # Grab the response packet specified in the command
+                result_packet = System.telemetry.packet(self.response_packet[0], self.response_packet[1]).clone()
+                result_packet.buffer = packet.buffer
+                result_packet.received_time = None
+                result_packet.stored = packet.stored
+                result_packet.extra = packet.extra
+            finally:
+                # Release the write, even if the response packet's definition rejects
+                # the response, so a write with no response timeout doesn't wait forever
+                self.write_block_queue.put(None)
 
             # This returns the fully identified and defined packet
             # Received time is handled by the interface microservice

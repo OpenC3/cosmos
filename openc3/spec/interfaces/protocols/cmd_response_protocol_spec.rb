@@ -167,6 +167,40 @@ module OpenC3
         expect($write_buffer).to eql("SOUR:VOLT 11, (@1)")
         expect(read_result.read("VOLTAGE")).to eql(10)
       end
+
+      it "releases a write with no response timeout when its response is rejected" do
+        response = Packet.new('TGT', 'READ_VOLTAGE')
+        response.append_item("LENGTH", 32, :UINT)
+        item = response.append_item("DATA", 0, :BLOCK)
+        item.variable_bit_size = { 'length_item_name' => 'LENGTH', 'length_bits_per_count' => 8, 'length_value_bit_offset' => 0 }
+        response.set_item(item)
+        telemetry = double("Telemetry")
+        allow(telemetry).to receive(:packet).with('TGT', 'READ_VOLTAGE').and_return(response)
+        allow(System).to receive(:telemetry).and_return(telemetry)
+
+        @interface.instance_variable_set(:@stream, CmdResponseStream.new)
+        # No response timeout so the write waits until a response arrives
+        @interface.add_protocol(CmdResponseProtocol, ['nil'], :READ_WRITE)
+        protocol = @interface.read_protocols[0]
+        @interface.target_names = ['TGT']
+        packet = Packet.new('TGT', 'CMD')
+        packet.template = "GO"
+        packet.response = ["TGT", "READ_VOLTAGE"]
+        packet.restore_defaults
+        # LENGTH claims 65536 bytes of DATA but only 2 follow
+        $read_buffer = [65536].pack("N") + "\x03\x04"
+        @interface.connect
+        write_thread = Thread.new { @interface.write(packet) }
+        deadline = Time.now + 5
+        sleep 0.01 until protocol.instance_variable_get(:@response_packet) or Time.now > deadline
+        expect { @interface.read }.to raise_error(VariableBitSizeError)
+        expect(write_thread.join(5)).to_not be_nil
+        expect($write_buffer).to eql("GO")
+      ensure
+        # Without the fix the write never returns, so disconnect to release it
+        @interface.disconnect
+        write_thread&.join(5)
+      end
     end
 
     describe "write_details" do
