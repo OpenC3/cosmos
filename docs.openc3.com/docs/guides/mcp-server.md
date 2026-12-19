@@ -73,7 +73,7 @@ This prevents the MCP Server process from starting, so nothing listens at `/mcp`
 
 ## Restricting MCP Tools
 
-<span class="badge badge--secondary since-right">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-right">Since 7.7.0</span>
 To keep the MCP Server running but limit what AI clients can do with it, set one
 or both of these environment variables in the `openc3-metrics` section of your
 COSMOS Enterprise project's `compose.override.yaml` (see [Docker

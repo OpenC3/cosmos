@@ -96,15 +96,10 @@ __attribute__((noreturn)) static void catch_sigsegv(int sig_num)
   // The input is validated above for length and to ensure it is a writable directory.
   // If the checks fail the directory is set to the current directory without additional info.
   file = freopen(filename, "a", stderr);
-  /* Using file removes a warning */
-  if (file)
-  {
-    rb_bug("OpenC3 caught segfault");
-  }
-  else
-  {
-    rb_bug("OpenC3 caught segfault");
-  }
+  /* Using file removes an unused result warning. If freopen failed the
+     report still goes to the original stderr. */
+  (void)file;
+  rb_bug("OpenC3 caught segfault");
 }
 #endif
 

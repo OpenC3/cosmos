@@ -166,7 +166,8 @@ module OpenC3
       # Handle .xtce files
       extension = File.extname(filename).to_s.downcase
       if extension == ".xtce" or extension == ".xml"
-        target_name = XtceParser.process(@commands, @telemetry, @warnings, filename, process_target_name)
+        target_name = XtceParser.process(@commands, @telemetry, @warnings, filename, process_target_name, @limits_sets)
+        @limits_sets.uniq!
         # XtceParser adds packets straight into @commands / @telemetry without
         # going through finish_packet, so the ID lookup metadata finish_packet
         # builds has to be built here instead. Without it Telemetry#identify
@@ -325,7 +326,7 @@ module OpenC3
           when 'STATE', 'READ_CONVERSION', 'WRITE_CONVERSION', 'POLY_READ_CONVERSION',\
               'POLY_WRITE_CONVERSION', 'SEG_POLY_READ_CONVERSION', 'SEG_POLY_WRITE_CONVERSION',\
               'GENERIC_READ_CONVERSION_START', 'GENERIC_WRITE_CONVERSION_START', 'CONVERTED_DATA', 'REQUIRED',\
-              'LIMITS', 'LIMITS_RESPONSE', 'UNITS', 'FORMAT_STRING', 'DESCRIPTION',\
+              'LIMITS', 'LIMITS_STATE', 'LIMITS_RESPONSE', 'UNITS', 'FORMAT_STRING', 'DESCRIPTION', \
               'MINIMUM_VALUE', 'MAXIMUM_VALUE', 'DEFAULT_VALUE', 'OVERFLOW', 'OVERLAP', 'KEY', 'VARIABLE_BIT_SIZE',\
               'OBFUSCATE'
             raise parser.error("No current item for #{keyword}") unless @current_item
@@ -660,6 +661,7 @@ module OpenC3
       @current_packet = nil
       @current_item = nil
       @current_limits_group = nil
+      @current_state_limits_set = nil
     end
 
     def process_current_packet(parser, keyword, params)
@@ -955,8 +957,15 @@ module OpenC3
 
       # Define a set of limits for the current telemetry item
       when 'LIMITS'
-        @limits_sets << LimitsParser.parse(parser, @current_packet, @current_cmd_or_tlm, @current_item, @warnings, @language)
+        limits_set = LimitsParser.parse(parser, @current_packet, @current_cmd_or_tlm, @current_item, @warnings, @language)
+        @limits_sets << limits_set
         @limits_sets.uniq!
+        # LIMITS_STATE keywords that follow set the state colors in this limits set
+        @current_state_limits_set = @current_item.states ? limits_set : nil
+
+      # Set the color of a state in the limits set of the previous LIMITS keyword
+      when 'LIMITS_STATE'
+        LimitsParser.parse_state(parser, @current_cmd_or_tlm, @current_item, @current_state_limits_set)
 
       # Define a response class that will be called when the limits state of the
       # current item changes.
@@ -1081,6 +1090,7 @@ module OpenC3
         end
         @current_item = nil
       end
+      @current_state_limits_set = nil
     end
 
     # Skipping a limits group isn't fatal, but log it since parser warnings aren't shown on install

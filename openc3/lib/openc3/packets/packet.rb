@@ -1007,7 +1007,9 @@ module OpenC3
     # set. Items don't have to define every limits set (not even DEFAULT) so
     # changing the limits set can leave an item without limits. Its state is
     # cleared right away rather than on the next packet so it doesn't keep
-    # reporting an out of limits state from the previous limits set.
+    # reporting an out of limits state from the previous limits set. An item
+    # with STATE is cleared when its current state has no color in the limits
+    # set or DEFAULT.
     #
     # Also resets the custom limits of every limits set which isn't active for
     # the item, so custom limits which become active again start without
@@ -1030,12 +1032,16 @@ module OpenC3
       changed_to = changed_to.to_s.upcase.intern
       @stored = false
       @limits_items.each do |item|
-        values = item.limits.values
-        custom = item.limits.custom
-        reset_custom_limits(item, except: item.limits.resolve_set(changed_to)) if custom
-        next unless values || custom
-        next if values && (values[limits_set] || values[:DEFAULT])
-        next if custom && (custom[limits_set] || custom[:DEFAULT])
+        if item.states
+          next unless state_limits_cleared_by_set?(item, limits_set)
+        else
+          values = item.limits.values
+          custom = item.limits.custom
+          reset_custom_limits(item, except: item.limits.resolve_set(changed_to)) if custom
+          next unless values || custom
+          next if values && (values[limits_set] || values[:DEFAULT])
+          next if custom && (custom[limits_set] || custom[:DEFAULT])
+        end
 
         clear_limits_state(item)
       end
@@ -1048,7 +1054,7 @@ module OpenC3
     # This is an optimization so we don't have to iterate through all the items when
     # checking for limits.
     def update_limits_items_cache(item)
-      if item.limits_values || item.limits_change_type || item.limits_custom || item.state_colors
+      if item.limits_values || item.limits_change_type || item.limits_custom || item.state_colors || item.limits_state_colors
         @limits_items ||= []
         @limits_items_hash ||= {}
         unless @limits_items_hash[item]
@@ -1111,7 +1117,7 @@ module OpenC3
 
           # Handle state monitoring and value monitoring differently
           if item.states
-            handle_limits_states(item, value)
+            handle_limits_states(item, value, limits_set, ignore_persistence)
           elsif item.limits.change_type
             handle_limits_change(item, value, ignore_persistence)
           elsif (custom = item.limits.custom_for(limits_set))
@@ -1504,24 +1510,40 @@ module OpenC3
       node.text
     end
 
-    def handle_limits_states(item, value)
-      # Retrieve limits state for the given value
-      limits_state = item.state_colors ? item.state_colors[value] : nil
+    # Determine the limits state of an item with STATE from the color of its
+    # current state
+    def handle_limits_states(item, value, limits_set, ignore_persistence)
+      # Remember the state the limits state comes from so a limits set change
+      # can check its color without reading the buffer, which may hold a stored
+      # packet that wasn't limits checked
+      item.limits.last_value = value
+      update_limits_state(item, value, state_limits_color(item, value, limits_set), ignore_persistence)
+    end
 
-      if item.limits.state != limits_state # PacketItemLimits state has changed
-        # Save old limits state
-        old_limits_state = item.limits.state
-        # Update to new limits state
-        item.limits.state = limits_state
+    # The color of a state in a limits set. A limits set gives the colors that
+    # differ from the DEFAULT colors so a state it doesn't list uses its
+    # DEFAULT color.
+    def state_limits_color(item, value, limits_set)
+      set_colors = item.limits.state_colors ? item.limits.state_colors[limits_set] : nil
+      return set_colors[value] if set_colors && set_colors.key?(value)
 
-        if @limits_change_callback
-          if item.limits.state.nil?
-            @limits_change_callback.call(self, item, old_limits_state, value, false)
-          else
-            @limits_change_callback.call(self, item, old_limits_state, value, true)
-          end
-        end
-      end
+      item.state_colors ? item.state_colors[value] : nil
+    end
+
+    # Whether changing to the limits set leaves an item with STATE without a
+    # color for its current state, so its limits state (and any pending
+    # persistence count) should be cleared. The current state is the last one
+    # check_limits evaluated, not the buffer, because the buffer may hold a
+    # stored packet that wasn't limits checked, and reading it runs conversions
+    # that can raise.
+    def state_limits_cleared_by_set?(item, limits_set)
+      # Without colors in the limits set or DEFAULT no state has a color
+      set_colors = item.limits.state_colors ? item.limits.state_colors[limits_set] : nil
+      return true if (item.state_colors.nil? || item.state_colors.empty?) && (set_colors.nil? || set_colors.empty?)
+
+      # Not checked since limits were enabled so there's no state to clear
+      value = item.limits.last_value
+      !value.nil? && state_limits_color(item, value, limits_set).nil?
     end
 
     def handle_limits_values(item, value, limits_set, ignore_persistence)
@@ -1694,6 +1716,9 @@ module OpenC3
     # Clear the limits state of an item and report the change. Clearing ignores
     # persistence and isn't logged since the item isn't out of limits.
     def clear_limits_state(item)
+      # Reset a pending persistence count even without a state so a disabled
+      # item restarts persistence when it is re-enabled
+      item.limits.persistence_count = 0
       old_limits_state = item.limits.state
       # Restart persistence even if the state is already nil so an interrupted
       # run of out of limits values doesn't count toward persistence
@@ -1719,8 +1744,9 @@ module OpenC3
         if (item.limits.persistence_count >= item.limits.persistence_setting) || ignore_persistence
           item.limits.state = limits_state
 
-          # Additional actions for limits change
-          @limits_change_callback.call(self, item, old_limits_state, value, true) if @limits_change_callback
+          # Additional actions for limits change. Changing to a state without
+          # a color (nil) isn't logged.
+          @limits_change_callback.call(self, item, old_limits_state, value, !limits_state.nil?) if @limits_change_callback
 
           # Clear persistence since we've entered a new state
           item.limits.persistence_count = 0

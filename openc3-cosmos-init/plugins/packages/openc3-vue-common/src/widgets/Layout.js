@@ -31,7 +31,7 @@ export default {
     },
     getTooltipDelay(widget) {
       const setting = widget.settings?.find((s) => s[0] === 'TOOLTIP')
-      return setting?.[2] ? parseInt(setting[2]) : 600
+      return setting?.[2] ? Number.parseInt(setting[2]) : 600
     },
     getTooltipActivatorProps(widget) {
       // Check if widget has explicit width set - if so, don't apply flex grow

@@ -84,7 +84,9 @@
       "cosmos/plugins/openc3-cosmos-demo/openc3-cosmos-demo-5.21.0.pre.beta0.gem/targets",
       "cosmos-enterprise-plugins/openc3-cosmos-gems-interface-python/targets",
       "cosmos-enterprise/openc3-enterprise-gem/spec/install/config/targets",
+      "cosmos-enterprise/playwright/openc3-cosmos-perf/targets",
       "cosmos/openc3/test/integration/cmd_tlm/generated/targets",
+      "cosmos/playwright/openc3-cosmos-pw-group/targets",
     ],
   },
 }

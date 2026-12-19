@@ -1229,6 +1229,126 @@ module OpenC3
           end
         end
       end
+
+      describe "packets trimmed before they were read" do
+        let(:topic) { "DEFAULT__DECOM__{INST}__HEALTH_STATUS" }
+        # Newer than anything the setup wrote, so the stream accepts the IDs
+        let(:base_ms) { Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond) + 60_000 }
+
+        before(:each) do
+          allow(Logger).to receive(:warn)
+        end
+
+        # Writes the packet with this received count. Its stream ID grows with
+        # the count.
+        def write_entry(received_count)
+          json_data = JSON.generate({ 'COUNT' => received_count })
+          Topic.write_topic(topic, { 'target_name' => 'INST', 'packet_name' => 'HEALTH_STATUS', 'received_count' => received_count.to_s, 'json_data' => json_data }, "#{base_ms + received_count}-0")
+        end
+
+        def trim_to(length)
+          EphemeralStore.instance.xtrim(topic, length)
+        end
+
+        def counts(packets)
+          packets.map { |packet| packet['COUNT'] }
+        end
+
+        it "warns with the number of packets missed" do
+          write_entry(1)
+          id = @api.subscribe_packets([["INST", "HEALTH_STATUS"]])
+          (2..4).each { |count| write_entry(count) }
+          # Packets 1-3 are trimmed before get_packets reads them
+          trim_to(1)
+
+          _, packets = @api.get_packets(id)
+          expect(counts(packets)).to eql [4]
+          expect(Logger).to have_received(:warn).with(/get_packets may have missed 2 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
+        end
+
+        it "keeps finding missed packets on later calls" do
+          write_entry(1)
+          id = @api.subscribe_packets([["INST", "HEALTH_STATUS"]])
+          write_entry(2)
+          # A slow packet: the trim only removed the packet already read
+          trim_to(1)
+          id, packets = @api.get_packets(id)
+          expect(counts(packets)).to eql [2]
+          expect(Logger).not_to have_received(:warn).with(/get_packets may have missed/, any_args)
+
+          (3..6).each { |count| write_entry(count) }
+          trim_to(1)
+          _, packets = @api.get_packets(id)
+          expect(counts(packets)).to eql [6]
+          expect(Logger).to have_received(:warn).with(/get_packets may have missed 3 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
+        end
+
+        it "does not warn when the received count jumps but nothing was trimmed" do
+          # Another interface for the same target can advance the count
+          write_entry(1)
+          id = @api.subscribe_packets([["INST", "HEALTH_STATUS"]])
+          write_entry(5)
+          _, packets = @api.get_packets(id)
+          expect(counts(packets)).to eql [5]
+          expect(Logger).not_to have_received(:warn).with(/get_packets may have missed/, any_args)
+        end
+
+        it "says packets may have been missed when the count jumps and only the saved packet was trimmed" do
+          # The trim only removed the packet already read, so a count jump from
+          # another interface looks the same as missed packets
+          write_entry(1)
+          id = @api.subscribe_packets([["INST", "HEALTH_STATUS"]])
+          write_entry(5)
+          trim_to(1)
+          _, packets = @api.get_packets(id)
+          expect(counts(packets)).to eql [5]
+          expect(Logger).to have_received(:warn).with(/get_packets may have missed 3 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
+        end
+
+        ['', 'abc'].each do |bad_count|
+          it "treats the saved count '#{bad_count}' as no count" do
+            write_entry(1)
+            id = @api.subscribe_packets([["INST", "HEALTH_STATUS"]])
+            offset = id.split('____')[1].split('@')[0]
+            write_entry(2)
+            write_entry(3)
+            trim_to(1)
+            next_id, packets = @api.get_packets("#{topic}____#{offset}@#{bad_count}")
+            expect(counts(packets)).to eql [3]
+            expect(next_id).to eql "#{topic}____#{base_ms + 3}-0@3"
+            expect(Logger).not_to have_received(:warn).with(/get_packets may have missed/, any_args)
+          end
+        end
+
+        it "returns the packets when checking for missed packets fails" do
+          write_entry(1)
+          id = @api.subscribe_packets([["INST", "HEALTH_STATUS"]])
+          (2..4).each { |count| write_entry(count) }
+          trim_to(1)
+          allow(Topic).to receive(:trimmed_past?).and_raise(RuntimeError, 'lookup failed')
+
+          next_id, packets = @api.get_packets(id)
+          expect(counts(packets)).to eql [4]
+          expect(next_id).to eql "#{topic}____#{base_ms + 4}-0@4"
+          expect(Logger).to have_received(:warn).with(/get_packets could not check .* for missed packets: lookup failed/, scope: 'DEFAULT')
+        end
+
+        it "accepts an ID saved before received counts were kept in it" do
+          write_entry(1)
+          write_entry(2)
+          trim_to(1)
+          id, packets = @api.get_packets("#{topic}____999-0")
+          expect(counts(packets)).to eql [2]
+          expect(Logger).not_to have_received(:warn).with(/get_packets may have missed/, any_args)
+
+          write_entry(3)
+          write_entry(4)
+          trim_to(1)
+          _, packets = @api.get_packets(id)
+          expect(counts(packets)).to eql [4]
+          expect(Logger).to have_received(:warn).with(/get_packets may have missed 1 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
+        end
+      end
     end
 
     describe "get_tlm_cnt" do
@@ -1329,6 +1449,25 @@ module OpenC3
       write_decom('SYSTEM', 'META')
       _, packets = @api.get_packets(id)
       expect(packets.map { |packet| [packet['target_name'], packet['packet_name']] }).to contain_exactly(%w(INST HEALTH_STATUS), %w(SYSTEM META))
+    end
+
+    it "checks for packets trimmed from the target's db_shard" do
+      allow(Logger).to receive(:warn)
+      topic = "DEFAULT__DECOM__{INST}__HEALTH_STATUS"
+      base_ms = Process.clock_gettime(Process::CLOCK_REALTIME, :millisecond) + 60_000
+      write_entry = lambda do |received_count|
+        Topic.write_topic(topic, { 'target_name' => 'INST', 'packet_name' => 'HEALTH_STATUS', 'received_count' => received_count.to_s, 'json_data' => '{}' }, "#{base_ms + received_count}-0")
+      end
+      write_entry.call(1)
+      id = @api.subscribe_packets([["INST", "HEALTH_STATUS"]])
+      write_entry.call(2)
+      write_entry.call(3)
+      EphemeralStore.instance(db_shard: 1).xtrim(topic, 1)
+      # An untrimmed copy on db_shard 0 would hide the trim if checked there
+      EphemeralStore.instance(db_shard: 0).write_topic(topic, { 'json_data' => '{}' }, '1-0')
+
+      @api.get_packets(id)
+      expect(Logger).to have_received(:warn).with(/get_packets may have missed 1 INST HEALTH_STATUS packets/, scope: 'DEFAULT')
     end
 
     it "returns packet counts from each target's db_shard" do

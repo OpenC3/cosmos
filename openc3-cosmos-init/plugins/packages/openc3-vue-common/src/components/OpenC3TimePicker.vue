@@ -150,7 +150,7 @@ export default {
     },
     inputValue(newVal) {
       // Immediately emit empty value when input is cleared for instant validation
-      if (newVal === '' && this.modelValue !== '') {
+      if (newVal === '' && this.modelValue) {
         this.$emit('update:modelValue', '')
       }
     },

@@ -20,6 +20,7 @@ import schedule
 
 from openc3.api import *
 from openc3.logs.stream_log_pair import StreamLogPair
+from openc3.packets.structure import VariableBitSizeError
 from openc3.utilities.logger import Logger
 from openc3.utilities.secrets import Secrets
 
@@ -236,6 +237,10 @@ class Interface:
                 if packet and packet.received_time is None and self.read_queue_data_time is not None:
                     packet.received_time = self.read_queue_data_time
                 return packet
+        except VariableBitSizeError:
+            # A protocol set the buffer of a packet whose definition rejects it.
+            # The connection is fine, so the caller drops the packet and reads on.
+            raise
         except Exception as error:
             Logger.error(f"{self.name}: Error reading from interface")
             self.disconnect()

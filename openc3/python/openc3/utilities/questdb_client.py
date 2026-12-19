@@ -1475,7 +1475,8 @@ class QuestDBClient:
 
         Items have a limits state when they define LIMITS in any limits set (items
         don't have to define DEFAULT), change limits (SEQUENCE, CHANGE, STATIC),
-        custom limits, or states with a color.
+        custom limits, states with a color, or state colors in a limits set
+        (LIMITS_STATE).
 
         Args:
             item: The item definition from the packet JSON
@@ -1485,7 +1486,9 @@ class QuestDBClient:
         """
         limits = item.get("limits") or {}
         for values in limits.values():
-            if isinstance(values, dict) and ("red_low" in values or "change_type" in values or "custom" in values):
+            if isinstance(values, dict) and (
+                "red_low" in values or "change_type" in values or "custom" in values or values.get("state_colors")
+            ):
                 return True
         states = item.get("states") or {}
         return any(isinstance(state, dict) and state.get("color") for state in states.values())

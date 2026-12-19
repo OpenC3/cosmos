@@ -29,6 +29,7 @@ from openc3.models.microservice_model import MicroserviceModel
 from openc3.models.target_model import TargetModel
 from openc3.packets.command_validator import CommandValidatorResult
 from openc3.packets.packet import Packet
+from openc3.packets.structure import VariableBitSizeError
 from openc3.system.system import System
 from openc3.topics.interface_topic import InterfaceTopic
 from openc3.topics.telemetry_decom_topic import TelemetryDecomTopic
@@ -262,6 +263,99 @@ class TestInterfaceMicroservice(unittest.TestCase):
             MyInterface.read_interface_raise = False
             all_interfaces = self.wait_for_state("CONNECTED")  # Allow to reconnect
             self.assertEqual(all_interfaces["INST_INT"]["state"], "CONNECTED")
+
+    def test_drops_a_packet_that_cant_be_processed_without_disconnecting(self):
+        im = InterfaceMicroservice("DEFAULT__INTERFACE__INST_INT")
+        im.interface.reconnect_delay = 0.1
+        original_identify = System.telemetry.identify_and_set_buffer
+        calls = []
+
+        def identify(*args, **kwargs):
+            calls.append(1)
+            if len(calls) <= 2:
+                raise VariableBitSizeError("bad length")
+            return original_identify(*args, **kwargs)
+
+        written = []
+        with (
+            patch.object(System.telemetry, "identify_and_set_buffer", side_effect=identify),
+            patch(
+                "openc3.microservices.interface_microservice.TelemetryTopic.write_packet",
+                side_effect=lambda packet, *args, **kwargs: written.append(packet),
+            ),
+        ):
+            for stdout in capture_io():
+                thread = self.start_microservice(im)
+                self.wait_for_output(
+                    stdout,
+                    "INST_INT: Dropping packet of 1 bytes starting with: 00 due to VariableBitSizeError('bad length')",
+                )
+                end_time = time.time() + 5
+                while len(written) < 2 and time.time() < end_time:
+                    time.sleep(0.01)
+                output = stdout.getvalue()  # Before the shutdown's own disconnect
+                self.assertEqual(im.interface.disconnect_count, 0)
+                im.shutdown()
+                thread.join(5)
+                self.assertFalse(thread.is_alive())
+                # The traceback is only logged for the first error of each class
+                self.assertEqual(output.count("VariableBitSizeError: bad length"), 1)
+                self.assertNotIn("Connection Lost", output)
+                # Packets after the bad ones are published and counted, compared
+                # once the reader has stopped
+                self.assertGreaterEqual(len(written), 2)
+                self.assertEqual(len(written), len(calls) - 2)
+                self.assertEqual(im.count, len(written))
+
+    def test_drops_a_packet_the_interface_rejects_while_reading_without_disconnecting(self):
+        im = InterfaceMicroservice("DEFAULT__INTERFACE__INST_INT")
+        im.interface.reconnect_delay = 0.1
+        original_read = im.interface.read
+        reads = []
+
+        def read():
+            reads.append(1)
+            # An MQTT topic or CmdResponseProtocol response sets the buffer while reading
+            if len(reads) <= 2:
+                raise VariableBitSizeError("bad length")
+            return original_read()
+
+        written = []
+        with (
+            patch.object(im.interface, "read", side_effect=read),
+            patch(
+                "openc3.microservices.interface_microservice.TelemetryTopic.write_packet",
+                side_effect=lambda packet, *args, **kwargs: written.append(packet),
+            ),
+        ):
+            for stdout in capture_io():
+                thread = self.start_microservice(im)
+                self.wait_for_output(stdout, "INST_INT: Dropping packet due to VariableBitSizeError('bad length')")
+                end_time = time.time() + 5
+                while len(written) < 1 and time.time() < end_time:
+                    time.sleep(0.01)
+                output = stdout.getvalue()  # Before the shutdown's own disconnect
+                self.assertEqual(im.interface.disconnect_count, 0)
+                im.shutdown()
+                thread.join(5)
+                self.assertEqual(output.count("VariableBitSizeError: bad length"), 1)
+                self.assertNotIn("Connection Lost", output)
+                self.assertGreaterEqual(len(written), 1)
+
+    def test_logs_a_packet_error_traceback_again_after_reconnecting(self):
+        im = InterfaceMicroservice("DEFAULT__INTERFACE__INST_INT")
+        self.addCleanup(im.shutdown)
+        error = self._raised(VariableBitSizeError("bad length"))
+        for stdout in capture_io():
+            im.handle_packet_error(None, error)
+            im.handle_packet_error(None, error)
+            self.assertEqual(stdout.getvalue().count("VariableBitSizeError: bad length"), 1)
+            im.connect()
+            im.handle_packet_error(None, error)
+            self.assertEqual(stdout.getvalue().count("VariableBitSizeError: bad length"), 2)
+            self.assertEqual(
+                stdout.getvalue().count("INST_INT: Dropping packet due to VariableBitSizeError('bad length')"), 3
+            )
 
     @staticmethod
     def _raised(error):
@@ -1509,6 +1603,39 @@ class TestInterfaceMicroservice(unittest.TestCase):
         packet.buffer = buffer
         packet.stored = stored
         im.handle_packet(packet)
+
+    def test_process_packet_drops_a_packet_whose_variable_size_is_larger_than_the_packet(self):
+        im, _warnings, written = self.setup_handle_packet()
+        errors = []
+        im.logger.error.side_effect = lambda msg, *args, **kwargs: errors.append(msg)
+        varpkt = Packet("INST", "VARPKT")
+        varpkt.append_item("LENGTH", 32, "UINT")
+        item = varpkt.append_item("DATA", 0, "BLOCK")
+        item.variable_bit_size = {
+            "length_item_name": "LENGTH",
+            "length_bits_per_count": 8,
+            "length_value_bit_offset": 0,
+        }
+        varpkt.set_item(item)
+        varpkt.append_item("TRAILER", 32, "UINT")
+        System.telemetry.config.telemetry["INST"]["VARPKT"] = varpkt
+
+        good_buffer = b"\x00\x00\x00\x02\x01\x02\xde\xad\xbe\xef"
+        packet = Packet("INST", "VARPKT")
+        packet.buffer = good_buffer
+        self.assertTrue(im.process_packet(packet))
+        self.assertEqual(len(written), 1)
+
+        packet = Packet("INST", "VARPKT")
+        packet.buffer = b"\x00\x01\x00\x00\x03\x04\x11\x11\x11\x11"
+        self.assertFalse(im.process_packet(packet))
+        self.assertEqual(len(written), 1)  # Not published
+        self.assertIn(
+            "INST_INT: Dropping packet of 10 bytes starting with: 00010000030411111111 due to VariableBitSizeError(",
+            errors[0],
+        )
+        self.assertEqual(varpkt.buffer, good_buffer)
+        self.assertEqual(varpkt.read("TRAILER"), 0xDEADBEEF)
 
     def test_handle_packet_drops_a_target_not_mapped_to_the_interface_and_warns_once(self):
         im, warnings, written = self.setup_handle_packet()

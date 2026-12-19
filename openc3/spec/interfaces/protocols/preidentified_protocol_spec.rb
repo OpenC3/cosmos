@@ -158,7 +158,7 @@ module OpenC3
         offset += json_extra.length
         expect($buffer[offset..(offset + 3)].unpack('N')[0]).to eql time.to_f.to_i
         expect($buffer[(offset + 4)..(offset + 7)].unpack('N')[0]).to eql 500000
-        offset = offset += 8 # time fields
+        offset += 8 # time fields
         tgt_name_length = $buffer[offset].unpack('C')[0]
         offset += 1 # for the length field
         expect($buffer[offset...(offset + tgt_name_length)]).to eql 'SYSTEM'
@@ -212,7 +212,7 @@ module OpenC3
         offset += json_extra.length
         expect($buffer[offset..(offset + 3)].unpack('N')[0]).to eql time.to_f.to_i
         expect($buffer[(offset + 4)..(offset + 7)].unpack('N')[0]).to eql 500000
-        offset = offset += 8 # time fields
+        offset += 8 # time fields
         tgt_name_length = $buffer[offset].unpack('C')[0]
         offset += 1 # for the length field
         expect($buffer[offset...(offset + tgt_name_length)]).to eql 'SYSTEM'
@@ -272,7 +272,7 @@ module OpenC3
         offset += json_extra.length
         expect($buffer[offset..(offset + 3)].unpack('N')[0]).to eql time.to_f.to_i
         expect($buffer[(offset + 4)..(offset + 7)].unpack('N')[0]).to eql 500000
-        offset = offset += 8 # time fields
+        offset += 8 # time fields
         tgt_name_length = $buffer[offset].unpack('C')[0]
         offset += 1 # for the length field
         expect($buffer[offset...(offset + tgt_name_length)]).to eql 'SYSTEM'

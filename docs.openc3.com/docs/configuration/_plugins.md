@@ -100,7 +100,7 @@ Shipping a `uv.lock` is still recommended, including for air-gapped deployments.
 
 #### Offline installs with bundled wheels
 
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.7.0</span>
 
 A deployment with no index at all can install a plugin's Python dependencies from wheels bundled inside the plugin gem. Opt in from the plugin's `pyproject.toml`:
 

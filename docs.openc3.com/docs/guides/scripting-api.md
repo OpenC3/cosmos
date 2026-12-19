@@ -797,7 +797,7 @@ prompt("<Message>", bucket_file: <bucket_file>)
 | Parameter | Description |
 | --------- | ----------- |
 | Message | Message to prompt the user with. |
-| bucket_file <span class="badge badge--secondary">Since _Coming Soon_</span> | Path of a text file to display, in the form `bucket/path/to/file.ext` (e.g. `config/DEFAULT/targets_modified/INST/data/dump.csv`). The file is read by the user's browser, so per-scope bucket permissions apply. Optional parameter, defaults to nil. |
+| bucket_file <span class="badge badge--secondary">Since 7.7.0</span> | Path of a text file to display, in the form `bucket/path/to/file.ext` (e.g. `config/DEFAULT/targets_modified/INST/data/dump.csv`). The file is read by the user's browser, so per-scope bucket permissions apply. Optional parameter, defaults to nil. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
@@ -4193,7 +4193,7 @@ subscribe_packets(packets)
 | --------- | ----------------------------------------------------------------------------------- |
 | packets   | Nested array of target name/packet name pairs that the user wishes to subscribe to. |
 
-Returns a unique id string which should be passed to [get_packets](#get_packets) to retrieve the subscribed data.
+Returns a unique id string which should be passed to [get_packets](#get_packets) to retrieve the subscribed data. Treat the id as opaque: pass it to `get_packets` unchanged rather than building or editing it.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
@@ -4256,6 +4256,14 @@ id, packets = get_packets(id)
 packets.sort_by! { |p| p['time'].to_i }
 ```
 
+:::
+
+:::warning[Call get_packets at least once a minute]
+COSMOS only keeps recent packets for `get_packets`. The TSDB microservice removes packets older than 60 seconds once a minute, so packets are kept for 60 to 120 seconds. Without TSDB, packets older than about `OPENC3_STREAM_MAX_AGE_SECONDS` (default 600, and values below 120 are raised to 120) are removed when the next packet is written to the same stream, so an idle stream can keep older packets. Packets removed before your next call are never returned.
+
+Each call also returns at most `count` packets (default 1000) from each stream. If a packet arrives faster than `count` packets per call, unread packets pile up until they're removed. At 20 packets per second, for example, 1,200 arrive each minute, so call more often or pass a larger `count`. When that happens COSMOS usually logs a warning in the Log Messages such as `get_packets may have missed 12 INST HEALTH_STATUS packets that were removed from the stream before they were read`.
+
+The warning is logged by the `get_packets` call that reads the first packet after the missing ones, so it waits for the next packet to arrive. It isn't logged when the packet's received count was reset. If the stream was empty when you subscribed, or the id came from an earlier COSMOS version, it also isn't logged until `get_packets` has returned a packet from that stream. A target with more than one interface can also raise the warning when no packets were missed, so it says the packets may have been missed.
 :::
 
 Returns a two element array containing the updated id and an array of packet hashes/dictionaries. Each packet hash/dictionary contains the following keys:
@@ -5718,7 +5726,7 @@ set_limits('INST', 'HEALTH_STATUS', 'TEMP1', nil, nil, 50.0, 60.0)
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 7.2.1</span></span>
 
-The set_state_color method changes the color associated with a telemetry item's state in realtime. Items with states (e.g. CONNECTED, UNAVAILABLE) use a state color (GREEN, YELLOW, or RED) to determine their limits state rather than numeric red/yellow/green limits. Pass `None` (Python) or `nil` (Ruby) as the color to clear (remove) the state color. Setting a color also enables limits for the item, but clearing the color (passing `None`/`nil`) does not change whether limits are enabled. Note: In most cases it would be better to update your config files rather than changing state colors in realtime.
+The set_state_color method changes the color associated with a telemetry item's state in realtime. Items with states (e.g. CONNECTED, UNAVAILABLE) use a state color (GREEN, YELLOW, RED, or BLUE) to determine their limits state rather than numeric red/yellow/green limits. This sets the state's DEFAULT color, which also applies in limits sets that don't give the state a color with LIMITS_STATE. Pass `None` (Python) or `nil` (Ruby) as the color to clear (remove) the state color. Setting a color also enables limits for the item, but clearing the color (passing `None`/`nil`) does not change whether limits are enabled. Note: In most cases it would be better to update your config files rather than changing state colors in realtime.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -5744,7 +5752,7 @@ set_state_color(<Target Name>, <Packet Name>, <Item Name>, <State Name>, <Color>
 | Packet Name | Name of the telemetry packet of the telemetry item.                                                    |
 | Item Name   | Name of the telemetry item.                                                                            |
 | State Name  | Name of the state to change, e.g. 'CONNECTED'.                                                         |
-| Color       | New color for the state. Must be one of GREEN, YELLOW, or RED. Pass None/nil to clear the state color. |
+| Color       | New color for the state. Must be one of GREEN, YELLOW, RED, or BLUE. Pass None/nil to clear the state color. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">

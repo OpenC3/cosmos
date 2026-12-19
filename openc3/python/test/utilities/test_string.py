@@ -24,6 +24,10 @@ class QuoteIfNecessary(unittest.TestCase):
         self.assertEqual(quote_if_necessary("HelloWorld"), "HelloWorld")
         self.assertEqual(quote_if_necessary("Hello World"), '"Hello World"')
 
+    def test_quotes_strings_starting_with_a_comment_character(self):
+        self.assertEqual(quote_if_necessary("#TVAC"), '"#TVAC"')
+        self.assertEqual(quote_if_necessary("TV#AC"), "TV#AC")
+
 
 class SimpleFormatted(unittest.TestCase):
     def setUp(self):

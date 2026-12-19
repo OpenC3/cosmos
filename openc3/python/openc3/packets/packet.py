@@ -42,7 +42,7 @@ from openc3.utilities.string import (
 
 from .packet_item import PacketItem
 from .packet_item_limits import PacketItemLimits
-from .structure import Structure
+from .structure import Structure, VariableBitSizeError
 
 
 class Packet(Structure):
@@ -283,13 +283,30 @@ class Packet(Structure):
         return self.allocate_buffer_if_needed()[:]
 
     @buffer.setter
-    def buffer(self, buffer):
+    def buffer(self, buffer: bytes | bytearray) -> None:
+        """Set the packet buffer.
+
+        A buffer whose length doesn't match the defined length, or whose
+        VARIABLE_BIT_SIZE length field lies outside the buffer, is kept and an
+        error is logged.
+
+        Args:
+            buffer: The new buffer. A copy is stored.
+
+        Raises:
+            TypeError: If the buffer is not bytes or a bytearray.
+            VariableBitSizeError: If a VARIABLE_BIT_SIZE length field claims more
+                data than the buffer holds. The packet keeps its previous buffer.
+        """
         with self.synchronize():
             try:
                 self.internal_buffer_equals(buffer)
-            # Catch and re-raise the TypeError thrown by internal_buffer_equals
-            except TypeError as error:
-                raise error
+            # Re-raise the TypeError thrown by internal_buffer_equals, and the
+            # VariableBitSizeError raised when a length field claims more data than
+            # the buffer holds. The packet keeps its previous buffer so the caller
+            # can drop the bad one (matching Ruby).
+            except (TypeError, VariableBitSizeError):
+                raise
             # RuntimeError is raised when a variable_bit_size length item falls
             # outside an undersized buffer. Swallow it here (matching Ruby) so the
             # error surfaces at read time rather than on buffer assignment.
@@ -297,7 +314,18 @@ class Packet(Structure):
                 Logger.error(
                     f"{self.target_name} {self.packet_name} buffer ({type(buffer)}) received with actual packet length of {len(buffer)} but defined length of {self.defined_length}"
                 )
-            self.read_conversion_cache = {}
+            finally:
+                self.read_conversion_cache = {}
+
+    def recalculate_bit_offsets(self) -> None:
+        """Recalculate the item offsets for the current buffer.
+
+        Clears the read conversion cache first, because a converted length
+        value cached for another buffer would give the wrong offsets. Called
+        with the packet synchronized.
+        """
+        self.read_conversion_cache = {}
+        super().recalculate_bit_offsets()
 
     # Sets the received time of the packet (without cloning)
     #
@@ -394,7 +422,8 @@ class Packet(Structure):
     def packed(self):
         expected_next_offset = None
         for item in self.sorted_items:
-            if expected_next_offset and item.bit_offset != expected_next_offset:
+            # An offset of 0, after an item with no size, is still checked
+            if expected_next_offset is not None and item.bit_offset != expected_next_offset:
                 return False
             expected_next_offset = Packet.next_bit_offset(item)
         return True
@@ -538,9 +567,8 @@ class Packet(Structure):
             cloned_item.name = f"{item.name}.{cloned_item.name}"
             cloned_item.parent_item = item.name
             cloned_item.bit_offset = item.bit_offset
-            # Each copy of the structure gets its own limits and custom limits history
-            if sorted_item.limits_custom:
-                cloned_item.limits = sorted_item.limits.clone()
+            # Each copy of the structure gets its own custom limits history
+            if cloned_item.limits_custom:
                 cloned_item.limits.renew_custom()
             if sorted_item.bit_size <= 0:
                 cloned_item.bit_size = item.bit_size
@@ -969,7 +997,8 @@ class Packet(Structure):
         Items don't have to define every limits set (not even DEFAULT) so changing
         the limits set can leave an item without limits. Its state is cleared right
         away rather than on the next packet so it doesn't keep reporting an out of
-        limits state from the previous limits set.
+        limits state from the previous limits set. An item with STATE is cleared
+        when its current state has no color in the limits set or DEFAULT.
 
         Also resets the custom limits of every limits set which isn't active for the
         item, so custom limits which become active again start without history from
@@ -995,16 +1024,20 @@ class Packet(Structure):
         self.stored = False
         try:
             for item in self.limits_items:
-                values = item.limits.values
-                custom = item.limits.custom
-                if custom:
-                    self._reset_custom_limits(item, except_set=item.limits.resolve_set(changed_to))
-                if values is None and custom is None:
-                    continue
-                if values and (values.get(limits_set) is not None or values.get("DEFAULT") is not None):
-                    continue
-                if custom and (custom.get(limits_set) is not None or custom.get("DEFAULT") is not None):
-                    continue
+                if item.states:
+                    if not self._state_limits_cleared_by_set(item, limits_set):
+                        continue
+                else:
+                    values = item.limits.values
+                    custom = item.limits.custom
+                    if custom:
+                        self._reset_custom_limits(item, except_set=item.limits.resolve_set(changed_to))
+                    if values is None and custom is None:
+                        continue
+                    if values and (values.get(limits_set) is not None or values.get("DEFAULT") is not None):
+                        continue
+                    if custom and (custom.get(limits_set) is not None or custom.get("DEFAULT") is not None):
+                        continue
                 self._clear_limits_state(item)
         finally:
             self.stored = stored
@@ -1085,6 +1118,9 @@ class Packet(Structure):
         Args:
             item: The packet item to clear
         """
+        # Reset a pending persistence count even without a state so a disabled
+        # item restarts persistence when it is re-enabled
+        item.limits.persistence_count = 0
         old_limits_state = item.limits.state
         # Restart persistence even if the state is already None so an interrupted
         # run of out of limits values doesn't count toward persistence
@@ -1097,17 +1133,24 @@ class Packet(Structure):
             self.limits_change_callback(self, item, old_limits_state, None, False)
 
     def update_limits_items_cache(self, item: PacketItem) -> None:
-        """Add an item to the limits items cache if it has any limits.
+        """Add an item to the limits items cache if it has limits.
 
-        Call this after adding limits (values, change limits, custom limits, or
-        state colors) to an item. The cache means check_limits doesn't have to
-        iterate through every item.
+        You MUST call this after adding limits to an item. The cache is an
+        optimization so check_limits doesn't iterate through every item. An item
+        has limits if it has limits values, change limits, custom limits,
+        DEFAULT state colors, or a limits set from a LIMITS keyword on an item
+        with STATE (even one without state colors yet, since LIMITS_STATE
+        keywords follow it).
 
         Args:
-            item: The item which may have limits.
+            item: The packet item to add
         """
         if (
-            item.limits_values or item.limits_change_type or item.limits_custom or item.state_colors
+            item.limits_values
+            or item.limits_change_type
+            or item.limits_custom
+            or item.state_colors
+            or item.limits_state_colors is not None
         ) and not self.limits_items_hash.get(item.name):
             self.limits_items.append(item)
             self.limits_items_hash[item.name] = True
@@ -1139,15 +1182,17 @@ class Packet(Structure):
         """Check the items in the packet against their limits.
 
         Updates each item's limits state and persistence and calls the
-        limits_change_callback as necessary. Items with state colors are checked
-        against their states, items with change limits against their previous
-        value, items with custom limits in the limits set (or DEFAULT) by calling
-        the custom limits, and other items against their numeric limits.
+        limits_change_callback as necessary. Items with STATE use the color of
+        their current state in the limits set, falling back to its DEFAULT
+        color, and the callback's log flag is False when the new state has no
+        color. Items with change limits are checked against their previous
+        value, items with custom limits in the limits set (or DEFAULT) by
+        calling the custom limits, and other items against their numeric limits.
 
         Args:
             limits_set: Which limits set to check the item values against.
-            ignore_persistence: Whether to ignore persistence when checking for
-                out of limits.
+            ignore_persistence: Whether to change the limits state without
+                waiting for the persistence setting.
         """
         if not self.limits_items or len(self.limits_items) == 0:
             return
@@ -1163,7 +1208,7 @@ class Packet(Structure):
 
                 # Handle state monitoring and value monitoring differently
                 if item.states is not None:
-                    self.handle_limits_states(item, value)
+                    self.handle_limits_states(item, value, limits_set, ignore_persistence)
                 elif item.limits.change_type:
                     self.handle_limits_change(item, value, ignore_persistence)
                 elif (custom := item.limits.custom_for(limits_set)) is not None:
@@ -1415,21 +1460,67 @@ class Packet(Structure):
         for _, processor in self.processors.items():
             processor.call(self, buffer)
 
-    def handle_limits_states(self, item, value):
-        # Retrieve limits state for the given value
-        limits_state = item.state_colors.get(value) if item.state_colors else None
+    def handle_limits_states(self, item: PacketItem, value: Any, limits_set: str, ignore_persistence: bool) -> None:
+        """Determine the limits state of an item with STATE from the color of its current state.
 
-        if item.limits.state != limits_state:  # PacketItemLimits state has changed
-            # Save old limits state
-            old_limits_state = item.limits.state
-            # Update to new limits state
-            item.limits.state = limits_state
+        Args:
+            item: The PacketItem with states
+            value: The item's converted value (the state name)
+            limits_set: The limits set to get the state colors from
+            ignore_persistence: Whether to change the limits state without waiting
+                for the persistence setting
+        """
+        # Remember the state the limits state comes from so a limits set change
+        # can check its color without reading the buffer, which may hold a stored
+        # packet that wasn't limits checked
+        item.limits.last_value = value
+        self.update_limits_state(item, value, self._state_limits_color(item, value, limits_set), ignore_persistence)
 
-            if self.limits_change_callback is not None:
-                if item.limits.state is None:
-                    self.limits_change_callback(self, item, old_limits_state, value, False)
-                else:
-                    self.limits_change_callback(self, item, old_limits_state, value, True)
+    def _state_limits_color(self, item: PacketItem, value: Any, limits_set: str) -> str | None:
+        """Get the color of a state in a limits set.
+
+        A limits set gives the colors that differ from the DEFAULT colors so a
+        state it doesn't list uses its DEFAULT color.
+
+        Args:
+            item: The PacketItem with states
+            value: The item's converted value (the state name)
+            limits_set: The limits set to get the state colors from
+
+        Returns:
+            The state color, or None if the state has no color in the limits set.
+            Array items read a list of states which has no color.
+        """
+        # A list isn't a state name (and isn't hashable) so it has no color, as in Ruby
+        if isinstance(value, list):
+            return None
+        set_colors = item.limits.state_colors.get(limits_set) if item.limits.state_colors else None
+        if set_colors is not None and value in set_colors:
+            return set_colors[value]
+        return item.state_colors.get(value) if item.state_colors else None
+
+    def _state_limits_cleared_by_set(self, item: PacketItem, limits_set: str) -> bool:
+        """Check whether changing to a limits set leaves an item with STATE without a color for its current state.
+
+        The current state is the last one check_limits evaluated, not the
+        buffer, because the buffer may hold a stored packet that wasn't limits
+        checked, and reading it runs conversions that can raise. Without colors
+        in the limits set or DEFAULT no state has a color.
+
+        Args:
+            item: The PacketItem with states
+            limits_set: The new current limits set
+
+        Returns:
+            True if the item's limits state (and any pending persistence count)
+            should be cleared
+        """
+        set_colors = item.limits.state_colors.get(limits_set) if item.limits.state_colors else None
+        if not item.state_colors and not set_colors:
+            return True
+        # Not checked since limits were enabled so there's no state to clear
+        value = item.limits.last_value
+        return value is not None and self._state_limits_color(item, value, limits_set) is None
 
     def handle_limits_values(self, item: PacketItem, value: Any, limits_set: str, ignore_persistence: bool) -> None:
         """Check a value against the item's limits and update its limits state.
@@ -1554,9 +1645,25 @@ class Packet(Structure):
                     return ((next_value + half) % (2**item.bit_size)) - half
         return next_value
 
-    # Update the item limits state, applying persistence, and call the
-    # limits_change_callback if the state changes
-    def update_limits_state(self, item, value, limits_state, ignore_persistence):
+    def update_limits_state(
+        self, item: PacketItem, value: Any, limits_state: str | None, ignore_persistence: bool
+    ) -> None:
+        """Update an item's limits state, applying persistence.
+
+        Each check whose state differs from the current state counts toward the
+        persistence setting, even if the differing states don't match each
+        other, and a check back in the current state resets the count. Once the
+        count reaches the persistence setting the state changes to the latest
+        state. On a change the limits_change_callback is called with a log flag
+        that is False when the new state is None (no color), so it isn't logged.
+
+        Args:
+            item: The packet item
+            value: The item's value, passed to the callback
+            limits_state: The item's new limits state, None if it has none
+            ignore_persistence: Whether to change the state without waiting for
+                the persistence setting
+        """
         if item.limits.state != limits_state:  # limits state has changed
             # Save old limits state for use in the callback
             old_limits_state = item.limits.state
@@ -1569,9 +1676,10 @@ class Packet(Structure):
             if (item.limits.persistence_count >= item.limits.persistence_setting) or ignore_persistence:
                 item.limits.state = limits_state
 
-                # Additional actions for limits change
+                # Additional actions for limits change. Changing to a state
+                # without a color (None) isn't logged.
                 if self.limits_change_callback is not None:
-                    self.limits_change_callback(self, item, old_limits_state, value, True)
+                    self.limits_change_callback(self, item, old_limits_state, value, limits_state is not None)
 
                 # Clear persistence since we've entered a new state
                 item.limits.persistence_count = 0

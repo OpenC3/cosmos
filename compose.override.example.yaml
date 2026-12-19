@@ -298,6 +298,19 @@
 #   # YAML keeps only the last of two identical keys, so a repeated
 #   # "openc3-operator:" would silently discard the first one's ports/volumes.
 #   #   - OPENC3_LOG_STDERR=1
+#
+#   # -----------------------------------------------------------------------
+#   # Zero fill short telemetry packets (ALLOW_SHORT)
+#   # -----------------------------------------------------------------------
+#   # By default a packet marked ALLOW_SHORT that arrives shorter than its
+#   # defined length keeps its received length, and items past the end of the
+#   # data read as nil/None. OPENC3_ALLOW_SHORT_ZERO_FILL restores the older
+#   # behavior of padding the packet with zeros to its defined length, so
+#   # those items read as 0. It reads its value: true/1/yes/on enable it.
+#   # Add the line below to the "environment:" of openc3-operator,
+#   # openc3-cosmos-cmd-tlm-api and openc3-cosmos-script-runner-api so every
+#   # process that handles packets behaves the same:
+#   #   - OPENC3_ALLOW_SHORT_ZERO_FILL=1
 
 # -------------------------------------------------------------------------
 # Secret file directory

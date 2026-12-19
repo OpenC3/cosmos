@@ -584,7 +584,7 @@ This command performs the same operation as the **Migrate to UV** button in the 
 
 ## Lock
 
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.7.0</span>
 
 Locks a Python plugin's dependencies: it runs `uv lock` in the plugin directory, which writes `uv.lock` from `pyproject.toml`. It runs in the COSMOS image, so you don't need uv installed. `PLUGIN_DIR` defaults to the current directory. uv resolves against the index in the plugin's `[tool.uv]` settings, or else the `PYPI_URL` the COSMOS image was built with.
 
@@ -604,7 +604,7 @@ See [Offline installs with bundled wheels](/docs/configuration/plugins#offline-i
 
 ## Bundle Wheels
 
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.7.0</span>
 
 Bundles a Python plugin's locked dependencies into `python_wheels/` so the plugin gem installs on a COSMOS that can't reach a package index. It runs only when the plugin's `pyproject.toml` sets `offline_install = true` in `[tool.openc3]`. Otherwise it bundles nothing, and warns if a `python_wheels/` directory is left over, because the gem would still package those wheels. `PLUGIN_DIR` defaults to the current directory.
 
@@ -623,7 +623,7 @@ See [Offline installs with bundled wheels](/docs/configuration/plugins#offline-i
 
 ## Verify Wheels
 
-<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+<span class="badge badge--secondary since-heading">Since 7.7.0</span>
 
 Reports whether a plugin gem built with `offline_install` can install its Python dependencies from its bundled wheels alone, without network access. It checks every wheel in `python_wheels/` against the sha256 recorded in the gem's `uv.lock`, then installs offline for each target and lists which bundled wheel serves each locked package. It exits with status 1 if any check fails, so it can gate a release pipeline.
 

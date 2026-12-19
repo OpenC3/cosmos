@@ -13,6 +13,7 @@
 
 require 'spec_helper'
 require 'openc3/interfaces/mqtt_interface'
+require 'openc3/interfaces/protocols/protocol'
 
 module OpenC3
   describe MqttInterface do
@@ -112,6 +113,34 @@ module OpenC3
         packet = i.read()
         expect(packet.target_name).to eql "INST"
         expect(packet.packet_name).to eql "HEALTH_STATUS"
+        packet = i.read()
+        expect(packet.target_name).to eql "INST"
+        expect(packet.packet_name).to eql "ADCS"
+      end
+
+      # A read protocol whose response packet definition rejects payloads
+      # starting with 0xFF, as CmdResponseProtocol does with a malformed response
+      class MqttRejectingProtocol < Protocol
+        def read_packet(packet)
+          raise VariableBitSizeError, "bad length" if packet.buffer.start_with?("\xFF")
+
+          packet
+        end
+      end
+
+      it "drops the topic of a payload a read protocol rejects" do
+        double = double(MQTT_CLIENT).as_null_object
+        expect(double).to receive(:connect)
+        allow(double).to receive(:connected?).and_return(true)
+        expect(double).to receive(:get).and_return(['HEALTH_STATUS', "\xFF\x00\x00\x00\x00\x00"])
+        expect(double).to receive(:get).and_return(['ADCS', "\x00\x00\x00\x00\x00\x00"])
+        allow(MQTT::Client).to receive(:new).and_return(double)
+
+        i = MqttInterface.new('localhost', '1883')
+        i.add_protocol(MqttRejectingProtocol, [], :READ)
+        i.connect()
+        expect { i.read() }.to raise_error(VariableBitSizeError, "bad length")
+        # The next payload is identified by its own topic, not the rejected one
         packet = i.read()
         expect(packet.target_name).to eql "INST"
         expect(packet.packet_name).to eql "ADCS"

@@ -34,7 +34,25 @@ require 'openc3'
 class RunningScriptReplayThread
   MAX_BATCH_SIZE = 100
 
-  def initialize(subscription_key, id, start_offset = '0-0', arm_delay: 0.0)
+  # An output event for Script Messages, used to say output isn't shown
+  def self.output_notice(text)
+    { 'type' => 'output', 'color' => 'BLUE', 'line' => "#{Time.now.sys.formatted} (SCRIPTRUNNER): #{text}\n" }
+  end
+
+  def self.lines_text(count, adjective = nil)
+    noun = count == 1 ? 'line' : 'lines'
+    [count, adjective, noun].compact.join(' ')
+  end
+
+  # The notice for output lines missing between two entries
+  def self.skipped_notice(count)
+    output_notice("#{lines_text(count)} of output skipped. The script's message log has the full output")
+  end
+
+  # output_lines is the script's output line count after the last entry the
+  # channel transmitted (see RUNNING_SCRIPT_REPLAY_LINES in running_script.rb),
+  # or nil if unknown
+  def initialize(subscription_key, id, start_offset = '0-0', arm_delay: 0.0, output_lines: nil)
     @subscription_key = subscription_key
     @topic = "running-script-channel:#{id}:replay"
     # Stream strictly after the backlog the channel already transmitted.
@@ -49,6 +67,7 @@ class RunningScriptReplayThread
     # (proving registration); arm_delay bounds a 'ready' that never arrives.
     @arm_delay = arm_delay
     @armed = arm_delay <= 0.0
+    @output_lines = output_lines
     @cancel_thread = false
     @thread = nil
   end
@@ -75,9 +94,14 @@ class RunningScriptReplayThread
           # live.
           OpenC3::Topic.read_topics([@topic], @offsets) do |_topic, msg_id, msg_hash, _redis|
             @offsets[0] = msg_id
+            skipped = skipped_output_lines(msg_hash)
+            if skipped > 0
+              events << self.class.skipped_notice(skipped)
+            end
             data = msg_hash['data']
             if data
-              event = JSON.parse(data)
+              # The Python writer's json.dumps writes NaN and Infinity as is
+              event = JSON.parse(data, allow_nan: true)
               events << event
               transmit_events(events) if events.length >= MAX_BATCH_SIZE
               # 'complete' is the script's terminal event: nothing is written to
@@ -111,6 +135,23 @@ class RunningScriptReplayThread
   end
 
   private
+
+  # Output lines missing from the stream between the last entry read and this
+  # one. MAXLEN trims entries before they're read when a fast script writes more
+  # than MAXLEN entries in one queue flush, and a failed flush drops entries
+  # without resetting the writer's count. Returns 0 when nothing is missing or
+  # the writer is an older script process that doesn't record counts.
+  def skipped_output_lines(msg_hash)
+    lines_before = msg_hash['lines_before']
+    lines_after = msg_hash['lines_after']
+    if lines_before.nil? || lines_after.nil?
+      @output_lines = nil
+      return 0
+    end
+    skipped = @output_lines ? lines_before.to_i - @output_lines : 0
+    @output_lines = lines_after.to_i
+    [skipped, 0].max
+  end
 
   def transmit_events(events)
     return if events.empty?

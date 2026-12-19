@@ -43,6 +43,48 @@ RSpec.describe RunningScript, type: :model do
     allow_any_instance_of(StringIO).to receive(:puts)
   end
 
+  describe "running_script_anycable_publish" do
+    let(:channel) { "running-script-channel:777" }
+    let(:entries) { [] }
+
+    before(:each) do
+      RUNNING_SCRIPT_REPLAY_LINES.clear
+      # EphemeralStoreQueued forwards write_topic through method_missing, which
+      # a verified partial double rejects, so stand in a plain double
+      store = double("EphemeralStoreQueued", expire: nil)
+      allow(store).to receive(:write_topic) { |_topic, msg_hash, *_args| entries << msg_hash }
+      allow(OpenC3::EphemeralStoreQueued).to receive(:instance).and_return(store)
+    end
+
+    def counts
+      entries.map { |entry| [entry['lines_before'], entry['lines_after']] }
+    end
+
+    it "records the output line count before and after each replay entry" do
+      running_script_anycable_publish(channel, { type: :output, line: "one\ntwo\n", color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: :line, filename: 'a.rb', line_no: 2, state: :running })
+      running_script_anycable_publish(channel, { type: :output, line: "three", color: 'BLACK' })
+      # A reader that sees lines_before above the last lines_after it read knows
+      # exactly how many output lines were trimmed before it could read them
+      expect(counts).to eq([[0, 2], [2, 2], [2, 3]])
+      expect(JSON.parse(entries[0]['data'])['line']).to eq("one\ntwo\n")
+    end
+
+    it "counts lines the way Script Messages shows them, skipping blank lines" do
+      running_script_anycable_publish(channel, { type: :output, line: "a\n\nb\n\n", color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: 'output', line: nil, color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: :output, line: { 'key' => 'value' }, color: 'BLACK' })
+      expect(counts).to eq([[0, 2], [2, 2], [2, 3]])
+    end
+
+    it "keeps a separate count for each script's stream" do
+      running_script_anycable_publish(channel, { type: :output, line: "one", color: 'BLACK' })
+      running_script_anycable_publish("running-script-channel:778", { type: :output, line: "other", color: 'BLACK' })
+      running_script_anycable_publish(channel, { type: :output, line: "two", color: 'BLACK' })
+      expect(counts).to eq([[0, 1], [0, 1], [1, 2]])
+    end
+  end
+
   describe "self.spawn" do
     before do
       # Only mock the process spawning parts to avoid actual process creation
@@ -617,6 +659,9 @@ RSpec.describe RunningScript, type: :model do
       # Prevent actual message logging
       @message_log_double = double("message_log", write: nil, stop: "log_file_path")
       allow(OpenC3::MessageLog).to receive(:new).and_return(@message_log_double)
+      # message_log caches in a class variable, which would hand a later example
+      # an earlier example's (expired) double
+      RunningScript.class_variable_set(:@@message_log, nil)
 
       # Prevent actual IO redirection
       allow_any_instance_of(RunningScript).to receive(:redirect_io)
@@ -1016,7 +1061,8 @@ RSpec.describe RunningScript, type: :model do
 
         expect(STDOUT).to receive(:puts).with(/\(SCRIPTRUNNER\): Cannot start at line 4/)
         expect(running_script).to receive(:running_script_anycable_publish).once
-        expect(@message_log_double).to receive(:write).with(/\(SCRIPTRUNNER\): Cannot start at line 4\n/).once
+        # Flushed so the log on disk is current while the script is paused
+        expect(@message_log_double).to receive(:write).with(/\(SCRIPTRUNNER\): Cannot start at line 4\n/, true).once
         running_script.scriptrunner_puts("Cannot start at line 4", "RED")
 
         # Nothing left for handle_output_io to publish again
@@ -1028,6 +1074,20 @@ RSpec.describe RunningScript, type: :model do
         allow(STDOUT).to receive(:puts)
         expect(@message_log_double).not_to receive(:write)
         running_script.scriptrunner_puts("Cannot execute selection")
+      end
+    end
+
+    describe "handle_output_io" do
+      it "writes script output to the message log and flushes it" do
+        running_script = RunningScript.new(script_status)
+        output_io = running_script.instance_variable_get(:@output_io)
+        output_io.write("hello\nworld\n")
+        allow(running_script).to receive(:running_script_anycable_publish)
+        # Without the flush the output sits in the file buffer until the script
+        # completes, so a paused script's log on disk is missing its output
+        expect(@message_log_double).to receive(:write).with(/\(test\.rb:3\): hello\n.*\(test\.rb:3\): world\n/m, true).once
+        running_script.handle_output_io("test.rb", 3)
+        expect(output_io.string).to eql ""
       end
     end
 

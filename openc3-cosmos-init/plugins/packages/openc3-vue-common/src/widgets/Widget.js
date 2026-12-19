@@ -78,7 +78,7 @@ export default {
     },
     tooltipDelay: function () {
       const setting = this.appliedSettings.find((s) => s[0] === 'TOOLTIP')
-      return setting?.[2] ? parseInt(setting[2]) : 600
+      return setting?.[2] ? Number.parseInt(setting[2]) : 600
     },
     computedStyle: function () {
       // Take all the COSMOS settings and create appliedStyle with actual css values
@@ -161,7 +161,7 @@ export default {
     // Figure out any subsettings that apply
     this.appliedSettings = this.settings
       .map((setting) => {
-        const index = parseInt(setting[0])
+        const index = Number.parseInt(setting[0])
         // If the first value isn't a number or if there isn't a widgetIndex
         // then it's not a subsetting so just return the setting
         if (Number.isNaN(index) || this.widgetIndex === null) {
@@ -331,10 +331,10 @@ export default {
         return foundSetting['WIDTH']
       } else if (width) {
         this.appliedSettings.push(['WIDTH', `${width}${units}`])
-        return parseInt(width)
+        return Number.parseInt(width)
       } else {
         this.appliedSettings.push(['WIDTH', `${defaultWidth}${units}`])
-        return parseInt(defaultWidth)
+        return Number.parseInt(defaultWidth)
       }
     },
     setHeight(height, units = 'px', defaultHeight = '20') {
@@ -347,10 +347,10 @@ export default {
         return foundSetting['HEIGHT']
       } else if (height) {
         this.appliedSettings.push(['HEIGHT', `${height}${units}`])
-        return parseInt(height)
+        return Number.parseInt(height)
       } else {
         this.appliedSettings.push(['HEIGHT', `${defaultHeight}${units}`])
-        return parseInt(defaultHeight)
+        return Number.parseInt(defaultHeight)
       }
     },
     // Expects an array, can either be a single color or 3 rgb values

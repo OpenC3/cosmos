@@ -626,7 +626,7 @@ export default {
     onRepairComplete() {
       // Re-run gap analysis on whichever view is currently showing.
       if (this.gapGroupResults) return // group analysis is expensive; let the user re-run manually
-      if (this.gapDialogTitle) this.analyzeDataGap(this.gapDialogTitle)
+      if (this.gapDialogTitle) void this.analyzeDataGap(this.gapDialogTitle)
     },
   },
 }

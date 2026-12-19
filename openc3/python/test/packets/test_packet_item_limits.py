@@ -74,6 +74,33 @@ class TestPacketItemLimits(unittest.TestCase):
         self.assertEqual(json["change_color"], "YELLOW")
         self.assertNotIn("sequence_step", json)
 
+    def test_sets_the_state_colors(self):
+        self.assertIsNone(self.limits.state_colors)
+        colors = {"DEFAULT": {}, "TVAC": {"ON": "RED"}}
+        self.limits.state_colors = colors
+        self.assertEqual(self.limits.state_colors, colors)
+        # Each set's colors are copied
+        colors["TVAC"]["OFF"] = "GREEN"
+        self.assertEqual(self.limits.state_colors, {"DEFAULT": {}, "TVAC": {"ON": "RED"}})
+        self.limits.state_colors = None
+        self.assertIsNone(self.limits.state_colors)
+
+    def test_complains_about_state_colors_that_arent_dicts(self):
+        with self.assertRaisesRegex(TypeError, "state_colors must be a Hash but is a list"):
+            self.limits.state_colors = []  # ty: ignore[invalid-assignment]
+
+    def test_as_json_with_state_colors(self):
+        self.assertNotIn("state_colors", self.limits.as_json())
+        self.limits.state_colors = {"DEFAULT": {}, "TVAC": {"ON": "RED", "OFF": "BLUE"}}
+        self.assertEqual(self.limits.as_json()["state_colors"], {"DEFAULT": {}, "TVAC": {"ON": "RED", "OFF": "BLUE"}})
+
+    def test_clone_duplicates_the_state_colors_of_each_limits_set(self):
+        self.limits.state_colors = {"DEFAULT": {}, "TVAC": {"ON": "RED"}}
+        clone = self.limits.clone()
+        self.assertEqual(clone.state_colors, self.limits.state_colors)
+        (clone.state_colors or {})["TVAC"]["OFF"] = "GREEN"
+        self.assertEqual((self.limits.state_colors or {})["TVAC"], {"ON": "RED"})
+
 
 class MyLimits(CustomLimits):
     pass

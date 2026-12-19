@@ -12,6 +12,7 @@
 */
 
 import { test, expect } from './../fixture'
+import { expectMessage } from './helpers'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -76,7 +77,8 @@ test('runs a script against the selected plugin venv', async ({
   await selectVenv(page, pluginVenv as string)
 
   await page.locator('[data-test=start-button]').click()
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
+  await expectMessage(
+    page,
     `numpy source: /gems/plugin_venvs/${pluginVenv}/.venv/`,
     { timeout: RUN_TIMEOUT },
   )
@@ -95,8 +97,7 @@ test('loads the system package under the system venv', async ({
 
   await page.locator('[data-test=start-button]').click()
   // Selecting system must load the base copy, not the demo plugin's copy.
-  await expect(page.locator('[data-test=output-messages]')).toContainText(
-    'numpy source: /openc3/python/.venv/',
-    { timeout: RUN_TIMEOUT },
-  )
+  await expectMessage(page, 'numpy source: /openc3/python/.venv/', {
+    timeout: RUN_TIMEOUT,
+  })
 })

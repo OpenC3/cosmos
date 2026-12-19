@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "matchers": [
+    {
+      "class": "openc3.discovery.zeroconf_discovery",
+      "params": ["_printer._tcp.local."],
+      "variable": "host",
+      "set": {}
+    },
+    {
+      "class": "openc3.discovery.zeroconf_discovery",
+      "params": ["_scanner._tcp.local."],
+      "variable": "scan_host",
+      "set": {}
+    }
+  ]
+}

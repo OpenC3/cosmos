@@ -489,7 +489,11 @@
               </v-list>
             </v-menu>
           </pane>
-          <pane id="messages" class="mt-2" :size="100 - editorBoxSize">
+          <pane
+            id="messages"
+            class="mt-2 d-flex flex-column"
+            :size="100 - editorBoxSize"
+          >
             <div v-if="showDebug" id="debug" class="pa-0">
               <v-row no-gutters class="flex-nowrap align-center pt-3 pb-2">
                 <v-tooltip :open-delay="600" location="top">
@@ -556,6 +560,7 @@
             <script-log-messages
               id="log-messages"
               v-model="messages"
+              style="flex: 1 1 0; min-height: 0"
               @sort="messageSortOrder"
             />
           </pane>
@@ -797,6 +802,12 @@
     v-model="results.show"
     :text="results.text"
   />
+  <message-buffer-dialog
+    v-if="showMessageBuffer"
+    v-model="showMessageBuffer"
+    :buffer-size="maxArrayLength"
+    @update="setMessageBufferSize"
+  />
   <script-environment-dialog
     v-if="scriptEnvironment.show"
     v-model="scriptEnvironment.show"
@@ -923,6 +934,7 @@ import AskDialog from '@/tools/scriptrunner/Dialogs/AskDialog.vue'
 import BucketDialog from '@/tools/scriptrunner/Dialogs/BucketDialog.vue'
 import FileDialog from '@/tools/scriptrunner/Dialogs/FileDialog.vue'
 import InformationDialog from '@/tools/scriptrunner/Dialogs/InformationDialog.vue'
+import MessageBufferDialog from '@/tools/scriptrunner/Dialogs/MessageBufferDialog.vue'
 import OverridesDialog from '@/tools/scriptrunner/Dialogs/OverridesDialog.vue'
 import PromptDialog from '@/tools/scriptrunner/Dialogs/PromptDialog.vue'
 import ResultsDialog from '@/tools/scriptrunner/Dialogs/ResultsDialog.vue'
@@ -932,6 +944,10 @@ import ScriptRunnerHelpDialog from '@/tools/scriptrunner/Dialogs/ScriptRunnerHel
 import CommandEditor from '@/components/CommandEditor.vue'
 import SuiteRunner from '@/tools/scriptrunner/SuiteRunner.vue'
 import ScriptLogMessages from '@/tools/scriptrunner/ScriptLogMessages.vue'
+import {
+  loadMessageBufferSize,
+  saveMessageBufferSize,
+} from '@/tools/scriptrunner/messageBuffer.js'
 import ScriptFileExplorer from '@/tools/scriptrunner/ScriptFileExplorer.vue'
 import {
   CmdCompleter,
@@ -959,8 +975,8 @@ const GO = 'Go'
 const PAUSE = 'Pause'
 const RETRY = 'Retry'
 // State/control events remain responsive at the 100 ms receive interval, but
-// rebuilding a 200-row Vuetify table that often adds no visible value at that
-// rate is expensive during output-heavy scripts.
+// updating the messages table that often adds no visible value at that rate
+// and is expensive during output-heavy scripts.
 const OUTPUT_FLUSH_INTERVAL_MS = 500
 // Narrowest the explorer can get (px) and still fit its header buttons
 const EXPLORER_MIN_WIDTH = 220
@@ -1107,6 +1123,7 @@ export default {
     FileDialog,
     InformationDialog,
     EventListDialog,
+    MessageBufferDialog,
     OverridesDialog,
     PromptDialog,
     ResultsDialog,
@@ -1207,6 +1224,7 @@ export default {
       envDisabled: false,
       pauseOrRetryButton: PAUSE,
       showEnvironment: false,
+      showMessageBuffer: false,
       showDebug: false,
       gotoLineNumber: null,
       // Line Start runs from, set by Goto before a script starts
@@ -1250,7 +1268,8 @@ export default {
       messages: [],
       messagesNewestOnTop: true,
       inlineTab: 'script',
-      maxArrayLength: 200,
+      // Script Messages lines kept in the browser, see messageBuffer.js
+      maxArrayLength: loadMessageBufferSize(),
       Range: ace.require('ace/range').Range,
       ask: {
         show: false,
@@ -1734,6 +1753,13 @@ export default {
                   cancelText: null,
                   html: true,
                 })
+              },
+            },
+            {
+              label: 'Message Buffer Size',
+              icon: 'mdi-format-list-numbered',
+              command: () => {
+                this.showMessageBuffer = true
               },
             },
           ],
@@ -2512,7 +2538,7 @@ export default {
               this.filename = response.data.filename
               this.tryLoadSuites(response)
               this.initScriptStart()
-              this.scriptStart(id)
+              void this.scriptStart(id)
               // Show the state we just fetched rather than waiting on the first
               // channel event. A script paused at an error or a prompt only
               // republishes its state about once a second, and a script that is
@@ -2525,7 +2551,7 @@ export default {
                 title: `Script ${id} has already completed`,
                 body: 'Check the Completed Scripts below ...',
               })
-              this.scriptComplete()
+              void this.scriptComplete()
               this.showScripts = true
             }
           } else {
@@ -2539,7 +2565,7 @@ export default {
             title: `Running Script ${id} not found`,
             body: 'Check the Completed Scripts below ...',
           })
-          this.scriptComplete()
+          void this.scriptComplete()
           this.showScripts = true
         })
     },
@@ -2594,7 +2620,7 @@ export default {
     },
     executeRange: function (start_row, end_row = null) {
       if (!this.scriptActive) {
-        this.start(null, null, start_row, end_row)
+        void this.start(null, null, start_row, end_row)
       } else if (this.liveScriptId) {
         const args = [this.filenameSelect, start_row]
         if (end_row !== null) {
@@ -2694,7 +2720,7 @@ export default {
     },
     suiteRunnerButton(event) {
       if (this.startOrGoButton === START) {
-        this.start(event, 'suiteRunner')
+        void this.start(event, 'suiteRunner')
       } else {
         this.go(event, 'suiteRunner')
       }
@@ -2706,7 +2732,7 @@ export default {
         event.key?.toLowerCase() === 'o'
       ) {
         event.preventDefault() // Don't open the browser's file picker
-        if (!this.scriptActive) this.openFileWithConfirm()
+        if (!this.scriptActive) void this.openFileWithConfirm()
         return
       }
       // Don't ever save if running or readonly
@@ -2873,7 +2899,7 @@ export default {
             // a resumed session doesn't re-run it. Re-seed from the script's
             // status so the display can't be left showing a stale state.
             if (data?.reconnected) {
-              self.refreshScriptStatus()
+              void self.refreshScriptStatus()
             }
           },
           received: (data) => this.received(data),
@@ -2907,7 +2933,7 @@ export default {
         state: data.state,
       })
       if (TERMINAL_STATES.has(data.state)) {
-        this.scriptComplete()
+        void this.scriptComplete()
       }
     },
     async refreshScriptStatus() {
@@ -3042,14 +3068,14 @@ export default {
       }
       Api.post(url, { data })
         .then((response) => {
-          this.scriptStart(response.data)
+          void this.scriptStart(response.data)
         })
         .catch((error) => {
           // The script never started, so no event will replace the
           // 'Connecting...' set by initScriptStart(). The axios interceptor
           // shows the reason in the error banner.
           this.state = 'start failed'
-          this.scriptComplete()
+          void this.scriptComplete()
         })
     },
     go() {
@@ -3390,7 +3416,7 @@ export default {
               // loop run on against a half-torn-down session.
               terminated = true
               this.removeAllMarkers()
-              this.scriptComplete()
+              void this.scriptComplete()
               break
             case 'step':
               this.showDebug = true
@@ -3516,6 +3542,25 @@ export default {
       }
       this.clearReceivedOutputEvents()
       this.queueOutputLines(this.collectRecentOutputLines(outputEvents))
+    },
+    setMessageBufferSize(value) {
+      const size = saveMessageBufferSize(value)
+      if (size === null || size === this.maxArrayLength) {
+        return
+      }
+      // Move output still in the ring buffer to the pending lines while it is
+      // indexed by the old size, then rebuild the ring at the new size
+      this.queueReceivedOutputLines()
+      this.maxArrayLength = size
+      this.receivedOutputEvents = new Array(size)
+      this.receivedOutputEventCount = 0
+      this.receivedOutputEventIndex = 0
+      this.pendingOutputLines = this.pendingOutputLines.slice(-size)
+      if (this.messages.length > size) {
+        this.messages = this.messagesNewestOnTop
+          ? this.messages.slice(0, size)
+          : this.messages.slice(-size)
+      }
     },
     clearReceivedOutputEvents() {
       this.receivedOutputEvents.fill(undefined)
@@ -4721,7 +4766,7 @@ export default {
       this.releaseLock({ keepalive: true })
     },
     onVersionRestored: function () {
-      this.reloadFile()
+      void this.reloadFile()
     },
     screenId(id) {
       return 'scriptRunnerScreen' + id

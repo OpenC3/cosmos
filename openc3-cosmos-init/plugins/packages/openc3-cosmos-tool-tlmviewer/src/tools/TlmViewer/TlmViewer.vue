@@ -538,7 +538,7 @@ export default {
     },
     loadAll(config, promises) {
       // Wait until they're all loaded
-      Promise.all(promises)
+      void Promise.all(promises)
         .then((responses) => {
           // Then add all the screens in order
           config.forEach((definition, index) => {

@@ -22,6 +22,8 @@ import paho.mqtt.client as mqtt
 
 from openc3.config.config_parser import ConfigParser
 from openc3.interfaces.interface import Interface
+from openc3.packets.packet import Packet
+from openc3.packets.structure import VariableBitSizeError
 from openc3.system.system import System
 from openc3.utilities.logger import Logger
 
@@ -136,8 +138,26 @@ class MqttInterface(Interface):
             self.client = None
         super().disconnect()
 
-    def read(self):
-        packet = super().read()
+    def read(self) -> Packet | None:
+        """Read the next packet and identify it by the topic it arrived on.
+
+        Returns:
+            The packet, defined by the telemetry packet with a META TOPIC or
+            TOPICS matching its topic if there is one, or None if the
+            interface disconnected.
+
+        Raises:
+            VariableBitSizeError: A read protocol's packet definition rejected
+                the payload. The connection stays up.
+        """
+        try:
+            packet = super().read()
+        except VariableBitSizeError:
+            # A read protocol rejected the payload and the connection stays up,
+            # so drop its topic to keep the next payload matched with its own
+            if self.read_topics:
+                self.read_topics.pop(0)
+            raise
         if packet is not None:
             topic = self.read_topics.pop(0)
             identified_packet = self.read_packets_by_topic.get(topic)

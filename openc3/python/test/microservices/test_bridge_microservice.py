@@ -177,6 +177,42 @@ class TestBridgeMicroservice(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(model.port, 7800)
         model.create.assert_called_once_with(force=True)
 
+    def test_interface_status_reports_attempting_while_cosmos_is_connecting(self):
+        self.service._interface_status = {
+            "ATTEMPT_INT": {"name": "ATTEMPT_INT", "state": "DISCONNECTED", "desired": False},
+            "WAITING_INT": {"name": "WAITING_INT", "state": "DISCONNECTED", "desired": True},
+            "UP_INT": {"name": "UP_INT", "state": "CONNECTED", "desired": True},
+            "OFF_INT": {"name": "OFF_INT", "state": "DISCONNECTED", "desired": False},
+            "UNKNOWN_INT": {"name": "UNKNOWN_INT", "state": "DISCONNECTED", "desired": False},
+        }
+        cosmos = {
+            "ATTEMPT_INT": {"state": "ATTEMPTING"},
+            "WAITING_INT": {"state": "CONNECTED"},
+            "UP_INT": {"state": "CONNECTED"},
+            "OFF_INT": {"state": "DISCONNECTED"},
+        }
+        with patch(
+            "openc3.microservices.bridge_microservice.InterfaceStatusModel.all", return_value=cosmos
+        ) as all_status:
+            statuses = self.service._effective_interface_status()
+        all_status.assert_called_once_with(scope="DEFAULT")
+        self.assertEqual(statuses["ATTEMPT_INT"]["state"], "ATTEMPTING")
+        self.assertEqual(statuses["WAITING_INT"]["state"], "ATTEMPTING")
+        self.assertEqual(statuses["UP_INT"]["state"], "CONNECTED")
+        self.assertEqual(statuses["OFF_INT"]["state"], "DISCONNECTED")
+        self.assertEqual(statuses["UNKNOWN_INT"]["state"], "DISCONNECTED")
+        # Other host-reported fields pass through; the tap itself is untouched.
+        self.assertFalse(statuses["ATTEMPT_INT"]["desired"])
+        self.assertEqual(self.service._interface_status["ATTEMPT_INT"]["state"], "DISCONNECTED")
+
+    def test_interface_status_falls_back_to_host_state_when_lookup_fails(self):
+        self.service._interface_status = {"INT": {"name": "INT", "state": "DISCONNECTED"}}
+        with patch(
+            "openc3.microservices.bridge_microservice.InterfaceStatusModel.all", side_effect=RuntimeError("redis")
+        ):
+            statuses = self.service._effective_interface_status()
+        self.assertEqual(statuses["INT"]["state"], "DISCONNECTED")
+
     def test_failed_alpn_refresh_keeps_previous_streams_for_retry(self):
         endpoint = Mock()
         endpoint.set_alpns.side_effect = RuntimeError("refresh failed")

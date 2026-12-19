@@ -1,4 +1,4 @@
-TOOL dashboards "Dashboards (Beta)"
+TOOL dashboards "Dashboards"
   INLINE_URL main.js
   ICON mdi-view-dashboard-outline
   POSITION 7.5
