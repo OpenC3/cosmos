@@ -457,11 +457,21 @@ class ScriptsController < ApplicationController
   # Suite analysis executes the file, so it is gated at the script_run tier rather
   # than the read-only script_view / script_edit endpoints that call this. Returns
   # true only when the text defines a suite AND the user has script_run permission.
+  #
+  # Only .rb and .py files are ever analyzed: suite analysis requires the file in a
+  # child process, and RunningScript.spawn only runs those two extensions, so a
+  # suite in any other file could never be run anyway. Refusing every other
+  # extension here is defense in depth: an overlay file that is not a loadable
+  # script (a screen or dashboard .txt, say) must never reach suite analysis and
+  # become code execution, even if a writer gate is missed (GHSA-h8vr-r8jw-w3f3).
   def suite_with_run_permission?(name, text)
-    is_suite = if File.extname(name) == '.py'
+    is_suite = case File.extname(name).to_s.downcase
+    when '.py'
       text =~ PYTHON_SUITE_REGEX
-    else
+    when '.rb'
       text =~ SUITE_REGEX
+    else
+      false
     end
     is_suite && authorized?('script_run', target_name: name.split('/')[0])
   end
