@@ -246,6 +246,14 @@ RSpec.describe ScriptsController, type: :controller do
     end
   end
 
+  describe "SUITE_REGEX" do
+    it "matches OpenC3 and bare suite classes but not legacy Cosmos:: suites" do
+      expect("class MySuite < OpenC3::TestSuite").to match(ScriptsController::SUITE_REGEX)
+      expect("class MySuite < Suite").to match(ScriptsController::SUITE_REGEX)
+      expect("class MySuite < Cosmos::TestSuite").not_to match(ScriptsController::SUITE_REGEX)
+    end
+  end
+
   describe "plugin_python_venvs" do
     it "returns list of plugin venvs with .uv_managed and .venv" do
       allow(File).to receive(:directory?).with('/gems/plugin_venvs').and_return(true)
