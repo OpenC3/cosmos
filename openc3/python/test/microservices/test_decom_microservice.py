@@ -223,7 +223,7 @@ class TestDecomMicroservice(unittest.TestCase):
 
     def test_limits_change_includes_the_change_type(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         item = packet.get_item("COLLECTS")
         item.limits.change_type = "SEQUENCE"
         item.limits.state = "RED"
@@ -243,7 +243,7 @@ class TestDecomMicroservice(unittest.TestCase):
             pass
 
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         item = packet.get_item("TEMP1")
         original = item.limits.values
         item.limits.custom = {"DEFAULT": TempRiseLimits()}
@@ -296,7 +296,7 @@ class TestDecomMicroservice(unittest.TestCase):
 
     def test_reports_an_item_without_limits_in_the_current_limits_set(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         temp4 = packet.get_item("TEMP4")
         original = temp4.limits.values
         try:
@@ -331,7 +331,7 @@ class TestDecomMicroservice(unittest.TestCase):
 
     def test_shows_the_green_range_of_undefined_none_limits(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         temp4 = packet.get_item("TEMP4")
         original = temp4.limits.values
         try:
@@ -475,7 +475,7 @@ class TestDecomMicroservice(unittest.TestCase):
 
     def test_passes_queued_to_write_packet(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         msg_hash = {
             b"target_name": b"INST",
             b"packet_name": b"HEALTH_STATUS",

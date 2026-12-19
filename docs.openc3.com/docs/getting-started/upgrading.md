@@ -229,6 +229,14 @@ git add .
 git commit -m "Upgrade to Enterprise vX.Y.Z"
 ```
 
+## Migrating From COSMOS 7 to COSMOS 8
+
+COSMOS 8 removes the compatibility layer for the original COSMOS naming. Update custom plugins, targets, and scripts:
+
+- `Cosmos::` constants (such as `Cosmos::TestSuite`) are now `OpenC3::`. Scripts that subclass `Cosmos::Suite` or `Cosmos::TestSuite` are no longer detected as suites.
+- `require 'cosmos'` and `require 'cosmos/...'` are now `require 'openc3'` and `require 'openc3/...'`. The `cosmos.rb` and `cosmosc2.rb` files are removed.
+- `ENV['COSMOS_SCOPE']` is removed. Use `ENV['OPENC3_SCOPE']`.
+
 ## Migrating From COSMOS 6 to COSMOS 7
 
 We removed and deprecated a number of [API methods](../guides/scripting-api#migration-from-cosmos-v6-to-v7) in COSMOS 7.
