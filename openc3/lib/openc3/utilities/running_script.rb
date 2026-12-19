@@ -473,7 +473,7 @@ class RunningScript
   # class MySuite < Cosmos::TestSuite
   # class MySuite < Suite # comment
   # # class MySuite < Suite # <-- doesn't match commented out
-  SUITE_REGEX = /^(\s*)?class\s+\w+\s+<\s+(Cosmos::|OpenC3::)?(Suite|TestSuite)/
+  SUITE_REGEX = /^(\s*)?class\s+\w+\s+<\s+(OpenC3::)?(Suite|TestSuite)/
 
   @@instance = nil
   @@message_log = nil
