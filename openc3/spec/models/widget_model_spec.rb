@@ -23,7 +23,7 @@ module OpenC3
     before(:all) do
       widget_path = File.join(SPEC_DIR, 'install', 'tools', 'widgets', 'DefaultWidget')
       FileUtils.mkdir_p(widget_path) unless File.exist?(widget_path)
-      widget_file = File.join(widget_path, 'DefaultWidget.umd.min.js')
+      widget_file = File.join(widget_path, 'DefaultWidget.js')
       FileUtils.touch(widget_file)
       FileUtils.touch(widget_file+'.map')
     end

@@ -11,12 +11,16 @@ export default defineConfig({
     sourcemap: true,
     lib: {
       entry: './src/DataviewerquaternionWidget.vue',
-      name: 'DataviewerquaternionWidget',
-      fileName: (format, entryName) => `${entryName}.${format}.min.js`,
-      formats: ['umd'],
+      // An ES module, loaded with importShim() so its vue and vuetify imports
+      // resolve through the import map to the copies COSMOS shares
+      fileName: () => 'DataviewerquaternionWidget.js',
+      formats: ['es'],
     },
     rollupOptions: {
       external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
+      // Only the one .js file is installed (WidgetModel), so keep any
+      // dynamic imports in it rather than in separate chunks
+      output: { inlineDynamicImports: true },
     },
   },
   plugins: [vue(), VitePluginStyleInject()],

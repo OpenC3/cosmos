@@ -3,6 +3,7 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import sourcemaps from 'rollup-plugin-sourcemaps2'
 import { devServerPlugin } from '@openc3/js-common/viteDevServerPlugin'
+import { entryCssPlugin } from '@openc3/js-common/viteEntryCssPlugin'
 
 const DEFAULT_EXTENSIONS = ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json']
 
@@ -31,7 +32,7 @@ export default defineConfig((options) => {
       rollupOptions: {
         input: 'src/main.js',
         output: {
-          format: 'systemjs',
+          format: 'es',
           hashCharacters: 'hex',
           entryFileNames: '[name].js',
           chunkFileNames: '[name]-[hash:20].js',
@@ -56,6 +57,9 @@ export default defineConfig((options) => {
       // build's maps so coverage resolves to their original src (rollup
       // does not read dependency .map files on its own)
       coverageBuild && sourcemaps(),
+      // Load the CSS of the entry's static imports, which an ES build leaves
+      // to index.html <link> tags that tools don't have
+      entryCssPlugin(),
       devServerPlugin(options),
     ],
     resolve: {

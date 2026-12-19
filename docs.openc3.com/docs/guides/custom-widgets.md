@@ -197,12 +197,15 @@ export default defineConfig({
     sourcemap: true,
     lib: {
       entry: "./src/YourcustomWidget.vue",
-      name: "YourcustomWidget",
-      fileName: (format, entryName) => `${entryName}.${format}.min.js`,
-      formats: ["umd"],
+      // An ES module, loaded with importShim() so its vue and vuetify imports
+      // resolve through the import map to the copies COSMOS shares
+      fileName: () => "YourcustomWidget.js",
+      formats: ["es"],
     },
     rollupOptions: {
-      external: ["vue", "vuetify"],
+      external: ["single-spa", "vue", "pinia", "vue-router", "vuetify"],
+      // Only the one .js file is installed, so keep any dynamic imports in it
+      output: { inlineDynamicImports: true },
     },
   },
   plugins: [vue(), VitePluginStyleInject()],

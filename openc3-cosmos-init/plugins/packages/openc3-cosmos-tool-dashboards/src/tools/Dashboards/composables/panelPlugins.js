@@ -15,7 +15,7 @@
 //
 //   PANEL MAP
 //
-// and ships tools/panels/MAP/MAP.js, a SystemJS module (vue and vuetify
+// and ships tools/panels/MAP/MAP.js, an ES module (vue and vuetify
 // external) whose default export is a function taking the panel SDK below
 // and returning a panel type definition, the same shape as an entry in
 // panels/registry.js:
@@ -111,7 +111,9 @@ async function load() {
       // isn't loaded as a script path
       if (!/^[A-Z0-9_-]+$/.test(name)) return `Invalid panel name ${name}`
       try {
-        const module = await window.System.import(
+        // importShim resolves the panel's vue and vuetify imports through
+        // the import map to the copies Dashboards uses
+        const module = await window.importShim(
           `/tools/panels/${name}/${name}.js`,
         )
         const exported = module.default ?? module

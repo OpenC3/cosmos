@@ -51,7 +51,7 @@ A panel type can't reuse a built-in name (`STAT`, `GAUGE`, `STATE`, `VALUES`, `G
 
 ## Step 2: How a Panel Is Loaded
 
-The `PANEL BATTERY` line in `plugin.txt` installs `tools/panels/BATTERY/BATTERY.js` from the plugin gem. When Dashboards opens, it loads every installed panel before parsing any dashboard. Each panel's file is a SystemJS module whose default export is a function. Dashboards calls it with the **panel SDK** and registers the panel type it returns. That's the generated `src/BatteryPanel.js`:
+The `PANEL BATTERY` line in `plugin.txt` installs `tools/panels/BATTERY/BATTERY.js` from the plugin gem. When Dashboards opens, it loads every installed panel before parsing any dashboard. Each panel's file is an ES module whose default export is a function. Dashboards calls it with the **panel SDK** and registers the panel type it returns. That's the generated `src/BatteryPanel.js`:
 
 ```js
 import { setSdk } from "./panelSdk";

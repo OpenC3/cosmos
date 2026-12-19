@@ -90,7 +90,7 @@ module OpenC3
     )
       super("#{scope}__#{PRIMARY_KEY}", name: name, plugin: plugin, updated_at: updated_at, scope: scope)
       @full_name = @name.capitalize + 'Widget'
-      @filename = @full_name + '.umd.min.js'
+      @filename = @full_name + '.js'
       @bucket_key = 'widgets/' + @full_name + '/' + @filename
       @label = label
       # Ensure items is a boolean because it could be nil

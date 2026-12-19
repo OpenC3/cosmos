@@ -137,7 +137,7 @@ end
 # index.html, so nothing in the build validates them against package.json.
 # This has to run AFTER update_outdated_pnpm so it reads the versions that
 # were just accepted rather than the ones package.json had on entry.
-base_pkgs = %w(@astrouxds/astro-web-components import-map-overrides pinia single-spa systemjs vue vue-router vuetify)
+base_pkgs = %w(@astrouxds/astro-web-components es-module-shims import-map-overrides pinia single-spa vue vue-router vuetify)
 # FORCE=1 re-downloads the tool-base js/css even when it already matches
 # package.json (and downloads fresh when the existing file was deleted).
 check_tool_base('openc3-cosmos-init/plugins/packages/openc3-tool-base', base_pkgs, force: ENV['FORCE'] == '1')

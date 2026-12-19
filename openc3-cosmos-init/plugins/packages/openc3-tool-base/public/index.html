@@ -24,49 +24,43 @@
     <meta name="theme-color" content="#172635" />
     <!-- OPENC3EE KEYCLOAK PLACEHOLDER -->
 
-    <meta name="importmap-type" content="systemjs-importmap" />
+    <meta name="importmap-type" content="importmap-shim" />
     <!-- If you wish to turn off import-map-overrides for specific environments (prod), uncomment the line below -->
     <!-- More info at https://github.com/joeldenning/import-map-overrides/blob/master/docs/configuration.md#domain-list -->
     <!-- <meta name="import-map-overrides-domains" content="denylist:prod.example.com" /> -->
 
-    <!-- Shared dependencies go into this import map. Your shared dependencies must be of one of the following formats:
+    <!-- Shared dependencies go into this import map. They must be ES modules
+      that import each other by bare name ('vue'), so each is loaded once and
+      shared by every tool. More information about shared dependencies can be
+      found at https://single-spa.js.org/docs/recommended-setup#sharing-with-import-maps.
 
-      1. System.register (preferred when possible) - https://github.com/systemjs/systemjs/blob/master/docs/system-register.md
-      2. UMD - https://github.com/umdjs/umd
-      3. Global variable
-
-      More information about shared dependencies can be found at https://single-spa.js.org/docs/recommended-setup#sharing-with-import-maps.
-
-      Update by downloading latest release from https://github.com/vuetifyjs/vuetify/releases (for example)
-      and putting the vuetify-vX.Y.Z.min.js in ../public/js (delete the old one)
+      Update by running scripts/release/package_audit.rb, which downloads the
+      browser ES module build of each package into ../public/js
     -->
-    <!-- Shared-dependency import map. Externalized (rather than inline) so the
-      Content-Security-Policy script-src does not need 'unsafe-inline'. -->
-    <script type="systemjs-importmap" src="/js/importmap.json"></script>
-    <script type="systemjs-importmap" src="/openc3-api/map.json"></script>
+    <!-- Import maps are external (rather than inline) so the
+      Content-Security-Policy script-src does not need 'unsafe-inline'.
+      Browsers don't support external import maps natively, so these are
+      importmap-shim maps that es-module-shims (shim mode) applies. -->
+    <script type="importmap-shim" src="/js/importmap.json"></script>
+    <script type="importmap-shim" src="/openc3-api/map.json"></script>
     <!-- See note above for how to update these -->
-    <link rel="preload" href="/js/single-spa-6.0.3.min.js" as="script" />
+    <link rel="modulepreload-shim" href="/js/single-spa.esm-6.0.3.min.js" />
     <link
-      rel="preload"
-      href="/js/vue.runtime.global.prod-3.5.47.min.js"
-      as="script"
+      rel="modulepreload-shim"
+      href="/js/vue.runtime.esm-browser.prod-3.5.47.min.js"
     />
-    <link rel="preload" href="/js/vuetify-labs-3.13.8.min.js" as="script" />
-    <link rel="preload" href="/js/vue-router-4.6.5.min.js" as="script" />
-    <link rel="preload" href="/js/pinia-4.1.0.min.js" as="script" />
-    <link rel="preload" href="/js/vuex-4.1.0.min.js" as="script" />
+    <link rel="modulepreload-shim" href="/js/vuetify-labs.esm-3.13.8.min.js" />
+    <link rel="modulepreload-shim" href="/js/vue-router.esm-4.6.5.min.js" />
+    <link rel="modulepreload-shim" href="/js/pinia.esm-4.1.0.min.js" />
     <script src="/js/browsercheck.js"></script>
     <script src="/js/auth.js"></script>
     <script src="/js/import-map-overrides-6.1.0.min.js"></script>
-    <!-- systemjs homepage: https://github.com/systemjs/systemjs/releases
-      We use system.js instead of s.js which includes global and module-types.
-      We also explicitly use amd (asynchronous module definition) which uses named-register
-      Note that named-exports, transform and use-default are deprecated.
+    <!-- es-module-shims homepage: https://github.com/guybedford/es-module-shims
+      Its options (shim mode) are set in esms-options.js, which has to load first.
+      This is the default CSP build, which needs blob: in script-src.
     -->
-    <script src="/js/systemjs-6.15.1.min.js"></script>
-    <!-- All the following belong to the system package -->
-    <script src="/js/amd.min.js"></script>
-    <script src="/js/named-register.min.js"></script>
+    <script src="/js/esms-options.js"></script>
+    <script src="/js/es-module-shims-2.8.4.min.js"></script>
   </head>
 
   <body>

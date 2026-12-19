@@ -123,12 +123,13 @@ This is where you'll design the actual layout and functionality of your tool. Fo
 
 ## Step 6: Configure Your Build Output
 
-Ensure your `vite.config.js` file is configured to properly build your widgets:
+Ensure your `vite.config.js` file is configured to properly build your tool. COSMOS loads tools as ES modules, so the output `format` must be `'es'`. The packages COSMOS shares between tools (`vue`, `vuetify`, `vue-router`, `pinia` and `single-spa`) are `external` and resolve through the COSMOS import map. `entryCssPlugin` loads the CSS your tool imports, since a tool has no `index.html` of its own. It also sets Vite's `base` to `'./'` (unless you set one), so the chunks and CSS your tool loads on demand are fetched from your tool's folder rather than the site root:
 
 ```javascript
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { devServerPlugin } from '@openc3/js-common/viteDevServerPlugin'
+import { entryCssPlugin } from '@openc3/js-common/viteEntryCssPlugin'
 
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".ts", ".jsx", ".tsx", ".json"];
 
@@ -140,7 +141,8 @@ export default defineConfig((options) => {
       rollupOptions: {
         input: 'src/main.js',
         output: {
-         ...
+          format: 'es',
+          ...
         },
         external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
         preserveEntrySignatures: 'strict',
@@ -151,6 +153,7 @@ export default defineConfig((options) => {
     },
     plugins: [
       ...
+      entryCssPlugin(),
       devServerPlugin(options),
     ],
     resolve: {

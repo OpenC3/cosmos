@@ -229,6 +229,20 @@ git add .
 git commit -m "Upgrade to Enterprise vX.Y.Z"
 ```
 
+## Migrating From COSMOS 7 to COSMOS 8
+
+### Custom Tools, Widgets and Panels Are ES Modules
+
+COSMOS 8 loads tools, widgets and Dashboards panels as native ES modules through [es-module-shims](https://github.com/guybedford/es-module-shims) instead of SystemJS. SystemJS is no longer on the page, so a plugin built for COSMOS 7 must be rebuilt before it will load. The shared packages (`vue`, `vuetify`, `vue-router`, `pinia` and `single-spa`) are still `external` and resolve through the COSMOS import map. `vuex` is no longer provided; use `pinia`.
+
+Update the `vite.config.js` of each plugin, then rebuild and reinstall it:
+
+- **Tools:** change `format: 'systemjs'` to `format: 'es'` in `build.rollupOptions.output`, and add `entryCssPlugin()` to `plugins` (`import { entryCssPlugin } from '@openc3/js-common/viteEntryCssPlugin'`). Without it, CSS imported by your tool's entry is not loaded, and lazy-loaded chunks are requested from the site root and fail with 404 errors. If your config sets `base`, it must be your tool's folder (`/tools/<tool>/`) or `'./'`. See [Custom Tools](../guides/custom-tools.md#step-6-configure-your-build-output).
+- **Widgets:** change `formats: ['umd']` to `formats: ['es']`, remove `name`, and set `fileName: () => 'YourcustomWidget.js'`. COSMOS now loads `tools/widgets/YourcustomWidget/YourcustomWidget.js` instead of `YourcustomWidget.umd.min.js`. See [Custom Widgets](../guides/custom-widgets.md#step-6-configure-your-build-output).
+- **Panels:** change `formats: ['system']` to `formats: ['es']`.
+
+Code that called `System.import()` should call `importShim()` instead, so the shared packages resolve through the import map. Import map overrides (`localStorage.setItem('devtools', true)`) work as before.
+
 ## Migrating From COSMOS 6 to COSMOS 7
 
 We removed and deprecated a number of [API methods](../guides/scripting-api#migration-from-cosmos-v6-to-v7) in COSMOS 7.

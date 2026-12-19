@@ -19,7 +19,8 @@
   "type": "module",
   "files": [
     "dist",
-    "viteDevServerPlugin.mjs"
+    "viteDevServerPlugin.mjs",
+    "viteEntryCssPlugin.mjs"
   ],
   "exports": {
     "./services": {
@@ -32,6 +33,9 @@
     },
     "./viteDevServerPlugin": {
       "default": "./viteDevServerPlugin.mjs"
+    },
+    "./viteEntryCssPlugin": {
+      "default": "./viteEntryCssPlugin.mjs"
     }
   },
   "scripts": {

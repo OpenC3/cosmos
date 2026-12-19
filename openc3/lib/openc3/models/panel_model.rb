@@ -20,7 +20,7 @@ module OpenC3
   #
   #   PANEL MAP
   #
-  # deploys tools/panels/MAP/MAP.js (a SystemJS module, plus its
+  # deploys tools/panels/MAP/MAP.js (an ES module, plus its
   # optional .map) from the plugin gem to the tools bucket, where the
   # Dashboards tool loads it.
   class PanelModel < Model

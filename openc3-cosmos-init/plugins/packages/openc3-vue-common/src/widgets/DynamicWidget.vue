@@ -20,6 +20,7 @@
 </template>
 
 <script>
+import { markRaw } from 'vue'
 import { ConfigParserError } from '@openc3/js-common/services'
 
 // Deliberately doesn't use the Widget mixin. This is only a wrapper: the
@@ -40,12 +41,15 @@ export default {
   },
   computed: {
     url: function () {
-      return `${window.location.origin}/tools/widgets/${this.name}/${this.name}.umd.min.js`
+      return `${window.location.origin}/tools/widgets/${this.name}/${this.name}.js`
     },
   },
   async mounted() {
     try {
-      this.widgetType = await System.import(/* webpackIgnore: true */ this.url)
+      // Plugin widgets are ES modules whose default export is the component.
+      // importShim resolves their vue and vuetify imports through the import map
+      const module = await window.importShim(this.url)
+      this.widgetType = markRaw(module.default)
     } catch (e) {
       // Vue routes a rejected async lifecycle hook through errorCaptured, so
       // throwing here still reports against the screen definition line

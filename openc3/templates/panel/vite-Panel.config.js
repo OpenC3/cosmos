@@ -18,7 +18,7 @@ import vue from '@vitejs/plugin-vue'
 const DEFAULT_EXTENSIONS = ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json']
 
 // Builds the <%= panel_type %> Dashboards panel type into
-// tools/panels/<%= panel_type %>/<%= panel_type %>.js, the SystemJS module the
+// tools/panels/<%= panel_type %>/<%= panel_type %>.js, the ES module the
 // PANEL <%= panel_type %> line in plugin.txt installs
 export default defineConfig({
   build: {
@@ -28,11 +28,14 @@ export default defineConfig({
     lib: {
       entry: './src/<%= panel_name %>.js',
       fileName: () => '<%= panel_type %>.js',
-      formats: ['system'],
+      formats: ['es'],
     },
     rollupOptions: {
       // Provided by COSMOS, so the panel uses the same copies as Dashboards
       external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
+      // Only the one .js file is installed (PanelModel), so keep any
+      // dynamic imports in it rather than in separate chunks
+      output: { inlineDynamicImports: true },
     },
   },
   // Styles go in the module, since only the one .js file is installed
