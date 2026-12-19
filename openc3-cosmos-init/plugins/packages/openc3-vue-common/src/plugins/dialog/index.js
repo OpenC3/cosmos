@@ -15,6 +15,7 @@
 # if purchased from OpenC3, Inc.
 */
 
+import { createApp } from 'vue'
 import { vuetify } from '@/plugins'
 import ConfirmDialog from './ConfirmDialog.vue'
 
@@ -27,7 +28,8 @@ class Dialog {
   mount() {
     if (this.mounted) return
 
-    const app = window.Vue.createApp(ConfirmDialog)
+    // window.Vue was the global build SystemJS loaded; ES modules import it
+    const app = createApp(ConfirmDialog)
     app.use(vuetify)
 
     const el = document.createElement('div')
