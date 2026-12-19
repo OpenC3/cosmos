@@ -62,6 +62,6 @@
   },
   "devDependencies": {
     "prettier": "3.10.3",
-    "vite": "7.3.8"
+    "vite": "8.4.4"
   }
 }

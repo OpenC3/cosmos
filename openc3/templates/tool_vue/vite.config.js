@@ -11,7 +11,7 @@ export default defineConfig((options) => {
     build: {
       outDir: 'tools/<%= tool_name %>',
       emptyOutDir: true,
-      rollupOptions: {
+      rolldownOptions: {
         input: 'src/main.js',
         output: {
           format: 'es',
@@ -42,7 +42,7 @@ export default defineConfig((options) => {
     ],
     resolve: {
       alias: {
-        '@': resolve(__dirname, './src'),
+        '@': resolve(import.meta.dirname, './src'),
       },
       extensions: [...DEFAULT_EXTENSIONS, '.vue'], // not recommended but saves us from having to change every SFC import
       dedupe: ['single-spa', 'vue', 'vuetify', 'vue-router', 'pinia'],

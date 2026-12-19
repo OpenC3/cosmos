@@ -30,12 +30,12 @@ export default defineConfig({
       fileName: () => '<%= panel_type %>.js',
       formats: ['es'],
     },
-    rollupOptions: {
+    rolldownOptions: {
       // Provided by COSMOS, so the panel uses the same copies as Dashboards
       external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
       // Only the one .js file is installed (PanelModel), so keep any
       // dynamic imports in it rather than in separate chunks
-      output: { inlineDynamicImports: true },
+      output: { codeSplitting: false },
     },
   },
   // Styles go in the module, since only the one .js file is installed

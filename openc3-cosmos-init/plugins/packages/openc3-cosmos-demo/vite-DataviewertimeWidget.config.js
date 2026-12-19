@@ -16,11 +16,11 @@ export default defineConfig({
       fileName: () => 'DataviewertimeWidget.js',
       formats: ['es'],
     },
-    rollupOptions: {
+    rolldownOptions: {
       external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
       // Only the one .js file is installed (WidgetModel), so keep any
       // dynamic imports in it rather than in separate chunks
-      output: { inlineDynamicImports: true },
+      output: { codeSplitting: false },
     },
   },
   plugins: [vue(), VitePluginStyleInject()],

@@ -138,7 +138,7 @@ export default defineConfig((options) => {
     build: {
       outDir: 'tools/your-tool',
       emptyOutDir: true,
-      rollupOptions: {
+      rolldownOptions: {
         input: 'src/main.js',
         output: {
           format: 'es',

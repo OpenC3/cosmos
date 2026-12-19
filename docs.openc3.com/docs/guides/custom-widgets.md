@@ -202,10 +202,10 @@ export default defineConfig({
       fileName: () => "YourcustomWidget.js",
       formats: ["es"],
     },
-    rollupOptions: {
+    rolldownOptions: {
       external: ["single-spa", "vue", "pinia", "vue-router", "vuetify"],
       // Only the one .js file is installed, so keep any dynamic imports in it
-      output: { inlineDynamicImports: true },
+      output: { codeSplitting: false },
     },
   },
   plugins: [vue(), VitePluginStyleInject()],

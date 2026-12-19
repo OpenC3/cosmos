@@ -15,7 +15,7 @@ import sourcemaps from 'rollup-plugin-sourcemaps2'
 // Monarch syntax highlighting (which runs on the main thread) and every
 // editor contribution are unaffected.
 const monacoLanguageServiceStub = () => {
-  const stub = resolve(__dirname, './build/monaco-language-service-stub.js')
+  const stub = resolve(import.meta.dirname, './build/monaco-language-service-stub.js')
   return {
     name: 'openc3:monaco-language-service-stub',
     enforce: 'pre',
@@ -62,7 +62,7 @@ export default defineConfig(({ mode }) => {
         },
         name: '@openc3/vue-common',
       },
-      rollupOptions: {
+      rolldownOptions: {
         external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
         preserveEntrySignatures: 'strict',
         onwarn: (warning, warn) => {
@@ -97,7 +97,7 @@ export default defineConfig(({ mode }) => {
     ],
     resolve: {
       alias: {
-        '@': resolve(__dirname, './src'),
+        '@': resolve(import.meta.dirname, './src'),
       },
       dedupe: ['single-spa', 'vue', 'vuetify', 'vue-router', 'pinia'],
     },
