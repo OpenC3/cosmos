@@ -14,7 +14,6 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import sourcemaps from 'rollup-plugin-sourcemaps2'
 import { devServerPlugin } from '@openc3/js-common/viteDevServerPlugin'
 import { entryCssPlugin } from '@openc3/js-common/viteEntryCssPlugin'
 
@@ -46,7 +45,17 @@ export default defineConfig((options) => {
           chunkFileNames: '[name]-[hash:20].js',
           assetFileNames: 'assets/[name]-[hash][extname]',
         },
-        external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
+        external: [
+          'single-spa',
+          'vue',
+          'pinia',
+          'vue-router',
+          'vuetify',
+          // js-common and vue-common come from the runtime (tool-base's
+          // js/runtime/); COSMOS's own tools also share their internal
+          // tools/* exports. Only the vue-common stylesheet is bundled
+          /^@openc3\/(js|vue)-common\/(?!styles$)/,
+        ],
         preserveEntrySignatures: 'strict',
       },
     },
@@ -61,10 +70,6 @@ export default defineConfig((options) => {
           },
         },
       }),
-      // Chain the prebuilt @openc3/*-common dist sourcemaps into this
-      // build's maps so coverage resolves to their original src (rollup
-      // does not read dependency .map files on its own)
-      coverageBuild && sourcemaps(),
       // Load the CSS of the entry's static imports, which an ES build leaves
       // to index.html <link> tags that tools don't have
       entryCssPlugin(),

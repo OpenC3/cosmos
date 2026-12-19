@@ -17,7 +17,16 @@ export default defineConfig({
       formats: ['es'],
     },
     rolldownOptions: {
-      external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
+      external: [
+        'single-spa',
+        'vue',
+        'pinia',
+        'vue-router',
+        'vuetify',
+        // The plugin API of js-common and vue-common, from the COSMOS
+        // runtime the plugin is built against (the rest is bundled)
+        /^@openc3\/(js-common\/(services|utils)|vue-common\/(components|composables|icons|plugins|util|widgets))$/,
+      ],
       // Only the one .js file is installed (WidgetModel), so keep any
       // dynamic imports in it rather than in separate chunks
       output: { codeSplitting: false },

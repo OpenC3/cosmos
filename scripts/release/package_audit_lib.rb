@@ -1656,6 +1656,26 @@ def tool_base_asset_name(package, dir = 'js')
   end
 end
 
+# The runtime tool-base vendors vue, vuetify, vue-router and pinia into
+# (public/js/runtime/<runtime>/), alongside the js-common and vue-common its
+# build adds (viteRuntimePlugin.mjs). Plugins built against a runtime keep
+# loading it, so it only takes backwards compatible updates. A major version
+# of any of these packages needs a new runtime: rename this, the folder and
+# the runtime in tool-base's vite.config.js, and keep the old runtime folder.
+# Runtimes are named vue<major>-vuetify<major>-v<n>: a vue or vuetify major
+# starts a new name at v1, a vue-router or pinia major increments n.
+TOOL_BASE_RUNTIME = 'vue3-vuetify3-v1'
+TOOL_BASE_RUNTIME_PKGS = %w(vue vuetify vue-router pinia)
+
+# The folder under public/ a package's file is vendored into: its stylesheet
+# goes in css, a runtime package's script in the runtime, everything else in js
+def tool_base_asset_dir(package, dir = 'js')
+  return 'css' if dir == 'css' || CSS_ONLY_PKGS[package]
+  return "js/runtime/#{TOOL_BASE_RUNTIME}" if TOOL_BASE_RUNTIME_PKGS.include?(package)
+
+  'js'
+end
+
 def check_tool_base(path, base_pkgs, force: false)
   Dir.chdir(path) do
     # List the remote tags and sort reverse order (latest on top)
@@ -1704,8 +1724,7 @@ def check_tool_base(path, base_pkgs, force: false)
     packages.each do |package, latest|
       # vue and vuetify are special cases due to the package names
       alt_package = tool_base_asset_name(package)
-      # css-only packages live in public/css, everything else in public/js
-      dir = CSS_ONLY_PKGS[package] ? 'css' : 'js'
+      dir = tool_base_asset_dir(package)
       # Ensure we're only matching package names followed by numbers
       # This prevents vue- from matching vue-router-
       existing = Dir["public/#{dir}/#{alt_package}-[0-9]*"][0]
@@ -1718,6 +1737,10 @@ def check_tool_base(path, base_pkgs, force: false)
         next
       end
       existing_version = existing.to_s[/(\d+\.\d+\.\d+)/, 1]
+      if TOOL_BASE_RUNTIME_PKGS.include?(package) && major_version_change?(existing_version, latest)
+        puts "ERROR: #{package} #{existing_version} => #{latest} is a major update, which breaks the plugins built against runtime #{TOOL_BASE_RUNTIME}. Add a new runtime instead (see TOOL_BASE_RUNTIME)."
+        next
+      end
       version_matches = existing && existing.include?(latest)
       from_label = existing || 'none'
       prompt = version_matches ? "Re-download #{package} (#{alt_package}) #{latest}?" : "Update #{package} (#{alt_package}) from #{from_label} to #{latest}?"
@@ -1732,7 +1755,7 @@ def check_tool_base(path, base_pkgs, force: false)
         case package
         when 'vue'
           # Runtime-only (no template compiler) production ES module build
-          outfile = "public/js/#{alt_package}-#{latest}.min.js"
+          outfile = "public/#{dir}/#{alt_package}-#{latest}.min.js"
           `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}.runtime.esm-browser.prod.js --output #{outfile}`
           validate_outfile(outfile, package, latest)
         when 'single-spa'
@@ -1752,7 +1775,7 @@ def check_tool_base(path, base_pkgs, force: false)
           validate_outfile(outfile, package, latest)
           # vuetify only publishes the labs ES module unminified. jsDelivr
           # serves a minified copy of any file when .min.js is requested.
-          outfile = "public/js/#{alt_package}-#{latest}.min.js"
+          outfile = "public/#{dir}/#{alt_package}-#{latest}.min.js"
           `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}-labs.esm.min.js --output #{outfile}`
           validate_outfile(outfile, package, latest)
         when 'import-map-overrides'
@@ -1768,7 +1791,7 @@ def check_tool_base(path, base_pkgs, force: false)
           validate_outfile(outfile, package, latest)
         when 'pinia', 'vue-router'
           # Both ship the minified browser ES module at dist/<package>.esm-browser.prod.js
-          outfile = "public/js/#{alt_package}-#{latest}.min.js"
+          outfile = "public/#{dir}/#{alt_package}-#{latest}.min.js"
           `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}.esm-browser.prod.js --output #{outfile}`
           validate_outfile(outfile, package, latest)
         when '@astrouxds/astro-web-components'
@@ -1840,7 +1863,8 @@ def sync_versioned_refs(packages, path: 'public/index.html')
     [['js', '.min.js'], ['css', '.min.css'], ['css', '.css']].each do |dir, ext|
       asset = tool_base_asset_name(package, dir)
       target = "#{asset}-#{latest}#{ext}"
-      next unless File.exist?(File.join('public', dir, target))
+      next unless File.exist?(File.join('public', tool_base_asset_dir(package, dir), target))
+
       updated = html.gsub(/#{Regexp.escape(asset)}-\d+\.\d+\.\d+#{Regexp.escape(ext)}/, target)
       next if updated == html
       html = updated

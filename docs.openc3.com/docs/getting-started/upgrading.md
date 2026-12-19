@@ -235,12 +235,15 @@ git commit -m "Upgrade to Enterprise vX.Y.Z"
 
 COSMOS 8 loads tools, widgets and Dashboards panels as native ES modules through [es-module-shims](https://github.com/guybedford/es-module-shims) instead of SystemJS. SystemJS is no longer on the page, so a plugin built for COSMOS 7 must be rebuilt before it will load. The shared packages (`vue`, `vuetify`, `vue-router`, `pinia` and `single-spa`) are still `external` and resolve through the COSMOS import map. `vuex` is no longer provided; use `pinia`.
 
+COSMOS 8 also serves the plugin API of `@openc3/js-common` and `@openc3/vue-common` through the import map, as part of a versioned runtime with `vue` and `vuetify` (see [Runtimes](../guides/custom-tools.md#runtimes)). Plugins should list them as external instead of bundling a copy, which makes a widget a few kilobytes instead of about 1.8 MB. COSMOS keeps changes within a runtime backwards compatible, so a plugin built against it keeps working on later releases.
+
 Update the `vite.config.js` of each plugin, then rebuild and reinstall it:
 
 - **Vite 8:** COSMOS builds with Vite 8, which bundles with Rolldown instead of Rollup. Set `vite` to `^8.4.4` in `package.json` (Vite 8 needs Node.js 20.19+ or 22.12+) and rename `build.rollupOptions` to `build.rolldownOptions`.
 - **Tools:** change `format: 'systemjs'` to `format: 'es'` in `build.rolldownOptions.output`, and add `entryCssPlugin()` to `plugins` (`import { entryCssPlugin } from '@openc3/js-common/viteEntryCssPlugin'`). Without it, CSS imported by your tool's entry is not loaded, and lazy-loaded chunks are requested from the site root and fail with 404 errors. If your config sets `base`, it must be your tool's folder (`/tools/<tool>/`) or `'./'`. See [Custom Tools](../guides/custom-tools.md#step-6-configure-your-build-output).
 - **Widgets:** change `formats: ['umd']` to `formats: ['es']`, remove `name`, set `fileName: () => 'YourcustomWidget.js'`, and add `output: { codeSplitting: false }` to `build.rolldownOptions` so the widget builds to that one file. COSMOS now loads `tools/widgets/YourcustomWidget/YourcustomWidget.js` instead of `YourcustomWidget.umd.min.js`. See [Custom Widgets](../guides/custom-widgets.md#step-6-configure-your-build-output).
 - **Panels:** change `formats: ['system']` to `formats: ['es']` and add `output: { codeSplitting: false }` to `build.rolldownOptions`.
+- **All plugins:** add `/^@openc3\/(js-common\/(services|utils)|vue-common\/(components|composables|icons|plugins|util|widgets))$/` to `build.rolldownOptions.external`. Imports of anything else from these packages (such as `@openc3/vue-common/styles`) are still bundled.
 
 Code that called `System.import()` should call `importShim()` instead, so the shared packages resolve through the import map. Import map overrides (`localStorage.setItem('devtools', true)`) work as before.
 

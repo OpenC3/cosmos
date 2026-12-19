@@ -20,7 +20,16 @@ export default defineConfig((options) => {
           chunkFileNames: '[name]-[hash:20].js',
           assetFileNames: 'assets/[name]-[hash][extname]',
         },
-        external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
+        external: [
+          'single-spa',
+          'vue',
+          'pinia',
+          'vue-router',
+          'vuetify',
+          // The plugin API of js-common and vue-common, from the COSMOS
+          // runtime the plugin is built against (the rest is bundled)
+          /^@openc3\/(js-common\/(services|utils)|vue-common\/(components|composables|icons|plugins|util|widgets))$/,
+        ],
         preserveEntrySignatures: 'strict',
       },
     },

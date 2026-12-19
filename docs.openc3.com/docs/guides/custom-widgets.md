@@ -203,7 +203,17 @@ export default defineConfig({
       formats: ["es"],
     },
     rolldownOptions: {
-      external: ["single-spa", "vue", "pinia", "vue-router", "vuetify"],
+      // Provided by COSMOS through its import map (the runtime and the
+      // plugin API of js-common and vue-common), so the widget only contains
+      // its own code. See Custom Tools > Runtimes
+      external: [
+        "single-spa",
+        "vue",
+        "pinia",
+        "vue-router",
+        "vuetify",
+        /^@openc3\/(js-common\/(services|utils)|vue-common\/(components|composables|icons|plugins|util|widgets))$/,
+      ],
       // Only the one .js file is installed, so keep any dynamic imports in it
       output: { codeSplitting: false },
     },
