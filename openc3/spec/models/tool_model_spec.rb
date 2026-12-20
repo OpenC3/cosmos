@@ -289,6 +289,40 @@ module OpenC3
         expect(config[0][1]['name']).to eql name
         expect(config[0][1]['plugin']).to eql 'PLUGIN'
       end
+
+      it "uploads tool-base's runtime without running it through ERB" do
+        # DOMPurify's minified ES build is plain ASCII, so it isn't skipped as
+        # binary, and its template-expression regex reads as an ERB tag
+        purify = 'var ir=p(/<%[\w\W]*|^[\w\W]*%>/g),ar=p(/\${[\w\W]*/g);'
+        Dir.mktmpdir do |dir|
+          runtime = File.join(dir, 'tools', 'base', 'js', 'runtime', 'vue3-vuetify3-v1', 'openc3-vue-common-0123456789abcdef0123')
+          FileUtils.mkdir_p(runtime)
+          File.write(File.join(runtime, 'purify.es-BGqhmQ9B.js'), purify)
+          File.write(File.join(dir, 'tools', 'base', 'index.html'), '<title><%= "Base" %></title>')
+
+          s3 = instance_double("Aws::S3::Client")
+          allow(Aws::S3::Client).to receive(:new).and_return(s3)
+          uploads = {}
+          allow(s3).to receive(:put_object) { |args| uploads[args[:key]] = args[:body] }
+
+          plugin_txt = File.join(SPEC_DIR, '..', '..', 'openc3-cosmos-init', 'plugins', 'packages', 'openc3-tool-base', 'plugin.txt')
+          parser = OpenC3::ConfigParser.new
+          model = nil
+          parser.parse_file(plugin_txt) do |keyword, params|
+            if keyword == 'TOOL'
+              model = ToolModel.handle_config(parser, keyword, params, plugin: 'PLUGIN', needs_dependencies: false, scope: 'DEFAULT')
+            else
+              model.handle_config(parser, keyword, params)
+            end
+          end
+          model.create
+          model.deploy(dir, {})
+
+          expect(uploads['base/js/runtime/vue3-vuetify3-v1/openc3-vue-common-0123456789abcdef0123/purify.es-BGqhmQ9B.js']).to eql purify
+          # ERB still runs on the rest of tool-base
+          expect(uploads['base/index.html']).to eql '<title>Base</title>'
+        end
+      end
     end
 
     describe "undeploy" do
