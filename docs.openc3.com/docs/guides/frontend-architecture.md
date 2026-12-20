@@ -36,7 +36,8 @@ Browser
     ├── Import maps
     │   ├── /js/importmap.json      single-spa and the runtime: vue, vuetify, vue-router, pinia,
     │   │                           @openc3/js-common and @openc3/vue-common
-    │   └── /openc3-api/map.json    one entry per installed tool, plus IMPORT_MAP_ITEMs
+    │   └── /openc3-api/map.json    one entry per installed tool, IMPORT_MAP_ITEMs, and a scope
+    │                               for each plugin built against an older runtime
     ├── Tools      importShim('@openc3/tool-<tool>')          → /tools/<tool>/main.js
     │   └── Telemetry Viewer
     │       └── Widgets   importShim('/tools/widgets/<Name>/<Name>.js')
@@ -53,7 +54,7 @@ When you open COSMOS, the browser loads the shell's `index.html`. In order, it:
 1. Links the global stylesheets: Roboto, the Material Design Icons font, Vuetify's CSS and the Astro web components' CSS.
 2. Declares two import maps of type `importmap-shim`:
    - `/js/importmap.json`, which the shell's build writes. It maps `single-spa` and everything in the [runtime](#runtimes).
-   - `/openc3-api/map.json`, which the COSMOS API builds from the installed plugins. Each tool with an `INLINE_URL` gets an entry `@openc3/tool-<tool>` pointing at `/tools/<tool>/<INLINE_URL>`, and each [`IMPORT_MAP_ITEM`](../configuration/plugins.md#import_map_item) a plugin declares is added as well.
+   - `/openc3-api/map.json`, which the COSMOS API builds from the installed plugins. Each tool with an `INLINE_URL` gets an entry `@openc3/tool-<tool>` pointing at `/tools/<tool>/<INLINE_URL>`, and each [`IMPORT_MAP_ITEM`](../configuration/plugins.md#import_map_item) a plugin declares is added as well. It also scopes each tool, widget and panel built against a runtime other than the default to that runtime (see [Which runtime a plugin uses](#which-runtime-a-plugin-uses)).
 3. Preloads single-spa, Vue, Vuetify, vue-router and pinia so they download in parallel.
 4. Loads `import-map-overrides` (see [Developing against a running COSMOS](#developing-against-a-running-cosmos)) and es-module-shims.
 5. Imports `@openc3/tool-base`, the shell's own module.
@@ -129,7 +130,7 @@ A change that would break plugins creates a new runtime instead. Runtime names f
 - A new Vue or Vuetify major version starts a new name at `v1`, e.g. `vue3-vuetify4-v1`.
 - Any other breaking change, such as a vue-router or pinia major version or a breaking change to the plugin API, increments the version, e.g. `vue3-vuetify3-v2`.
 
-When COSMOS adds a new runtime, it keeps serving the older ones for the plugins built against them.
+When COSMOS adds a new runtime, it keeps serving the older ones for the plugins built against them (see [Which runtime a plugin uses](#which-runtime-a-plugin-uses)).
 
 The guarantee goes one way. A plugin built against a newer COSMOS may use exports that an older COSMOS with the same runtime doesn't have yet, so install a plugin on a COSMOS at least as new as the one whose packages you built it with.
 
@@ -157,6 +158,41 @@ Each runtime has its own folder in the shell, `/js/runtime/<runtime>/`:
 - **COSMOS libraries:** when the shell is built, `runtimePlugin` from `@openc3/js-common/viteRuntimePlugin` copies the ES builds of `@openc3/js-common` and `@openc3/vue-common` into the runtime folder. Each goes into a folder named after a hash of its contents, and the plugin adds an import map entry for each export.
 - **Caching:** because every file name contains a version number or a content hash, browsers can cache runtime files indefinitely. A COSMOS upgrade that changes a library changes its URL.
 - **Scopes:** the import map also has a [scope](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script/type/importmap#scopes) for `/js/runtime/<runtime>/`. Modules inside a runtime, such as `@openc3/vue-common` importing `vuetify`, always resolve to that runtime's own packages, even when the page serves more than one runtime.
+
+### Which runtime a plugin uses
+
+A plugin records the runtime it was built against, and COSMOS gives each plugin its own runtime:
+
+1. **The build writes a manifest.** `runtimeManifestPlugin()` from `@openc3/js-common/viteRuntimePlugin` writes `openc3-runtime.json` next to the built files of a tool, widget or panel:
+
+   ```json
+   {
+     "runtime": "vue3-vuetify3-v1",
+     "version": "8.0.0"
+   }
+   ```
+
+   The runtime name comes from the `@openc3/js-common` package the plugin is built with, so it always matches the packages the plugin was compiled against. `version` is that package's version.
+
+2. **COSMOS records it at install.** When it installs the plugin, COSMOS stores each tool's, widget's and panel's runtime. If this COSMOS doesn't serve that runtime, the install fails with an error naming the runtime, rather than installing something that can't load.
+
+3. **The import map scopes the plugin's folder.** The top-level imports of the import map point at the **default runtime**, the one COSMOS's own tools are built with. For each tool, widget or panel built against a different runtime, `/openc3-api/map.json` adds a [scope](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script/type/importmap#scopes) for its folder that maps the shared packages to that runtime's copies:
+
+   ```json
+   {
+     "scopes": {
+       "/tools/your-tool/": {
+         "vue": "/js/runtime/vue3-vuetify3-v1/vue.runtime.esm-browser.prod-3.5.47.min.js",
+         "@openc3/vue-common/components": "/js/runtime/vue3-vuetify3-v1/openc3-vue-common-<hash>/components.js"
+       },
+       "/tools/widgets/BigWidget/": { "...": "..." }
+     }
+   }
+   ```
+
+   Scopes apply to every module whose URL starts with the folder, so the tool's lazily loaded chunks get the same runtime as its `main.js`.
+
+A plugin built against the default runtime needs no scope, and neither does a plugin without a manifest, which uses the default runtime. COSMOS 8.0 serves a single runtime, so its import map has no plugin scopes yet.
 
 ### Rules for code in a runtime
 
@@ -203,6 +239,7 @@ For every kind of plugin:
 - Rename `build.rollupOptions` to `build.rolldownOptions`.
 - Replace `__dirname` with `import.meta.dirname`.
 - Replace the `external` list with the [one in The plugin API](#the-plugin-api). If your COSMOS 7 config bundled `@openc3/vue-common` or `@openc3/js-common`, they now come from the runtime.
+- Add `runtimeManifestPlugin()` to `plugins` (`import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'`), so COSMOS knows which [runtime](#which-runtime-a-plugin-uses) the plugin was built against. Widget and panel plugins need `@openc3/js-common` in their `devDependencies` for this.
 
 Then the changes for each kind:
 
@@ -210,6 +247,7 @@ Then the changes for each kind:
 
 ```javascript
 import { entryCssPlugin } from "@openc3/js-common/viteEntryCssPlugin"; // new
+import { runtimeManifestPlugin } from "@openc3/js-common/viteRuntimePlugin"; // new
 
 export default defineConfig((options) => {
   return {
@@ -232,6 +270,7 @@ export default defineConfig((options) => {
     plugins: [
       vue(),
       entryCssPlugin(), // new
+      runtimeManifestPlugin(), // new
       devServerPlugin(options),
     ],
     define: {
@@ -249,6 +288,8 @@ export default defineConfig((options) => {
 #### Widgets
 
 ```javascript
+import { runtimeManifestPlugin } from "@openc3/js-common/viteRuntimePlugin"; // new
+
 export default defineConfig({
   build: {
     outDir: "tools/widgets/YourcustomWidget",
@@ -265,7 +306,7 @@ export default defineConfig({
       output: { codeSplitting: false }, // new: build one file
     },
   },
-  plugins: [vue(), VitePluginStyleInject()],
+  plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin()], // new: runtimeManifestPlugin
 });
 ```
 
@@ -289,15 +330,16 @@ export default defineConfig({
 
 Build the plugin gem (`rake build VERSION=x.y.z`), install it on COSMOS 8 from the Admin Console, and reload the browser. Check the browser's developer console while you use each tool, widget and panel.
 
-| Symptom in the browser console                                                              | Cause and fix                                                                                                                           |
-| ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `System is not defined`, or the tool never loads                                            | The plugin is still a SystemJS or UMD build. Change the output format to ES and rebuild.                                                |
-| 404 errors for chunk or CSS files at the site root (`/<name>-<hash>.js`)                    | `entryCssPlugin()` is missing, or `base` is set to `'/'`.                                                                               |
-| The tool loads without its styles                                                           | `entryCssPlugin()` is missing.                                                                                                          |
-| `Failed to resolve module specifier` or `Unable to resolve specifier`                       | A package is in your `external` list but isn't in the runtime. Remove it from `external` so it's bundled.                               |
-| `does not provide an export named ...` for an `@openc3/...` import                          | The plugin uses an export that's newer than this COSMOS. Upgrade COSMOS, or build against the `@openc3` packages of the COSMOS you run. |
-| `__BASE_URL__ is not defined`                                                               | `prependBasePath` was called without the base path. Pass `__BASE_URL__` as the second argument.                                         |
-| `Unknown widget: <Name>`                                                                    | The widget file isn't at `tools/widgets/<Name>/<Name>.js`. Check `fileName` and `outDir`.                                               |
-| Two copies of Vue (`inject() can only be used inside setup()`, components that don't react) | `vue`, `vuetify` or the plugin API is missing from `external`, so the plugin bundled its own copy.                                      |
+| Symptom in the browser console                                                                                           | Cause and fix                                                                                                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `System is not defined`, or the tool never loads                                                                         | The plugin is still a SystemJS or UMD build. Change the output format to ES and rebuild.                                                                                                                  |
+| 404 errors for chunk or CSS files at the site root (`/<name>-<hash>.js`)                                                 | `entryCssPlugin()` is missing, or `base` is set to `'/'`.                                                                                                                                                 |
+| The tool loads without its styles                                                                                        | `entryCssPlugin()` is missing.                                                                                                                                                                            |
+| `Failed to resolve module specifier` or `Unable to resolve specifier`                                                    | A package is in your `external` list but isn't in the runtime. Remove it from `external` so it's bundled.                                                                                                 |
+| `does not provide an export named ...` for an `@openc3/...` import                                                       | The plugin uses an export that's newer than this COSMOS. Upgrade COSMOS, or build against the `@openc3` packages of the COSMOS you run.                                                                   |
+| `__BASE_URL__ is not defined`                                                                                            | `prependBasePath` was called without the base path. Pass `__BASE_URL__` as the second argument.                                                                                                           |
+| Installing the plugin fails with `... was built against the <runtime> frontend runtime, which this COSMOS doesn't serve` | The plugin was built with `@openc3` packages from a COSMOS that serves a different runtime. Install it on a COSMOS that serves that runtime, or rebuild it against the `@openc3` packages of this COSMOS. |
+| `Unknown widget: <Name>`                                                                                                 | The widget file isn't at `tools/widgets/<Name>/<Name>.js`. Check `fileName` and `outDir`.                                                                                                                 |
+| Two copies of Vue (`inject() can only be used inside setup()`, components that don't react)                              | `vue`, `vuetify` or the plugin API is missing from `external`, so the plugin bundled its own copy.                                                                                                        |
 
 See also [Migrating From COSMOS 7 to COSMOS 8](/docs/getting-started/upgrading#migrating-from-cosmos-7-to-cosmos-8) for the other changes in COSMOS 8.

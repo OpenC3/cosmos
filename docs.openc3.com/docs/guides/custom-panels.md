@@ -240,7 +240,7 @@ Options: `extraPollKeys: () => keys` to poll more than the items, and `panelLeve
 | `components.LimitsBar`, `components.Sparkline`, `components.StatusSymbol`                                                                                         | Building blocks from the built-in panels.                                                          |
 | `version`                                                                                                                                                         | The SDK version, bumped on breaking changes.                                                       |
 
-Vuetify components (`v-btn`, `v-icon`, ...) work in templates as they do in COSMOS tools. `vue`, `vuetify` and the plugin API of `@openc3/js-common` and `@openc3/vue-common` are provided by the COSMOS runtime (see [Runtimes](custom-tools.md#runtimes)), so they aren't bundled into the panel.
+Vuetify components (`v-btn`, `v-icon`, ...) work in templates as they do in COSMOS tools. `vue`, `vuetify` and the plugin API of `@openc3/js-common` and `@openc3/vue-common` are provided by the COSMOS runtime (see [Runtimes](custom-tools.md#runtimes)), so they aren't bundled into the panel. The generated config's `runtimeManifestPlugin()` records which runtime the panel is built against ([Which runtime a plugin uses](frontend-architecture.md#which-runtime-a-plugin-uses)).
 
 ## Step 6: Build and Install
 

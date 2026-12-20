@@ -16,6 +16,10 @@
 # if purchased from OpenC3, Inc.
 
 require 'openc3/models/tool_model'
+require 'openc3/models/widget_model'
+require 'openc3/models/panel_model'
+require 'openc3/models/scope_model'
+require 'openc3/utilities/frontend_runtime'
 
 class ToolsController < ModelController
   def initialize
@@ -55,6 +59,12 @@ class ToolsController < ModelController
         result["imports"]["@openc3/tool-#{tool['folder_name']}"] = "/tools/#{tool['folder_name']}/#{tool['inline_url']}"
       end
     end
+    # Tools, widgets and panels built against a frontend runtime other than
+    # the default one resolve vue, vuetify, js-common, ... to that runtime
+    panels = {}
+    OpenC3::ScopeModel.names.each { |scope| panels.merge!(OpenC3::PanelModel.all(scope: scope)) }
+    scopes = OpenC3::FrontendRuntime.scopes(tools: tools, widgets: OpenC3::WidgetModel.all_scopes, panels: panels)
+    result["scopes"] = scopes unless scopes.empty?
     render json: result
   end
 

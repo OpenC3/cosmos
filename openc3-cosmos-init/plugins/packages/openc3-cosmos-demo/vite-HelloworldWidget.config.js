@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import VitePluginStyleInject from 'vite-plugin-style-inject'
 import vue from '@vitejs/plugin-vue'
+import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'
 
 const DEFAULT_EXTENSIONS = ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json']
 
@@ -32,7 +33,8 @@ export default defineConfig({
       output: { codeSplitting: false },
     },
   },
-  plugins: [vue(), VitePluginStyleInject()],
+  // runtimeManifestPlugin records the COSMOS runtime this is built against
+  plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin()],
   resolve: {
     extensions: [...DEFAULT_EXTENSIONS, '.vue'], // not recommended but saves us from having to change every SFC import
   },

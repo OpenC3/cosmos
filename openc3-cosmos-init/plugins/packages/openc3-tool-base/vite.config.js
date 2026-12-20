@@ -59,8 +59,8 @@ export default defineConfig((options) => {
       // Add js-common and vue-common to the runtime in public/js/runtime/ and
       // the import map, so every tool and widget shares one copy of them. A
       // breaking change to anything in a runtime needs a new runtime name
-      // (see viteRuntimePlugin.mjs)
-      runtimePlugin({ runtime: 'vue3-vuetify3-v1' }),
+      // (see RUNTIME in viteRuntimePlugin.mjs)
+      runtimePlugin(),
       devServerPlugin(options),
     ],
     resolve: {

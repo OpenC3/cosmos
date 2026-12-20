@@ -667,6 +667,18 @@ module OpenC3
         expect(plugin_txt).to include('PANEL SOLAR')
       end
 
+      it "adds the panel template's devDependencies to an existing package.json" do
+        File.write('package.json', JSON.pretty_generate({ 'scripts' => { 'build' => 'vite build' }, 'devDependencies' => { 'vite' => '^7.2.1' } }))
+        run_gen(['panel', 'BatteryPanel'])
+        package = JSON.parse(File.read('package.json'))
+        template = JSON.parse(File.read(File.join(OpenC3::CliGenerator::TEMPLATES_DIR, 'panel', 'package.json')))
+        # The manifest plugin comes from js-common, which a widget-only plugin may not have
+        expect(package['devDependencies']['@openc3/js-common']).to eql template['devDependencies']['@openc3/js-common']
+        expect(package['devDependencies']['vite-plugin-style-inject']).to eql template['devDependencies']['vite-plugin-style-inject']
+        # Versions the plugin already has are kept
+        expect(package['devDependencies']['vite']).to eql '^7.2.1'
+      end
+
       include_examples 'ignores language flag with warning',
                        ['panel', 'BatteryPanel', '--python'],
                        %r{--ruby/--python is ignored for the panel generator}

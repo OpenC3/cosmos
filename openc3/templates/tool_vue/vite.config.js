@@ -3,6 +3,7 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { devServerPlugin } from '@openc3/js-common/viteDevServerPlugin'
 import { entryCssPlugin } from '@openc3/js-common/viteEntryCssPlugin'
+import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'
 
 const DEFAULT_EXTENSIONS = ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json']
 
@@ -47,6 +48,8 @@ export default defineConfig((options) => {
       // Load the CSS of the entry's static imports, which an ES build leaves
       // to index.html <link> tags that tools don't have
       entryCssPlugin(),
+      // Record the COSMOS runtime the tool is built against
+      runtimeManifestPlugin(),
       devServerPlugin(options),
     ],
     resolve: {

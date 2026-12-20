@@ -323,6 +323,62 @@ module OpenC3
           expect(uploads['base/index.html']).to eql '<title>Base</title>'
         end
       end
+
+      describe "frontend runtimes" do
+        before(:each) do
+          s3 = instance_double("Aws::S3::Client")
+          allow(Aws::S3::Client).to receive(:new).and_return(s3)
+          allow(s3).to receive(:put_object)
+          @dir = Dir.mktmpdir
+        end
+
+        after(:each) do
+          FileUtils.rm_rf(@dir)
+        end
+
+        def write_tool(folder, files)
+          files.each do |name, data|
+            path = File.join(@dir, 'tools', folder, name)
+            FileUtils.mkdir_p(File.dirname(path))
+            File.write(path, data)
+          end
+        end
+
+        def deploy(name, folder, validate_only: false)
+          model = ToolModel.new(folder_name: folder, name: name, scope: 'DEFAULT')
+          model.create unless validate_only
+          model.deploy(@dir, {}, validate_only: validate_only)
+        end
+
+        let(:v1) { { 'vue' => '/js/runtime/vue3-vuetify3-v1/vue.js' } }
+        let(:importmap) do
+          JSON.generate({ 'imports' => { 'single-spa' => '/js/single-spa.js' }.merge(v1), 'scopes' => { '/js/runtime/vue3-vuetify3-v1/' => v1 } })
+        end
+
+        it "records the runtimes tool-base serves" do
+          write_tool('base', { 'index.html' => '<html></html>', 'js/importmap.json' => importmap })
+          deploy('Base', 'base')
+          base = ToolModel.get(name: 'Base')
+          expect(base['runtimes']).to eql({ 'vue3-vuetify3-v1' => v1 })
+          expect(base['default_runtime']).to eql 'vue3-vuetify3-v1'
+          expect(base['runtime']).to be_nil
+        end
+
+        it "records the runtime a tool was built against" do
+          write_tool('base', { 'js/importmap.json' => importmap })
+          deploy('Base', 'base')
+          write_tool('demo', { 'main.js' => 'export {}', 'openc3-runtime.json' => '{ "runtime": "vue3-vuetify3-v1" }' })
+          deploy('Demo', 'demo')
+          expect(ToolModel.get(name: 'Demo')['runtime']).to eql 'vue3-vuetify3-v1'
+        end
+
+        it "refuses a tool built against a runtime COSMOS doesn't serve" do
+          write_tool('base', { 'js/importmap.json' => importmap })
+          deploy('Base', 'base')
+          write_tool('demo', { 'main.js' => 'export {}', 'openc3-runtime.json' => '{ "runtime": "vue3-vuetify4-v1" }' })
+          expect { deploy('Demo', 'demo', validate_only: true) }.to raise_error(/Tool Demo was built against the vue3-vuetify4-v1 frontend runtime/)
+        end
+      end
     end
 
     describe "undeploy" do

@@ -1660,11 +1660,13 @@ end
 # (public/js/runtime/<runtime>/), alongside the js-common and vue-common its
 # build adds (viteRuntimePlugin.mjs). Plugins built against a runtime keep
 # loading it, so it only takes backwards compatible updates. A major version
-# of any of these packages needs a new runtime: rename this, the folder and
-# the runtime in tool-base's vite.config.js, and keep the old runtime folder.
-# Runtimes are named vue<major>-vuetify<major>-v<n>: a vue or vuetify major
-# starts a new name at v1, a vue-router or pinia major increments n.
-TOOL_BASE_RUNTIME = 'vue3-vuetify3-v1'
+# of any of these packages needs a new runtime: change RUNTIME in
+# viteRuntimePlugin.mjs (read here) and rename the runtime folder, keeping the
+# old runtime folder. Runtimes are named vue<major>-vuetify<major>-v<n>: a vue
+# or vuetify major starts a new name at v1, a vue-router or pinia major
+# increments n.
+TOOL_BASE_RUNTIME = File.read(File.join(ROOT_DIR, 'openc3-cosmos-init', 'plugins', 'packages', 'openc3-js-common', 'viteRuntimePlugin.mjs'))[/^export const RUNTIME = '([^']+)'/, 1] or
+  raise('RUNTIME not found in viteRuntimePlugin.mjs')
 TOOL_BASE_RUNTIME_PKGS = %w(vue vuetify vue-router pinia)
 
 # The folder under public/ a package's file is vendored into: its stylesheet

@@ -38,7 +38,20 @@ import { minify } from 'vite'
 // every export (/^@openc3\/(js|vue)-common\/(?!styles$)/). A plugin that
 // imports tools/* bundles its own copy.
 //
-// This plugin is for the tool-base build only. It copies the ES build
+// RUNTIME is the runtime this version of js-common and vue-common belongs
+// to. Change it here (and only here) for a breaking change; the tool-base
+// build, the plugins built against these packages and the release audit
+// (scripts/release/package_audit_lib.rb) all read it from this file.
+//
+// runtimeManifestPlugin() goes in every plugin's vite config. It writes
+// openc3-runtime.json next to the plugin's built files, naming RUNTIME, and
+// COSMOS reads it when it installs the plugin: it refuses a plugin built
+// against a runtime it doesn't serve, and when a plugin's runtime isn't the
+// default one (the one the top-level imports point at), /openc3-api/map.json
+// scopes the plugin's folder to its runtime. A plugin without a manifest uses
+// the default runtime.
+//
+// runtimePlugin() is for the tool-base build only. It copies the ES build
 // (dist/**/*.js) of each package into js/runtime/<runtime>/<package>-<content
 // hash>/ in the build output, then adds to js/importmap.json:
 // - an import for each export of each package
@@ -52,10 +65,35 @@ import { minify } from 'vite'
 // BucketUtilities.get_cache_control). The files are minified unless the build
 // writes sourcemaps (the coverage build), which copies them as they are along
 // with their .map files.
+export const RUNTIME = 'vue3-vuetify3-v1'
+
+// The file runtimeManifestPlugin writes and COSMOS reads when it installs a
+// tool, widget or panel (OpenC3::FrontendRuntime)
+export const RUNTIME_MANIFEST = 'openc3-runtime.json'
+
+const RUNTIME_NAME = /^vue\d+-vuetify\d+-v\d+$/
 const DEFAULT_PACKAGES = ['@openc3/js-common', '@openc3/vue-common']
 
-export const runtimePlugin = ({ runtime, packages = DEFAULT_PACKAGES }) => {
-  if (!/^vue\d+-vuetify\d+-v\d+$/.test(runtime ?? '')) {
+export const runtimeManifestPlugin = () => ({
+  name: 'openc3-runtime-manifest',
+  apply: 'build',
+  generateBundle() {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(import.meta.dirname, 'package.json'), 'utf8'),
+    )
+    this.emitFile({
+      type: 'asset',
+      fileName: RUNTIME_MANIFEST,
+      source: `${JSON.stringify({ runtime: RUNTIME, version: pkg.version }, null, 2)}\n`,
+    })
+  },
+})
+
+export const runtimePlugin = ({
+  runtime = RUNTIME,
+  packages = DEFAULT_PACKAGES,
+} = {}) => {
+  if (!RUNTIME_NAME.test(runtime ?? '')) {
     throw new Error(
       `runtimePlugin needs a runtime named vue<major>-vuetify<major>-v<n>, got ${runtime}`,
     )

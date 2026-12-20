@@ -143,6 +143,24 @@ module OpenC3
         model.deploy(dir, {})
         model.undeploy
       end
+
+      it "records the frontend runtime from the build's manifest" do
+        s3 = instance_double("Aws::S3::Client")
+        allow(Aws::S3::Client).to receive(:new).and_return(s3)
+        allow(s3).to receive(:put_object)
+
+        Dir.mktmpdir do |dir|
+          widget_dir = File.join(dir, 'tools', 'widgets', 'BigWidget')
+          FileUtils.mkdir_p(widget_dir)
+          File.write(File.join(widget_dir, 'BigWidget.js'), 'export default {}')
+          File.write(File.join(widget_dir, 'BigWidget.js.map'), '{}')
+          File.write(File.join(widget_dir, 'openc3-runtime.json'), '{ "runtime": "vue3-vuetify3-v1" }')
+          model = WidgetModel.new(name: "BIG", scope: 'DEFAULT')
+          model.create
+          model.deploy(dir, {})
+        end
+        expect(WidgetModel.get(name: 'BIG', scope: 'DEFAULT')['runtime']).to eql 'vue3-vuetify3-v1'
+      end
     end
   end
 end

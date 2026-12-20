@@ -123,13 +123,14 @@ This is where you'll design the actual layout and functionality of your tool. Fo
 
 ## Step 6: Configure Your Build Output
 
-Ensure your `vite.config.js` file is configured to properly build your tool. COSMOS loads tools as ES modules, so the output `format` must be `'es'`. The packages COSMOS shares between tools are `external` and resolve through the COSMOS import map, so your tool uses the copy COSMOS loads instead of bundling its own: `single-spa`, and the COSMOS runtime your tool is built against (see [Runtimes](#runtimes)): `vue`, `vuetify`, `vue-router`, `pinia`, and the plugin API of `@openc3/js-common` (`services`, `utils`) and `@openc3/vue-common` (`components`, `composables`, `icons`, `plugins`, `util`, `widgets`). Anything else you import from them, such as `@openc3/vue-common/styles`, is bundled into your tool. `entryCssPlugin` loads the CSS your tool imports, since a tool has no `index.html` of its own. It also sets Vite's `base` to `'./'` (unless you set one), so the chunks and CSS your tool loads on demand are fetched from your tool's folder rather than the site root:
+Ensure your `vite.config.js` file is configured to properly build your tool. COSMOS loads tools as ES modules, so the output `format` must be `'es'`. The packages COSMOS shares between tools are `external` and resolve through the COSMOS import map, so your tool uses the copy COSMOS loads instead of bundling its own: `single-spa`, and the COSMOS runtime your tool is built against (see [Runtimes](#runtimes)): `vue`, `vuetify`, `vue-router`, `pinia`, and the plugin API of `@openc3/js-common` (`services`, `utils`) and `@openc3/vue-common` (`components`, `composables`, `icons`, `plugins`, `util`, `widgets`). Anything else you import from them, such as `@openc3/vue-common/styles`, is bundled into your tool. `entryCssPlugin` loads the CSS your tool imports, since a tool has no `index.html` of its own. It also sets Vite's `base` to `'./'` (unless you set one), so the chunks and CSS your tool loads on demand are fetched from your tool's folder rather than the site root. `runtimeManifestPlugin` records the runtime your tool is built against, so COSMOS keeps serving it that runtime ([Which runtime a plugin uses](frontend-architecture.md#which-runtime-a-plugin-uses)):
 
 ```javascript
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { devServerPlugin } from '@openc3/js-common/viteDevServerPlugin'
 import { entryCssPlugin } from '@openc3/js-common/viteEntryCssPlugin'
+import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'
 
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".ts", ".jsx", ".tsx", ".json"];
 
@@ -161,6 +162,7 @@ export default defineConfig((options) => {
     plugins: [
       ...
       entryCssPlugin(),
+      runtimeManifestPlugin(),
       devServerPlugin(options),
     ],
     resolve: {
