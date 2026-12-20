@@ -48,7 +48,7 @@ class DashboardsController < ApplicationController
   end
 
   def create
-    return unless authorization('system_set')
+    return unless authorization('script_edit')
     scope, target, name = sanitize_params([:scope, :target, :dashboard])
     return unless scope
     text = params.require([:text])[0]
@@ -70,7 +70,7 @@ class DashboardsController < ApplicationController
   end
 
   def destroy
-    return unless authorization('system_set')
+    return unless authorization('script_edit')
     scope, target, name = sanitize_params([:scope, :target, :dashboard])
     return unless scope
     path = Dashboard.path(target, name)
