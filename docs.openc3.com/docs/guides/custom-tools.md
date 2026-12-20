@@ -181,6 +181,8 @@ Only the plugin API listed above is part of the runtime. The other `@openc3/vue-
 
 A tool built against a newer COSMOS can use exports an older COSMOS with the same runtime doesn't have yet. Install it on a COSMOS at least as new as the one you built it with.
 
+See [Frontend Architecture](frontend-architecture.md) for how COSMOS loads tools and serves runtimes.
+
 ## Step 7: Build and Deploy Your Plugin
 
 In order to build a tool, a container containing `node` and `pnpm` is necessary.
