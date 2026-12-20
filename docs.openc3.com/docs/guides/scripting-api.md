@@ -9842,7 +9842,7 @@ running_script_go(15)
 
 <span class="since-heading"><span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 6.4.0</span></span>
 
-Perform a goto or execute selection on a running script. Execute selection requires the script to be paused, stopped at a breakpoint, or in error. A goto on a paused script moves execution to the line without running it and stays paused. A goto on a running script jumps to the line and keeps running.
+Perform a goto or execute selection on a running script. Execute selection requires the script to be paused, stopped at a breakpoint, or in error. A goto on a paused script moves execution to the line without running it and stays paused. A goto on a running script jumps to the line and keeps running. Only the user who started the script can call this, and they need permission to edit scripts in its target.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
