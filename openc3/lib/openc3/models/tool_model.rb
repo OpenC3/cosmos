@@ -285,7 +285,9 @@ module OpenC3
 
         # Load tool files
         data = File.read(filename, mode: "rb")
-        erb_disabled = check_disable_erb(filename)
+        # Built JS bundles are never ERB templates and can contain ERB-like
+        # text (e.g. DOMPurify's /<%[\w\W]*|^[\w\W]*%>/g regex)
+        erb_disabled = File.extname(filename) == '.js' || check_disable_erb(filename)
         unless erb_disabled
           data = ERB.new(data.comment_erb(), trim_mode: "-").result(binding.set_variables(variables)) if data.is_printable?
         end

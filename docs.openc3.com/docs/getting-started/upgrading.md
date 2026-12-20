@@ -244,6 +244,8 @@ Update the `vite.config.js` of each plugin, then rebuild and reinstall it:
 
 Code that called `System.import()` should call `importShim()` instead, so the shared packages resolve through the import map. Import map overrides (`localStorage.setItem('devtools', true)`) work as before.
 
+COSMOS no longer processes the JavaScript (`.js`) files of tools and widgets with [ERB](../configuration/format.md#erb) when a plugin is installed, because bundled libraries can contain text that looks like ERB tags. If your tool or widget used ERB in a `.js` file (for example `<%= tool_name %>`), move that value into a non-JavaScript file, such as `index.html` or a JSON file the tool loads. Other tool files are still processed with ERB unless you use [DISABLE_ERB](../configuration/plugins.md#disable_erb-2).
+
 ## Migrating From COSMOS 6 to COSMOS 7
 
 We removed and deprecated a number of [API methods](../guides/scripting-api#migration-from-cosmos-v6-to-v7) in COSMOS 7.

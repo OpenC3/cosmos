@@ -143,6 +143,28 @@ module OpenC3
         model.deploy(dir, {})
         model.undeploy
       end
+
+      it "does not run ERB on the widget's .js file" do
+        s3 = instance_double("Aws::S3::Client")
+        allow(Aws::S3::Client).to receive(:new).and_return(s3)
+        bodies = {}
+        allow(s3).to receive(:put_object) { |**args| bodies[args[:key]] = args[:body] }
+
+        # Bundled JS such as DOMPurify contains ERB-like text in a regex
+        js = 'var r=/<%[\w\W]*|^[\w\W]*%>/g;'
+        Dir.mktmpdir do |dir|
+          widget_dir = File.join(dir, 'tools', 'widgets', 'DefaultWidget')
+          FileUtils.mkdir_p(widget_dir)
+          File.write(File.join(widget_dir, 'DefaultWidget.js'), js)
+          File.write(File.join(widget_dir, 'DefaultWidget.js.map'), '{}')
+
+          model = WidgetModel.new(name: "DEFAULT", scope: 'DEFAULT')
+          model.create
+          model.deploy(dir, {})
+        end
+
+        expect(bodies['widgets/DefaultWidget/DefaultWidget.js']).to eql js
+      end
     end
   end
 end
