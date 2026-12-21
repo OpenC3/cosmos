@@ -14,6 +14,8 @@
 require 'openc3/models/model'
 require 'openc3/utilities/bucket'
 require 'openc3/utilities/bucket_utilities'
+require 'openc3/utilities/frontend_runtime'
+require 'openc3/models/tool_model'
 
 module OpenC3
   # A custom Dashboards panel type installed by a plugin:
@@ -29,6 +31,8 @@ module OpenC3
     attr_accessor :name
     attr_accessor :filename
     attr_accessor :bucket_key
+    # The frontend runtime the panel was built against (FrontendRuntime)
+    attr_accessor :runtime
 
     # NOTE: The following three class methods are used by the ModelController
     # and are reimplemented to enable various Model class methods to work
@@ -65,8 +69,9 @@ module OpenC3
     # ** takes url (ignored, it's derived from the name) because models are
     # rebuilt from their as_json, e.g. to find a plugin's models on upgrade
     # or uninstall
-    def initialize(name:, updated_at: nil, plugin: nil, scope:, **)
+    def initialize(name:, updated_at: nil, plugin: nil, runtime: nil, scope:, **)
       super("#{scope}__#{PRIMARY_KEY}", name: name, plugin: plugin, updated_at: updated_at, scope: scope)
+      @runtime = runtime
       @filename = "#{@name}.js"
       @bucket_key = "panels/#{@name}/#{@filename}"
     end
@@ -77,6 +82,7 @@ module OpenC3
         'updated_at' => @updated_at,
         'plugin' => @plugin,
         'url' => "/tools/#{@bucket_key}",
+        'runtime' => @runtime,
       }
     end
 
@@ -88,7 +94,11 @@ module OpenC3
       filename = File.join(gem_path, 'tools', 'panels', @name, @filename)
       # Bundled JavaScript isn't run through ERB; it can legitimately contain '<%'
       data = File.read(filename, mode: "rb")
+      @runtime = FrontendRuntime.read_manifest(File.dirname(filename))
+      FrontendRuntime.verify_served(@runtime, "Panel #{@name}", ToolModel.all)
       return if validate_only
+
+      update if @runtime
 
       bucket = Bucket.getClient()
       cache_control = BucketUtilities.get_cache_control(@filename)

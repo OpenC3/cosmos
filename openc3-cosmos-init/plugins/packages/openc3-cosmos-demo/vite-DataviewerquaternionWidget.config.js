@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import VitePluginStyleInject from 'vite-plugin-style-inject'
 import vue from '@vitejs/plugin-vue'
+import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'
 
 const DEFAULT_EXTENSIONS = ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json']
 
@@ -17,13 +18,23 @@ export default defineConfig({
       formats: ['es'],
     },
     rolldownOptions: {
-      external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
+      external: [
+        'single-spa',
+        'vue',
+        'pinia',
+        'vue-router',
+        'vuetify',
+        // The plugin API of js-common and vue-common, from the COSMOS
+        // runtime the plugin is built against (the rest is bundled)
+        /^@openc3\/(js-common\/(services|utils)|vue-common\/(components|composables|icons|plugins|util|widgets))$/,
+      ],
       // Only the one .js file is installed (WidgetModel), so keep any
       // dynamic imports in it rather than in separate chunks
       output: { codeSplitting: false },
     },
   },
-  plugins: [vue(), VitePluginStyleInject()],
+  // runtimeManifestPlugin records the COSMOS runtime this is built against
+  plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin()],
   resolve: {
     extensions: [...DEFAULT_EXTENSIONS, '.vue'], // not recommended but saves us from having to change every SFC import
   },

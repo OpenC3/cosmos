@@ -14,6 +14,7 @@
 import { defineConfig } from 'vite'
 import VitePluginStyleInject from 'vite-plugin-style-inject'
 import vue from '@vitejs/plugin-vue'
+import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'
 
 const DEFAULT_EXTENSIONS = ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json']
 
@@ -32,14 +33,24 @@ export default defineConfig({
     },
     rolldownOptions: {
       // Provided by COSMOS, so the panel uses the same copies as Dashboards
-      external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
+      external: [
+        'single-spa',
+        'vue',
+        'pinia',
+        'vue-router',
+        'vuetify',
+        // The plugin API of js-common and vue-common, from the COSMOS
+        // runtime the plugin is built against (the rest is bundled)
+        /^@openc3\/(js-common\/(services|utils)|vue-common\/(components|composables|icons|plugins|util|widgets))$/,
+      ],
       // Only the one .js file is installed (PanelModel), so keep any
       // dynamic imports in it rather than in separate chunks
       output: { codeSplitting: false },
     },
   },
-  // Styles go in the module, since only the one .js file is installed
-  plugins: [vue(), VitePluginStyleInject()],
+  // Styles go in the module, since only the one .js file is installed.
+  // runtimeManifestPlugin records the COSMOS runtime this is built against
+  plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin()],
   resolve: {
     extensions: [...DEFAULT_EXTENSIONS, '.vue'],
   },

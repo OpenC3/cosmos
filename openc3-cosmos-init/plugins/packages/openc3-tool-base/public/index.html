@@ -36,6 +36,11 @@
 
       Update by running scripts/release/package_audit.rb, which downloads the
       browser ES module build of each package into ../public/js
+
+      vue, vuetify, vue-router and pinia belong to a runtime, js/runtime/<name>/,
+      along with the js-common and vue-common the tool-base build adds to it and
+      to the import map (see viteRuntimePlugin.mjs in @openc3/js-common).
+      Changes within a runtime must not break the plugins built against it.
     -->
     <!-- Import maps are external (rather than inline) so the
       Content-Security-Policy script-src does not need 'unsafe-inline'.
@@ -47,11 +52,20 @@
     <link rel="modulepreload-shim" href="/js/single-spa.esm-6.0.3.min.js" />
     <link
       rel="modulepreload-shim"
-      href="/js/vue.runtime.esm-browser.prod-3.5.47.min.js"
+      href="/js/runtime/vue3-vuetify3-v1/vue.runtime.esm-browser.prod-3.5.47.min.js"
     />
-    <link rel="modulepreload-shim" href="/js/vuetify-labs.esm-3.13.8.min.js" />
-    <link rel="modulepreload-shim" href="/js/vue-router.esm-4.6.5.min.js" />
-    <link rel="modulepreload-shim" href="/js/pinia.esm-4.1.0.min.js" />
+    <link
+      rel="modulepreload-shim"
+      href="/js/runtime/vue3-vuetify3-v1/vuetify-labs.esm-3.13.8.min.js"
+    />
+    <link
+      rel="modulepreload-shim"
+      href="/js/runtime/vue3-vuetify3-v1/vue-router.esm-4.6.5.min.js"
+    />
+    <link
+      rel="modulepreload-shim"
+      href="/js/runtime/vue3-vuetify3-v1/pinia.esm-4.1.0.min.js"
+    />
     <script src="/js/browsercheck.js"></script>
     <script src="/js/auth.js"></script>
     <script src="/js/import-map-overrides-6.1.0.min.js"></script>
