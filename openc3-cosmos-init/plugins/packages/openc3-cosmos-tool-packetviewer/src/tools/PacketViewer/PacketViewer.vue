@@ -338,9 +338,12 @@ export default {
       itemName: '',
       x: 0,
       y: 0,
-      // How many LATEST items match the search, which can be more than the
-      // LATEST_MAX_ITEMS that are polled
+      // How many LATEST items match the search, and how many of those are
+      // polled: the pinned matches plus at most LATEST_MAX_ITEMS others
       latestMatchCount: 0,
+      latestShownCount: 0,
+      // The search the polled LATEST items were chosen for
+      latestListedSearch: null,
     }
   },
   computed: {
@@ -357,8 +360,8 @@ export default {
       if (!this.latestSearch) {
         return `Type at least ${LATEST_MIN_SEARCH} characters to list LATEST items`
       }
-      if (this.latestMatchCount > LATEST_MAX_ITEMS) {
-        return `Showing ${LATEST_MAX_ITEMS.toLocaleString()} of ${this.latestMatchCount.toLocaleString()} matches`
+      if (this.latestShownCount < this.latestMatchCount) {
+        return `Showing ${this.latestShownCount.toLocaleString()} of ${this.latestMatchCount.toLocaleString()} matches`
       }
       return ''
     },
@@ -366,6 +369,9 @@ export default {
       if (this.packetName === 'LATEST') {
         if (!this.latestSearch) {
           return `Type at least ${LATEST_MIN_SEARCH} characters in Search to list LATEST items`
+        }
+        if (this.latestListedSearch !== this.latestSearch) {
+          return `Searching ${this.targetName} LATEST item names for ${this.latestSearch}`
         }
         return `No ${this.targetName} LATEST item names match ${this.latestSearch}`
       }
@@ -567,8 +573,16 @@ export default {
         return
       }
       clearTimeout(this.searchTimer)
+      // Until the timer fires, polls keep the items chosen for the previous
+      // search rather than looking up each partly typed one
+      this.latestSearchPending = true
       this.searchTimer = setTimeout(() => {
-        if (this.packetName !== 'LATEST' || this.unmounted) {
+        this.latestSearchPending = false
+        if (
+          this.packetName !== 'LATEST' ||
+          this.unmounted ||
+          this.unavailable
+        ) {
           return
         }
         // Drop a response still coming for the previous search
@@ -916,6 +930,8 @@ export default {
       this.latestItemNames = []
       this.latestAvailable = []
       this.latestMatchCount = 0
+      this.latestShownCount = 0
+      this.latestListedSearch = null
     },
     // Names of the items pinned in this target's LATEST
     latestPinnedNames() {
@@ -949,8 +965,11 @@ export default {
         })
       }
       const pinned = this.latestPinnedNames()
-      const key = [this.valueType, this.latestSearch, ...pinned].join('\n')
-      if (key === this.latestKey) {
+      const search = this.latestSearch
+      const key = [this.valueType, this.showIgnored, search, ...pinned].join(
+        '\n',
+      )
+      if (key === this.latestKey || this.latestSearchPending) {
         if (!this.latestAvailable.length) {
           return Promise.resolve() // Nothing pinned or searched for
         }
@@ -963,22 +982,25 @@ export default {
           })
       }
       let matches = []
-      if (this.latestSearch) {
-        matches = tokenizedSearch(
-          this.latestNameRows,
-          this.latestSearch,
-          'name',
-          { typos: this.latestNames.length <= LATEST_MAX_TYPO_ITEMS },
-        )
+      if (search) {
+        // Hidden ignored items would take up polling slots but never show
+        const hidden = new Set(this.showIgnored ? [] : this.ignoredItems)
+        matches = tokenizedSearch(this.latestNameRows, search, 'name', {
+          typos: this.latestNames.length <= LATEST_MAX_TYPO_ITEMS,
+        })
           .map((row) => row.name)
-          .filter((name) => !pinned.includes(name))
+          .filter((name) => !hidden.has(name))
       }
+      const unpinned = matches.filter((name) => !pinned.includes(name))
+      const shown = unpinned.slice(0, LATEST_MAX_ITEMS)
       this.latestMatchCount = matches.length
+      this.latestShownCount = matches.length - unpinned.length + shown.length
       const itemNames = pinned
         .filter((name) => this.latestNameSet.has(name))
-        .concat(matches.slice(0, LATEST_MAX_ITEMS))
+        .concat(shown)
       if (!itemNames.length) {
         this.latestKey = key
+        this.latestListedSearch = search
         this.latestItemNames = []
         this.latestAvailable = []
         this.rows = []
@@ -997,6 +1019,7 @@ export default {
             return null
           }
           this.latestKey = key
+          this.latestListedSearch = search
           this.latestItemNames = itemNames
           this.latestAvailable = available
           return this.api.get_tlm_values(available, this.staleLimit)
