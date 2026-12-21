@@ -1114,15 +1114,13 @@ class TestStreamingWebSocketApiReadAll(unittest.TestCase):
 
     def test_connects_with_the_requested_scope(self):
         self.stream.queue_read('{"type":"confirm_subscription"}', '{"message":[]}')
-        StreamingWebSocketApi.read_all(
-            items=["ITEM"], end_time=datetime(2026, 1, 1, tzinfo=timezone.utc), scope="OTHER"
-        )
+        StreamingWebSocketApi.read_all(items=["ITEM"], end_time=datetime(2026, 1, 1, tzinfo=UTC), scope="OTHER")
         self.assertTrue(self.stream_class.call_args.args[0].endswith("?scope=OTHER"))
         self.assertEqual(action_data(self.stream)[0]["scope"], "OTHER")
 
     def test_connects_with_the_default_scope_when_not_given(self):
         self.stream.queue_read('{"type":"confirm_subscription"}', '{"message":[]}')
-        StreamingWebSocketApi.read_all(items=["ITEM"], end_time=datetime(2026, 1, 1, tzinfo=timezone.utc))
+        StreamingWebSocketApi.read_all(items=["ITEM"], end_time=datetime(2026, 1, 1, tzinfo=UTC))
         self.assertTrue(self.stream_class.call_args.args[0].endswith(f"?scope={OPENC3_SCOPE}"))
         self.assertEqual(action_data(self.stream)[0]["scope"], OPENC3_SCOPE)
 
