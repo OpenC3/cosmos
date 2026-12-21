@@ -56,6 +56,7 @@ options = {
   limits_group_items: 25_000,
   desc_min: 50,
   desc_max: 250,
+  unique_item_names: false,
   seed: 1234,
 }
 
@@ -76,6 +77,7 @@ OptionParser.new do |opts|
   opts.on('--limits-group-items N', Integer, "Telemetry items spread over the board limits groups (default: #{options[:limits_group_items]})") { |v| options[:limits_group_items] = v }
   opts.on('--desc-min N', Integer, "Min description length (default: #{options[:desc_min]})") { |v| options[:desc_min] = v }
   opts.on('--desc-max N', Integer, "Max description length (default: #{options[:desc_max]})") { |v| options[:desc_max] = v }
+  opts.on('--unique-item-names', "Prefix telemetry item names with their packet (PKT7_ITEM3) so no name repeats across packets and LATEST lists every item (default: ITEM3 in every packet)") { options[:unique_item_names] = true }
   opts.on('--seed N', Integer, "Random seed (default: #{options[:seed]})") { |v| options[:seed] = v }
 end.parse!
 
@@ -148,6 +150,14 @@ def id_states(num_states, carry, id_item)
   [1, num_states - 1]
 end
 
+# Without --unique-item-names every packet has the same item names, so LATEST
+# lists only the longest packet's names with each one in every packet. With
+# it, LATEST lists every item and each one is in one packet.
+def tlm_item_name(packet_index, item_index, unique)
+  name = item_index == 0 ? 'PKT_ID' : "ITEM#{item_index}"
+  unique ? "PKT#{packet_index}_#{name}" : name
+end
+
 # Telemetry: every packet starts with an ID item. The limits group items are
 # spread evenly over every item (ID items included). Every other one gets
 # LIMITS and the rest get GREEN, YELLOW and RED states. Items with STATE
@@ -172,7 +182,8 @@ File.open(tlm_file, 'w') do |file|
       grouped = ((item_index + 1) * options[:limits_group_items]) / options[:tlm_items] > (item_index * options[:limits_group_items]) / options[:tlm_items]
       item_index += 1
       limits = (grouped and limits_group_items.length.even?)
-      limits_group_items << "PKT#{packet_index} #{i == 0 ? 'PKT_ID' : "ITEM#{i}"}" if grouped
+      item_name = tlm_item_name(packet_index, i, options[:unique_item_names])
+      limits_group_items << "PKT#{packet_index} #{item_name}" if grouped
       if limits
         num_states = 0
       else
@@ -196,9 +207,9 @@ File.open(tlm_file, 'w') do |file|
       bit_size = ((bit_size + 7) / 8) * 8
       desc = description(options[:desc_min], options[:desc_max])
       if i == 0
-        file.puts "  APPEND_ID_ITEM PKT_ID #{bit_size} UINT #{packet_index} \"#{desc}\""
+        file.puts "  APPEND_ID_ITEM #{item_name} #{bit_size} UINT #{packet_index} \"#{desc}\""
       else
-        file.puts "  APPEND_ITEM ITEM#{i} #{bit_size} UINT \"#{desc}\""
+        file.puts "  APPEND_ITEM #{item_name} #{bit_size} UINT \"#{desc}\""
       end
       if limits
         # Values from 0 up to half the range (including the packet ID) are
