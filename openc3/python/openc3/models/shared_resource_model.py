@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from openc3.utilities.logger import Logger
 from openc3.utilities.store import Store
@@ -277,7 +277,7 @@ class SharedResourceModel:
 
     @classmethod
     def _now(cls) -> str:
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
 
     @classmethod
     def _save(cls, record: dict):

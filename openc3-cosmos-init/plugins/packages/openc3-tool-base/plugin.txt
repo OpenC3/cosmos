@@ -1,3 +1,5 @@
 TOOL base Base
   SHOWN false
   POSITION 0 # Fixed as Base is not displayed
+  # The runtime is built JavaScript, not templates: some of it (DOMPurify) matches ERB tags
+  DISABLE_ERB /js/runtime/

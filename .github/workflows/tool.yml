@@ -53,6 +53,25 @@ jobs:
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11
+      # The templates pin @openc3/js-common and @openc3/vue-common to the last
+      # release, which can lack what this branch's templates need. Build them
+      # from this checkout and point each generated plugin at them.
+      - name: Pack local js-common and vue-common
+        working-directory: openc3-cosmos-init/plugins
+        run: |
+          set -e
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm build:common
+          dest="$RUNNER_TEMP/openc3-packages"
+          mkdir -p "$dest"
+          (cd packages/openc3-js-common && pnpm pack --pack-destination "$dest")
+          (cd packages/openc3-vue-common && pnpm pack --pack-destination "$dest")
+          {
+            echo "overrides:"
+            echo "  '@openc3/js-common': file:$(ls "$dest"/openc3-js-common-*.tgz)"
+            echo "  '@openc3/vue-common': file:$(ls "$dest"/openc3-vue-common-*.tgz)"
+          } > "$RUNNER_TEMP/openc3-overrides.yaml"
+          cat "$RUNNER_TEMP/openc3-overrides.yaml"
       # Authenticate Docker Hub pulls via OIDC to avoid anonymous rate limits.
       # Fork PRs get no id-token, so let them fall back to anonymous pulls.
       - name: Docker login
@@ -95,13 +114,16 @@ jobs:
           # Verify package.json has required scripts
           grep -q '"build"' package.json
           grep -q '"serve"' package.json
+          # Build plugin against this checkout's js-common and vue-common
+          cat "$RUNNER_TEMP/openc3-overrides.yaml" >> pnpm-workspace.yaml
           # Build plugin (skip --frozen-lockfile for fresh plugins, keep --ignore-scripts)
           pnpm install --ignore-scripts
           rake build VERSION=1.0.0
           # Verify build output (Vue builds to tools/testvuetool/ directory)
           test -f tools/testvuetool/main.js
-          # Verify output is a SystemJS module
-          grep -q "System.register" tools/testvuetool/main.js
+          # Verify output is an ES module (single-spa lifecycle exports), not SystemJS
+          grep -q "export" tools/testvuetool/main.js
+          ! grep -q "System.register" tools/testvuetool/main.js
           # Validate gem
           ../openc3.sh cli validate openc3-cosmos-tool-vue-test-1.0.0.gem
           cd ..
@@ -124,11 +146,13 @@ jobs:
           grep -q "WIDGET Test" plugin.txt
           # Verify package.json has required scripts
           grep -q '"build"' package.json
+          # Build plugin against this checkout's js-common and vue-common
+          cat "$RUNNER_TEMP/openc3-overrides.yaml" >> pnpm-workspace.yaml
           # Build plugin (skip --frozen-lockfile for fresh plugins, keep --ignore-scripts)
           pnpm install --ignore-scripts
           rake build VERSION=1.0.0
           # Verify build output (widgets build to tools/widgets/TestWidget/)
-          test -f tools/widgets/TestWidget/TestWidget.umd.min.js
+          test -f tools/widgets/TestWidget/TestWidget.js
           # Validate gem
           ../openc3.sh cli validate openc3-cosmos-widget-test-1.0.0.gem
           cd ..
@@ -167,6 +191,8 @@ jobs:
           test -f vite.config.js
           # Verify it's a Vue project by checking for Vue dependencies
           grep -q "vue" package.json
+          # Build plugin against this checkout's js-common and vue-common
+          cat "$RUNNER_TEMP/openc3-overrides.yaml" >> pnpm-workspace.yaml
           # Build plugin (skip --frozen-lockfile for fresh plugins, keep --ignore-scripts)
           pnpm install --ignore-scripts
           rake build VERSION=1.0.0

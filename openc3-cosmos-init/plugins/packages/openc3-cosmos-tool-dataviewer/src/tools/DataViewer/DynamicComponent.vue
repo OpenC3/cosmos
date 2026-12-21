@@ -22,6 +22,7 @@
 </template>
 
 <script>
+import { markRaw } from 'vue'
 import { DataViewerComponent } from '@openc3/vue-common/components'
 
 export default {
@@ -39,7 +40,7 @@ export default {
   },
   computed: {
     url: function () {
-      return `${window.location.origin}/tools/widgets/${this.name}/${this.name}.umd.min.js`
+      return `${window.location.origin}/tools/widgets/${this.name}/${this.name}.js`
     },
   },
   watch: {
@@ -51,7 +52,10 @@ export default {
   },
   async mounted() {
     try {
-      this.widgetType = await System.import(this.url)
+      // Plugin widgets are ES modules whose default export is the component.
+      // importShim resolves their vue and vuetify imports through the import map
+      const module = await window.importShim(this.url)
+      this.widgetType = markRaw(module.default)
     } catch (e) {
       throw new Error(`Unknown widget: ${this.name}: ${e}`)
     }

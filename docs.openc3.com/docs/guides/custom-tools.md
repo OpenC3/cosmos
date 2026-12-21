@@ -123,12 +123,14 @@ This is where you'll design the actual layout and functionality of your tool. Fo
 
 ## Step 6: Configure Your Build Output
 
-Ensure your `vite.config.js` file is configured to properly build your widgets:
+Ensure your `vite.config.js` file is configured to properly build your tool. COSMOS loads tools as ES modules, so the output `format` must be `'es'`. The packages COSMOS shares between tools are `external` and resolve through the COSMOS import map, so your tool uses the copy COSMOS loads instead of bundling its own: `single-spa`, and the COSMOS runtime your tool is built against (see [Runtimes](#runtimes)): `vue`, `vuetify`, `vue-router`, `pinia`, and the plugin API of `@openc3/js-common` (`services`, `utils`) and `@openc3/vue-common` (`components`, `composables`, `icons`, `plugins`, `util`, `widgets`). Anything else you import from them, such as `@openc3/vue-common/styles`, is bundled into your tool. `entryCssPlugin` loads the CSS your tool imports, since a tool has no `index.html` of its own. It also sets Vite's `base` to `'./'` (unless you set one), so the chunks and CSS your tool loads on demand are fetched from your tool's folder rather than the site root. `runtimeManifestPlugin` records the runtime your tool is built against, so COSMOS keeps serving it that runtime ([Which runtime a plugin uses](frontend-architecture.md#which-runtime-a-plugin-uses)):
 
 ```javascript
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import { devServerPlugin } from '@openc3/js-common/viteDevServerPlugin'
+import { entryCssPlugin } from '@openc3/js-common/viteEntryCssPlugin'
+import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'
 
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".ts", ".jsx", ".tsx", ".json"];
 
@@ -137,12 +139,20 @@ export default defineConfig((options) => {
     build: {
       outDir: 'tools/your-tool',
       emptyOutDir: true,
-      rollupOptions: {
+      rolldownOptions: {
         input: 'src/main.js',
         output: {
-         ...
+          format: 'es',
+          ...
         },
-        external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
+        external: [
+          'single-spa',
+          'vue',
+          'pinia',
+          'vue-router',
+          'vuetify',
+          /^@openc3\/(js-common\/(services|utils)|vue-common\/(components|composables|icons|plugins|util|widgets))$/,
+        ],
         preserveEntrySignatures: 'strict',
       },
     },
@@ -151,6 +161,8 @@ export default defineConfig((options) => {
     },
     plugins: [
       ...
+      entryCssPlugin(),
+      runtimeManifestPlugin(),
       devServerPlugin(options),
     ],
     resolve: {
@@ -162,6 +174,16 @@ export default defineConfig((options) => {
   }
 })
 ```
+
+### Runtimes
+
+The shared packages COSMOS serves to tools and widgets form a runtime, named `vue<major>-vuetify<major>-v<n>` for the Vue and Vuetify major versions it holds and its version (COSMOS 8.0 serves `vue3-vuetify3-v1`). Within a runtime, COSMOS only makes backwards compatible changes: new exports, components, props and fixes. A breaking change creates a new runtime, so a tool built against a runtime keeps working on later versions of COSMOS that serve it. A new Vue or Vuetify major starts a new name (`vue3-vuetify4-v1`). Any other breaking change, such as removing or changing something a plugin can use from `@openc3/js-common` or `@openc3/vue-common`, increments the version (`vue3-vuetify3-v2`).
+
+Only the plugin API listed above is part of the runtime. The other `@openc3/vue-common` exports (`tools/admin`, `tools/base`, `tools/calendar`, `tools/scriptrunner` and `tools/versionhistory`) are internal to COSMOS's own tools and can change in any release, so a plugin that imports them bundles its own copy.
+
+A tool built against a newer COSMOS can use exports an older COSMOS with the same runtime doesn't have yet. Install it on a COSMOS at least as new as the one you built it with.
+
+See [Frontend Architecture](frontend-architecture.md) for how COSMOS loads tools and serves runtimes.
 
 ## Step 7: Build and Deploy Your Plugin
 

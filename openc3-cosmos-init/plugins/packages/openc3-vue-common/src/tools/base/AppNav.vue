@@ -429,7 +429,9 @@ export default {
               let name = '@openc3/tool-' + folder_name
               registerApplication({
                 name: name,
-                app: () => System.import(name),
+                // Loaded through es-module-shims, which resolves the
+                // tool name with the import map from /openc3-api/map.json
+                app: () => window.importShim(name),
                 activeWhen: ['/tools/' + folder_name],
               })
             }

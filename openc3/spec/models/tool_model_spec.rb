@@ -289,6 +289,118 @@ module OpenC3
         expect(config[0][1]['name']).to eql name
         expect(config[0][1]['plugin']).to eql 'PLUGIN'
       end
+
+      it "does not run ERB on .js files but does on other files" do
+        s3 = instance_double("Aws::S3::Client")
+        allow(Aws::S3::Client).to receive(:new).and_return(s3)
+        bodies = {}
+        allow(s3).to receive(:put_object) { |**args| bodies[args[:key]] = args[:body] }
+
+        # Bundled JS such as DOMPurify contains ERB-like text in a regex
+        js = 'var r=/<%[\w\W]*|^[\w\W]*%>/g;'
+        Dir.mktmpdir do |dir|
+          FileUtils.mkdir_p(File.join(dir, 'tools', 'DEMO'))
+          File.write(File.join(dir, 'tools', 'DEMO', 'main.js'), js)
+          File.write(File.join(dir, 'tools', 'DEMO', 'index.html'), '<%= tool_name %>')
+
+          model = ToolModel.new(folder_name: 'DEMO', name: 'DEMO', scope: 'DEFAULT', plugin: 'PLUGIN')
+          model.create
+          model.deploy(dir, {})
+        end
+
+        expect(bodies['DEMO/main.js']).to eql js
+        expect(bodies['DEMO/index.html']).to eql 'DEMO'
+      end
+
+      it "uploads tool-base's runtime without running it through ERB" do
+        # DOMPurify's minified ES build is plain ASCII, so it isn't skipped as
+        # binary, and its template-expression regex reads as an ERB tag
+        purify = 'var ir=p(/<%[\w\W]*|^[\w\W]*%>/g),ar=p(/\${[\w\W]*/g);'
+        Dir.mktmpdir do |dir|
+          runtime = File.join(dir, 'tools', 'base', 'js', 'runtime', 'vue3-vuetify3-v1', 'openc3-vue-common-0123456789abcdef0123')
+          FileUtils.mkdir_p(runtime)
+          File.write(File.join(runtime, 'purify.es-BGqhmQ9B.js'), purify)
+          File.write(File.join(dir, 'tools', 'base', 'index.html'), '<title><%= "Base" %></title>')
+
+          s3 = instance_double("Aws::S3::Client")
+          allow(Aws::S3::Client).to receive(:new).and_return(s3)
+          uploads = {}
+          allow(s3).to receive(:put_object) { |args| uploads[args[:key]] = args[:body] }
+
+          plugin_txt = File.join(SPEC_DIR, '..', '..', 'openc3-cosmos-init', 'plugins', 'packages', 'openc3-tool-base', 'plugin.txt')
+          parser = OpenC3::ConfigParser.new
+          model = nil
+          parser.parse_file(plugin_txt) do |keyword, params|
+            if keyword == 'TOOL'
+              model = ToolModel.handle_config(parser, keyword, params, plugin: 'PLUGIN', needs_dependencies: false, scope: 'DEFAULT')
+            else
+              model.handle_config(parser, keyword, params)
+            end
+          end
+          model.create
+          model.deploy(dir, {})
+
+          expect(uploads['base/js/runtime/vue3-vuetify3-v1/openc3-vue-common-0123456789abcdef0123/purify.es-BGqhmQ9B.js']).to eql purify
+          # ERB still runs on the rest of tool-base
+          expect(uploads['base/index.html']).to eql '<title>Base</title>'
+        end
+      end
+
+      describe "frontend runtimes" do
+        before(:each) do
+          s3 = instance_double("Aws::S3::Client")
+          allow(Aws::S3::Client).to receive(:new).and_return(s3)
+          allow(s3).to receive(:put_object)
+          @dir = Dir.mktmpdir
+        end
+
+        after(:each) do
+          FileUtils.rm_rf(@dir)
+        end
+
+        def write_tool(folder, files)
+          files.each do |name, data|
+            path = File.join(@dir, 'tools', folder, name)
+            FileUtils.mkdir_p(File.dirname(path))
+            File.write(path, data)
+          end
+        end
+
+        def deploy(name, folder, validate_only: false)
+          model = ToolModel.new(folder_name: folder, name: name, scope: 'DEFAULT')
+          model.create unless validate_only
+          model.deploy(@dir, {}, validate_only: validate_only)
+        end
+
+        let(:v1) { { 'vue' => '/js/runtime/vue3-vuetify3-v1/vue.js' } }
+        let(:importmap) do
+          JSON.generate({ 'imports' => { 'single-spa' => '/js/single-spa.js' }.merge(v1), 'scopes' => { '/js/runtime/vue3-vuetify3-v1/' => v1 } })
+        end
+
+        it "records the runtimes tool-base serves" do
+          write_tool('base', { 'index.html' => '<html></html>', 'js/importmap.json' => importmap })
+          deploy('Base', 'base')
+          base = ToolModel.get(name: 'Base')
+          expect(base['runtimes']).to eql({ 'vue3-vuetify3-v1' => v1 })
+          expect(base['default_runtime']).to eql 'vue3-vuetify3-v1'
+          expect(base['runtime']).to be_nil
+        end
+
+        it "records the runtime a tool was built against" do
+          write_tool('base', { 'js/importmap.json' => importmap })
+          deploy('Base', 'base')
+          write_tool('demo', { 'main.js' => 'export {}', 'openc3-runtime.json' => '{ "runtime": "vue3-vuetify3-v1" }' })
+          deploy('Demo', 'demo')
+          expect(ToolModel.get(name: 'Demo')['runtime']).to eql 'vue3-vuetify3-v1'
+        end
+
+        it "refuses a tool built against a runtime COSMOS doesn't serve" do
+          write_tool('base', { 'js/importmap.json' => importmap })
+          deploy('Base', 'base')
+          write_tool('demo', { 'main.js' => 'export {}', 'openc3-runtime.json' => '{ "runtime": "vue3-vuetify4-v1" }' })
+          expect { deploy('Demo', 'demo', validate_only: true) }.to raise_error(/Tool Demo was built against the vue3-vuetify4-v1 frontend runtime/)
+        end
+      end
     end
 
     describe "undeploy" do

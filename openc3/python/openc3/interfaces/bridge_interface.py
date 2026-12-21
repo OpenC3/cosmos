@@ -391,7 +391,7 @@ class BridgeInterface(Interface):
             self._host_status_event.clear()
             try:
                 await asyncio.wait_for(self._host_status_event.wait(), timeout=remaining)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 return
 
     async def _read_exact(self, recv, n):
