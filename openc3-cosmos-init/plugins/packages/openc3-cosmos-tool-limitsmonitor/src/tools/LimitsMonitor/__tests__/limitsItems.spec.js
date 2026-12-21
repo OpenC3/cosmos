@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest'
 import {
   findItem,
   isIgnored,
+  limitsCounts,
   mergeOutOfLimits,
   overallState,
 } from '../limitsItems'
@@ -47,6 +48,33 @@ describe('isIgnored', () => {
     expect(isIgnored(['INST__PKT1'], 'INST__PKT10__TEMP1')).toBe(false)
     expect(isIgnored(['INST__PKT'], 'INST__PKT1__TEMP1')).toBe(false)
     expect(isIgnored([], 'INST__PKT1__TEMP1')).toBe(false)
+  })
+})
+
+describe('limitsCounts', () => {
+  it('counts the red and yellow items', () => {
+    expect(limitsCounts([], [])).toEqual({ red: 0, yellow: 0 })
+    const items = [
+      row('A__B__C', 'RED_HIGH'),
+      row('A__B__D', 'RED'),
+      row('A__B__E', 'YELLOW_LOW'),
+      row('A__B__F', 'YELLOW'),
+      row('A__B__G', 'YELLOW_HIGH'),
+      row('A__B__H', 'GREEN'),
+      row('A__B__I', 'BLUE'),
+      row('A__B__J', undefined),
+    ]
+    expect(limitsCounts(items, [])).toEqual({ red: 2, yellow: 3 })
+  })
+
+  it('leaves out ignored items and packets', () => {
+    const items = [
+      row('A__B__C', 'RED'),
+      row('A__B__D', 'YELLOW'),
+      row('A__X__E', 'RED_LOW'),
+    ]
+    expect(limitsCounts(items, ['A__B__C'])).toEqual({ red: 1, yellow: 1 })
+    expect(limitsCounts(items, ['A__X'])).toEqual({ red: 1, yellow: 1 })
   })
 })
 
