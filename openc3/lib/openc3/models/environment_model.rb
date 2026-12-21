@@ -24,10 +24,14 @@ module OpenC3
   class EnvironmentModel < Model
     PRIMARY_KEY = '__openc3__environment'.freeze
 
-    # NOTE: The following three class methods are used by the ModelController
+    # NOTE: The following class methods are used by the ModelController
     # and are reimplemented to enable various Model class methods to work
     def self.get(name:, scope:)
       super("#{scope}#{PRIMARY_KEY}", name: name)
+    end
+
+    def self.names(scope:)
+      super("#{scope}#{PRIMARY_KEY}")
     end
 
     def self.all(scope:)
