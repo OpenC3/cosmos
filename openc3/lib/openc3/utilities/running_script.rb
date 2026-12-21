@@ -498,7 +498,6 @@ class RunningScript
   # Matches the following test cases:
   # class  MySuite  <  TestSuite
   #   class MySuite < OpenC3::Suite
-  # class MySuite < Cosmos::TestSuite
   # class MySuite < Suite # comment
   # # class MySuite < Suite # <-- doesn't match commented out
   SUITE_REGEX = /^(\s*)?class\s+\w+\s+<\s+(OpenC3::)?(Suite|TestSuite)/
