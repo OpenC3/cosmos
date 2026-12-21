@@ -13,6 +13,7 @@ import { expect, test as base } from '@playwright/test'
 import { Utilities } from '../utilities'
 import { CoverageReport } from 'monocart-coverage-reports'
 import coverageOptions from '../coverage.config.mjs'
+import { unshimCoverage } from '../coverage-shims.mjs'
 import { ADMIN_STORAGE_STATE, STORAGE_STATE } from '../playwright.config'
 
 // V8 coverage is Chromium-only and only collected when COVERAGE=1,
@@ -31,9 +32,30 @@ const startCoverage = async (page: any) => {
   }
 }
 
+// The served text of each bundle, fetched once per worker. Bundles are
+// content-hashed or fixed for the run, so the first copy stays right.
+const servedSources = new Map<string, Promise<string | undefined>>()
+const fetchServedSource = (url: string) => {
+  let source = servedSources.get(url)
+  if (!source) {
+    source = fetch(url)
+      .then((response) => (response.ok ? response.text() : undefined))
+      .catch(() => undefined)
+    servedSources.set(url, source)
+  }
+  return source
+}
+
 const stopCoverage = async (page: any) => {
   try {
-    const coverage = await page.coverage.stopJSCoverage()
+    // Only the scripts the report keeps, restored from what es-module-shims
+    // ran to the files the server sent (see coverage-shims.mjs)
+    const coverage = await unshimCoverage(
+      (await page.coverage.stopJSCoverage()).filter(
+        coverageOptions.entryFilter,
+      ),
+      fetchServedSource,
+    )
     // Empty when the page never loaded a script with a URL (e.g. a blank popup)
     // or profiling never started on it. MCR rejects [] with "The added coverage
     // data must be Array(V8) or Object(Istanbul)", so skip it.
