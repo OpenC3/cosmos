@@ -27,11 +27,10 @@ Run with:
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
-
 
 # Add openc3 python path for imports
 # Path: openc3/test/integration/tsdb/python -> openc3/python
@@ -72,7 +71,7 @@ WINDOWS = [(0, 5), (-2, 10), (3, 4), (5, None), (7, None), (3.5, None)]
 
 
 def ts_to_iso(ts_ns):
-    return datetime.fromtimestamp(ts_ns / 1e9, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return datetime.fromtimestamp(ts_ns / 1e9, tz=UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def create_query_connection(original):

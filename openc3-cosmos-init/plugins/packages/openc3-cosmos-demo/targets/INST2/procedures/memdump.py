@@ -22,7 +22,7 @@
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from openc3.utilities.crc import Crc32
 
@@ -39,7 +39,7 @@ bad_crc = os.environ.get("BAD_CRC")
 end_offset = START_OFFSET + TOTAL_SIZE
 dump_data = bytearray()  # The verified dump is small enough to keep in memory
 offset = START_OFFSET
-bucket_path = f"INST2/memdumps/INST2_memdump_{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}.bin"
+bucket_path = f"INST2/memdumps/INST2_memdump_{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}.bin"
 
 bad_crc_offset = START_OFFSET + (TOTAL_SIZE // CHUNK_SIZE // 2) * CHUNK_SIZE
 while offset < end_offset:
