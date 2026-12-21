@@ -155,6 +155,28 @@
         <template #item.limits="{ item }">
           <v-spacer></v-spacer>
         </template>
+        <template #bottom>
+          <div class="d-flex align-center flex-wrap">
+            <div
+              class="limits-counts d-flex align-center"
+              data-test="limits-counts"
+            >
+              <span
+                class="d-inline-flex align-center mr-4"
+                data-test="red-count"
+              >
+                <rux-status status="critical" class="mr-1" />
+                Red: {{ counts.red }}
+              </span>
+              <span class="d-inline-flex align-center" data-test="yellow-count">
+                <rux-status status="caution" class="mr-1" />
+                Yellow: {{ counts.yellow }}
+              </span>
+            </div>
+            <v-spacer />
+            <v-data-table-footer />
+          </div>
+        </template>
       </v-data-table>
       <div class="footer">
         Note: Timestamp is "now" for items currently out of limits when the page
@@ -208,6 +230,7 @@ import { ValueWidget, ValuelimitsbarWidget } from '@openc3/vue-common/widgets'
 import {
   findItem,
   isIgnored,
+  limitsCounts,
   mergeOutOfLimits,
   overallState,
 } from './limitsItems'
@@ -299,6 +322,9 @@ export default {
       } else {
         return `${this.overallState} (Some items ignored)`
       }
+    },
+    counts() {
+      return limitsCounts(this.items, this.ignored)
     },
     ignoredFormatted() {
       return this.ignored.map((x) => x.split('__').join(' '))
@@ -631,6 +657,11 @@ export default {
 .limits-table {
   margin-top: 5px;
   margin-bottom: 10px;
+}
+
+.limits-counts {
+  padding-left: 16px;
+  white-space: nowrap;
 }
 
 .limits-table :deep(th) {
