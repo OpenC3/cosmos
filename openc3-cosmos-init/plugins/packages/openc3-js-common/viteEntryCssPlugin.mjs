@@ -71,7 +71,7 @@ function collectCss(entry, bundle) {
   const files = []
   const seen = new Set()
   const visit = (chunk) => {
-    if (!chunk || chunk.type !== 'chunk' || seen.has(chunk.fileName)) return
+    if (chunk?.type !== 'chunk' || seen.has(chunk.fileName)) return
     seen.add(chunk.fileName)
     for (const imported of chunk.imports) visit(bundle[imported])
     for (const css of chunk.viteMetadata?.importedCss ?? []) {
