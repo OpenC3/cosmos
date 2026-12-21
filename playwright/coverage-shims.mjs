@@ -61,7 +61,7 @@ export function alignShimmed(original, shimmed) {
     while (
       i < original.length &&
       j < shimmed.length &&
-      original.charCodeAt(i) === shimmed.charCodeAt(j)
+      original.codePointAt(i) === shimmed.codePointAt(j)
     ) {
       i++
       j++
@@ -120,7 +120,7 @@ export async function unshimCoverage(entries, fetchSource) {
   const results = []
   for (const entry of entries) {
     // The shells es-module-shims builds for circular imports aren't our code
-    if (/\?cycle$/.test(entry.url)) continue
+    if (entry.url.endsWith('?cycle')) continue
     if (!isShimmed(entry)) {
       results.push(entry)
       continue
