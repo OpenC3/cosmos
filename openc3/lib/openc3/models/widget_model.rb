@@ -19,6 +19,8 @@ require 'openc3/models/model'
 # require 'openc3/models/scope_model' # Circular require
 require 'openc3/utilities/bucket'
 require 'openc3/utilities/bucket_utilities'
+require 'openc3/utilities/frontend_runtime'
+require 'openc3/models/tool_model'
 
 module OpenC3
   class WidgetModel < Model
@@ -30,6 +32,8 @@ module OpenC3
     attr_accessor :bucket_key
     attr_accessor :needs_dependencies
     attr_accessor :disable_erb
+    # The frontend runtime the widget was built against (FrontendRuntime)
+    attr_accessor :runtime
 
     # NOTE: The following three class methods are used by the ModelController
     # and are reimplemented to enable various Model class methods to work
@@ -86,6 +90,7 @@ module OpenC3
       items: false,
       needs_dependencies: false,
       disable_erb: nil,
+      runtime: nil,
       scope:
     )
       super("#{scope}__#{PRIMARY_KEY}", name: name, plugin: plugin, updated_at: updated_at, scope: scope)
@@ -97,6 +102,7 @@ module OpenC3
       @items = items ? true : false
       @needs_dependencies = needs_dependencies
       @disable_erb = disable_erb
+      @runtime = runtime
     end
 
     def as_json(*a)
@@ -108,6 +114,7 @@ module OpenC3
         'items' => @items,
         'needs_dependencies' => @needs_dependencies,
         'disable_erb' => @disable_erb,
+        'runtime' => @runtime,
       }
     end
 
@@ -126,10 +133,15 @@ module OpenC3
 
     def deploy(gem_path, variables, validate_only: false)
       filename = gem_path + "/tools/widgets/" + @full_name + '/' + @filename
+      @runtime = FrontendRuntime.read_manifest(File.dirname(filename))
+      FrontendRuntime.verify_served(@runtime, "Widget #{@name}", ToolModel.all)
+      update if @runtime and !validate_only
 
       # Load widget file
       data = File.read(filename, mode: "rb")
-      erb_disabled = check_disable_erb(filename)
+      # Built JS bundles are never ERB templates and can contain ERB-like
+      # text (e.g. DOMPurify's /<%[\w\W]*|^[\w\W]*%>/g regex)
+      erb_disabled = File.extname(filename) == '.js' || check_disable_erb(filename)
       unless erb_disabled
         OpenC3.set_working_dir(File.dirname(filename)) do
           data = ERB.new(data.comment_erb(), trim_mode: "-").result(binding.set_variables(variables)) if data.is_printable?

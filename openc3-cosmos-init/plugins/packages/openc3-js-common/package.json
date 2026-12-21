@@ -20,7 +20,8 @@
   "files": [
     "dist",
     "viteDevServerPlugin.mjs",
-    "viteEntryCssPlugin.mjs"
+    "viteEntryCssPlugin.mjs",
+    "viteRuntimePlugin.mjs"
   ],
   "exports": {
     "./services": {
@@ -36,6 +37,9 @@
     },
     "./viteEntryCssPlugin": {
       "default": "./viteEntryCssPlugin.mjs"
+    },
+    "./viteRuntimePlugin": {
+      "default": "./viteRuntimePlugin.mjs"
     }
   },
   "scripts": {

@@ -743,7 +743,9 @@ module OpenC3
         build = "vite build -c #{vite_config}"
         package['scripts']['build'] = [package['scripts']['build'], build].compact.reject(&:empty?).join(' && ')
         package['devDependencies'] ||= {}
-        { '@vitejs/plugin-vue' => '^6.0.1', 'vite' => '^7.2.1', 'vite-plugin-style-inject' => '^0.0.1', 'vue' => '^3.5.13' }.each do |name, version|
+        # The panel template's devDependencies, so they stay in step with it
+        template = JSON.parse(File.read("#{TEMPLATES_DIR}/panel/package.json"))
+        template['devDependencies'].each do |name, version|
           package['devDependencies'][name] ||= version unless package.dig('dependencies', name)
         end
         File.write('package.json', JSON.pretty_generate(package) + "\n")

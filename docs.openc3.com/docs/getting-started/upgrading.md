@@ -243,14 +243,19 @@ COSMOS 8 removes the compatibility layer for the original COSMOS naming. Update 
 
 COSMOS 8 loads tools, widgets and Dashboards panels as native ES modules through [es-module-shims](https://github.com/guybedford/es-module-shims) instead of SystemJS. SystemJS is no longer on the page, so a plugin built for COSMOS 7 must be rebuilt before it will load. The shared packages (`vue`, `vuetify`, `vue-router`, `pinia` and `single-spa`) are still `external` and resolve through the COSMOS import map. `vuex` is no longer provided; use `pinia`.
 
-Update the `vite.config.js` of each plugin, then rebuild and reinstall it:
+COSMOS 8 also serves the plugin API of `@openc3/js-common` and `@openc3/vue-common` through the import map, as part of a versioned runtime with `vue` and `vuetify` (see [Runtimes](../guides/custom-tools.md#runtimes)). Plugins should list them as external instead of bundling a copy, which makes a widget a few kilobytes instead of about 1.8 MB. COSMOS keeps changes within a runtime backwards compatible, so a plugin built against it keeps working on later releases.
+
+[Frontend Architecture](../guides/frontend-architecture.md#upgrading-cosmos-7-plugins) walks through the upgrade with example configs and a troubleshooting table. In short, update the `vite.config.js` of each plugin, then rebuild and reinstall it:
 
 - **Vite 8:** COSMOS builds with Vite 8, which bundles with Rolldown instead of Rollup. Set `vite` to `^8.4.4` in `package.json` (Vite 8 needs Node.js 20.19+ or 22.12+) and rename `build.rollupOptions` to `build.rolldownOptions`.
 - **Tools:** change `format: 'systemjs'` to `format: 'es'` in `build.rolldownOptions.output`, and add `entryCssPlugin()` to `plugins` (`import { entryCssPlugin } from '@openc3/js-common/viteEntryCssPlugin'`). Without it, CSS imported by your tool's entry is not loaded, and lazy-loaded chunks are requested from the site root and fail with 404 errors. If your config sets `base`, it must be your tool's folder (`/tools/<tool>/`) or `'./'`. See [Custom Tools](../guides/custom-tools.md#step-6-configure-your-build-output).
 - **Widgets:** change `formats: ['umd']` to `formats: ['es']`, remove `name`, set `fileName: () => 'YourcustomWidget.js'`, and add `output: { codeSplitting: false }` to `build.rolldownOptions` so the widget builds to that one file. COSMOS now loads `tools/widgets/YourcustomWidget/YourcustomWidget.js` instead of `YourcustomWidget.umd.min.js`. See [Custom Widgets](../guides/custom-widgets.md#step-6-configure-your-build-output).
 - **Panels:** change `formats: ['system']` to `formats: ['es']` and add `output: { codeSplitting: false }` to `build.rolldownOptions`.
+- **All plugins:** add `/^@openc3\/(js-common\/(services|utils)|vue-common\/(components|composables|icons|plugins|util|widgets))$/` to `build.rolldownOptions.external`. Imports of anything else from these packages (such as `@openc3/vue-common/styles`) are still bundled. Also add `runtimeManifestPlugin()` to `plugins` (`import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'`), which records the runtime the plugin is built against.
 
 Code that called `System.import()` should call `importShim()` instead, so the shared packages resolve through the import map. Import map overrides (`localStorage.setItem('devtools', true)`) work as before.
+
+COSMOS no longer processes the JavaScript (`.js`) files of tools and widgets with [ERB](../configuration/format.md#erb) when a plugin is installed, because bundled libraries can contain text that looks like ERB tags. If your tool or widget used ERB in a `.js` file (for example `<%= tool_name %>`), move that value into a non-JavaScript file, such as `index.html` or a JSON file the tool loads. Other tool files are still processed with ERB unless you use [DISABLE_ERB](../configuration/plugins.md#disable_erb-2).
 
 ## Migrating From COSMOS 6 to COSMOS 7
 
@@ -717,7 +722,7 @@ import { Api, Cable, OpenC3Api } from "@openc3/js-common/services";
 
 This package also provides a couple more top-level imports which you likely will not need, but they might be useful, so I'll call them out here:
 
-- `import { prependBasePath } from '@openc3/js-common/utils` provides a function that will prepend the base path (e.g. localhost:2900) to Vue Router `route` objects and their children. This can be useful if you run into certain quirks with single-spa and vue-router 4's routing logic where you need the full path. You can see how we use it [here](https://github.com/OpenC3/cosmos/blob/f0193f4146e28e1cd383732763a9d27d84b5ca71/openc3-cosmos-init/plugins/packages/openc3-cosmos-tool-cmdtlmserver/src/router.js#L76).
+- `import { prependBasePath } from '@openc3/js-common/utils` provides a function that will prepend the base path (e.g. localhost:2900) to Vue Router `route` objects and their children. Since COSMOS 8 it takes the tool's base path as its second argument, usually the `__BASE_URL__` your `vite.config.js` defines: `routes.forEach((route) => prependBasePath(route, __BASE_URL__))`. This can be useful if you run into certain quirks with single-spa and vue-router 4's routing logic where you need the full path. You can see how we use it [here](https://github.com/OpenC3/cosmos/blob/f0193f4146e28e1cd383732763a9d27d84b5ca71/openc3-cosmos-init/plugins/packages/openc3-cosmos-tool-cmdtlmserver/src/router.js#L76).
 
 - `import { devServerPlugin } from '@openc3/js-common/viteDevServerPlugin`. This Vite plugin is a temporary hack to run a local dev server for tools when migrating from webpack/vue-cli. It should be replaced with Vite's built-in `vite dev` dev server, but that's currently not working - at least in our first-party COSMOS tools. You can see how we use it [here](https://github.com/OpenC3/cosmos/blob/f0193f4146e28e1cd383732763a9d27d84b5ca71/openc3-cosmos-init/plugins/packages/openc3-cosmos-tool-cmdtlmserver/vite.config.js#L37).
 

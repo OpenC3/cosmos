@@ -1,9 +1,9 @@
 {
   "imports": {
     "single-spa": "/js/single-spa.esm-6.0.3.min.js",
-    "vue": "/js/vue.runtime.esm-browser.prod-3.5.47.min.js",
-    "vuetify": "/js/vuetify-labs.esm-3.13.8.min.js",
-    "vue-router": "/js/vue-router.esm-4.6.5.min.js",
-    "pinia": "/js/pinia.esm-4.1.0.min.js"
+    "vue": "/js/runtime/vue3-vuetify3-v1/vue.runtime.esm-browser.prod-3.5.47.min.js",
+    "vuetify": "/js/runtime/vue3-vuetify3-v1/vuetify-labs.esm-3.13.8.min.js",
+    "vue-router": "/js/runtime/vue3-vuetify3-v1/vue-router.esm-4.6.5.min.js",
+    "pinia": "/js/runtime/vue3-vuetify3-v1/pinia.esm-4.1.0.min.js"
   }
 }
