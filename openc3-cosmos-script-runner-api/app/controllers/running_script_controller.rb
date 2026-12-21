@@ -19,6 +19,14 @@ require 'openc3/utilities/script'
 require 'openc3/utilities/script_message_signing'
 
 class RunningScriptController < ApplicationController
+  # Methods #prompt may send: replies to the script's user input prompts
+  PROMPT_METHODS = OpenC3::Script::SCRIPT_METHODS.map(&:to_s).freeze
+  # Methods #method sends for any user with script_run
+  CONTROL_METHODS = %w[backtrace].freeze
+  # Methods #method sends only for the user who started the script, who also
+  # needs script_edit
+  STARTER_ONLY_METHODS = %w[debug executewhilepaused].freeze
+
   def index
     return unless authorization('script_view')
     limit = params[:limit] || 10
@@ -193,6 +201,10 @@ class RunningScriptController < ApplicationController
     if running_script
       target_name = running_script['filename'].split('/')[0]
       return unless authorization('script_run', target_name: target_name)
+      unless PROMPT_METHODS.include?(params[:method].to_s)
+        render json: { status: 'error', message: "Invalid prompt method: #{params[:method]}" }, status: :bad_request
+        return
+      end
       if params[:password]
         # TODO: ActionCable is logging this ... probably shouldn't
         publish_signed_command(params[:id], params[:scope], { method: params[:method], password: params[:password], prompt_id: params[:prompt_id] })
@@ -219,6 +231,17 @@ class RunningScriptController < ApplicationController
     if running_script
       target_name = running_script['filename'].split('/')[0]
       return unless authorization('script_run', target_name: target_name)
+      method_name = params[:method].to_s
+      if STARTER_ONLY_METHODS.include?(method_name)
+        if running_script['username'] != username()
+          render json: { status: 'error', message: "Only the user who started the script can use #{method_name}" }, status: :forbidden
+          return
+        end
+        return unless authorization('script_edit', target_name: target_name)
+      elsif !CONTROL_METHODS.include?(method_name)
+        render json: { status: 'error', message: "Invalid script method: #{method_name}" }, status: :bad_request
+        return
+      end
       publish_signed_command(params[:id], params[:scope], { method: params[:method], args: params[:args], prompt_id: params[:prompt_id] })
       OpenC3::Logger.info("Script method action #{params[:method]}: #{running_script['filename']}", scope: params[:scope], user: username())
       head :ok

@@ -427,6 +427,15 @@ RSpec.describe RunningScriptController, type: :controller do
 
         expect(response.status).to eq(200)
       end
+      %w[debug executewhilepaused backtrace some_method].each do |method_name|
+        it "rejects the #{method_name} method" do
+          expect_any_instance_of(RunningScriptController).not_to receive(:publish_signed_command)
+
+          post :prompt, params: { id: "1", scope: "DEFAULT", method: method_name, answer: "yes", prompt_id: "abc123" }
+
+          expect(response.status).to eq(400)
+        end
+      end
     end
 
     context "when script does not exist" do
@@ -444,23 +453,111 @@ RSpec.describe RunningScriptController, type: :controller do
 
   describe "script method invocation" do
     context "when script exists" do
-      it "invokes a method with arguments" do
-        method_args = ["arg1", "arg2"]
-
+      it "sends backtrace for any user with script_run" do
+        allow_any_instance_of(RunningScriptController).to receive(:username).and_return("other_user")
         expect_any_instance_of(RunningScriptController).to receive(:publish_signed_command).with(
           "1", "DEFAULT",
-          {method: "some_method", args: method_args, prompt_id: "abc123"}
+          { method: "backtrace", args: nil, prompt_id: nil }
         )
 
-        post :method, params: {
-          id: "1",
-          scope: "DEFAULT",
-          method: "some_method",
-          args: method_args,
-          prompt_id: "abc123"
-        }
+        post :method, params: { id: "1", scope: "DEFAULT", method: "backtrace" }
 
         expect(response.status).to eq(200)
+      end
+
+      it "sends debug from the user who started the script" do
+        allow_any_instance_of(RunningScriptController).to receive(:username).and_return("test_user")
+        expect_any_instance_of(RunningScriptController).to receive(:publish_signed_command).with(
+          "1", "DEFAULT",
+          { method: "debug", args: "puts 'hi'", prompt_id: nil }
+        )
+
+        post :method, params: { id: "1", scope: "DEFAULT", method: "debug", args: "puts 'hi'" }
+
+        expect(response.status).to eq(200)
+      end
+
+      it "sends executewhilepaused from the user who started the script" do
+        allow_any_instance_of(RunningScriptController).to receive(:username).and_return("test_user")
+        expect_any_instance_of(RunningScriptController).to receive(:publish_signed_command).with(
+          "1", "DEFAULT",
+          { method: "executewhilepaused", args: ["INST/procedures/test.rb", "5", "7"], prompt_id: nil }
+        )
+
+        post :method, params: { id: "1", scope: "DEFAULT", method: "executewhilepaused", args: ["INST/procedures/test.rb", 5, 7] }
+
+        expect(response.status).to eq(200)
+      end
+
+      %w[debug executewhilepaused].each do |method_name|
+        it "rejects #{method_name} from a user who did not start the script" do
+          allow_any_instance_of(RunningScriptController).to receive(:username).and_return("other_user")
+          expect_any_instance_of(RunningScriptController).not_to receive(:publish_signed_command)
+
+          post :method, params: { id: "1", scope: "DEFAULT", method: method_name, args: "puts 'hi'" }
+
+          expect(response.status).to eq(403)
+          expect(JSON.parse(response.body)["message"]).to include("started the script")
+        end
+      end
+
+      it "checks script_run before the starter check" do
+        allow_any_instance_of(RunningScriptController).to receive(:username).and_return("test_user")
+        allow_any_instance_of(RunningScriptController).to receive(:authorize).and_raise(OpenC3::ForbiddenError, "no script_run")
+        expect_any_instance_of(RunningScriptController).not_to receive(:publish_signed_command)
+
+        post :method, params: { id: "1", scope: "DEFAULT", method: "debug", args: "puts 'hi'" }
+
+        expect(response.status).to eq(403)
+      end
+
+      %w[debug executewhilepaused].each do |method_name|
+        it "requires script_edit for #{method_name}" do
+          allow_any_instance_of(RunningScriptController).to receive(:username).and_return("test_user")
+          allow_any_instance_of(RunningScriptController).to receive(:authorize) do |_controller, **kwargs|
+            raise OpenC3::ForbiddenError, "no script_edit" if kwargs[:permission] == "script_edit"
+          end
+          expect_any_instance_of(RunningScriptController).not_to receive(:publish_signed_command)
+
+          post :method, params: { id: "1", scope: "DEFAULT", method: method_name, args: "puts 'hi'" }
+
+          expect(response.status).to eq(403)
+        end
+
+        it "checks script_run and script_edit on the script's target for #{method_name}" do
+          allow_any_instance_of(RunningScriptController).to receive(:username).and_return("test_user")
+          permissions = []
+          allow_any_instance_of(RunningScriptController).to receive(:authorize) do |_controller, **kwargs|
+            permissions << [kwargs[:permission], kwargs[:target_name]]
+          end
+          allow_any_instance_of(RunningScriptController).to receive(:publish_signed_command)
+
+          post :method, params: { id: "1", scope: "DEFAULT", method: method_name, args: "puts 'hi'" }
+
+          expect(response.status).to eq(200)
+          expect(permissions).to eq([["script_run", "INST"], ["script_edit", "INST"]])
+        end
+      end
+
+      it "does not require script_edit for backtrace" do
+        allow_any_instance_of(RunningScriptController).to receive(:authorize) do |_controller, **kwargs|
+          raise OpenC3::ForbiddenError, "no script_edit" if kwargs[:permission] == "script_edit"
+        end
+        expect_any_instance_of(RunningScriptController).to receive(:publish_signed_command)
+
+        post :method, params: { id: "1", scope: "DEFAULT", method: "backtrace" }
+
+        expect(response.status).to eq(200)
+      end
+
+      %w[some_method go stop shutdown ask].each do |method_name|
+        it "rejects the #{method_name} method" do
+          expect_any_instance_of(RunningScriptController).not_to receive(:publish_signed_command)
+
+          post :method, params: { id: "1", scope: "DEFAULT", method: method_name, args: ["arg1"] }
+
+          expect(response.status).to eq(400)
+        end
       end
     end
 
@@ -469,7 +566,7 @@ RSpec.describe RunningScriptController, type: :controller do
         post :method, params: {
           id: "999",
           scope: "DEFAULT",
-          method: "some_method",
+          method: "backtrace",
           args: ["arg1", "arg2"],
           prompt_id: "abc123"
         }
@@ -559,11 +656,12 @@ RSpec.describe RunningScriptController, type: :controller do
     end
 
     it "signs the method payload" do
+      allow_any_instance_of(RunningScriptController).to receive(:username).and_return("test_user")
       OpenC3::Store.hset("script-signing-keys__DEFAULT", "1", signing_key)
       messages = published
-      post :method, params: {id: "1", scope: "DEFAULT", method: "some_method", args: ["arg1"], prompt_id: "abc123"}
+      post :method, params: { id: "1", scope: "DEFAULT", method: "debug", args: "x = 1", prompt_id: "abc123" }
       env = JSON.parse(messages[0][1])
-      expect(env["payload"]).to eq({"method" => "some_method", "args" => ["arg1"], "prompt_id" => "abc123"})
+      expect(env["payload"]).to eq({ "method" => "debug", "args" => "x = 1", "prompt_id" => "abc123" })
       expect(OpenC3::ScriptMessageSigning.verify(signing_key, env)).to be true
     end
   end
