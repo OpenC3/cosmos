@@ -13,8 +13,9 @@
 
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
-import { minify } from 'vite'
+import { pathToFileURL } from 'node:url'
 
 // A runtime is the set of shared frontend libraries a tool or widget is built
 // against and loads through the import map: vue, vuetify, vue-router, pinia,
@@ -74,6 +75,16 @@ export const RUNTIME_MANIFEST = 'openc3-runtime.json'
 const RUNTIME_NAME = /^vue\d+-vuetify\d+-v\d+$/
 const DEFAULT_PACKAGES = ['@openc3/js-common', '@openc3/vue-common']
 
+// Vite's minify, from the vite of the project at root. An import of 'vite'
+// here would resolve from wherever this package sits, which needn't have
+// vite: a link: dependency gets no dependencies installed (the enterprise
+// image links /openc3-js-common, outside its pnpm workspace).
+export async function loadMinify(root) {
+  const require = createRequire(path.join(root, 'package.json'))
+  const vite = await import(pathToFileURL(require.resolve('vite')).href)
+  return vite.minify
+}
+
 export const runtimeManifestPlugin = () => ({
   name: 'openc3-runtime-manifest',
   apply: 'build',
@@ -117,9 +128,10 @@ export const runtimePlugin = ({
       const importmapPath = path.join(outDir, 'js', 'importmap.json')
       const importmap = JSON.parse(fs.readFileSync(importmapPath, 'utf8'))
       const sourcemap = Boolean(config.build.sourcemap)
+      const minify = sourcemap ? undefined : await loadMinify(config.root)
       const shared = await Promise.all(
         packages.map((name) =>
-          sharePackage(name, config.root, runtimeDir, runtimeUrl, sourcemap),
+          sharePackage(name, config.root, runtimeDir, runtimeUrl, minify),
         ),
       )
       for (const { name, url, imports } of shared) {
@@ -139,8 +151,10 @@ export const runtimePlugin = ({
 }
 
 // Copy one package's ES build to <runtimeDir>/<package>-<hash>/ and return
-// the import map entries for its exports
-async function sharePackage(name, root, runtimeDir, runtimeUrl, sourcemap) {
+// the import map entries for its exports. Without minify (the coverage build)
+// it copies the files as they are, with their sourcemaps.
+async function sharePackage(name, root, runtimeDir, runtimeUrl, minify) {
+  const sourcemap = !minify
   const pkgDir = fs.realpathSync(path.join(root, 'node_modules', name))
   const pkg = JSON.parse(
     fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8'),
