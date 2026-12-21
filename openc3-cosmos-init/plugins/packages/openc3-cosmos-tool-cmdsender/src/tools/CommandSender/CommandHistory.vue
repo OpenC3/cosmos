@@ -65,9 +65,13 @@
         >
           <span
             class="cs-time num text-medium-emphasis flex-shrink-0"
-            :title="fullTime(item.sentAt)"
+            :title="
+              item.sentAt === null
+                ? 'Sent before the history kept times'
+                : undefined
+            "
           >
-            {{ shortTime(item.sentAt) }}
+            {{ sentTime(item.sentAt) }}
           </span>
           <button
             type="button"
@@ -97,11 +101,7 @@
 
 <script setup>
 import { ref } from 'vue'
-import {
-  formatDate,
-  formatDateTimeHMS,
-  formatTimeHMS,
-} from '@openc3/vue-common/util'
+import { formatDateTimeHMS } from '@openc3/vue-common/util'
 import { writeClipboard } from './clipboard'
 
 // The read-only history of sent commands, newest first. Clicking a command
@@ -134,20 +134,10 @@ function scrollToEntry(id) {
 defineExpose({ scrollToEntry })
 let copiedTimer = null
 
-// Today's sends show only the time, older ones the date as well
-function shortTime(sentAt) {
+// Always the full date and time, so every row's command starts in the same
+// column and older sends can't be mistaken for today's
+function sentTime(sentAt) {
   if (sentAt === null) return '—'
-  const date = new Date(sentAt)
-  if (
-    formatDate(date, props.timeZone) === formatDate(new Date(), props.timeZone)
-  ) {
-    return formatTimeHMS(date, props.timeZone)
-  }
-  return formatDateTimeHMS(date, props.timeZone)
-}
-
-function fullTime(sentAt) {
-  if (sentAt === null) return 'Sent before the history kept times'
   return formatDateTimeHMS(new Date(sentAt), props.timeZone)
 }
 
@@ -182,8 +172,11 @@ async function copy(item) {
   border-left-color: rgb(var(--v-theme-secondary));
   background: rgba(var(--v-theme-secondary), 0.14);
 }
+/* Wide enough for 'yyyy-MM-dd HH:mm:ss' so the placeholder for entries
+   without a time lines up with the rest */
 .cs-time {
-  min-width: 8ch;
+  min-width: 19ch;
+  white-space: nowrap;
   padding-top: 4px;
   font-size: 12px;
 }
