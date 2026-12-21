@@ -77,7 +77,9 @@
           variant="outlined"
           density="compact"
           single-line
-          hide-details
+          :hint="searchHint"
+          :persistent-hint="!!searchHint"
+          :hide-details="!searchHint"
           class="search"
           data-test="search"
         />
@@ -88,6 +90,7 @@
         :header-props="{
           style: 'width: 50%',
         }"
+        :no-data-text="noDataText"
         :items="displayRows"
         :sort-by="sortBy"
         :loading="loading > 0"
@@ -242,6 +245,13 @@ import { ValueWidget } from '@openc3/vue-common/widgets'
 import { useContainerHeight } from '@openc3/vue-common/composables'
 import { SerialUpdater } from '@openc3/vue-common/util'
 import { tokenizedSearch } from '@openc3/js-common/utils'
+import {
+  LATEST_MAX_TYPO_ITEMS,
+  LATEST_MIN_SEARCH,
+  latestListsAll,
+  latestSelectionSearch,
+  selectLatestItems,
+} from './latestItems'
 
 // Used in the menu and openConfiguration lookup
 const valueTypeToRadioGroup = {
@@ -324,11 +334,61 @@ export default {
       itemName: '',
       x: 0,
       y: 0,
-      latestAvailable: null,
-      latestItems: null,
+      // How many item names the target's LATEST has, null until they load
+      latestNameCount: null,
+      // How many LATEST items match the search, and how many of those are
+      // polled: the pinned matches plus at most LATEST_MAX_ITEMS others
+      latestMatchCount: 0,
+      latestShownCount: 0,
+      // The search the polled LATEST items were chosen for
+      latestListedSearch: null,
     }
   },
   computed: {
+    // Whether LATEST needs a search to list items, which is only once its
+    // names have loaded and there are too many to poll them all
+    latestNeedsSearch: function () {
+      return (
+        this.latestNameCount !== null && !latestListsAll(this.latestNameCount)
+      )
+    },
+    // The search that LATEST's polled items are chosen for: '' when every
+    // item is polled or the search is too short to list any
+    latestSearch: function () {
+      return latestSelectionSearch(this.search, this.latestNameCount ?? 0)
+    },
+    searchHint: function () {
+      if (this.packetName !== 'LATEST' || !this.latestNeedsSearch) {
+        return ''
+      }
+      if (!this.latestSearch) {
+        return `Type at least ${LATEST_MIN_SEARCH} characters to list LATEST items`
+      }
+      if (this.latestShownCount < this.latestMatchCount) {
+        return `Showing ${this.latestShownCount.toLocaleString()} of ${this.latestMatchCount.toLocaleString()} matches`
+      }
+      return ''
+    },
+    noDataText: function () {
+      const search = this.search?.trim()
+      if (this.packetName === 'LATEST') {
+        if (this.latestNameCount === null) {
+          return `Loading ${this.targetName} LATEST item names`
+        }
+        if (this.latestNeedsSearch) {
+          if (!this.latestSearch) {
+            return `Type at least ${LATEST_MIN_SEARCH} characters in Search to list LATEST items`
+          }
+          if (this.latestListedSearch !== this.latestSearch) {
+            return `Searching ${this.targetName} LATEST item names for ${this.latestSearch}`
+          }
+        }
+        if (search) {
+          return `No ${this.targetName} LATEST item names match ${search}`
+        }
+      }
+      return 'No data available'
+    },
     // The rows matching the search, closest match first, with an item whose
     // full name was typed at the top. Typos are only allowed when no name
     // matches as typed. Only the item name is searched, not the live value,
@@ -518,6 +578,31 @@ export default {
       },
       deep: true, // Because pinnedItems is an array
     },
+    // A large target's LATEST only polls the items matching the search, so
+    // fetch the new matches once typing pauses instead of waiting for the
+    // next poll. A small target's search is always '' as it polls every item.
+    latestSearch: function () {
+      if (this.packetName !== 'LATEST') {
+        return
+      }
+      clearTimeout(this.searchTimer)
+      // Until the timer fires, polls keep the items chosen for the previous
+      // search rather than looking up each partly typed one
+      this.latestSearchPending = true
+      this.searchTimer = setTimeout(() => {
+        this.latestSearchPending = false
+        if (
+          this.packetName !== 'LATEST' ||
+          this.unmounted ||
+          this.unavailable
+        ) {
+          return
+        }
+        // Drop a response still coming for the previous search
+        this.poller.reset()
+        void this.poller.run() // Handles its own errors
+      }, 300)
+    },
     '$route.params': function ({ target, packet }) {
       this.packetChanged({
         targetName: target.toUpperCase(),
@@ -527,6 +612,9 @@ export default {
   },
   async created() {
     this.api = new OpenC3Api()
+    // Not reactive on purpose: LATEST on a large target lists hundreds of
+    // thousands of names and Vue would wrap every one
+    this.resetLatest()
     // One request at a time: a large target (especially LATEST) can take
     // longer than the refresh interval to answer, and polling regardless
     // piles requests up on the server. Back off while requests are failing.
@@ -583,6 +671,7 @@ export default {
     // Stop pending packetChanged / checkAvailability calls from restarting polling
     // or routing back to Packet Viewer after the user has left
     this.unmounted = true
+    clearTimeout(this.searchTimer)
     if (this.updater != null) {
       clearInterval(this.updater)
       this.updater = null
@@ -753,8 +842,7 @@ export default {
       }
       if (clearExisting) {
         this.rows = []
-        this.latestAvailable = null
-        this.latestItems = null
+        this.resetLatest()
         // Drop any response still coming for the previous packet and fetch the
         // new one right away
         this.poller.reset()
@@ -844,24 +932,37 @@ export default {
           }
         })
     },
-    // LATEST has no packet to request, so find the target's items and the
-    // value type available for each once, then request their values
+    // Forgets LATEST's item names and the items being polled, e.g. when
+    // another target is selected
+    resetLatest() {
+      this.latestNames = null
+      this.latestNameRows = null
+      this.latestNameSet = null
+      this.latestNameCount = null
+      // What the polled items were chosen for: value type, search and pins
+      this.latestKey = null
+      this.latestItemNames = []
+      this.latestAvailable = []
+      this.latestMatchCount = 0
+      this.latestShownCount = 0
+      this.latestListedSearch = null
+    },
+    // Names of the items pinned in this target's LATEST
+    latestPinnedNames() {
+      return this.pinnedItems
+        .filter(
+          (item) => item.target === this.targetName && item.packet === 'LATEST',
+        )
+        .map((item) => item.item)
+    },
+    // LATEST has no packet to request, so find the target's item names once,
+    // then poll the pinned items and either every other item (small target)
+    // or the closest matches to the search (large target). The value type
+    // available for each is looked up whenever that list changes.
     fetchLatest(isStale) {
-      if (this.latestAvailable) {
-        return this.api
-          .get_tlm_values(this.latestAvailable, this.staleLimit)
-          .then((values) => {
-            if (!isStale()) {
-              this.latestGetTlmValues(values)
-            }
-          })
-      }
-      const targetName = this.targetName
-      const valueType = this.valueType
-      let itemNames = null
-      return this.api
-        .get_all_tlm_item_names(targetName)
-        .then((names) => {
+      if (!this.latestNames) {
+        const targetName = this.targetName
+        return this.api.get_all_tlm_item_names(targetName).then((names) => {
           // get_all_tlm_item_names returns [] rather than raising when the
           // target (or its packets, mid-upgrade) doesn't exist. Don't cache
           // that as the item list: treat it as a failure so the target is
@@ -870,19 +971,67 @@ export default {
             throw new Error(`No telemetry items found for ${targetName}`)
           }
           if (isStale()) {
-            return null
+            return
           }
-          itemNames = names
-          // Build items array in format TGT__LATEST__ITEM__TYPE
-          const items = names.map(
-            (item) => `${targetName}__LATEST__${item}__${valueType}`,
-          )
-          return this.api.get_tlm_available(items)
+          this.latestNames = names
+          this.latestNameRows = names.map((name) => ({ name }))
+          this.latestNameSet = new Set(names)
+          this.latestNameCount = names.length
+          return this.fetchLatest(isStale)
         })
+      }
+      const pinned = this.latestPinnedNames()
+      const search = this.latestSearch
+      const key = [this.valueType, this.showIgnored, search, ...pinned].join(
+        '\n',
+      )
+      if (key === this.latestKey || this.latestSearchPending) {
+        if (!this.latestAvailable.length) {
+          return Promise.resolve() // Nothing pinned or searched for
+        }
+        return this.api
+          .get_tlm_values(this.latestAvailable, this.staleLimit)
+          .then((values) => {
+            if (!isStale()) {
+              this.latestGetTlmValues(values)
+            }
+          })
+      }
+      const { itemNames, matchCount, shownCount } = selectLatestItems({
+        names: this.latestNames,
+        nameSet: this.latestNameSet,
+        search,
+        pinned,
+        hidden: new Set(this.showIgnored ? [] : this.ignoredItems),
+        find: (text) =>
+          tokenizedSearch(this.latestNameRows, text, 'name', {
+            typos: this.latestNames.length <= LATEST_MAX_TYPO_ITEMS,
+          }).map((row) => row.name),
+      })
+      this.latestMatchCount = matchCount
+      this.latestShownCount = shownCount
+      if (!itemNames.length) {
+        this.latestKey = key
+        this.latestListedSearch = search
+        this.latestItemNames = []
+        this.latestAvailable = []
+        this.rows = []
+        return Promise.resolve()
+      }
+      const targetName = this.targetName
+      const valueType = this.valueType
+      // Build items array in format TGT__LATEST__ITEM__TYPE
+      const items = itemNames.map(
+        (item) => `${targetName}__LATEST__${item}__${valueType}`,
+      )
+      return this.api
+        .get_tlm_available(items)
         .then((available) => {
           if (!available || isStale()) {
             return null
           }
+          this.latestKey = key
+          this.latestListedSearch = search
           this.latestItemNames = itemNames
           this.latestAvailable = available
           return this.api.get_tlm_values(available, this.staleLimit)
@@ -1022,5 +1171,14 @@ a {
 
 .pin-item {
   float: left;
+}
+
+/* The global .search style colors the whole input, which includes the LATEST
+   hint below the box. Color only the box so the hint sits on the header. */
+.search {
+  background-color: transparent;
+}
+.search :deep(.v-field) {
+  background-color: var(--color-background-base-default);
 }
 </style>

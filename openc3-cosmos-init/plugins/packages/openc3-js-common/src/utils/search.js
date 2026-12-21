@@ -213,8 +213,10 @@ const literalIndex = function (text, tokens) {
 // lists that do their own filtering rather than handing tokenizedFilter to
 // Vuetify. Typos are only allowed when nothing matches as typed, so "temp1"
 // lists TEMP1 and TEMP1_MEGA but not TEMP2. An item whose full name was typed
-// comes first. key names the property holding the text to match.
-const tokenizedSearch = function (items, query, key) {
+// comes first. key names the property holding the text to match. Pass
+// typos: false to skip the typo search, which takes seconds over hundreds of
+// thousands of items.
+const tokenizedSearch = function (items, query, key, { typos = true } = {}) {
   const trimmed = query?.trim()
   if (!trimmed) {
     return items
@@ -232,7 +234,7 @@ const tokenizedSearch = function (items, query, key) {
       matched.push({ item, index, match, named: text === lower })
     }
   })
-  if (matched.length === 0) {
+  if (matched.length === 0 && typos) {
     items.forEach((item, index) => {
       const match = tokenizedMatch(item[key], trimmed)
       if (match !== null) {

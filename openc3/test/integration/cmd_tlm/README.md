@@ -40,6 +40,16 @@ definition (`--tlm-packets 2000 --tlm-items 500000 --tlm-states 2000000
 --limits-group-items 100000`) is fine for benchmarking `PacketConfig` but made
 QuestDB run out of memory when installed.
 
+Telemetry item names repeat in every packet (`ITEM3` is in all of them), so
+Packet Viewer's LATEST lists only the longest packet's names, each one in
+every packet. `--unique-item-names` names them after their packet instead
+(`PKT7_ITEM3`, `PKT7_PKT_ID`), so LATEST lists every item. To match the
+273,394 points (derived items included) in issue #3264:
+
+```bash
+ruby test/integration/cmd_tlm/generate_cmd_tlm.rb --unique-item-names --tlm-items 270894
+```
+
 Each packet starts with an ID item/parameter, which counts toward the totals.
 Output is deterministic for a given `--seed`. Run with `--help` to change any
 of the counts, e.g. for a quick smoke test:

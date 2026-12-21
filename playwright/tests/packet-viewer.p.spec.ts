@@ -501,6 +501,89 @@ test('waits for LATEST items when the target has none', async ({ page }) => {
   await matchItem(page, 'TEMP1', /\d+/)
 })
 
+// Collects the number of items in each get_tlm_available request
+function availableRequests(page: Page) {
+  const requested: number[] = []
+  page.on('request', (request) => {
+    if (isApiCall(request, 'get_tlm_available')) {
+      requested.push(request.postDataJSON().params[0].length)
+    }
+  })
+  return requested
+}
+
+test('lists a small LATEST without a search', async ({ page }) => {
+  // INST has fewer than 1,000 LATEST items, so they are all polled and the
+  // search only filters the rows shown
+  const requested = availableRequests(page)
+  await page.goto('/tools/packetviewer/INST/LATEST/')
+  const search = page.locator('[data-test=search]')
+  const table = page.locator('.v-data-table')
+  await expect(
+    table.locator('tbody tr [data-test=value]').first(),
+  ).toBeVisible()
+  await expect(search).not.toContainText('Type at least 3 characters')
+  expect(Math.max(...requested)).toBeGreaterThan(50)
+
+  const lookups = requested.length
+  await search.locator('input').fill('TEMP1')
+  await matchItem(page, 'TEMP1', /\d+/)
+  // Filtering doesn't look the items up again
+  expect(requested.length).toBe(lookups)
+
+  await search.locator('input').fill('xyzzy')
+  await expect(table).toContainText('No INST LATEST item names match xyzzy')
+})
+
+test('lists a large LATEST once the search has 3 characters', async ({
+  page,
+}) => {
+  // Pad INST past 1,000 LATEST items. A large target's LATEST holds hundreds
+  // of thousands of items, so only the items matching the search may be
+  // looked up, never the whole target.
+  await page.route(API, async (route) => {
+    if (isApiCall(route.request(), 'get_all_tlm_item_names')) {
+      const response = await route.fetch()
+      const json = await response.json()
+      json.result = json.result.concat(
+        Array.from({ length: 1000 }, (_, index) => `FILLER${index}`),
+      )
+      return await route.fulfill({ response, json })
+    }
+    return await route.fallback()
+  })
+  const requested = availableRequests(page)
+  await page.goto('/tools/packetviewer/INST/LATEST/')
+  const search = page.locator('[data-test=search]')
+  const table = page.locator('.v-data-table')
+  await expect(search).toContainText(
+    'Type at least 3 characters to list LATEST items',
+  )
+  await expect(table).toContainText(
+    'Type at least 3 characters in Search to list LATEST items',
+  )
+
+  await search.locator('input').fill('TE')
+  await expect(search).toContainText('Type at least 3 characters')
+  await expect(page.locator('tr:has(td div:text-is("TEMP1"))')).toHaveCount(0)
+
+  await search.locator('input').fill('TEMP1')
+  await matchItem(page, 'TEMP1', /\d+/)
+  await expect(search).not.toContainText('Type at least 3 characters')
+  expect(requested.length).toBeGreaterThan(0)
+  // TEMP1 and its limits and statistics items, not all of INST
+  expect(Math.max(...requested)).toBeLessThan(20)
+
+  await search.locator('input').fill('xyzzy')
+  await expect(table).toContainText('No INST LATEST item names match xyzzy')
+
+  // Back under 3 characters lists nothing again
+  await search.locator('input').fill('TE')
+  await expect(table).toContainText(
+    'Type at least 3 characters in Search to list LATEST items',
+  )
+})
+
 test('handles a failed load after browser navigation', async ({
   page,
   utils,
