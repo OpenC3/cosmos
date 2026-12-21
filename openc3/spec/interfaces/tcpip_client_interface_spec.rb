@@ -55,16 +55,18 @@ module OpenC3
       end
     end
 
-    # This spec fails when run after all the rest. Is someone opening something
-    # that we're connecting to? When run stand alone it works.
-    # describe "connect" do
-    #  it "raises a timeout when unable to connect" do
-    #    i = TcpipClientInterface.new('localhost','8888','8889','5','5','burst')
-    #    expect(i.connected?).to be false
-    #    i.connect
-    #    expect { i.connect }.to raise_error(/Connect timeout/)
-    #  end
-    # end
+    describe "connect" do
+      it "raises when the connection is refused" do
+        # Bind and close to get a port nothing is listening on
+        server = TCPServer.new('127.0.0.1', 0)
+        port = server.addr[1].to_s
+        server.close
+        i = TcpipClientInterface.new('localhost', port, port, '5', '5', 'burst')
+        expect(i.connected?).to be false
+        expect { i.connect }.to raise_error(Errno::ECONNREFUSED)
+        expect(i.connected?).to be false
+      end
+    end
 
     describe "connected?" do
       it "initially returns false" do
