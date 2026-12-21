@@ -501,17 +501,58 @@ test('waits for LATEST items when the target has none', async ({ page }) => {
   await matchItem(page, 'TEMP1', /\d+/)
 })
 
-test('lists LATEST items once the search has 3 characters', async ({
-  page,
-}) => {
-  // A large target's LATEST holds hundreds of thousands of items, so only the
-  // items matching the search may be looked up, never the whole target
+// Collects the number of items in each get_tlm_available request
+function availableRequests(page: Page) {
   const requested: number[] = []
   page.on('request', (request) => {
     if (isApiCall(request, 'get_tlm_available')) {
       requested.push(request.postDataJSON().params[0].length)
     }
   })
+  return requested
+}
+
+test('lists a small LATEST without a search', async ({ page }) => {
+  // INST has fewer than 1,000 LATEST items, so they are all polled and the
+  // search only filters the rows shown
+  const requested = availableRequests(page)
+  await page.goto('/tools/packetviewer/INST/LATEST/')
+  const search = page.locator('[data-test=search]')
+  const table = page.locator('.v-data-table')
+  await expect(
+    table.locator('tbody tr [data-test=value]').first(),
+  ).toBeVisible()
+  await expect(search).not.toContainText('Type at least 3 characters')
+  expect(Math.max(...requested)).toBeGreaterThan(50)
+
+  const lookups = requested.length
+  await search.locator('input').fill('TEMP1')
+  await matchItem(page, 'TEMP1', /\d+/)
+  // Filtering doesn't look the items up again
+  expect(requested.length).toBe(lookups)
+
+  await search.locator('input').fill('xyzzy')
+  await expect(table).toContainText('No INST LATEST item names match xyzzy')
+})
+
+test('lists a large LATEST once the search has 3 characters', async ({
+  page,
+}) => {
+  // Pad INST past 1,000 LATEST items. A large target's LATEST holds hundreds
+  // of thousands of items, so only the items matching the search may be
+  // looked up, never the whole target.
+  await page.route(API, async (route) => {
+    if (isApiCall(route.request(), 'get_all_tlm_item_names')) {
+      const response = await route.fetch()
+      const json = await response.json()
+      json.result = json.result.concat(
+        Array.from({ length: 1000 }, (_, index) => `FILLER${index}`),
+      )
+      return await route.fulfill({ response, json })
+    }
+    return await route.fallback()
+  })
+  const requested = availableRequests(page)
   await page.goto('/tools/packetviewer/INST/LATEST/')
   const search = page.locator('[data-test=search]')
   const table = page.locator('.v-data-table')

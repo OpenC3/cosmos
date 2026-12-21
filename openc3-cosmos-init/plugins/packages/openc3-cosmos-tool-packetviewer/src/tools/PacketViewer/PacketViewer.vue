@@ -245,17 +245,13 @@ import { ValueWidget } from '@openc3/vue-common/widgets'
 import { useContainerHeight } from '@openc3/vue-common/composables'
 import { SerialUpdater } from '@openc3/vue-common/util'
 import { tokenizedSearch } from '@openc3/js-common/utils'
-
-// A target's LATEST can hold every item of every packet, hundreds of
-// thousands on a large target, and polling all of them every second swamps
-// both cmd-tlm-api and the browser. So LATEST lists nothing until the search
-// has this many characters, then polls at most LATEST_MAX_ITEMS matches.
-const LATEST_MIN_SEARCH = 3
-const LATEST_MAX_ITEMS = 1000
-// The typo search, which only runs when nothing matches as typed, freezes
-// the page for about 20 ms per 1,000 names (5 s for 270,000), so LATEST
-// skips it on targets with more than this many items
-const LATEST_MAX_TYPO_ITEMS = 10000
+import {
+  LATEST_MAX_TYPO_ITEMS,
+  LATEST_MIN_SEARCH,
+  latestListsAll,
+  latestSelectionSearch,
+  selectLatestItems,
+} from './latestItems'
 
 // Used in the menu and openConfiguration lookup
 const valueTypeToRadioGroup = {
@@ -338,6 +334,8 @@ export default {
       itemName: '',
       x: 0,
       y: 0,
+      // How many item names the target's LATEST has, null until they load
+      latestNameCount: null,
       // How many LATEST items match the search, and how many of those are
       // polled: the pinned matches plus at most LATEST_MAX_ITEMS others
       latestMatchCount: 0,
@@ -347,14 +345,20 @@ export default {
     }
   },
   computed: {
-    // The search that LATEST items are listed for, or '' while it is too
-    // short to list any
+    // Whether LATEST needs a search to list items, which is only once its
+    // names have loaded and there are too many to poll them all
+    latestNeedsSearch: function () {
+      return (
+        this.latestNameCount !== null && !latestListsAll(this.latestNameCount)
+      )
+    },
+    // The search that LATEST's polled items are chosen for: '' when every
+    // item is polled or the search is too short to list any
     latestSearch: function () {
-      const search = this.search?.trim() ?? ''
-      return search.length >= LATEST_MIN_SEARCH ? search : ''
+      return latestSelectionSearch(this.search, this.latestNameCount ?? 0)
     },
     searchHint: function () {
-      if (this.packetName !== 'LATEST') {
+      if (this.packetName !== 'LATEST' || !this.latestNeedsSearch) {
         return ''
       }
       if (!this.latestSearch) {
@@ -366,14 +370,22 @@ export default {
       return ''
     },
     noDataText: function () {
+      const search = this.search?.trim()
       if (this.packetName === 'LATEST') {
-        if (!this.latestSearch) {
-          return `Type at least ${LATEST_MIN_SEARCH} characters in Search to list LATEST items`
+        if (this.latestNameCount === null) {
+          return `Loading ${this.targetName} LATEST item names`
         }
-        if (this.latestListedSearch !== this.latestSearch) {
-          return `Searching ${this.targetName} LATEST item names for ${this.latestSearch}`
+        if (this.latestNeedsSearch) {
+          if (!this.latestSearch) {
+            return `Type at least ${LATEST_MIN_SEARCH} characters in Search to list LATEST items`
+          }
+          if (this.latestListedSearch !== this.latestSearch) {
+            return `Searching ${this.targetName} LATEST item names for ${this.latestSearch}`
+          }
         }
-        return `No ${this.targetName} LATEST item names match ${this.latestSearch}`
+        if (search) {
+          return `No ${this.targetName} LATEST item names match ${search}`
+        }
       }
       return 'No data available'
     },
@@ -566,8 +578,9 @@ export default {
       },
       deep: true, // Because pinnedItems is an array
     },
-    // LATEST only polls the items matching the search, so fetch the new
-    // matches once typing pauses instead of waiting for the next poll
+    // A large target's LATEST only polls the items matching the search, so
+    // fetch the new matches once typing pauses instead of waiting for the
+    // next poll. A small target's search is always '' as it polls every item.
     latestSearch: function () {
       if (this.packetName !== 'LATEST') {
         return
@@ -925,6 +938,7 @@ export default {
       this.latestNames = null
       this.latestNameRows = null
       this.latestNameSet = null
+      this.latestNameCount = null
       // What the polled items were chosen for: value type, search and pins
       this.latestKey = null
       this.latestItemNames = []
@@ -942,8 +956,9 @@ export default {
         .map((item) => item.item)
     },
     // LATEST has no packet to request, so find the target's item names once,
-    // then poll the pinned items and the closest matches to the search. The
-    // value type available for each is looked up whenever that list changes.
+    // then poll the pinned items and either every other item (small target)
+    // or the closest matches to the search (large target). The value type
+    // available for each is looked up whenever that list changes.
     fetchLatest(isStale) {
       if (!this.latestNames) {
         const targetName = this.targetName
@@ -961,6 +976,7 @@ export default {
           this.latestNames = names
           this.latestNameRows = names.map((name) => ({ name }))
           this.latestNameSet = new Set(names)
+          this.latestNameCount = names.length
           return this.fetchLatest(isStale)
         })
       }
@@ -981,23 +997,19 @@ export default {
             }
           })
       }
-      let matches = []
-      if (search) {
-        // Hidden ignored items would take up polling slots but never show
-        const hidden = new Set(this.showIgnored ? [] : this.ignoredItems)
-        matches = tokenizedSearch(this.latestNameRows, search, 'name', {
-          typos: this.latestNames.length <= LATEST_MAX_TYPO_ITEMS,
-        })
-          .map((row) => row.name)
-          .filter((name) => !hidden.has(name))
-      }
-      const unpinned = matches.filter((name) => !pinned.includes(name))
-      const shown = unpinned.slice(0, LATEST_MAX_ITEMS)
-      this.latestMatchCount = matches.length
-      this.latestShownCount = matches.length - unpinned.length + shown.length
-      const itemNames = pinned
-        .filter((name) => this.latestNameSet.has(name))
-        .concat(shown)
+      const { itemNames, matchCount, shownCount } = selectLatestItems({
+        names: this.latestNames,
+        nameSet: this.latestNameSet,
+        search,
+        pinned,
+        hidden: new Set(this.showIgnored ? [] : this.ignoredItems),
+        find: (text) =>
+          tokenizedSearch(this.latestNameRows, text, 'name', {
+            typos: this.latestNames.length <= LATEST_MAX_TYPO_ITEMS,
+          }).map((row) => row.name),
+      })
+      this.latestMatchCount = matchCount
+      this.latestShownCount = shownCount
       if (!itemNames.length) {
         this.latestKey = key
         this.latestListedSearch = search
