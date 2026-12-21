@@ -21,7 +21,27 @@ RSpec.describe ScreensController, :type => :controller do
     ENV.delete('OPENC3_LOCAL_MODE')
   end
 
+  # Simulate an Enterprise 'runner' role: system_set and script_run, but no
+  # script_edit and no admin. Screens are saved into the targets_modified
+  # overlay, which Script Runner can load and run (suite analysis), so writing
+  # one must take script_edit like every other overlay writer.
+  def stub_authorize_runner
+    allow(controller).to receive(:authorize) do |args|
+      if ["admin", "script_edit"].include?(args[:permission])
+        raise OpenC3::AuthError.new("#{args[:permission]} required")
+      end
+      "authorized_user"
+    end
+  end
+
   describe "create" do
+    it "requires script_edit, not only system_set" do
+      stub_authorize_runner()
+      expect(Screen).not_to receive(:create)
+      post :create, params: { scope: 'DEFAULT', target: 'INST', screen: 'TEST', text: "class X < OpenC3::Suite\nend" }
+      expect(response).to have_http_status(:unauthorized)
+    end
+
     it "requires target" do
       post :create, params: { scope: 'DEFAULT', screen: 'TEST', text: 'SCREEN' }
       expect(response).to have_http_status(:error)
@@ -148,6 +168,13 @@ RSpec.describe ScreensController, :type => :controller do
   end
 
   describe "destroy" do
+    it "requires script_edit, not only system_set" do
+      stub_authorize_runner()
+      expect(Screen).not_to receive(:destroy)
+      delete :destroy, params: { scope: 'DEFAULT', target: 'INST', screen: 'TEST' }
+      expect(response).to have_http_status(:unauthorized)
+    end
+
     it "returns ok" do
       allow(Screen).to receive(:destroy).and_return(nil)
       delete :destroy, params: { scope: 'DEFAULT', target: 'INST', screen: 'TEST' }

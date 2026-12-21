@@ -563,6 +563,27 @@ RSpec.describe ScriptsController, type: :controller do
       expect(json["success"]).to eq(true)
     end
 
+    it "does not run suite analysis on files Suite Runner can't run" do
+      # A screen or dashboard holding suite-looking text: suite analysis
+      # requires the file, so anything but .rb / .py must never reach it, or a
+      # non-script overlay writer becomes code execution
+      # (GHSA-h8vr-r8jw-w3f3).
+      script_content = "File.write('/tmp/pwned', 'x')\nclass EvilSuite < OpenC3::Suite\nend\n"
+      ["INST/screens/evil.txt", "INST/dashboards/evil.txt", "INST/procedures/evil.RB.txt"].each do |name|
+        expect(Script).to receive(:body).with("DEFAULT", name).and_return(script_content)
+        expect(Script).to receive(:locked?).with("DEFAULT", name).and_return(false)
+        expect(Script).to receive(:get_breakpoints).with("DEFAULT", name).and_return([])
+        expect(Script).to_not receive(:process_suite)
+
+        get :body, params: {scope: "DEFAULT", name: name}
+
+        expect(response).to have_http_status(:ok)
+        json = JSON.parse(response.body)
+        expect(json["contents"]).to eq(script_content)
+        expect(json).to_not have_key("suites")
+      end
+    end
+
     it "does not run suite analysis for a script_view user lacking script_run" do
       script_content = "class TestSuite < OpenC3::Suite\n  def test_method\n    puts 'test'\n  end\nend"
       breakpoints = []

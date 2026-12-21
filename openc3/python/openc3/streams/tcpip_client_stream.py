@@ -10,6 +10,8 @@
 # if purchased from OpenC3, Inc.
 
 import errno
+import os
+import select
 import socket
 
 from openc3.config.config_parser import ConfigParser
@@ -17,29 +19,43 @@ from openc3.streams.tcpip_socket_stream import TcpipSocketStream
 from openc3.top_level import close_socket
 
 
-# Data {Stream} which reads and writes to TCPIP sockets. This class creates
-# the actual sockets based on the constructor parameters. The rest of the
-# interface is implemented by the super class {TcpipSocketStream}.
+# connect_ex results meaning "still connecting": EINPROGRESS on Unix,
+# WSAEWOULDBLOCK on Windows.
+_CONNECT_IN_PROGRESS = {errno.EINPROGRESS, getattr(errno, "WSAEWOULDBLOCK", errno.EINPROGRESS)}
+
+
 class TcpipClientStream(TcpipSocketStream):
-    # self.param hostname [String] The host to connect to
-    # self.param write_port [Integer|None] The port to write. Pass None to make this
-    #   a read only stream.
-    # self.param read_port [Integer|None] The port to read. Pass None to make this
-    #   a write only stream.
-    # self.param write_timeout [Float] Seconds to wait before aborting writes
-    # self.param read_timeout [Float|None] Seconds to wait before aborting reads.
-    #   Pass None to block until the read is complete.
-    # self.param connect_timeout [Float|None] Seconds to wait before aborting connect.
-    #   Pass None to block until the connection is complete.
+    """Stream that reads and writes to TCPIP sockets as a client.
+
+    This class creates the actual sockets based on the constructor parameters.
+    The rest of the stream is implemented by the superclass TcpipSocketStream.
+    """
+
     def __init__(
         self,
-        hostname,
-        write_port,
-        read_port,
-        write_timeout,
-        read_timeout,
-        connect_timeout=5.0,
-    ):
+        hostname: str,
+        write_port: int | str | None,
+        read_port: int | str | None,
+        write_timeout: float | str | None,
+        read_timeout: float | str | None,
+        connect_timeout: float | str | None = 5.0,
+    ) -> None:
+        """Create the socket(s) without connecting them.
+
+        Args:
+            hostname: The host to connect to. 'localhost' is mapped to 127.0.0.1.
+            write_port: The port to write. Pass None to make this a read only stream.
+            read_port: The port to read. Pass None to make this a write only stream.
+                If it equals write_port, one socket is used for both.
+            write_timeout: Seconds to wait before aborting writes.
+            read_timeout: Seconds to wait before aborting reads. Pass None to
+                block until the read is complete.
+            connect_timeout: Seconds to wait before aborting connect. Pass None
+                to block until the connection is complete.
+
+        Raises:
+            RuntimeError: If hostname can't be resolved.
+        """
         try:
             socket.gethostbyname(hostname)
         except socket.gaierror as error:
@@ -49,10 +65,10 @@ class TcpipClientStream(TcpipSocketStream):
             self.hostname = "127.0.0.1"
         self.write_port = ConfigParser.handle_none(write_port)
         if self.write_port:
-            self.write_port = int(write_port)
+            self.write_port = int(self.write_port)
         self.read_port = ConfigParser.handle_none(read_port)
         if self.read_port:
-            self.read_port = int(read_port)
+            self.read_port = int(self.read_port)
 
         write_socket = None
         if self.write_port:
@@ -70,16 +86,21 @@ class TcpipClientStream(TcpipSocketStream):
 
         self.connect_timeout = ConfigParser.handle_none(connect_timeout)
         if self.connect_timeout is not None:
-            self.connect_timeout = float(connect_timeout)
+            self.connect_timeout = float(self.connect_timeout)
 
         super().__init__(write_socket, read_socket, write_timeout, read_timeout)
 
-    # Connect the socket(s)
-    def connect(self):
+    def connect(self) -> None:
+        """Connect the socket(s), closing both if either fails.
+
+        Raises:
+            TimeoutError: If a connection doesn't complete within connect_timeout.
+            OSError: If a connection fails, e.g. ConnectionRefusedError.
+        """
         try:
-            if self.write_socket:
+            if self.write_socket and self.write_port:
                 self._connect(self.write_socket, self.hostname, self.write_port)
-            if self.read_socket and self.read_socket != self.write_socket:
+            if self.read_socket and self.read_port and self.read_socket != self.write_socket:
                 self._connect(self.read_socket, self.hostname, self.read_port)
         except Exception:
             close_socket(self.write_socket)
@@ -87,36 +108,32 @@ class TcpipClientStream(TcpipSocketStream):
             raise
         super().connect()
 
-    def _connect(self, socket, hostname, port):
-        while True:
-            try:
-                socket.connect((hostname, port))
-            except BlockingIOError:
-                # select.select([], [socket], [], self.connect_timeout)
-                # This is not an error condition
-                continue
-            except OSError as error:
-                if error.errno == errno.EINPROGRESS:
-                    continue
-                if error.errno == errno.EISCONN or error.errno == errno.EALREADY:
-                    break
-                else:
-                    raise error
+    def _connect(self, sock: socket.socket, hostname: str, port: int) -> None:
+        """Connect a non-blocking socket, waiting up to connect_timeout.
 
-    # except:
-    #   try:
-    #     _, sockets, _ = IO.select(None, [socket], None, self.connect_timeout) # wait 3-way handshake completion
-    #   except IOError, Errno='ENOTSOCK':
-    #     raise "Connect canceled"
-    #   if sockets and !sockets.empty?:
-    #     try:
-    #       socket.connect_nonblock(addr) # check connection failure
-    #     except IOError, Errno='ENOTSOCK':
-    #       raise "Connect canceled"
-    #     except Errno='EINPROGRESS':
-    #       retry
-    #     except Errno='EISCONN', Errno='EALREADY':
-    #   else:
-    #     raise "Connect timeout"
-    # except IOError, Errno='ENOTSOCK':
-    #   raise "Connect canceled"
+        The result is read from SO_ERROR rather than by calling connect again,
+        because a second connect reports different errors on Linux, macOS, and
+        Windows.
+
+        Args:
+            sock: The non-blocking socket to connect.
+            hostname: The host to connect to.
+            port: The port to connect to.
+
+        Raises:
+            TimeoutError: If the connection doesn't complete within connect_timeout.
+            OSError: If the connection fails, e.g. ConnectionRefusedError.
+        """
+        err: int = sock.connect_ex((hostname, port))
+        if err == 0:
+            return
+        elif err in _CONNECT_IN_PROGRESS:
+            # Windows signals a failed connect in the exception set, not the write set
+            _, writable, failed = select.select([], [sock], [sock], self.connect_timeout)
+            if not writable and not failed:
+                raise TimeoutError(f"Connection to {hostname}:{port} timed out after {self.connect_timeout} seconds")
+        else:
+            raise OSError(err, os.strerror(err))
+        err = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+        if err != 0:
+            raise OSError(err, os.strerror(err))

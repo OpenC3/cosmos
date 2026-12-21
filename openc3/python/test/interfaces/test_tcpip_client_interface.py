@@ -9,7 +9,10 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import errno
+import socket
 import unittest
+from unittest.mock import patch
 
 from openc3.interfaces.tcpip_client_interface import TcpipClientInterface
 
@@ -29,13 +32,39 @@ class TestTcpipClientInterface(unittest.TestCase):
         self.assertTrue(i.write_raw_allowed)
         self.assertFalse(i.read_allowed)
 
-    def test_raises_a_timeout_when_unable_to_connect(self):
-        i = TcpipClientInterface("localhost", "8888", "8889", "5", "5", "burst")
+    def test_raises_when_connection_refused(self):
+        # Bind and close to get a port nothing is listening on
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        port = str(server.getsockname()[1])
+        server.close()
+        i = TcpipClientInterface("localhost", port, port, "5", "5", "burst")
         self.assertFalse(i.connected())
-        with self.assertRaises(
-            ConnectionRefusedError,
+        with self.assertRaises(ConnectionRefusedError):
+            i.connect()
+        self.assertFalse(i.connected())
+
+    def test_raises_a_timeout_when_connect_does_not_complete(self):
+        i = TcpipClientInterface("localhost", "8888", "8888", "5", "5", "burst")
+        with (
+            patch.object(socket.socket, "connect_ex", return_value=errno.EINPROGRESS),
+            patch("openc3.streams.tcpip_client_stream.select.select", return_value=([], [], [])),
+            self.assertRaisesRegex(TimeoutError, "timed out"),
         ):
             i.connect()
+        self.assertFalse(i.connected())
+
+    def test_raises_when_failure_is_reported_in_the_exception_set(self):
+        # Windows reports a failed connect in select's exception set, not the write set
+        i = TcpipClientInterface("localhost", "8888", "8888", "5", "5", "burst")
+        with (
+            patch.object(socket.socket, "connect_ex", return_value=errno.EINPROGRESS),
+            patch("openc3.streams.tcpip_client_stream.select.select", return_value=([], [], [object()])),
+            patch.object(socket.socket, "getsockopt", return_value=errno.ECONNREFUSED),
+            self.assertRaises(ConnectionRefusedError),
+        ):
+            i.connect()
+        self.assertFalse(i.connected())
 
     def test_initially_returns_false(self):
         i = TcpipClientInterface("localhost", "8888", "8889", "5", "5", "burst")

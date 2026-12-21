@@ -35,7 +35,7 @@ class ScreensController < ApplicationController
   end
 
   def create
-    return unless authorization('system_set')
+    return unless authorization('script_edit')
     result = screen_params()
     return unless result
     text = params.require([:text])[0]
@@ -51,7 +51,7 @@ class ScreensController < ApplicationController
   end
 
   def destroy
-    return unless authorization('system_set')
+    return unless authorization('script_edit')
     result = screen_params()
     return unless result
     screen = Screen.destroy(*result)
