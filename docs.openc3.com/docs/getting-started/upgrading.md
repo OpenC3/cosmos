@@ -231,6 +231,14 @@ git commit -m "Upgrade to Enterprise vX.Y.Z"
 
 ## Migrating From COSMOS 7 to COSMOS 8
 
+### Original COSMOS Naming Is Removed
+
+COSMOS 8 removes the compatibility layer for the original COSMOS naming. Update custom plugins, targets, and scripts:
+
+- `Cosmos::` constants (such as `Cosmos::TestSuite`) are now `OpenC3::`. Scripts that subclass `Cosmos::Suite` or `Cosmos::TestSuite` are no longer detected as suites.
+- `require 'cosmos'` and `require 'cosmos/...'` are now `require 'openc3'` and `require 'openc3/...'`. The `cosmos.rb` and `cosmosc2.rb` files are removed.
+- `ENV['COSMOS_SCOPE']` is removed. Use `ENV['OPENC3_SCOPE']`.
+
 ### Custom Tools, Widgets and Panels Are ES Modules
 
 COSMOS 8 loads tools, widgets and Dashboards panels as native ES modules through [es-module-shims](https://github.com/guybedford/es-module-shims) instead of SystemJS. SystemJS is no longer on the page, so a plugin built for COSMOS 7 must be rebuilt before it will load. The shared packages (`vue`, `vuetify`, `vue-router`, `pinia` and `single-spa`) are still `external` and resolve through the COSMOS import map. `vuex` is no longer provided; use `pinia`.
