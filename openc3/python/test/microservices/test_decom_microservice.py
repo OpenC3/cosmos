@@ -315,7 +315,7 @@ class TestDecomMicroservice(unittest.TestCase):
 
     def test_reports_an_item_with_state_without_a_color_in_the_current_limits_set(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         item = packet.get_item("GROUND1STATUS")
         item.limits.enabled = True
         item.limits.state = None
