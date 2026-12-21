@@ -262,7 +262,8 @@ export default {
         {
           title: 'Item',
           key: 'item',
-          value: (item) => item.parameters[2],
+          // parameters[2] has brackets escaped for the widgets
+          value: (item) => item.itemName,
           sortable: true,
           minWidth: '100px',
           width: '200px',
@@ -446,6 +447,7 @@ export default {
     newItem(item) {
       return {
         key: item.slice(0, 3).join('__'),
+        itemName: item[2],
         parameters: [item[0], item[1], this.escapeBrackets(item[2])],
         timestamp: this.formatDateTime(new Date(), this.timeZone),
         limitsState: item[3],
@@ -533,6 +535,7 @@ export default {
       }
       let itemInfo = {
         key: itemName,
+        itemName: message.item_name,
         timestamp: this.formatNanoseconds(message.time_nsec, this.timeZone),
         parameters: [
           message.target_name,

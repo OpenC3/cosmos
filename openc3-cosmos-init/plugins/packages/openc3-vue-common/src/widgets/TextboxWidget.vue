@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 
 # Modified by OpenC3, Inc.
-# All changes Copyright 2024, OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
 # All Rights Reserved
 #
 # This file may also be used under the terms of a commercial license
@@ -47,7 +47,7 @@
       v-model="viewDetails"
       :target-name="parameters[0]"
       :packet-name="parameters[1]"
-      :item-name="parameters[2]"
+      :item-name="itemName"
     />
   </div>
 </template>

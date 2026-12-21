@@ -70,7 +70,7 @@
       v-model="viewDetails"
       :target-name="parameters[0]"
       :packet-name="parameters[1]"
-      :item-name="parameters[2]"
+      :item-name="itemName"
     />
   </div>
 </template>
@@ -95,9 +95,7 @@ export default {
   },
   computed: {
     fullName() {
-      return (
-        this.parameters[0] + ' ' + this.parameters[1] + ' ' + this.parameters[2]
-      )
+      return this.parameters[0] + ' ' + this.parameters[1] + ' ' + this.itemName
     },
     aging() {
       return {
