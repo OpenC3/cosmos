@@ -290,6 +290,28 @@ module OpenC3
         expect(config[0][1]['plugin']).to eql 'PLUGIN'
       end
 
+      it "does not run ERB on .js files but does on other files" do
+        s3 = instance_double("Aws::S3::Client")
+        allow(Aws::S3::Client).to receive(:new).and_return(s3)
+        bodies = {}
+        allow(s3).to receive(:put_object) { |**args| bodies[args[:key]] = args[:body] }
+
+        # Bundled JS such as DOMPurify contains ERB-like text in a regex
+        js = 'var r=/<%[\w\W]*|^[\w\W]*%>/g;'
+        Dir.mktmpdir do |dir|
+          FileUtils.mkdir_p(File.join(dir, 'tools', 'DEMO'))
+          File.write(File.join(dir, 'tools', 'DEMO', 'main.js'), js)
+          File.write(File.join(dir, 'tools', 'DEMO', 'index.html'), '<%= tool_name %>')
+
+          model = ToolModel.new(folder_name: 'DEMO', name: 'DEMO', scope: 'DEFAULT', plugin: 'PLUGIN')
+          model.create
+          model.deploy(dir, {})
+        end
+
+        expect(bodies['DEMO/main.js']).to eql js
+        expect(bodies['DEMO/index.html']).to eql 'DEMO'
+      end
+
       it "uploads tool-base's runtime without running it through ERB" do
         # DOMPurify's minified ES build is plain ASCII, so it isn't skipped as
         # binary, and its template-expression regex reads as an ERB tag
