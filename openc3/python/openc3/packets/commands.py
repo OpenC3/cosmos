@@ -13,8 +13,13 @@
 # See https://github.com/OpenC3/cosmos/pull/1953 and https://github.com/OpenC3/cosmos/pull/1963
 
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING
 
 from openc3.utilities.cmd_log import _build_cmd_output_string
+
+
+if TYPE_CHECKING:
+    from openc3.packets.packet import Packet
 
 
 class Commands:
@@ -76,23 +81,36 @@ class Commands:
     def params(self, target_name, packet_name):
         return self.packet(target_name, packet_name).sorted_items
 
-    # Identifies an unknown buffer of data as a defined command and sets the
-    # commands's data to the given buffer. Identifying a command uses the fields
-    # marked as ID_PARAMETER to identify if the buffer passed represents the
-    # command defined. Incorrectly sized buffers are still processed but an
-    # error is logged.
-    #
-    # Note: Subsequent requests for the command (using packet) will return
-    # an uninitialized copy of the command. Thus you must use the return value
-    # of this method.
-    #
-    # Note: this method does not increment received_count and it should be
-    # incremented externally if needed.
-    #
-    # @param (see #identify_tlm!)
-    # @return (see #identify_tlm!)
-    def identify(self, packet_data, target_names=None, subpackets=False):
+    def identify(
+        self,
+        packet_data: bytes,
+        target_names: list[str] | None = None,
+        subpackets: bool = False,
+    ) -> "Packet | None":
+        """Find the command that matches the given data and return a filled copy.
+
+        Identifying a command uses the fields marked as ID_PARAMETER. Packets
+        without ID parameters (catch-alls) are only returned if no packet with ID
+        parameters matches in any of the targets. Incorrectly sized buffers are
+        still processed but an error is logged.
+
+        Subsequent requests for the command (using packet) return an uninitialized
+        copy, so use the return value of this method. This method does not
+        increment received_count.
+
+        Args:
+            packet_data: The binary packet data buffer
+            target_names: Target names to limit the search, or None to search all
+                known targets
+            subpackets: Whether to search only subpackets instead of only
+                normal packets
+
+        Returns:
+            A copy of the identified command with its buffer set to packet_data,
+            or None if no command could be identified
+        """
         identified_packet = None
+        catchall_packet = None
 
         if target_names is None:
             target_names = self.target_names()
@@ -118,8 +136,11 @@ class Commands:
                         if packet.subpacket:
                             continue
                     if packet.identify(packet_data):  # Handles virtual
-                        identified_packet = packet
-                        break
+                        if packet.id_items:
+                            identified_packet = packet
+                            break
+                        if catchall_packet is None:
+                            catchall_packet = packet
             else:
                 # Do a lookup to quickly identify the packet
                 packet = None
@@ -132,25 +153,32 @@ class Commands:
                     else:
                         if target_packet.subpacket:
                             continue
+                    # Catch-all packets can't be used to read the ID values
+                    if not target_packet.id_items:
+                        continue
                     packet = target_packet
                     break
+                if subpackets:
+                    id_values = self.config.cmd_subpacket_id_value_hash.get(target_name, {})
+                else:
+                    id_values = self.config.cmd_id_value_hash.get(target_name, {})
                 if packet:
-                    key = packet.read_id_values(packet_data)
-                    if subpackets:
-                        id_values = self.config.cmd_subpacket_id_value_hash[target_name]
-                    else:
-                        id_values = self.config.cmd_id_value_hash[target_name]
-                    identified_packet = id_values.get(repr(key))
-                    if identified_packet is None:
-                        identified_packet = id_values.get("CATCHALL")
+                    identified_packet = id_values.get(repr(packet.read_id_values(packet_data)))
+                if catchall_packet is None:
+                    catchall_packet = id_values.get("CATCHALL")
 
             if identified_packet is not None:
-                identified_packet = identified_packet.clone()
-                identified_packet.received_time = None
-                identified_packet.stored = False
-                identified_packet.extra = None
-                identified_packet.buffer = packet_data
                 break
+
+        # Only use a catch-all if no packet with ID items matched in any target
+        if identified_packet is None:
+            identified_packet = catchall_packet
+        if identified_packet is not None:
+            identified_packet = identified_packet.clone()
+            identified_packet.received_time = None
+            identified_packet.stored = False
+            identified_packet.extra = None
+            identified_packet.buffer = packet_data
 
         return identified_packet
 

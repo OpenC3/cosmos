@@ -697,6 +697,70 @@ module OpenC3
       end
     end
 
+    describe "identify with catch-all packets" do
+      def build_tlm(*definitions)
+        tf = Tempfile.new('unittest')
+        tf.puts definitions.join("\n")
+        tf.close
+        pc = PacketConfig.new
+        # SYSTEM keeps the target names in the definitions
+        pc.process_file(tf.path, "SYSTEM")
+        tf.unlink
+        Telemetry.new(pc)
+      end
+
+      let(:catchall) { "TELEMETRY tgt1 catch BIG_ENDIAN\n  CATCHALL\n  APPEND_ITEM value 8 UINT" }
+      let(:pkt1) { "TELEMETRY tgt1 pkt1 BIG_ENDIAN\n  APPEND_ID_ITEM id 8 UINT 1" }
+      let(:pkt2) { "TELEMETRY tgt1 pkt2 BIG_ENDIAN\n  APPEND_ID_ITEM id 8 UINT 2" }
+      # Different ID size than pkt1 which triggers unique_id_mode
+      let(:pkt3) { "TELEMETRY tgt1 pkt3 BIG_ENDIAN\n  APPEND_ID_ITEM id 16 UINT 768" }
+
+      it "matches the catch-all last regardless of definition order" do
+        [[catchall, pkt1, pkt2], [pkt1, catchall, pkt2], [pkt1, pkt2, catchall]].each do |definitions|
+          tlm = build_tlm(*definitions)
+          expect(tlm.tlm_unique_id_mode("TGT1")).to be_falsey
+          expect(tlm.identify("\x01\x00", ["TGT1"]).packet_name).to eql "PKT1"
+          expect(tlm.identify("\x02\x00", ["TGT1"]).packet_name).to eql "PKT2"
+          expect(tlm.identify("\x09\x00", ["TGT1"]).packet_name).to eql "CATCH"
+        end
+      end
+
+      it "matches the catch-all last in unique_id_mode" do
+        [[catchall, pkt1, pkt3], [pkt1, catchall, pkt3], [pkt1, pkt3, catchall]].each do |definitions|
+          tlm = build_tlm(*definitions)
+          expect(tlm.tlm_unique_id_mode("TGT1")).to be true
+          expect(tlm.identify("\x01\x00", ["TGT1"]).packet_name).to eql "PKT1"
+          expect(tlm.identify("\x03\x00", ["TGT1"]).packet_name).to eql "PKT3"
+          expect(tlm.identify("\x09\x00", ["TGT1"]).packet_name).to eql "CATCH"
+        end
+      end
+
+      it "matches packets with IDs in later targets before the catch-all" do
+        other = "TELEMETRY tgt2 other BIG_ENDIAN\n  APPEND_ID_ITEM id 8 UINT 5"
+        [[catchall, pkt1, other], [catchall, pkt1, pkt3, other], [catchall, other]].each do |definitions|
+          tlm = build_tlm(*definitions)
+          expect(tlm.identify("\x05\x00", ["TGT1", "TGT2"]).packet_name).to eql "OTHER"
+          expect(tlm.identify("\x09\x00", ["TGT1", "TGT2"]).packet_name).to eql "CATCH"
+        end
+      end
+
+      it "matches catch-all subpackets last" do
+        sub = "TELEMETRY tgt1 sub BIG_ENDIAN\n  SUBPACKET\n  APPEND_ID_ITEM id 8 UINT 1"
+        subcatch = "TELEMETRY tgt1 subcatch BIG_ENDIAN\n  SUBPACKET\n  CATCHALL\n  APPEND_ITEM value 8 UINT"
+        tlm = build_tlm(pkt1, subcatch, sub)
+        expect(tlm.identify("\x01\x00", ["TGT1"], subpackets: true).packet_name).to eql "SUB"
+        expect(tlm.identify("\x09\x00", ["TGT1"], subpackets: true).packet_name).to eql "SUBCATCH"
+        expect(tlm.identify("\x09\x00", ["TGT1"])).to be_nil
+      end
+
+      it "never matches a virtual packet without IDs" do
+        virtual = "TELEMETRY tgt1 virt BIG_ENDIAN\n  VIRTUAL\n  APPEND_ITEM value 8 UINT"
+        [[virtual, pkt1], [virtual, pkt1, pkt3]].each do |definitions|
+          expect(build_tlm(*definitions).identify("\x09\x00", ["TGT1"])).to be_nil
+        end
+      end
+    end
+
     describe "tlm_unique_id_mode" do
       it "returns unique_id_mode for target" do
         expect(@tlm.tlm_unique_id_mode("TGT1")).to be_falsey

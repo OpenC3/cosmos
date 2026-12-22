@@ -669,3 +669,83 @@ class TestTelemetry(unittest.TestCase):
 
         tlm = Telemetry(pc, System)
         self.assertTrue(tlm.tlm_subpacket_unique_id_mode("TGT1"))
+
+
+class TestTelemetryCatchAll(unittest.TestCase):
+    CATCHALL = "TELEMETRY TGT1 CATCH BIG_ENDIAN\n  CATCHALL\n  APPEND_ITEM VALUE 8 UINT\n"
+    PKT1 = "TELEMETRY TGT1 PKT1 BIG_ENDIAN\n  APPEND_ID_ITEM id 8 UINT 1\n"
+    PKT2 = "TELEMETRY TGT1 PKT2 BIG_ENDIAN\n  APPEND_ID_ITEM id 8 UINT 2\n"
+    # Different ID size than PKT1 which triggers unique_id_mode
+    PKT3 = "TELEMETRY TGT1 PKT3 BIG_ENDIAN\n  APPEND_ID_ITEM id 16 UINT 768\n"
+
+    def build(self, *definitions: str) -> Telemetry:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt") as tf:
+            tf.write("".join(definitions))
+            tf.flush()
+            pc = PacketConfig()
+            # SYSTEM keeps the target names in the definitions
+            pc.process_file(tf.name, "SYSTEM")
+        return Telemetry(pc, Mock())
+
+    def assert_identifies(
+        self,
+        tlm: Telemetry,
+        data: bytes,
+        name: str | None,
+        targets: tuple[str, ...] = ("TGT1",),
+        subpackets: bool = False,
+    ) -> None:
+        packet = tlm.identify(data, list(targets), subpackets=subpackets)
+        self.assertEqual(packet.packet_name if packet else None, name)
+
+    def test_matches_the_catchall_last_regardless_of_definition_order(self):
+        for definitions in (
+            (self.CATCHALL, self.PKT1, self.PKT2),
+            (self.PKT1, self.CATCHALL, self.PKT2),
+            (self.PKT1, self.PKT2, self.CATCHALL),
+        ):
+            with self.subTest(definitions=definitions):
+                tlm = self.build(*definitions)
+                self.assertFalse(tlm.tlm_unique_id_mode("TGT1"))
+                self.assert_identifies(tlm, b"\x01\x00", "PKT1")
+                self.assert_identifies(tlm, b"\x02\x00", "PKT2")
+                self.assert_identifies(tlm, b"\x09\x00", "CATCH")
+
+    def test_matches_the_catchall_last_in_unique_id_mode(self):
+        for definitions in (
+            (self.CATCHALL, self.PKT1, self.PKT3),
+            (self.PKT1, self.CATCHALL, self.PKT3),
+            (self.PKT1, self.PKT3, self.CATCHALL),
+        ):
+            with self.subTest(definitions=definitions):
+                tlm = self.build(*definitions)
+                self.assertTrue(tlm.tlm_unique_id_mode("TGT1"))
+                self.assert_identifies(tlm, b"\x01\x00", "PKT1")
+                self.assert_identifies(tlm, b"\x03\x00", "PKT3")
+                self.assert_identifies(tlm, b"\x09\x00", "CATCH")
+
+    def test_matches_packets_with_ids_in_later_targets_before_the_catchall(self):
+        other = "TELEMETRY TGT2 OTHER BIG_ENDIAN\n  APPEND_ID_ITEM id 8 UINT 5\n"
+        for definitions in (
+            (self.CATCHALL, self.PKT1, other),
+            (self.CATCHALL, self.PKT1, self.PKT3, other),
+            (self.CATCHALL, other),
+        ):
+            with self.subTest(definitions=definitions):
+                tlm = self.build(*definitions)
+                self.assert_identifies(tlm, b"\x05\x00", "OTHER", targets=("TGT1", "TGT2"))
+                self.assert_identifies(tlm, b"\x09\x00", "CATCH", targets=("TGT1", "TGT2"))
+
+    def test_matches_catchall_subpackets_last(self):
+        sub = "TELEMETRY TGT1 SUB BIG_ENDIAN\n  SUBPACKET\n  APPEND_ID_ITEM id 8 UINT 1\n"
+        subcatch = "TELEMETRY TGT1 SUBCATCH BIG_ENDIAN\n  SUBPACKET\n  CATCHALL\n  APPEND_ITEM VALUE 8 UINT\n"
+        tlm = self.build(self.PKT1, subcatch, sub)
+        self.assert_identifies(tlm, b"\x01\x00", "SUB", subpackets=True)
+        self.assert_identifies(tlm, b"\x09\x00", "SUBCATCH", subpackets=True)
+        self.assert_identifies(tlm, b"\x09\x00", None)
+
+    def test_never_matches_a_virtual_packet_without_ids(self):
+        virtual = "TELEMETRY TGT1 VIRT BIG_ENDIAN\n  VIRTUAL\n  APPEND_ITEM VALUE 8 UINT\n"
+        for definitions in ((virtual, self.PKT1), (virtual, self.PKT1, self.PKT3)):
+            with self.subTest(definitions=definitions):
+                self.assert_identifies(self.build(*definitions), b"\x09\x00", None)
