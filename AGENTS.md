@@ -6,7 +6,7 @@ Guidance for AI coding agents working in this repository.
 
 OpenC3 COSMOS is an open-source command and control system for embedded systems. It provides a web-based UI for telemetry display, command sending, script execution, logging, and more.
 
-- Docs: https://docs.openc3.com/docs (source in `docs.openc3.com/`, which has its own `CLAUDE.md`)
+- Docs: https://docs.openc3.com/docs (source in `docs.openc3.com/`, which has its own `AGENTS.md`)
 - Example user projects: [cosmos-project](https://github.com/OpenC3/cosmos-project) (Core), [cosmos-enterprise-project](https://github.com/OpenC3/cosmos-enterprise-project) (Enterprise)
 
 ## Architecture
@@ -289,7 +289,7 @@ there has its own `###` heading with:
 - Python and Ruby syntax tabs, a parameter table, and Python and Ruby example tabs
 
 Removed or deprecated methods go in the migration table near the top of the
-file. See `docs.openc3.com/CLAUDE.md` for the docs build and
+file. See `docs.openc3.com/AGENTS.md` for the docs build and
 `check_doc_code_examples.py` for checking the examples.
 
 ### Python docstrings and type hints
