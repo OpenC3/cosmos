@@ -51,25 +51,6 @@ Set `ENTERPRISE=1` for Enterprise features. Enterprise uses Keycloak authenticat
 ./openc3.sh cli help  # CLI: generate plugin/target, validate, load, etc.
 ```
 
-## Ruby (openc3 gem)
-
-```bash
-cd openc3
-bundle install
-bundle exec rake build                       # Compile C extensions (required first time)
-bundle exec rspec spec/path/to/spec.rb:42    # Run a file or a specific line
-```
-
-## Rails APIs
-
-The Rails APIs load the `openc3` gem from `../openc3` as a Bundler path gem, so
-build its C extensions first (`bundle exec rake build` in `openc3/`).
-
-```bash
-cd openc3-cosmos-cmd-tlm-api && bundle install && bundle exec rspec
-cd openc3-cosmos-script-runner-api && bundle install && bundle exec rspec
-```
-
 ## Lockfiles
 
 `Gemfile.lock` (openc3 and both APIs), `uv.lock`, and `pnpm-lock.yaml` are
@@ -84,59 +65,8 @@ just lock                                    # or lock-ruby / lock-uv / lock-pnp
 `lock-ruby` uses the Bundler version from the Docker images (`bundler_version`
 in the root `justfile`).
 
-## Python
-
-```bash
-cd openc3/python
-uv sync                                      # Create venv and install dependencies
-uv run pytest test/path/to/test.py           # Run a test file
-just verify-changed                          # Format, lint, and test changed files
-just verify                                  # Format, lint, and test everything
-```
-
-Run `just` to list all recipes. Always invoke tools via `uv run` rather than activating the venv.
-
-## Frontend
-
-```bash
-cd openc3-cosmos-init/plugins
-pnpm install
-pnpm build:common                            # Build shared packages first
-cd packages/<package-name> && pnpm lint      # Lint one package (--fix to auto-fix)
-```
-
-## Playwright E2E
-
-```bash
-cd playwright
-pnpm install
-./playwright.sh install-playwright
-./playwright.sh build-plugin                 # Required before running tests
-pnpm test:parallel                           # *.p.spec.ts
-pnpm test:serial                             # *.s.spec.ts
-pnpm playwright test ./tests/command-sender.p.spec.ts --project=chromium
-pnpm test:enterprise                         # Enterprise suite
-PWDEBUG=1 pnpm test:parallel --headed        # Debug mode
-```
-
 # Code Style
 
-- **Ruby**: RuboCop, configured in `.rubocop.yml`.
-- **Ruby checks**: RuboCop must pass for any Ruby code you write, specs included, before you commit. Run it from the repo root on the files you touched:
-  ```bash
-  just lint-ruby <files>
-  ```
-  New files must pass with no offenses. In existing files, no line you added or changed may produce an offense. Offenses that were already there on lines you didn't touch don't block your change. `just lint-ruby-fix <files>` applies the safe corrections.
-- **Python**: Ruff for lint and format, configured in `openc3/python/pyproject.toml`. Minimum supported Python is 3.10 (ruff `target-version = "py310"`), so don't use syntax newer than that. Commit `uv.lock` with any dependency change.
-- **Python checks**: All three of these must pass for any Python code you write, before you commit. Run them from `openc3/python` on the files you touched (paths relative to `openc3/python`):
-  ```bash
-  uv run ruff format --check <files>
-  uv run ruff check <files>
-  uv run ty check <files>
-  ```
-  A ty diagnostic in your code is a failure. CI runs ty as advisory, but that doesn't relax this rule. New files must pass all three with no errors. In existing files, no line you added or changed may produce an error. Errors that were already there on lines you didn't touch don't block your change.
-- **JavaScript/Vue**: ESLint 9 + Prettier, configured in `openc3-cosmos-init/plugins/eslint.config.mjs`. After editing Vue/JS files, always run `pnpm lint` in the package. CI runs `pnpm lint --max-warnings 0`, so any warning fails the build.
-- **Vue API style**: New Vue files must use the Composition API (`<script setup>`), not the Options API. Share logic through composables (`useXxx` functions), not mixins. Existing Options API files can stay as they are for small edits.
 - **Comments**: Write a new comment only to give a *why* the code can't show: a non-obvious choice, a constraint, or a gotcha that someone would otherwise undo. Keep it short. The code itself shows the *how*, so if it needs explaining, rename or restructure it first. Most changes need no new comments. This doesn't cover API docs (docstrings, YARD), linter and type-checker directives, license headers, or comments that document settings for users (`.env`, `compose.yaml`, generator templates). Comments already in a file can stay as they are.
 - **Shell `case` statements**: Every `case` in sh, bash, or zsh code (`openc3.sh`, `_openc3`, `openc3/bin/*install`, `scripts/`) needs a default `*)` branch. If nothing should happen, write `*) ;;` with a comment saying why. Without a default, an unexpected value passes through silently.
 
@@ -145,8 +75,6 @@ PWDEBUG=1 pnpm test:parallel --headed        # Debug mode
 - **Bug fixes need a regression test.** Add a test that fails without the fix
   and passes with it, in the same PR. Confirm it fails by running it against
   the unfixed code.
-- **Test both languages.** If the fix lands in both Ruby and Python, add the
-  test to both the spec and the pytest file.
 - **Say when you can't.** If a bug can't be reproduced in a unit test (for
   example, it needs multiple real shards, real timing, or a live service), say
   so and explain why in the PR description. Don't skip it silently.
@@ -260,27 +188,6 @@ in the other and change it too, including its tests:
 - Some Ruby areas have no Python equivalent (`operators/`, `migrations/`,
   `core_ext/`, `win32/`); a missing match there is expected. If you can't find
   an equivalent elsewhere, say so instead of skipping it silently.
-
-# Python docstrings and type hints
-
-Every Python function or method you add or change under `openc3/python/openc3`
-gets a Google-style docstring and full type hints, in any package. The docstring
-opens with a one-line summary, then `Args:`, `Returns:`, and `Raises:` for each
-that applies. The same change that edits a method's parameters, return value, or
-behavior updates its docstring and annotations. Ruff's `D` and `ANN` rules
-enforce this only for the packages listed in `per-file-ignores` in
-`openc3/python/pyproject.toml` (currently `openc3/api` and `openc3/script`), so
-elsewhere you are the check. When you convert a whole package, add it there.
-Ruff can't check that they're accurate, so:
-
-- Make return types truthful: read what the method returns (often a model
-  method) and use `Any` when the shape varies, rather than a guess. COSMOS
-  Enterprise's MCP server builds tool schemas from `openc3.script` signatures,
-  so a wrong type breaks MCP clients, not just type checkers.
-- Type `RAW`/`CONVERTED`/`FORMATTED` parameters with `ValueType` or
-  `OverrideValueType` from `openc3/python/openc3/api/api_types.py`.
-- Follow the existing modules (e.g. `openc3/python/openc3/api/tlm_api.py`) for
-  calling styles, `Deprecated: use x.` notes, and `scope: str = OPENC3_SCOPE`.
 
 # Release Notes
 
