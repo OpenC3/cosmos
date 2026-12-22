@@ -40,17 +40,38 @@ module OpenC3
       end
     end
 
-    # @return [Array<Hash>] All the Key, Values stored under the name key
-    def self.all
-      super(PRIMARY_KEY)
+    # Overrides Model.get_model because get already returns a model, not a Hash
+    # @return [TimelineModel|nil] Model object or nil if name not found
+    def self.get_model(name:, scope:)
+      get(name: name, scope: scope)
     end
 
-    # @return [Array<String>] All the names stored under the name key
-    def self.names
-      super(PRIMARY_KEY)
+    # All scopes share one Redis hash, so the scope is part of each field name.
+    # @param scope [String, nil] Scope to return, or nil for every scope
+    # @return [Hash<String, Hash>] Timelines keyed by timeline name, or by the
+    #   full "SCOPE__TIMELINE__NAME" field name if scope is nil
+    def self.all(scope: nil)
+      timelines = super(PRIMARY_KEY)
+      return timelines unless scope
+
+      prefix = "#{scope}#{KEY}"
+      timelines.select { |field, _| field.start_with?(prefix) }
+               .transform_keys { |field| field.delete_prefix(prefix) }
     end
 
-    # Remove the sorted set.
+    # @param scope [String, nil] Scope to return, or nil for every scope
+    # @return [Array<String>] Timeline names, or the full "SCOPE__TIMELINE__NAME"
+    #   field names if scope is nil
+    def self.names(scope: nil)
+      fields = super(PRIMARY_KEY)
+      return fields unless scope
+
+      prefix = "#{scope}#{KEY}"
+      fields.select { |field| field.start_with?(prefix) }
+            .map { |field| field.delete_prefix(prefix) }
+    end
+
+    # Deletes the timeline and its activities.
     def self.delete(name:, scope:, force: false)
       key = "#{scope}__#{PRIMARY_KEY}__#{name}"
       z = Store.zcard(key)
@@ -65,11 +86,13 @@ module OpenC3
       return name
     end
 
+    # @param name [String, nil] Timeline name, or nil to use the name in the JSON
     # @return [TimelineModel] Model generated from the passed JSON
-    def self.from_json(json, name:, scope:)
+    def self.from_json(json, scope:, name: nil)
       json = JSON.parse(json, allow_nan: true, create_additions: true) if String === json
       raise "json data is nil" if json.nil?
-      self.new(**json.transform_keys(&:to_sym), name: name, scope: scope)
+      json = json.transform_keys(&:to_sym)
+      self.new(**json, name: name || json[:name], scope: scope)
     end
 
     def initialize(name:, scope:, updated_at: nil, color: nil, shard: 0, execute: true)
@@ -129,7 +152,6 @@ module OpenC3
 
     def deploy
       topics = ["#{@scope}__#{PRIMARY_KEY}"]
-      # Timeline Microservice
       microservice = MicroserviceModel.new(
         name: @name,
         folder_name: nil,

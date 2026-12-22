@@ -18,22 +18,12 @@ require 'openc3/topics/timeline_topic'
 
 module OpenC3
   module Api
-    # NOTE: These methods are intentionally NOT added to WHITELIST. Their signatures
-    # match openc3/lib/openc3/script/calendar.rb (no manual:/token: kwargs), so they
-    # cannot be dispatched via JSON-RPC (which auto-injects manual/token from headers).
-    # The script-side calendar methods reach the server through the timeline/activity
-    # HTTP controllers, which call these helpers after performing their own
-    # authorization.
+    # Not in WHITELIST because JSON-RPC injects manual: and token:, which these methods
+    # don't accept. They don't authorize; the timeline/activity controllers do that first.
 
     # Returns an array of all timelines for the given scope.
     def list_timelines(scope: $openc3_scope)
-      ret = []
-      TimelineModel.all.each do |timeline, value|
-        if scope == timeline.split('__')[0]
-          ret << value
-        end
-      end
-      ret
+      TimelineModel.all(scope: scope).values
     end
 
     # Creates a new timeline and deploys its microservice.

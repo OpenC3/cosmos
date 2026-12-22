@@ -35,12 +35,8 @@ __all__ = [
 ]
 
 
-# NOTE: These methods are intentionally NOT added to WHITELIST. Their signatures
-# match openc3/lib/openc3/script/calendar.rb (no manual/token kwargs), so they
-# cannot be dispatched via JSON-RPC (which auto-injects manual/token from
-# headers). The script-side calendar methods reach the server through the
-# timeline/activity HTTP controllers, which call these helpers after performing
-# their own authorization.
+# Not in WHITELIST because JSON-RPC injects manual and token, which these functions
+# don't accept. They don't authorize; the timeline/activity controllers do that first.
 
 
 def list_timelines(scope: str = OPENC3_SCOPE) -> list[dict[str, Any]]:
@@ -52,11 +48,7 @@ def list_timelines(scope: str = OPENC3_SCOPE) -> list[dict[str, Any]]:
     Returns:
         One dict per timeline.
     """
-    ret = []
-    for timeline, value in TimelineModel.all().items():
-        if scope == timeline.split("__")[0]:
-            ret.append(value)
-    return ret
+    return list(TimelineModel.all(scope=scope).values())
 
 
 def create_timeline(name: str, color: str | None = None, scope: str = OPENC3_SCOPE) -> dict[str, Any]:
@@ -346,13 +338,20 @@ def commit_timeline_activity(
 _EPOCH_INT_RE = re.compile(r"\A-?\d+\Z")
 
 
-def _cal_to_epoch(value: Any):
-    """Convert a value to an epoch integer.
+def _cal_to_epoch(value: Any) -> int:
+    """Convert a value to epoch seconds.
 
-    Accepts int/float (treated as already-epoch), integer strings, and
-    ISO-style date/time strings or datetime/date objects.
+    Args:
+        value: Epoch seconds as a number or integer string, an ISO 8601 string,
+            or a datetime/date object. Naive times are treated as UTC.
+
+    Returns:
+        The time in epoch seconds.
+
+    Raises:
+        ValueError: If value is a string in any other format.
     """
-    # bool is a subclass of int in Python; treat it as int
+    # bool is a subclass of int, so the int check below would return True, not 1
     if isinstance(value, bool):
         return int(value)
     if isinstance(value, int):

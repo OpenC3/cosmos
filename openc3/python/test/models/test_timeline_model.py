@@ -35,8 +35,6 @@ class TestTimelineModel(unittest.TestCase):
             data={"test": "test"},
         )
 
-    # --- Construction & validation ---------------------------------------
-
     def test_init_requires_name_and_scope(self):
         with self.assertRaises(TimelineInputError):
             TimelineModel(name=None, scope="DEFAULT")
@@ -66,8 +64,6 @@ class TestTimelineModel(unittest.TestCase):
         model.execute = "true"
         self.assertTrue(model.execute)
 
-    # --- Lookups ---------------------------------------------------------
-
     def test_get_returns_none_when_missing(self):
         self.assertIsNone(TimelineModel.get(name="missing", scope="DEFAULT"))
 
@@ -92,7 +88,35 @@ class TestTimelineModel(unittest.TestCase):
         self.assertIn("DEFAULT__TIMELINE__foo", names)
         self.assertIn("OTHER__TIMELINE__bar", names)
 
-    # --- Delete ----------------------------------------------------------
+    def _create_scoped_timelines(self):
+        TimelineModel(name="foo", scope="DEFAULT", color="#FF0000").create()
+        TimelineModel(name="bar", scope="DEFAULT", color="#00FF00").create()
+        TimelineModel(name="foo", scope="OTHER", color="#FF0000").create()
+
+    def test_all_with_scope_returns_only_that_scope_keyed_by_name(self):
+        self._create_scoped_timelines()
+        all_models = TimelineModel.all(scope="DEFAULT")
+        self.assertCountEqual(all_models.keys(), ["foo", "bar"])
+        self.assertEqual(all_models["foo"]["scope"], "DEFAULT")
+
+    def test_names_with_scope_returns_only_that_scope(self):
+        self._create_scoped_timelines()
+        self.assertEqual(TimelineModel.names(scope="DEFAULT"), ["bar", "foo"])
+
+    def test_from_json_reads_name_from_json_when_not_given(self):
+        json_data = {"name": "foo", "color": "#FF0000", "execute": True, "shard": 0, "scope": "DEFAULT"}
+        # Positional scope, the way the base Model.get_model calls it
+        model = TimelineModel.from_json(json_data, "DEFAULT")
+        self.assertEqual(model.timeline_name, "foo")
+        self.assertEqual(model.scope, "DEFAULT")
+
+    def test_get_model_returns_a_model_or_none(self):
+        self._create_scoped_timelines()
+        model = TimelineModel.get_model(name="foo", scope="DEFAULT")
+        assert isinstance(model, TimelineModel)
+        self.assertEqual(model.timeline_name, "foo")
+        self.assertEqual(model.scope, "DEFAULT")
+        self.assertIsNone(TimelineModel.get_model(name="missing", scope="DEFAULT"))
 
     def test_delete_empty_timeline(self):
         TimelineModel(name="foo", scope="DEFAULT").create()
@@ -112,8 +136,6 @@ class TestTimelineModel(unittest.TestCase):
         ret = TimelineModel.delete(name="foo", scope="DEFAULT", force=True)
         self.assertEqual(ret, "foo")
 
-    # --- Serialization ---------------------------------------------------
-
     def test_as_json_round_trip_via_from_json(self):
         TimelineModel(name="foo", scope="DEFAULT", color="#FF00FF").create()
         loaded = TimelineModel.get(name="foo", scope="DEFAULT")
@@ -125,7 +147,6 @@ class TestTimelineModel(unittest.TestCase):
         self.assertEqual(as_json["shard"], 0)
 
     def test_from_json_uses_caller_supplied_name_and_scope(self):
-        # Even if json carries different name/scope, caller args win.
         json_data = {
             "name": "bogus",
             "scope": "BOGUS",
@@ -141,8 +162,6 @@ class TestTimelineModel(unittest.TestCase):
     def test_from_json_raises_on_none(self):
         with self.assertRaises(RuntimeError):
             TimelineModel.from_json(None, name="x", scope="x")
-
-    # --- Notify / deploy / undeploy --------------------------------------
 
     def test_notify_writes_to_topic(self):
         from openc3.topics.timeline_topic import TimelineTopic
@@ -195,8 +214,6 @@ class TestTimelineModel(unittest.TestCase):
             self.assertIsNone(MicroserviceModel.get(name="DEFAULT__TIMELINE__foo", scope="DEFAULT"))
 
     def test_undeploy_is_noop_when_no_microservice(self):
-        # No deploy() was called — undeploy should silently do nothing
-        # (notify is only fired when an existing microservice was found).
         model = TimelineModel(name="foo", scope="DEFAULT")
         model.create()
         with patch.object(TimelineModel, "notify") as mock_notify:
