@@ -9,13 +9,19 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import itertools
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import *
 
 from openc3.interfaces.protocols.fixed_protocol import FixedProtocol
 from openc3.interfaces.stream_interface import StreamInterface
+from openc3.packets.commands import Commands
+from openc3.packets.packet_config import PacketConfig
+from openc3.packets.telemetry import Telemetry
 from openc3.streams.stream import Stream
+from openc3.system.system import System
 from test.test_helper import *
 
 
@@ -354,3 +360,50 @@ class TestFixedProtocol(unittest.TestCase):
     def test_accepts_hex_string_for_min_id_size(self):
         self.interface.add_protocol(FixedProtocol, ["0x4"], "READ_WRITE")
         self.assertEqual(self.interface.read_protocols[0].min_id_size, 4)
+
+
+class TestFixedProtocolCatchAll(unittest.TestCase):
+    def build_config(self, keyword: str, catch_first: bool, mixed: bool) -> PacketConfig:
+        if keyword == "TELEMETRY":
+            item = "APPEND_ITEM VALUE 8 UINT"
+            id_item = "APPEND_ID_ITEM ID {0} UINT {1}"
+        else:
+            item = "APPEND_PARAMETER VALUE 8 UINT 0 255 0"
+            id_item = "APPEND_ID_PARAMETER ID {0} UINT {1} {1} {1}"
+        catchall = f"{keyword} TEST CATCH BIG_ENDIAN\n  CATCHALL\n  {item}\n"
+        packets = [f"{keyword} TEST PKT1 BIG_ENDIAN\n  {id_item.format(8, 1)}\n  {item}\n"]
+        if mixed:
+            # A different ID size triggers unique_id_mode
+            packets.append(f"{keyword} TEST PKT2 BIG_ENDIAN\n  {id_item.format(16, 0x0200)}\n")
+        packets.insert(0 if catch_first else len(packets), catchall)
+        packets.append(f"{keyword} OTHER PKT3 BIG_ENDIAN\n  {id_item.format(8, 3)}\n  {item}\n")
+        pc = PacketConfig()
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt") as tf:
+            tf.write("".join(packets))
+            tf.flush()
+            # SYSTEM keeps the target names in the definitions
+            pc.process_file(tf.name, "SYSTEM")
+        return pc
+
+    def identify(self, data: bytes, telemetry: bool) -> tuple[str | None, bytes]:
+        protocol = FixedProtocol(1)
+        protocol.interface = Mock(tlm_target_names=["TEST", "OTHER"], cmd_target_names=["TEST", "OTHER"])
+        protocol.telemetry = telemetry
+        protocol.data = data
+        packet_data, _extra = protocol.identify_and_finish_packet()
+        return protocol.packet_name, packet_data
+
+    def test_matches_the_catchall_last(self):
+        for catch_first, mixed in itertools.product((True, False), repeat=2):
+            tlm = Telemetry(self.build_config("TELEMETRY", catch_first, mixed), Mock())
+            cmd = Commands(self.build_config("COMMAND", catch_first, mixed), Mock())
+            with patch.object(System, "instance_obj", Mock(telemetry=tlm, commands=cmd)):
+                for telemetry in (True, False):
+                    with self.subTest(catch_first=catch_first, mixed=mixed, telemetry=telemetry):
+                        self.assertEqual(self.identify(b"\x01\x05", telemetry), ("PKT1", b"\x01\x05"))
+                        if mixed:
+                            self.assertEqual(self.identify(b"\x02\x00", telemetry), ("PKT2", b"\x02\x00"))
+                        # In a later target than the catch-all
+                        self.assertEqual(self.identify(b"\x03\x05", telemetry), ("PKT3", b"\x03\x05"))
+                        # CATCH is only 1 byte long
+                        self.assertEqual(self.identify(b"\x09\x05", telemetry), ("CATCH", b"\x09"))

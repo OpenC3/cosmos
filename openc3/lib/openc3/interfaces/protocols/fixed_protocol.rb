@@ -71,6 +71,7 @@ module OpenC3
     def identify_and_finish_packet
       packet_data = nil
       identified_packet = nil
+      catchall_packet = nil
 
       if @telemetry
         target_names = @interface.tlm_target_names
@@ -96,7 +97,12 @@ module OpenC3
 
         if unique_id_mode
           target_packets.each do |_packet_name, packet|
-            if not packet.subpacket and packet.identify?(@data[@discard_leading_bytes..-1]) # identify? handles virtual
+            next if packet.subpacket
+            next unless packet.identify?(@data[@discard_leading_bytes..-1]) # identify? handles virtual
+
+            if packet.id_items.empty?
+              catchall_packet ||= packet
+            else
               identified_packet = packet
               break
             end
@@ -108,49 +114,52 @@ module OpenC3
             target_packets.each do |_packet_name, target_packet|
               next if target_packet.virtual
               next if target_packet.subpacket
+              # Catch-all packets can't be used to read the ID values
+              next if target_packet.id_items.empty?
+
               packet = target_packet
               break
             end
-            if packet
-              key = packet.read_id_values(@data[@discard_leading_bytes..-1])
-              if @telemetry
-                hash = System.telemetry.config.tlm_id_value_hash[target_name]
-              else
-                hash = System.commands.config.cmd_id_value_hash[target_name]
-              end
-              identified_packet = hash[key]
-              identified_packet = hash['CATCHALL'.freeze] unless identified_packet
+            if @telemetry
+              hash = System.telemetry.config.tlm_id_value_hash[target_name]
+            else
+              hash = System.commands.config.cmd_id_value_hash[target_name]
+            end
+            if hash
+              identified_packet = hash[packet.read_id_values(@data[@discard_leading_bytes..-1])] if packet
+              catchall_packet ||= hash['CATCHALL'.freeze]
             end
           end
         end
 
-        if identified_packet
-          if identified_packet.defined_length + @discard_leading_bytes > @data.length
-            # Check if need more data to finish packet
-            return :STOP
-          end
-
-          # Set some variables so we can update the packet in
-          # read_packet
-          @received_time = Time.now.sys
-          @target_name = identified_packet.target_name
-          @packet_name = identified_packet.packet_name
-
-          # Get the data from this packet
-          # Previous implementation looked like the following:
-          #   packet_data = @data.slice!(0, identified_packet.defined_length + @discard_leading_bytes)
-          # But slice! is 6x slower at small packets (1024)
-          # and 1000x slower at large packets (1Mb)
-          # Run test/benchmarks/string_mod_benchmark.rb for details
-
-          # Triple dot range because it's effectively a length calculation and we start with 0
-          packet_data = @data[0...(identified_packet.defined_length + @discard_leading_bytes)]
-          @data = @data[(identified_packet.defined_length + @discard_leading_bytes)..-1]
-          break
-        end
+        break if identified_packet
       end
 
-      unless identified_packet
+      # Only use a catch-all if no packet with ID items matched in any target
+      identified_packet ||= catchall_packet
+      if identified_packet
+        if identified_packet.defined_length + @discard_leading_bytes > @data.length
+          # Check if need more data to finish packet
+          return :STOP
+        end
+
+        # Set some variables so we can update the packet in
+        # read_packet
+        @received_time = Time.now.sys
+        @target_name = identified_packet.target_name
+        @packet_name = identified_packet.packet_name
+
+        # Get the data from this packet
+        # Previous implementation looked like the following:
+        #   packet_data = @data.slice!(0, identified_packet.defined_length + @discard_leading_bytes)
+        # But slice! is 6x slower at small packets (1024)
+        # and 1000x slower at large packets (1Mb)
+        # Run test/benchmarks/string_mod_benchmark.rb for details
+
+        # Triple dot range because it's effectively a length calculation and we start with 0
+        packet_data = @data[0...(identified_packet.defined_length + @discard_leading_bytes)]
+        @data = @data[(identified_packet.defined_length + @discard_leading_bytes)..-1]
+      else
         raise "Unknown data received by FixedProtocol" if @unknown_raise
 
         # Unknown packet? Just return all the current data
