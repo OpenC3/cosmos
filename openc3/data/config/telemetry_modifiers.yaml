@@ -2,7 +2,7 @@
 ITEM:
   modifiers:
     <%= MetaConfigParser.load('item_modifiers.yaml').to_meta_config_yaml(4) %>
-  summary: Defines a telemetry item in the current telemetry packet
+  summary: Defines a telemetry item in the current telemetry packet with its absolute position in the packet by bit offset.
   example: |
     ITEM PKTID 112 16 UINT "Packet ID"
     ITEM DATA 0 0 DERIVED "Derived data"
@@ -21,7 +21,7 @@ ITEM:
 APPEND_ITEM:
   modifiers:
     <%= MetaConfigParser.load('item_modifiers.yaml').to_meta_config_yaml(4) %>
-  summary: Defines a telemetry item in the current telemetry packet
+  summary: Defines a telemetry item in the current telemetry packet as the next item in the packet after the last defined item. The bit offset is automatically calculated.
   example: APPEND_ITEM PKTID 16 UINT "Packet ID"
   parameters:
     - name: Name
@@ -32,10 +32,13 @@ APPEND_ITEM:
 ID_ITEM:
   modifiers:
     <%= MetaConfigParser.load('item_modifiers.yaml').to_meta_config_yaml(4) %>
-  summary: Defines a telemetry item in the current telemetry packet.
-    Note, packets defined without one or more ID_ITEMs are "catch-all" packets which
-    will match all incoming data. Normally this is the job of the UNKNOWN packet.
-    A warning will be generated for packets without ID_ITEMs unless the CATCHALL keyword is used.
+  summary: Defines a telemetry item in the current telemetry packet with its absolute position in the packet by bit offset.
+    Packets without one or more ID_ITEMs are "catch-all" packets which will match all incoming data that does not match
+    any other defined packet. If all packets have an ID_ITEM, then the UNKNOWN packet will be used to handle any
+    unmatched data. A warning will be generated when packets without ID_ITEMs are processed unless the CATCHALL keyword
+    is used. A packet that is never expected to be received from the target should have an ID_ITEM defined with a value
+    that the target will never send so that it does not get used as a catch-all.
+    See the [metadata guide](/docs/guides/metadata) for more information.
   example: ID_ITEM PKTID 112 16 UINT 1 "Packet ID which must be 1"
   parameters:
     - name: Name
@@ -51,7 +54,13 @@ ID_ITEM:
 APPEND_ID_ITEM:
   modifiers:
     <%= MetaConfigParser.load('item_modifiers.yaml').to_meta_config_yaml(4) %>
-  summary: Defines a telemetry item in the current telemetry packet
+  summary: Defines a telemetry item in the current telemetry packet as the next item in the packet after the last defined item. The bit offset is automatically calculated.
+    Packets without one or more ID_ITEMs are "catch-all" packets which will match all incoming data that does not match
+    any other defined packet. If all packets have an ID_ITEM, then the UNKNOWN packet will be used to handle any
+    unmatched data. A warning will be generated when packets without ID_ITEMs are processed unless the CATCHALL keyword
+    is used. A packet that is never expected to be received from the target should have an ID_ITEM defined with a value
+    that the target will never send so that it does not get used as a catch-all.
+    See the [metadata guide](/docs/guides/metadata) for more information.
   example: APPEND_ID_ITEM PKTID 16 UINT 1 "Packet ID which must be 1"
   parameters:
     - name: Name
@@ -62,7 +71,7 @@ APPEND_ID_ITEM:
 ARRAY_ITEM:
   modifiers:
     <%= MetaConfigParser.load('item_modifiers.yaml').to_meta_config_yaml(4) %>
-  summary: Defines a telemetry item in the current telemetry packet that is an array
+  summary: Defines a telemetry item in the current telemetry packet that is an array with its absolute position in the packet by bit offset.
   example: ARRAY_ITEM ARRAY 64 32 FLOAT 320 "Array of 10 floats"
   parameters:
     - name: Name
@@ -79,7 +88,7 @@ ARRAY_ITEM:
 APPEND_ARRAY_ITEM:
   modifiers:
     <%= MetaConfigParser.load('item_modifiers.yaml').to_meta_config_yaml(4) %>
-  summary: Defines a telemetry item in the current telemetry packet that is an array
+  summary: Defines a telemetry item in the current telemetry packet that is an array as the next item in the packet after the last defined item. The bit offset is automatically calculated.
   example: APPEND_ARRAY_ITEM ARRAY 32 FLOAT 320 "Array of 10 floats"
   parameters:
     - name: Name
@@ -90,7 +99,7 @@ APPEND_ARRAY_ITEM:
 STRUCTURE:
   modifiers:
     <%= MetaConfigParser.load('item_modifiers.yaml').to_meta_config_yaml(4) %>
-  summary: Adds and flattens a structure (generally a virtual packet) into the current packet. The specific named item is BLOCK type and hidden.
+  summary: Adds and flattens a structure (generally a virtual packet) into the current packet with an absolute position in the packet by bit offset. The specific named item is BLOCK type and hidden.
   since: 6.10.0
   parameters:
     - name: Name
@@ -125,7 +134,7 @@ STRUCTURE:
 APPEND_STRUCTURE:
   modifiers:
     <%= MetaConfigParser.load('item_modifiers.yaml').to_meta_config_yaml(4) %>
-  summary: Adds and flattens a structure (generally a virtual packet) into the current packet. The specific named item is BLOCK type and hidden.
+  summary: Adds and flattens a structure (generally a virtual packet) into the current packet as the next item in the packet after the last defined item. The bit offset is automatically calculated. The specific named item is BLOCK type and hidden.
   since: 6.10.0
   parameters:
     - name: Name
