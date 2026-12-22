@@ -547,18 +547,7 @@ module OpenC3
       tf.puts "            <xtce:ParameterRefEntry parameterRef=\"CMD_OPCODE\"/>"
       tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_UNSIGNED\"/>"
       tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_SIGNED\"/>"
-      tf.puts "            <xtce:ArrayArgumentRefEntry argumentRef=\"CMD_ARRAY\">"
-      tf.puts "              <xtce:DimensionList>"
-      tf.puts "                <xtce:Dimension>"
-      tf.puts "                  <xtce:StartingIndex>"
-      tf.puts "                    <xtce:FixedValue>0</xtce:FixedValue>"
-      tf.puts "                  </xtce:StartingIndex>"
-      tf.puts "                  <xtce:EndingIndex>"
-      tf.puts "                    <xtce:FixedValue>9</xtce:FixedValue>"
-      tf.puts "                  </xtce:EndingIndex>"
-      tf.puts "                </xtce:Dimension>"
-      tf.puts "              </xtce:DimensionList>"
-      tf.puts "            </xtce:ArrayArgumentRefEntry>"
+      tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_ARRAY\"/>"
       tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_FLOAT\"/>"
       tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_DOUBLE\"/>"
       tf.puts "            <xtce:ArgumentRefEntry argumentRef=\"CMD_STRING\"/>"
@@ -1028,22 +1017,36 @@ module OpenC3
         FileUtils.rm_rf File.join(spec_install, "TGT1")
       end
 
-      it "generates XTCE that validates against the OMG XTCE 1.2 schema" do
-        tf = Tempfile.new('unittest')
-        # Include an array argument to exercise ArrayArgumentRefEntry, which the
-        # XTCE 1.2 schema requires to use argumentRef (not parameterRef).
-        cmd = "COMMAND TGT1 CMDPKT LITTLE_ENDIAN \"Command\"\n"\
-              "  ID_PARAMETER OPCODE 0 16 UINT 0 0 0 \"Opcode\"\n"\
-              "  ARRAY_PARAMETER CMD_ARRAY 16 64 FLOAT 640 \"Array of 10 64bit floats\"\n"
-        tf.puts cmd
-        tf.close
-        @pc.process_file(tf.path, "TGT1")
-        spec_install = File.join("..", "..", "install")
-        @pc.to_xtce(spec_install, "PACKET_TIME")
-        xml_path = File.join(spec_install, "TGT1", "cmd_tlm", "tgt1.xtce")
-        assert_xtce_schema_valid(xml_path)
-        tf.unlink
-        FileUtils.rm_rf File.join(spec_install, "TGT1")
+      it "uses type dimensions for whole fixed-size command arrays" do
+        Tempfile.create('command-arrays') do |file|
+          file.write(<<~COSMOS)
+            COMMAND TGT1 RECORD BIG_ENDIAN
+              APPEND_ARRAY_PARAMETER SAMPLES 16 UINT 64
+              APPEND_PARAMETER MARKER 8 UINT 0 255 90
+            COMMAND TGT1 VARIABLE BIG_ENDIAN
+              APPEND_PARAMETER COUNT 8 UINT 0 255 1
+              APPEND_ARRAY_PARAMETER VALUES 16 UINT 0
+                VARIABLE_BIT_SIZE COUNT 16
+          COSMOS
+          file.flush
+          @pc.process_file(file.path, 'TGT1')
+        end
+        Dir.mktmpdir do |dir|
+          @pc.to_xtce(dir, nil)
+          xml_path = File.join(dir, 'TGT1', 'cmd_tlm', 'tgt1.xtce')
+          assert_xtce_schema_valid(xml_path)
+          doc = Nokogiri::XML(File.read(xml_path))
+          expect(doc.at_xpath("//xtce:ArgumentRefEntry[@argumentRef='SAMPLES']")).not_to be_nil
+          expect(doc.at_xpath("//xtce:ArrayArgumentRefEntry[@argumentRef='SAMPLES']")).to be_nil
+          expect(doc.at_xpath("//xtce:ArrayArgumentRefEntry[@argumentRef='VALUES']//xtce:EndingIndex/xtce:DynamicValue")).not_to be_nil
+
+          imported = PacketConfig.new
+          imported.process_file(xml_path, 'TGT1')
+          command = imported.commands.fetch('TGT1').fetch('RECORD')
+          command.restore_defaults
+          command.write('SAMPLES', [1, 513, 65535, 0])
+          expect(command.buffer.unpack1('H*')).to eq('00010201ffff00005a')
+        end
       end
 
       it "rejects ArrayArgumentRefEntry using parameterRef against the XTCE 1.2 schema" do

@@ -823,8 +823,15 @@ class XtceConverter:
                 continue
 
             reference = self._entry_reference(item)[1]
-            # Handle arrays
-            if item.array_size is not None:
+            # A whole fixed command array can use the dimensions on its argument type.
+            fixed_command_array = (
+                type_name == "Argument"
+                and item.array_size is not None
+                and item.array_size > 0
+                and item.bit_size > 0
+                and not item.variable_bit_size
+            )
+            if item.array_size is not None and not fixed_command_array:
                 # XTCE 1.2 gives Array{Argument,Parameter}RefEntry a dedicated
                 # argumentRef / parameterRef attribute, so derive it from the type.
                 array_ref = etree.SubElement(
