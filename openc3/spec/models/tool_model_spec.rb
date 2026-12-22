@@ -289,6 +289,12 @@ module OpenC3
         expect(config[0][1]['name']).to eql name
         expect(config[0][1]['plugin']).to eql 'PLUGIN'
       end
+
+      it "raises if the tool folder contains no files in the gem" do
+        model = ToolModel.new(folder_name: "NOFILES", name: "NOFILES", scope: "DEFAULT", plugin: 'PLUGIN')
+        model.create
+        expect { model.deploy(File.join(SPEC_DIR, "install"), {}) }.to raise_error(/no files under tools\/NOFILES/)
+      end
     end
 
     describe "undeploy" do
