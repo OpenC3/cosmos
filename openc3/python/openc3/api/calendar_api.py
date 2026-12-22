@@ -39,15 +39,18 @@ __all__ = [
 # don't accept. They don't authorize; the timeline/activity controllers do that first.
 
 
-def list_timelines(scope: str = OPENC3_SCOPE) -> list[dict[str, Any]]:
+def list_timelines(scope: str | None = OPENC3_SCOPE) -> list[dict[str, Any]]:
     """Return all timelines in a scope.
 
     Args:
         scope: COSMOS scope.
 
     Returns:
-        One dict per timeline.
+        One dict per timeline. Empty if scope is None.
     """
+    # TimelineModel.all treats None as every scope
+    if scope is None:
+        return []
     return list(TimelineModel.all(scope=scope).values())
 
 

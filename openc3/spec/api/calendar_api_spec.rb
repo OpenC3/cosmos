@@ -57,6 +57,11 @@ module OpenC3
         names = result.map { |t| t['name'] }.sort
         expect(names).to eql(%w[alpha beta])
       end
+
+      it 'returns an empty array when scope is nil' do
+        @api.create_timeline('alpha', scope: 'DEFAULT')
+        expect(@api.list_timelines(scope: nil)).to eql([])
+      end
     end
 
     describe 'create_timeline' do
@@ -311,7 +316,6 @@ module OpenC3
         @api.create_timeline_activity(
           timeline, kind: 'COMMAND', start: start_dt, stop: stop_dt, scope: scope,
         )
-        # Window in the far future excludes our activity
         far_start = (DateTime.now.new_offset(0) + 30).iso8601
         far_stop = (DateTime.now.new_offset(0) + 31).iso8601
         result = @api.get_timeline_activities(timeline, start: far_start, stop: far_stop, scope: scope)

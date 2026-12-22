@@ -23,6 +23,9 @@ module OpenC3
 
     # Returns an array of all timelines for the given scope.
     def list_timelines(scope: $openc3_scope)
+      # TimelineModel.all treats nil as every scope
+      return [] if scope.nil?
+
       TimelineModel.all(scope: scope).values
     end
 
