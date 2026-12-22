@@ -267,9 +267,9 @@ module OpenC3
       # fonts first, then CSS, then index.html last (it triggers all other loads)
       filenames = Dir.glob(gem_path + start_path + "**/*")
       filenames.reject! { |f| f == '.' or f == '..' or File.directory?(f) }
-      # Only INLINE tools load packaged static assets from /tools/<folder_name>/
-      # (see the AppNav.vue single-spa registration and the ToolsController importmap),
-      # so an INLINE tool whose URL points elsewhere never needs gem files.
+      # An INLINE tool with no files under tools/<folder_name>/ installs but 404s
+      # in the browser. Skip tools whose URL points elsewhere, as they need no gem
+      # files. Other window types can also serve files from here but aren't checked.
       tool_path = (@url || "/tools/#{@folder_name}").split(/[?#]/, 2).first
       loads_packaged_assets = tool_path == "/tools/#{@folder_name}" || tool_path.start_with?("/tools/#{@folder_name}/")
       if filenames.empty? && @window == 'INLINE' && loads_packaged_assets
