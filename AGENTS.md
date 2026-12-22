@@ -97,12 +97,7 @@ Report the enterprise changes needed; don't edit that repo unless asked.
 # Release Notes
 
 Fill in the "Release notes" section of the PR description
-(`.github/pull_request_template.md`): one or two plain-language sentences for
-users, or "None" for changes users won't notice. When users must act on
-upgrade (a migration, a change to a file they keep a copy of such as
-`compose.yaml`, `.env`, or `openc3-redis/users.acl`, a behavior change that
-custom plugins, tools, or scripts depend on, or a removal), say exactly what
-to do. The `release-notes` skill builds the release notes from these sections.
+(`.github/pull_request_template.md`); the template says what to write.
 
 # Commit Messages
 
