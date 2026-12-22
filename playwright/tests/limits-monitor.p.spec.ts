@@ -445,4 +445,22 @@ test('displays the limits log', async ({ page, utils }) => {
   await expect(events).toContainText(
     /INST HEALTH_STATUS TEMP4 = [\d.]+ is GREEN/,
   )
+
+  // The download includes events hidden by the search
+  await page
+    .locator('.v-card:has([data-test=limits-events]) .search input')
+    .fill('no event matches this')
+  await expect(events).not.toContainText('TEMP4')
+  await utils.download(
+    page,
+    '[data-test=download-limits-events]',
+    function (contents) {
+      expect(contents).toContain(
+        'Time,Type,Target,Packet,Item,Old State,New State,Message',
+      )
+      expect(contents).toMatch(
+        /,LIMITS_CHANGE,INST,HEALTH_STATUS,TEMP4,\w*,RED_HIGH,/,
+      )
+    },
+  )
 })
