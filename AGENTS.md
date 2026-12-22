@@ -1,17 +1,13 @@
-# AGENTS.md
-
-Guidance for AI coding agents working in this repository.
-
-## Project Overview
+# Project Overview
 
 OpenC3 COSMOS is an open-source command and control system for embedded systems. It provides a web-based UI for telemetry display, command sending, script execution, logging, and more.
 
 - Docs: https://docs.openc3.com/docs (source in `docs.openc3.com/`, which has its own `AGENTS.md`)
 - Example user projects: [cosmos-project](https://github.com/OpenC3/cosmos-project) (Core), [cosmos-enterprise-project](https://github.com/OpenC3/cosmos-enterprise-project) (Enterprise)
 
-## Architecture
+# Architecture
 
-### Microservices (Docker Containers)
+## Microservices (Docker Containers)
 
 - **openc3-cosmos-cmd-tlm-api** - Rails REST API for command/telemetry operations
 - **openc3-cosmos-script-runner-api** - Rails API for script execution
@@ -22,12 +18,12 @@ OpenC3 COSMOS is an open-source command and control system for embedded systems.
 
 Services communicate via Valkey pub/sub and HTTP APIs. WebSockets go through AnyCable.
 
-### Core Library
+## Core Library
 
 - **openc3/** - Ruby gem with C extensions for performance-critical operations
 - **openc3/python/** - Python library (uv-managed) with equivalent functionality
 
-### Frontend (pnpm Workspace)
+## Frontend (pnpm Workspace)
 
 Vue 3 + Vuetify 3, built with Vite. Located in `openc3-cosmos-init/plugins/packages/`:
 
@@ -37,13 +33,13 @@ Vue 3 + Vuetify 3, built with Vite. Located in `openc3-cosmos-init/plugins/packa
 - **openc3-cosmos-tool-\*** - Individual tools (cmdsender, scriptrunner, tlmviewer, etc.)
 - **openc3-cosmos-demo** - Demo plugin with test targets (INST, INST2, EXAMPLE, TEMPLATED)
 
-### Enterprise vs Core
+## Enterprise vs Core
 
 Set `ENTERPRISE=1` for Enterprise features. Enterprise uses Keycloak authentication; Core uses simple password authentication.
 
-## Common Commands
+# Common Commands
 
-### Docker
+## Docker
 
 ```bash
 ./openc3.sh build     # Build all containers from source
@@ -55,7 +51,7 @@ Set `ENTERPRISE=1` for Enterprise features. Enterprise uses Keycloak authenticat
 ./openc3.sh cli help  # CLI: generate plugin/target, validate, load, etc.
 ```
 
-### Ruby (openc3 gem)
+## Ruby (openc3 gem)
 
 ```bash
 cd openc3
@@ -64,7 +60,7 @@ bundle exec rake build                       # Compile C extensions (required fi
 bundle exec rspec spec/path/to/spec.rb:42    # Run a file or a specific line
 ```
 
-### Rails APIs
+## Rails APIs
 
 The Rails APIs load the `openc3` gem from `../openc3` as a Bundler path gem, so
 build its C extensions first (`bundle exec rake build` in `openc3/`).
@@ -74,7 +70,7 @@ cd openc3-cosmos-cmd-tlm-api && bundle install && bundle exec rspec
 cd openc3-cosmos-script-runner-api && bundle install && bundle exec rspec
 ```
 
-### Lockfiles
+## Lockfiles
 
 `Gemfile.lock` (openc3 and both APIs), `uv.lock`, and `pnpm-lock.yaml` are
 committed, and the Docker builds install from them frozen. After changing a
@@ -88,7 +84,7 @@ just lock                                    # or lock-ruby / lock-uv / lock-pnp
 `lock-ruby` uses the Bundler version from the Docker images (`bundler_version`
 in the root `justfile`).
 
-### Python
+## Python
 
 ```bash
 cd openc3/python
@@ -100,7 +96,7 @@ just verify                                  # Format, lint, and test everything
 
 Run `just` to list all recipes. Always invoke tools via `uv run` rather than activating the venv.
 
-### Frontend
+## Frontend
 
 ```bash
 cd openc3-cosmos-init/plugins
@@ -109,7 +105,7 @@ pnpm build:common                            # Build shared packages first
 cd packages/<package-name> && pnpm lint      # Lint one package (--fix to auto-fix)
 ```
 
-### Playwright E2E
+## Playwright E2E
 
 ```bash
 cd playwright
@@ -123,7 +119,7 @@ pnpm test:enterprise                         # Enterprise suite
 PWDEBUG=1 pnpm test:parallel --headed        # Debug mode
 ```
 
-## Code Style
+# Code Style
 
 - **Ruby**: RuboCop, configured in `.rubocop.yml`.
 - **Ruby checks**: RuboCop must pass for any Ruby code you write, specs included, before you commit. Run it from the repo root on the files you touched:
@@ -144,7 +140,7 @@ PWDEBUG=1 pnpm test:parallel --headed        # Debug mode
 - **Comments**: Write a new comment only to give a *why* the code can't show: a non-obvious choice, a constraint, or a gotcha that someone would otherwise undo. Keep it short. The code itself shows the *how*, so if it needs explaining, rename or restructure it first. Most changes need no new comments. This doesn't cover API docs (docstrings, YARD), linter and type-checker directives, license headers, or comments that document settings for users (`.env`, `compose.yaml`, generator templates). Comments already in a file can stay as they are.
 - **Shell `case` statements**: Every `case` in sh, bash, or zsh code (`openc3.sh`, `_openc3`, `openc3/bin/*install`, `scripts/`) needs a default `*)` branch. If nothing should happen, write `*) ;;` with a comment saying why. Without a default, an unexpected value passes through silently.
 
-## Tests
+# Tests
 
 - **Bug fixes need a regression test.** Add a test that fails without the fix
   and passes with it, in the same PR. Confirm it fails by running it against
@@ -155,7 +151,7 @@ PWDEBUG=1 pnpm test:parallel --headed        # Debug mode
   example, it needs multiple real shards, real timing, or a live service), say
   so and explain why in the PR description. Don't skip it silently.
 
-## Sharding
+# Sharding
 
 Sharding bugs are easy to miss because nothing fails locally: the default
 `.env` and `compose.yaml` have one Redis, one ephemeral Redis, and one TSDB
@@ -213,7 +209,7 @@ When touching code that reads or writes Redis, topics, or TSDB:
   `db_shard:` (e.g. `expect(Store).to receive(:instance).with(db_shard: 1)`)
   rather than only checking that the data came back.
 
-## Cross-Repo Changes (Enterprise)
+# Cross-Repo Changes (Enterprise)
 
 COSMOS Enterprise (`../cosmos-enterprise`, private) builds on this repo: its
 images start from the core images and add the `openc3-enterprise` gem, and its
@@ -243,7 +239,7 @@ To check, grep `../cosmos-enterprise` for the changed class, method, export, or
 variable name. If it isn't checked out, say so instead of assuming nothing breaks.
 Report the enterprise changes needed; don't edit that repo unless asked.
 
-## Ruby and Python Parity
+# Ruby and Python Parity
 
 Most of the core library exists in both languages, and users can write targets,
 interfaces, and scripts in either. When changing one, search for the equivalent
@@ -265,7 +261,7 @@ in the other and change it too, including its tests:
   `core_ext/`, `win32/`); a missing match there is expected. If you can't find
   an equivalent elsewhere, say so instead of skipping it silently.
 
-## Scripting API
+# Scripting API
 
 The scripting API is the public interface users call from scripts, tools, and
 microservices. It is defined in:
@@ -292,7 +288,7 @@ Removed or deprecated methods go in the migration table near the top of the
 file. See `docs.openc3.com/AGENTS.md` for the docs build and
 `check_doc_code_examples.py` for checking the examples.
 
-### Python docstrings and type hints
+## Python docstrings and type hints
 
 Every Python function or method you add or change under `openc3/python/openc3`
 gets a Google-style docstring and full type hints, in any package. The docstring
@@ -313,7 +309,7 @@ Ruff can't check that they're accurate, so:
 - Follow the existing modules (e.g. `openc3/python/openc3/api/tlm_api.py`) for
   calling styles, `Deprecated: use x.` notes, and `scope: str = OPENC3_SCOPE`.
 
-## Release Notes
+# Release Notes
 
 Fill in the "Release notes" section of the PR description
 (`.github/pull_request_template.md`): one or two plain-language sentences for
@@ -323,7 +319,7 @@ upgrade (a migration, a change to a file they keep a copy of such as
 custom plugins, tools, or scripts depend on, or a removal), say exactly what
 to do. The `release-notes` skill builds the release notes from these sections.
 
-## Commit Messages
+# Commit Messages
 
 [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/).
 `.claude/commands/commit-message.md` is the authority on format (Claude Code

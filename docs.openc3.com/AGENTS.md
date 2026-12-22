@@ -1,12 +1,8 @@
-# AGENTS.md
-
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
-## Docusaurus
+# Docusaurus
 
 We use the `docusaurus` project to build and generate the docs. There are modifications to the docusaurus project in the `plugins` and `src` directories.
 
-## Generated Docs
+# Generated Docs
 
 `pnpm generate` runs `scripts/generate_docs_from_yaml.rb`, which reads YAML files from `../../openc3/data/config/` (repo-root `openc3/data/config/`, not under `docs.openc3.com/`) and merges them into the source markdown under `docs/`. When checking for documentation updates, check the YAML files as well as the `docs` markdown.
 
@@ -27,13 +23,13 @@ The YAML → markdown mappings (from `scripts/generate_docs_from_yaml.rb`):
 
 Static image files live in the `static` directory and are referenced in the docs.
 
-### Build Process
+## Build Process
 
 - Local iteration with hot reload: `pnpm start` (regenerates the YAML docs, then runs the Docusaurus dev server). Rerun `pnpm generate` after editing an underscore file or YAML. Note: Search does not work in this mode.
 - Full build + static preview: `pnpm generate && pnpm build` then `pnpm serve`.
 - `pnpm build` writes the static site to `../docs` (sibling of `docs.openc3.com/`, not the source `docs/` directory inside it).
 
-### Helper Scripts
+## Helper Scripts
 
 - `check_doc_code_examples.py` — parses fenced code blocks in `.md` files and runs language-appropriate syntax checks (Python, Ruby, Bash, JS, JSON). Supports `--check-urls` for broken-link detection.
 - `process_ruby_blocks.py` — rewrites `Ruby Example:` / `Python Example:` fenced blocks in markdown.
