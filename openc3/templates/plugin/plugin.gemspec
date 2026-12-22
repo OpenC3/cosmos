@@ -14,12 +14,9 @@ Gem::Specification.new do |s|
   s.platform = Gem::Platform::RUBY
   s.required_ruby_version = '>= 3.0'
 
-  if ENV['VERSION']
-    s.version = ENV['VERSION'].dup
-  else
-    time = Time.now.strftime("%Y%m%d%H%M%S")
-    s.version = '0.0.0' + ".#{time}"
-  end
+  # The version lives in the Rakefile's PLUGIN_VERSION (change it with `rake
+  # version`). `rake build VERSION=X.Y.Z` overrides it for one build.
+  s.version = (ENV['VERSION'] || File.read(File.join(__dir__, 'Rakefile'))[/^PLUGIN_VERSION\s*=\s*['"]([^'"]+)['"]/, 1]).dup
 <% if @@language == 'py' -%>
   # pyproject.toml and uv.lock must be in the gem for COSMOS to install the
   # plugin's python dependencies: install only sees files the gem contains.

@@ -12,9 +12,21 @@ openc3_sh := if env("OPENC3_SH", "") == "" { "../openc3.sh" } else { env("OPENC3
 default:
     @just --list
 
-# Build the gem, e.g. `just build 1.0.0`
-build VERSION:
-    {{ openc3_sh }} cli rake build VERSION={{ VERSION }}
+# Build the gem at the Rakefile's PLUGIN_VERSION, or `just build 1.0.0` for this build only
+build VERSION="":
+    {{ openc3_sh }} cli rake build {{ if VERSION == "" { "" } else { "VERSION=" + VERSION } }}
+<% if @@language == 'py' -%>
+
+# Takes a version, or major, minor, patch, stable, alpha, beta or rc to bump (comma separate to combine).
+# Set the version in the Rakefile, pyproject.toml and uv.lock, e.g. `just version 1.2.0` or `just version beta`
+version VERSION_OR_BUMP:
+    {{ openc3_sh }} cli rake version {{ if VERSION_OR_BUMP =~ '^[0-9]' { "VERSION=" } else { "BUMP=" } }}{{ VERSION_OR_BUMP }}
+<% else -%>
+
+# Set the version in the Rakefile, e.g. `just version 1.2.0`
+version VERSION:
+    {{ openc3_sh }} cli rake version VERSION={{ VERSION }}
+<% end -%>
 <% if @@language == 'py' -%>
 
 # Takes --upgrade, --upgrade-package NAME and --build VERSION.
