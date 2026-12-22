@@ -11,12 +11,18 @@
 # if purchased from OpenC3, Inc.
 */
 
+import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
 // Unit tests for the pure modules (e.g. the command string parser), run in
 // Node. Components need a browser and a running COSMOS: the Playwright tests
 // cover them.
 export default defineConfig({
+  resolve: {
+    alias: {
+      '@': resolve(__dirname, './src'),
+    },
+  },
   test: {
     environment: 'node',
     include: ['src/**/__tests__/**/*.spec.js'],
