@@ -267,7 +267,7 @@ module OpenC3
       # fonts first, then CSS, then index.html last (it triggers all other loads)
       filenames = Dir.glob(gem_path + start_path + "**/*")
       filenames.reject! { |f| f == '.' or f == '..' or File.directory?(f) }
-      if filenames.empty?
+      if filenames.empty? && @window == 'INLINE'
         raise "Tool '#{@name}' declares folder_name '#{@folder_name}' but the plugin gem contains no files under tools/#{@folder_name}/. " \
               "The tool would install with zero static files and fail to load in the browser (e.g. 404 for /tools/#{@folder_name}/index.html). " \
               "Rename the gem's tool directory to tools/#{@folder_name}/ so it matches the TOOL folder name in plugin.txt."
