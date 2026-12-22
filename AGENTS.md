@@ -261,34 +261,7 @@ in the other and change it too, including its tests:
   `core_ext/`, `win32/`); a missing match there is expected. If you can't find
   an equivalent elsewhere, say so instead of skipping it silently.
 
-# Scripting API
-
-The scripting API is the public interface users call from scripts, tools, and
-microservices. It is defined in:
-
-- `openc3/lib/openc3/api/*_api.rb` (methods registered in `WHITELIST`) and
-  `openc3/lib/openc3/script/*.rb`
-- `openc3/python/openc3/api/` and `openc3/python/openc3/script/` (keep in sync
-  per Ruby and Python Parity above)
-
-When you add, remove, rename, or change the parameters, return value, or
-behavior of one of these methods, update
-`docs.openc3.com/docs/guides/scripting-api.md` in the same change. Each method
-there has its own `###` heading with:
-
-- a `Since X.Y.Z` badge. For a new method, write the version as the placeholder
-  `_Coming Soon_`, never a version number:
-  `<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>`.
-  `scripts/release/openc3_set_versions.rb` replaces it with the release version
-  on a production release. (The same placeholder works for `since:` in the
-  `openc3/data/config/*.yaml` files.)
-- Python and Ruby syntax tabs, a parameter table, and Python and Ruby example tabs
-
-Removed or deprecated methods go in the migration table near the top of the
-file. See `docs.openc3.com/AGENTS.md` for the docs build and
-`check_doc_code_examples.py` for checking the examples.
-
-## Python docstrings and type hints
+# Python docstrings and type hints
 
 Every Python function or method you add or change under `openc3/python/openc3`
 gets a Google-style docstring and full type hints, in any package. The docstring

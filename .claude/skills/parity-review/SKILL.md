@@ -99,7 +99,7 @@ page escapes them. Prose fields may hold `<code>` and `<strong>`.
 
 - **Findings:** behavior drift, ranked by user impact. Each finding shows the Ruby and Python lines side by side, the side that is right, and a script call that behaves differently.
 - **Fixed in open PRs:** drift the sweeps found that an open PR already fixes, so reviewers can see the coverage.
-- **Top recommendation:** group the fixes into PRs by module. Name the first PR and the docs changes it needs. AGENTS.md requires `scripting-api.md` updates for any signature or behavior change.
+- **Top recommendation:** group the fixes into PRs by module. Name the first PR and the docs changes it needs.
 
 Publish as a new version of the standing report, so the link people already
 have stays current and earlier runs stay in its version history:

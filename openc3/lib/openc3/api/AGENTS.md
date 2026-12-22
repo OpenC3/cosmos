@@ -1,1 +1,1 @@
-When any files in this directory are modified, update the appropriate documentation in docs.openc3.com/docs/guides/scripting-api.md and the docs.openc3.com/docs/guides/script-writing.md
+This directory is part of the public scripting API. Before changing a method here, update the docs as described under "Scripting API Docs" in `docs.openc3.com/AGENTS.md`.
