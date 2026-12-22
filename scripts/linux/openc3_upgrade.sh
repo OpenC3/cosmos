@@ -28,8 +28,78 @@ EXCLUDE_PATHSPECS=(
   ':(exclude)plugins/'
   ':(exclude)compose.override.yaml'
   ':(exclude).env.local'
+  ':(exclude)cacert.local.pem'
   ':(exclude)custom/'
 )
+
+# Print each certificate on stdin as one line, with '|' between its PEM lines
+pem_certs() {
+  LC_ALL=C awk '
+    { sub(/\r$/, "") }
+    /^-----BEGIN .*CERTIFICATE-----/ { cert = $0; next }
+    cert != "" { cert = cert "|" $0 }
+    /^-----END .*CERTIFICATE-----/ && cert != "" { print cert; cert = "" }
+  '
+}
+
+# Usage: migrate_cacert <target-commit> [--preview]
+#
+# Move the private CAs a user added to cacert.pem into cacert.local.pem, since
+# the upgrade replaces cacert.pem. Certificates are compared with every
+# cacert.pem released up to the target, not just the target's: a public CA that
+# Mozilla has since removed would otherwise look private and stay trusted.
+migrate_cacert() {
+  local shipped existing current private count
+  [[ -f cacert.pem ]] || return 0
+  # Only move CAs to where the target release will read them
+  git cat-file -p "$1:openc3.sh" 2> /dev/null | grep -q 'cacert\.local\.pem' || return 0
+  shipped="$(git log --format=%H "$1" -- cacert.pem | while read -r rev; do
+    git cat-file -p "$rev:cacert.pem" 2> /dev/null || true
+  done | pem_certs)"
+  [[ -n "$shipped" ]] || return 0
+  existing=""
+  if [[ -f cacert.local.pem ]]; then
+    existing="$(pem_certs < cacert.local.pem)"
+  fi
+  current="$(pem_certs < cacert.pem)"
+  private="$({
+    printf '%s\n' "$shipped" "$existing"
+    echo "CURRENT"
+    printf '%s\n' "$current"
+  } | LC_ALL=C awk '
+    $0 == "CURRENT" { current = 1; next }
+    { key = $0; gsub(/[| ]/, "", key) }
+    !(key in seen) { seen[key] = 1; if (current) print }
+  ')"
+  [[ -n "$private" ]] || return 0
+  count="$(printf '%s\n' "$private" | wc -l | tr -d ' ')"
+
+  if [[ "$2" == "--preview" ]]; then
+    echo "Would move $count certificate(s) that COSMOS doesn't ship from cacert.pem to cacert.local.pem."
+  else
+    if [[ -s cacert.local.pem && -n "$(tail -c 1 cacert.local.pem)" ]]; then
+      echo >> cacert.local.pem
+    fi
+    printf '%s\n' "$private" | tr '|' '\n' >> cacert.local.pem
+    echo "Moved $count certificate(s) that COSMOS doesn't ship from cacert.pem to cacert.local.pem."
+    echo "Commit cacert.local.pem with the upgrade: git add cacert.local.pem"
+  fi
+  echo "If you run 'docker compose' without openc3.sh, set OPENC3_CACERT_FILE=./cacert.pem.bundle."
+  if grep -qs '\./cacert\.pem:' compose.override.yaml; then
+    echo "WARNING: compose.override.yaml mounts ./cacert.pem, which won't have your CAs. Change" >&2
+    echo "         that path to \${OPENC3_CACERT_FILE:-./cacert.pem}." >&2
+  fi
+  if [[ "$private" == "$current" ]]; then
+    echo "WARNING: Your cacert.pem has only your own CAs. After the upgrade COSMOS will also" >&2
+    echo "         trust the public CAs in the cacert.pem it ships." >&2
+  fi
+}
+
+# openc3_upgrade.bat runs only this step from here, with the sh in Git for Windows
+if [[ "$1" == "--migrate-cacert" ]]; then
+  migrate_cacert "$2" "$3"
+  exit 0
+fi
 
 usage() {
   echo "Usage: openc3.sh upgrade <tag> --preview" >&2
@@ -180,6 +250,8 @@ migrate_script="$(git cat-file -p "$hash:scripts/linux/openc3_upgrade_migrate.sh
 if [[ -n "$migrate_script" ]]; then
   bash -c "$migrate_script" openc3_upgrade_migrate.sh "$hash" "$2"
 fi
+
+migrate_cacert "$hash" "$2"
 
 # If the --preview flag is set, show the diff without applying changes
 if [[ "$2" == "--preview" ]]; then

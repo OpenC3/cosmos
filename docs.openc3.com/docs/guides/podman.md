@@ -241,6 +241,6 @@ Podman can also be used on MacOS, though we still generally recommend Docker Des
    services:
      openc3-traefik:
        volumes:
-         - "./cacert.pem:/devel/cacert.pem"
+         - "${OPENC3_CACERT_FILE:-./cacert.pem}:/devel/cacert.pem"
          - "./openc3-traefik/traefik.yaml:/etc/traefik/traefik.yaml"
    ```

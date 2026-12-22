@@ -215,6 +215,24 @@ if [[ -f "$(dirname -- "$0")/compose.override.yaml" ]]; then
   COMPOSE_FILE_ARGS+=(-f "$(dirname -- "$0")/compose.override.yaml")
 fi
 
+# cacert.pem is replaced by upgrades, so users put private CAs in
+# cacert.local.pem. compose.yaml mounts one file, so join the two. Running
+# containers have the bundle mounted: write it in place, only on a change, and
+# never from a failed read.
+CACERT_DIR="$(dirname -- "$0")"
+if [[ -f "$CACERT_DIR/cacert.pem" && -f "$CACERT_DIR/cacert.local.pem" ]]; then
+  CACERT_BUNDLE="$CACERT_DIR/cacert.pem.bundle"
+  CACERT_TMP="$(mktemp)"
+  { cat "$CACERT_DIR/cacert.pem" && echo && cat "$CACERT_DIR/cacert.local.pem"; } > "$CACERT_TMP" &&
+    { cmp -s "$CACERT_TMP" "$CACERT_BUNDLE" || cat "$CACERT_TMP" > "$CACERT_BUNDLE"; } &&
+    chmod a+r "$CACERT_BUNDLE" ||
+    echo "WARNING: Could not update $CACERT_BUNDLE. Changes to cacert.local.pem are not applied." >&2
+  rm -f "$CACERT_TMP"
+  if [[ -f "$CACERT_BUNDLE" ]]; then
+    export OPENC3_CACERT_FILE="./cacert.pem.bundle"
+  fi
+fi
+
 $CONTAINER_CMD info | grep -e "rootless$" -e "rootless: true"
 if [[ "$?" -ne 0 ]]; then
   export OPENC3_ROOTFUL=1

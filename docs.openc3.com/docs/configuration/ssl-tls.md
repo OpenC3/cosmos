@@ -44,29 +44,37 @@ This will generate YOURDOMAIN.pem (public key) and YOURDOMAIN-key.pem (private k
 
 If you are using certificates from a public certificate authority then you are good to go. We build all of our containers with a recent cacert.pem file that comes from the curl project and can be downloaded here: https://curl.se/ca/cacert.pem. This file contains the information needed to verify certificates from all of the major public certificate authorities. You can safely skip ahead to configuring COSMOS with the TLS public/private keys.
 
-However, if your certificates are coming from a private certificate authority then you will need to configure the COSMOS containers with a cacert.pem file that includes the necessary information from your private certificate authority. Note that all non-public certificate authorities will need to be configured including services like Amazon Private CA. COSMOS WILL NOT WORK WITHOUT FOLLOWING THIS STEP.
+However, if your certificates are coming from a private certificate authority then you will need to give the COSMOS containers the certificate of your private certificate authority. Note that all non-public certificate authorities will need to be configured including services like Amazon Private CA. COSMOS WILL NOT WORK WITHOUT FOLLOWING THIS STEP.
 
-It is recommended that you append your private certificate authority certificate to the end of the provided cacert.pem file. This allows COSMOS to work with the private CA and with the public internet over TLS.
+Put your private certificate authority certificate in a file named `cacert.local.pem` at the root of your COSMOS folder structure, next to `cacert.pem`. `openc3.sh` and `openc3.bat` join the two files into `cacert.pem.bundle` and give that to the containers, so COSMOS works with the private CA and with the public internet over TLS. Don't edit `cacert.pem` or `cacert.pem.bundle`: upgrades replace the first and `openc3.sh` regenerates the second.
 
 In general this can be done like this:
 
 ```
-cat myca.pem >> cacert.pem
+cat myca.pem >> cacert.local.pem
 ```
 
 If using mkcert to create self signed certificates, this can be done as follows:
 
 ```
-cat "`mkcert -CAROOT`"/rootCA.pem >> cacert.pem
+cat "`mkcert -CAROOT`"/rootCA.pem >> cacert.local.pem
 ```
 
-In all versions of COSMOS the base cacert.pem file can be found at the root of your COSMOS folder structure. This is the file you should modify/replace with your CA information.
+Then restart COSMOS with `openc3.sh stop` and `openc3.sh run` so every service loads the new certificate.
+
+If you run `docker compose` directly instead of `openc3.sh`, set `OPENC3_CACERT_FILE=./cacert.pem.bundle` in `.env.local`, pass that file with `--env-file`, and run `openc3.sh status` after changing `cacert.local.pem` to regenerate the bundle.
+
+Commit `cacert.local.pem` to git if everyone using the project trusts the same CA. Certificates are public, but never commit a CA's private key (for example mkcert's `rootCA-key.pem`).
+
+:::note
+`cacert.local.pem` requires COSMOS _Coming Soon_ or later. In earlier versions append your CA to `cacert.pem` instead. Upgrading moves it to `cacert.local.pem` for you, see [Upgrading](/docs/getting-started/upgrading).
+:::
 
 ### Configure COSMOS for TLS when running in Docker Compose
 
 Note: These instructions are only for Docker Compose (Both Core and Enterprise), including the [AWS EC2](/docs/guides/aws-ec2) deployment. See [Network Configuration](/docs/guides/network-configuration) for an overview of the network options, including HTTP. If you are using Kubernetes with COSMOS Enterprise please see the [Kubernetes instructions](#configure-cosmos-enterprise-for-tls-when-running-in-kubernetes).
 
-Follow earlier instructions to obtain your private key, public key, and to modify cacert.pem as necessary.
+Follow earlier instructions to obtain your private key, public key, and to create cacert.local.pem as necessary.
 
 #### Enterprise Changes required for all TLS configurations
 
@@ -140,7 +148,7 @@ The following steps are written for the Enterprise folder names. Use `openc3-tra
 
 ### Configure COSMOS Enterprise for TLS when running in Kubernetes
 
-Follow earlier instructions to obtain your private key, public key, and to modify cacert.pem as necessary.
+Follow earlier instructions to obtain your private key, public key, and to create cacert.local.pem as necessary. `create_secrets.sh` joins it with `cacert.pem` when it creates the `openc3-cacert` secret.
 
 There are two supported TLS termination patterns in Kubernetes. Pick the one that matches your environment before editing values or creating secrets — the required settings differ.
 
@@ -183,6 +191,6 @@ The `openc3-cacert` secret is always required. The two `openc3-traefik-*` secret
 
 | Secret Name         | Description                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| openc3-cacert       | Always required. The cacert.pem file used by COSMOS (even if just using public certificates). Append the full certificate chain from your private CA so that COSMOS can verify certificates successfully. Without doing this you will be guaranteed to receive SSL errors. As of COSMOS Enterprise 6.4, `create_secrets.sh` creates this secret from the `cacert.pem` at the root of your COSMOS folder structure. |
+| openc3-cacert       | Always required. The cacert.pem file used by COSMOS (even if just using public certificates). Put the full certificate chain from your private CA in `cacert.local.pem` so that COSMOS can verify certificates successfully. Without doing this you will be guaranteed to receive SSL errors. As of COSMOS Enterprise 6.4, `create_secrets.sh` creates this secret from the `cacert.pem` at the root of your COSMOS folder structure, and as of _Coming Soon_ it adds `cacert.local.pem`. |
 | openc3-traefik-cert | Pattern 2 only. Public key provided to Traefik when `traefik.tlsCerts: true`. Create with filename `cert.crt`: `kubectl create secret generic openc3-traefik-cert --from-file=cert.crt=/path/to/mydomain.pem`                                                                                                                                                                                                      |
 | openc3-traefik-key  | Pattern 2 only. Private key provided to Traefik when `traefik.tlsCerts: true`. Create with filename `cert.key`: `kubectl create secret generic openc3-traefik-key --from-file=cert.key=/path/to/mydomain-key.pem`                                                                                                                                                                                                  |

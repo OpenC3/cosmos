@@ -24,7 +24,7 @@ REM touch them. Without the exclude, a committed compose.override.yaml shows up
 REM in 'git diff -R TAG' as a deletion (it doesn't exist in the tag) and would
 REM be removed. plugins/ holds the user's own plugins, and custom/ the Dockerfiles
 REM for images that extend COSMOS (docs/guides/container-extension.md).
-set EXCLUDE_PATHSPECS=":(exclude)plugins/" ":(exclude)compose.override.yaml" ":(exclude).env.local" ":(exclude)custom/"
+set EXCLUDE_PATHSPECS=":(exclude)plugins/" ":(exclude)compose.override.yaml" ":(exclude).env.local" ":(exclude)cacert.local.pem" ":(exclude)custom/"
 
 REM Check if arguments are provided
 if "%1"=="" goto usage
@@ -194,6 +194,24 @@ if not "!MIGRATE_RESULT!"=="0" (
 )
 :migrate_done
 del "%MIGRATE_SCRIPT%" >nul 2>&1
+
+REM Move private CAs the user added to cacert.pem into cacert.local.pem. The
+REM logic is only in openc3_upgrade.sh: a git alias starting with '!' runs it
+REM with the sh that comes with Git for Windows, which isn't on the PATH. The
+REM caret keeps delayed expansion from removing the '!'.
+set CACERT_SCRIPT=%TEMP%\openc3_upgrade_cacert_%RANDOM%%RANDOM%.sh
+git cat-file -p "%HASH%:scripts/linux/openc3_upgrade.sh" > "%CACERT_SCRIPT%" 2>nul
+REM Older releases don't have this step
+findstr /c:"--migrate-cacert" "%CACERT_SCRIPT%" >nul 2>&1
+if errorlevel 1 goto cacert_done
+git -c "alias.openc3-sh=^!sh" openc3-sh "%CACERT_SCRIPT:\=/%" --migrate-cacert %HASH% %2
+if errorlevel 1 (
+    del "%CACERT_SCRIPT%" >nul 2>&1
+    echo Upgrade stopped: could not check cacert.pem for private CAs.
+    exit /b 1
+)
+:cacert_done
+del "%CACERT_SCRIPT%" >nul 2>&1
 
 REM If the --preview flag is set, show the diff without applying changes
 if "%2"=="--preview" (

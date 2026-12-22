@@ -79,6 +79,13 @@ if exist "%~dp0.env.local" (
   set COMPOSE_ENV_FILES=!COMPOSE_ENV_FILES! --env-file "%~dp0.env.local"
 )
 
+REM cacert.pem is replaced by upgrades, so users put private CAs in
+REM cacert.local.pem. compose.yaml mounts one file, so join the two.
+if exist "%~dp0cacert.pem" if exist "%~dp0cacert.local.pem" (
+  (type "%~dp0cacert.pem" & echo. & type "%~dp0cacert.local.pem") > "%~dp0cacert.pem.bundle" || exit /b 1
+  set "OPENC3_CACERT_FILE=./cacert.pem.bundle"
+)
+
 REM Load the env files now, with delayed expansion DISABLED, so values that
 REM contain '!' (common in the passwords .env.local is meant to hold) are
 REM stored literally instead of being eaten by delayed expansion. Delayed
