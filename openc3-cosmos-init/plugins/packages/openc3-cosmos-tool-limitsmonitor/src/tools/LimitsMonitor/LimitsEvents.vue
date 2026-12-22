@@ -19,6 +19,17 @@
   <v-card class="card-height">
     <v-card-title class="d-flex align-center">
       Limits Events
+      <v-btn
+        icon="mdi-download"
+        variant="text"
+        size="small"
+        class="ml-2 mt-1"
+        title="Download Limits Events"
+        aria-label="Download Limits Events"
+        :disabled="data.length === 0"
+        data-test="download-limits-events"
+        @click="download"
+      />
       <v-spacer />
       <v-text-field
         v-model="search"
@@ -60,12 +71,16 @@
 <script>
 import { markRaw } from 'vue'
 import { Cable } from '@openc3/js-common/services'
+import { useDownloadFile } from '@openc3/vue-common/composables'
 import { TimeFilters } from '@openc3/vue-common/util'
+import { limitsEventsCsv } from './limitsEventsCsv'
 
 // Received events are added to the table at most this often (ms). A flood
 // arrives as many small cable messages, and re-rendering for each one can't
 // keep up.
 const FLUSH_INTERVAL = 100
+
+const { saveBlob } = useDownloadFile()
 
 export default {
   mixins: [TimeFilters],
@@ -138,6 +153,19 @@ export default {
       const events = this.pending.reverse()
       this.pending = []
       this.data = events.concat(this.data).slice(0, this.historyCount)
+    },
+    download() {
+      const csv = limitsEventsCsv(this.data, (nsec) =>
+        this.formatNanoseconds(nsec, this.timeZone),
+      )
+      const timestamp = this.formatDateTimeHMS(
+        new Date(),
+        this.timeZone,
+      ).replaceAll(/\D/g, '_')
+      saveBlob(
+        new Blob([csv], { type: 'text/csv' }),
+        `${timestamp}_limits_events.csv`,
+      )
     },
     getStatus(message) {
       if (message.includes('GREEN')) {
