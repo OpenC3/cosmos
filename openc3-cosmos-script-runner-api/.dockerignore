@@ -1,6 +1,7 @@
 Dockerfile
 .git
 .gitignore
+.agents/
 .claude/
 .vscode/
 **/node_modules

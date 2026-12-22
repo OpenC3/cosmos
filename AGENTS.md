@@ -165,5 +165,5 @@ to do. The `release-notes` skill builds the release notes from these sections.
 # Commit Messages
 
 [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/).
-`.claude/commands/commit-message.md` is the authority on format (Claude Code
+`.agents/commands/commit-message.md` is the authority on format (Claude Code
 users can run `/commit-message`); follow it rather than duplicating rules here.

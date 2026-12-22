@@ -48,14 +48,14 @@ jobs:
       # Claude only writes the HTML; rendering and posting run as plain steps so the
       # agent never needs push access. Chrome is preinstalled on ubuntu-latest.
       - name: Render slide images
-        run: .claude/skills/pr-deck/render.sh "$RUNNER_TEMP/pr-deck/pr-$PR.html" "$RUNNER_TEMP/pr-deck/png"
+        run: .agents/skills/pr-deck/render.sh "$RUNNER_TEMP/pr-deck/pr-$PR.html" "$RUNNER_TEMP/pr-deck/png"
 
       - name: Post slides to the PR
         env:
           # github.token comments on the PR; PR_DECK_TOKEN (a fine-grained PAT or
           # GitHub App token with contents:write on OpenC3/pr-decks) pushes the deck
           PR_DECK_TOKEN: ${{ secrets.PR_DECK_TOKEN }}
-        run: .claude/skills/pr-deck/post_slides.sh "$PR" "$RUNNER_TEMP/pr-deck/pr-$PR.html" "$RUNNER_TEMP/pr-deck/png" --repo "$GITHUB_REPOSITORY"
+        run: .agents/skills/pr-deck/post_slides.sh "$PR" "$RUNNER_TEMP/pr-deck/pr-$PR.html" "$RUNNER_TEMP/pr-deck/png" --repo "$GITHUB_REPOSITORY"
 
       - name: Upload the interactive deck
         uses: actions/upload-artifact@v4

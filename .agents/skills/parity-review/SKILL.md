@@ -25,7 +25,7 @@ scratchpad directory). With no area it covers both `api` and `script`:
 
 ```bash
 mkdir -p "$SCRATCH/parity"
-python3 .claude/skills/parity-review/inventory.py . "$SCRATCH/parity" > "$SCRATCH/parity/inventory.md"
+python3 .agents/skills/parity-review/inventory.py . "$SCRATCH/parity" > "$SCRATCH/parity/inventory.md"
 ```
 
 To restrict it, append `api` or `script` after `"$SCRATCH/parity"`.
@@ -52,7 +52,7 @@ search (a title search misses PRs like a limits feature that edits
 `set_limits`). Run from the repo root:
 
 ```bash
-python3 .claude/skills/reuse-review/open_prs.py fetch "$SCRATCH/parity/prs" \
+python3 .agents/skills/reuse-review/open_prs.py fetch "$SCRATCH/parity/prs" \
   openc3/lib/openc3/api openc3/lib/openc3/script openc3/python/openc3/api openc3/python/openc3/script \
   openc3/lib/openc3/models/cvt_model.rb openc3/python/openc3/models/cvt_model.py
 ```
@@ -78,7 +78,7 @@ For every finding:
 
 - Read both sides' cited lines. Keep the finding if the difference is real, and drop it if the code disagrees.
 - Mark it **checked** if you read it yourself, or **sweep** if you did not.
-- Confirm the PR check with `python3 .claude/skills/reuse-review/open_prs.py grep "$SCRATCH/parity/prs" "<method>"`, and read each matching hunk. Move the finding to **Fixed in open PRs** only when the PR's version of the code no longer has the difference: trace the finding's script call through it. A hunk that changes the cited lines but leaves the difference is not a fix. Otherwise keep the finding and note "conflicts with #N" so the fix lands after it.
+- Confirm the PR check with `python3 .agents/skills/reuse-review/open_prs.py grep "$SCRATCH/parity/prs" "<method>"`, and read each matching hunk. Move the finding to **Fixed in open PRs** only when the PR's version of the code no longer has the difference: trace the finding's script call through it. A hunk that changes the cited lines but leaves the difference is not a fix. Otherwise keep the finding and note "conflicts with #N" so the fix lands after it.
 - Settle "which side is right" from `docs.openc3.com/docs/guides/scripting-api.md` first, then the server code, then the tests. If none of them decides it, record "unclear".
 
 Done when every finding is marked checked or sweep, and every finding has a side or "unclear".
@@ -89,7 +89,7 @@ Write the report data as `$SCRATCH/parity/data.json`, following the schema in
 the comment at the top of [template.html](template.html), then render it:
 
 ```bash
-python3 .claude/skills/parity-review/render.py "$SCRATCH/parity/data.json" "$SCRATCH/parity/parity-review-<YYYYMMDD>.html"
+python3 .agents/skills/parity-review/render.py "$SCRATCH/parity/data.json" "$SCRATCH/parity/parity-review-<YYYYMMDD>.html"
 ```
 
 Build `signatures` and `gaps` from `inventory.json` and `inventory.md` with a

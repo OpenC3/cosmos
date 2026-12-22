@@ -23,6 +23,7 @@ on:
       - ".github/workflows/python_lint.yml"
       - "openc3/python/**/*.py"
       - ".github/scripts/check_tool_versions.py"
+      - ".agents/**/*.py"
       - ".claude/**/*.py"
       - "openc3-cosmos-script-runner-api/scripts/**/*.py"
       - "openc3-cosmos-script-runner-api/test/**/*.py"
