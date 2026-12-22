@@ -1,3 +1,10 @@
+---
+name: fix-github-issue
+description: Analyze and fix a GitHub issue, given its number or URL. Use when asked to fix, resolve, or work on a specific GitHub issue.
+argument-hint: "<issue number or URL>"
+disable-model-invocation: true
+---
+
 Analyze and fix the GitHub issue: $ARGUMENTS.
 
 Follow these steps:
