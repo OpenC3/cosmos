@@ -2,7 +2,7 @@
 
 OpenC3 COSMOS is an open-source command and control system for embedded systems. It provides a web-based UI for telemetry display, command sending, script execution, logging, and more.
 
-- Docs: https://docs.openc3.com/docs (source in `docs.openc3.com/`, which has its own `AGENTS.md`)
+- Docs: https://docs.openc3.com/docs (source in `docs.openc3.com/`)
 - Example user projects: [cosmos-project](https://github.com/OpenC3/cosmos-project) (Core), [cosmos-enterprise-project](https://github.com/OpenC3/cosmos-enterprise-project) (Enterprise)
 
 # Architecture
@@ -18,7 +18,7 @@ OpenC3 COSMOS is an open-source command and control system for embedded systems.
 
 Services communicate via Valkey pub/sub and HTTP APIs. WebSockets go through AnyCable.
 
-# Common Commands
+# Build and Dependencies
 
 ## Docker
 
@@ -57,22 +57,18 @@ Gemfile, gemspec, `pyproject.toml`, or `package.json`, run `just lock` (or
 COSMOS Enterprise (`../cosmos-enterprise`, private) builds on this repo: its
 images start from the core images and add the `openc3-enterprise` gem, and its
 Python and frontend packages import core's. When changing core, check whether
-enterprise depends on what you changed. Nested `AGENTS.md` files list what it
-depends on in each area.
-
-- **Environment variables.** A new or renamed variable in `compose.yaml` usually
-  also belongs in enterprise's `compose.yaml` and `openc3-helm/openc3/templates/_env-vars.tpl`.
+enterprise depends on what you changed. A new or renamed variable in
+`compose.yaml` usually also belongs in `cosmos-enterprise/compose.yaml` and
+`cosmos-enterprise/openc3-helm/openc3/templates/_env-vars.tpl`.
 
 To check, grep `../cosmos-enterprise` for the changed class, method, export, or
 variable name. If it isn't checked out, say so instead of assuming nothing breaks.
 Report the enterprise changes needed; don't edit that repo unless asked.
 
-# Release Notes
+# Pull Requests and Commits
 
 Fill in the "Release notes" section of the PR description
 (`.github/pull_request_template.md`); the template says what to write.
-
-# Commit Messages
 
 Commit messages use [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/),
 e.g. `fix(cmd-sender): handle empty history time`. The `commit-message` skill
