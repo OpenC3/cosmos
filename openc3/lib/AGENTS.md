@@ -18,7 +18,17 @@ bundle exec rspec spec/path/to/spec.rb:42    # Run a file or a specific line
 
 The same RuboCop rules apply to the Rails APIs (`openc3-cosmos-cmd-tlm-api`, `openc3-cosmos-script-runner-api`), specs in `openc3/spec`, and any other Ruby you write.
 
-# Tests
+# Ruby and Python parity
 
-If a fix here also lands in the Python library, add the regression test to both
-the spec (`openc3/spec`) and the pytest file (`openc3/python/test`).
+Most of the core library exists in both languages, and users can write targets,
+interfaces, and scripts in either. When you change Ruby here, find the Python
+equivalent and change it too, including its tests (a regression test goes in
+both the spec and the pytest file):
+
+- `openc3/lib/openc3/<dir>/<name>.rb` ↔ `openc3/python/openc3/<dir>/<name>.py`
+- Class and method names usually match (`CamelCase` classes, `snake_case`
+  methods), so grep the Python tree for the name. Ruby keyword arguments
+  (`scope:`, `db_shard:`) are Python keyword arguments (`scope=`, `db_shard=`).
+- Some Ruby areas have no Python equivalent (`operators/`, `migrations/`,
+  `core_ext/`, `win32/`); a missing match there is expected. If you can't find
+  an equivalent elsewhere, say so instead of skipping it silently.

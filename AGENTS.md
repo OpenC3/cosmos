@@ -167,28 +167,6 @@ To check, grep `../cosmos-enterprise` for the changed class, method, export, or
 variable name. If it isn't checked out, say so instead of assuming nothing breaks.
 Report the enterprise changes needed; don't edit that repo unless asked.
 
-# Ruby and Python Parity
-
-Most of the core library exists in both languages, and users can write targets,
-interfaces, and scripts in either. When changing one, search for the equivalent
-in the other and change it too, including its tests:
-
-| Ruby | Python |
-| ---- | ------ |
-| `openc3/lib/openc3/<dir>/<name>.rb` | `openc3/python/openc3/<dir>/<name>.py` |
-| `openc3/spec/<dir>/<name>_spec.rb` | `openc3/python/test/<dir>/test_<name>.py` |
-
-- Class and method names usually match (`CamelCase` classes, `snake_case`
-  methods), so grep the other tree for the name. Ruby keyword arguments
-  (`scope:`, `db_shard:`) are Python keyword arguments (`scope=`, `db_shard=`).
-- Code under `openc3/ext/` is a Ruby C extension; its Python equivalent is plain
-  Python (e.g. `ext/openc3/ext/structure` → `python/openc3/packets/structure.py`).
-- Some Python modules have a `.pyi` stub next to them (`store_queued`,
-  `store_implementation`, `logger`). Update the stub when the signature changes.
-- Some Ruby areas have no Python equivalent (`operators/`, `migrations/`,
-  `core_ext/`, `win32/`); a missing match there is expected. If you can't find
-  an equivalent elsewhere, say so instead of skipping it silently.
-
 # Release Notes
 
 Fill in the "Release notes" section of the PR description

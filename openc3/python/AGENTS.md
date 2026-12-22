@@ -42,7 +42,21 @@ Ruff can't check that they're accurate, so:
 - Follow the existing modules (e.g. `openc3/python/openc3/api/tlm_api.py`) for
   calling styles, `Deprecated: use x.` notes, and `scope: str = OPENC3_SCOPE`.
 
-# Tests
+# Ruby and Python parity
 
-If a fix here also lands in the Ruby library, add the regression test to both
-the pytest file (`test/`) and the spec (`openc3/spec`).
+Most of the core library exists in both languages, and users can write targets,
+interfaces, and scripts in either. When you change Python here, find the Ruby
+equivalent and change it too, including its tests (a regression test goes in
+both the spec and the pytest file):
+
+- `openc3/python/openc3/<dir>/<name>.py` ↔ `openc3/lib/openc3/<dir>/<name>.rb`
+- `openc3/python/test/<dir>/test_<name>.py` ↔ `openc3/spec/<dir>/<name>_spec.rb`
+- Class and method names usually match (`CamelCase` classes, `snake_case`
+  methods), so grep the Ruby tree for the name. Python keyword arguments
+  (`scope=`, `db_shard=`) are Ruby keyword arguments (`scope:`, `db_shard:`).
+- Some Python modules have a `.pyi` stub next to them (`store_queued`,
+  `store_implementation`, `logger`). Update the stub when the signature changes.
+- Some Python modules replace Ruby C extensions, which live under `openc3/ext/`
+  (e.g. `python/openc3/packets/structure.py` ↔ `ext/openc3/ext/structure`).
+- If you can't find an equivalent in Ruby, say so instead of skipping it
+  silently.
