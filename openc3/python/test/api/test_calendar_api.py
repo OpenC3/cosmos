@@ -61,8 +61,6 @@ class TestCalendarApi(unittest.TestCase):
     def _make_timeline(self, name=TIMELINE, scope=SCOPE):
         return create_timeline(name, scope=scope)
 
-    # --- list_timelines --------------------------------------------------
-
     def test_list_timelines_empty(self):
         self.assertEqual(list_timelines(scope=SCOPE), [])
 
@@ -73,7 +71,9 @@ class TestCalendarApi(unittest.TestCase):
         names = sorted(t["name"] for t in list_timelines(scope="DEFAULT"))
         self.assertEqual(names, ["alpha", "beta"])
 
-    # --- create_timeline -------------------------------------------------
+    def test_list_timelines_empty_when_scope_is_none(self):
+        create_timeline("alpha", scope="DEFAULT")
+        self.assertEqual(list_timelines(scope=None), [])
 
     def test_create_timeline_returns_dict(self):
         result = create_timeline(TIMELINE, scope=SCOPE)
@@ -90,8 +90,6 @@ class TestCalendarApi(unittest.TestCase):
         with self.assertRaises(TimelineInputError):
             create_timeline(TIMELINE, color="red", scope=SCOPE)
 
-    # --- get_timeline ----------------------------------------------------
-
     def test_get_timeline_returns_none_when_missing(self):
         self.assertIsNone(get_timeline("missing", scope=SCOPE))
 
@@ -100,8 +98,6 @@ class TestCalendarApi(unittest.TestCase):
         result = get_timeline(TIMELINE, scope=SCOPE)
         self.assertEqual(result["name"], TIMELINE)
         self.assertEqual(result["color"], "#112233")
-
-    # --- set_timeline_color ----------------------------------------------
 
     def test_set_timeline_color_returns_none_when_missing(self):
         self.assertIsNone(set_timeline_color("missing", "#FF0000", scope=SCOPE))
@@ -117,8 +113,6 @@ class TestCalendarApi(unittest.TestCase):
         with self.assertRaises(TimelineInputError):
             set_timeline_color(TIMELINE, "not-a-color", scope=SCOPE)
 
-    # --- set_timeline_execute --------------------------------------------
-
     def test_set_timeline_execute_returns_none_when_missing(self):
         self.assertIsNone(set_timeline_execute("missing", False, scope=SCOPE))
 
@@ -126,8 +120,6 @@ class TestCalendarApi(unittest.TestCase):
         create_timeline(TIMELINE, scope=SCOPE)
         self.assertFalse(set_timeline_execute(TIMELINE, "FALSE", scope=SCOPE)["execute"])
         self.assertTrue(set_timeline_execute(TIMELINE, "true", scope=SCOPE)["execute"])
-
-    # --- delete_timeline -------------------------------------------------
 
     def test_delete_timeline_returns_none_when_missing(self):
         self.assertIsNone(delete_timeline("missing", scope=SCOPE))
@@ -151,8 +143,6 @@ class TestCalendarApi(unittest.TestCase):
         create_timeline_activity(TIMELINE, kind="COMMAND", start=start, stop=stop, scope=SCOPE)
         result = delete_timeline(TIMELINE, force=True, scope=SCOPE)
         self.assertEqual(result, {"name": TIMELINE})
-
-    # --- create_timeline_activity ----------------------------------------
 
     def test_create_activity_with_datetimes(self):
         self._make_timeline()
@@ -250,8 +240,6 @@ class TestCalendarApi(unittest.TestCase):
                 scope=SCOPE,
             )
 
-    # --- update_timeline_activity ----------------------------------------
-
     def test_update_returns_none_when_missing(self):
         self._make_timeline()
         result = update_timeline_activity(
@@ -289,8 +277,6 @@ class TestCalendarApi(unittest.TestCase):
         self.assertEqual(updated["kind"], "script")
         self.assertEqual(updated["start"], int(new_start.timestamp()))
 
-    # --- get_timeline_activity -------------------------------------------
-
     def test_get_activity_returns_none_when_missing(self):
         self._make_timeline()
         self.assertIsNone(get_timeline_activity(TIMELINE, 0, "no-such", scope=SCOPE))
@@ -307,8 +293,6 @@ class TestCalendarApi(unittest.TestCase):
         )
         result = get_timeline_activity(TIMELINE, created["start"], created["uuid"], scope=SCOPE)
         self.assertEqual(result["uuid"], created["uuid"])
-
-    # --- get_timeline_activities -----------------------------------------
 
     def test_get_activities_empty(self):
         self._make_timeline()
@@ -329,8 +313,6 @@ class TestCalendarApi(unittest.TestCase):
         far_stop = (datetime.now(timezone.utc) + timedelta(days=31)).isoformat()
         self.assertEqual(get_timeline_activities(TIMELINE, start=far, stop=far_stop, scope=SCOPE), [])
 
-    # --- delete_timeline_activity ----------------------------------------
-
     def test_delete_activity_returns_zero_when_missing(self):
         self._make_timeline()
         ret = delete_timeline_activity(TIMELINE, 0, "no-such", scope=SCOPE)
@@ -350,8 +332,6 @@ class TestCalendarApi(unittest.TestCase):
         self.assertEqual(ret, 1)
         self.assertEqual(count_timeline_activities(TIMELINE, scope=SCOPE), 0)
 
-    # --- count_timeline_activities ---------------------------------------
-
     def test_count_activities_starts_at_zero(self):
         self._make_timeline()
         self.assertEqual(count_timeline_activities(TIMELINE, scope=SCOPE), 0)
@@ -363,8 +343,6 @@ class TestCalendarApi(unittest.TestCase):
         s2, p2 = self._future_window(offset_hours=4)
         create_timeline_activity(TIMELINE, kind="COMMAND", start=s2, stop=p2, scope=SCOPE)
         self.assertEqual(count_timeline_activities(TIMELINE, scope=SCOPE), 2)
-
-    # --- commit_timeline_activity ----------------------------------------
 
     def test_commit_returns_none_when_missing(self):
         self._make_timeline()
@@ -392,8 +370,6 @@ class TestCalendarApi(unittest.TestCase):
         last = result["events"][-1]
         self.assertEqual(last["event"], "completed")
         self.assertEqual(last["message"], "finished")
-
-    # --- _cal_to_epoch ---------------------------------------------------
 
     def test_cal_to_epoch_int(self):
         self.assertEqual(_cal_to_epoch(12345), 12345)

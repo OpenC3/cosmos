@@ -107,6 +107,51 @@ module OpenC3
       end
     end
 
+    describe "Model contract" do
+      before(:each) do
+        TimelineModel.new(name: "foo", scope: "DEFAULT", color: "#FF0000").create()
+        TimelineModel.new(name: "bar", scope: "DEFAULT", color: "#00FF00").create()
+        TimelineModel.new(name: "foo", scope: "OTHER", color: "#FF0000").create()
+      end
+
+      it "self.all with a scope returns only that scope's timelines, keyed by name" do
+        all = TimelineModel.all(scope: "DEFAULT")
+        expect(all.keys).to contain_exactly("foo", "bar")
+        expect(all["foo"]["scope"]).to eql("DEFAULT")
+      end
+
+      it "self.names with a scope returns only that scope's timeline names" do
+        expect(TimelineModel.names(scope: "DEFAULT")).to eql(["bar", "foo"])
+      end
+
+      it "self.from_json reads the name from the json when not given" do
+        json = { "name" => "foo", "color" => "#FF0000", "execute" => true, "shard" => 0, "scope" => "DEFAULT" }
+        model = TimelineModel.from_json(json, scope: "DEFAULT")
+        expect(model.name).to eql("DEFAULT__TIMELINE__foo")
+        expect(model.as_json["name"]).to eql("foo")
+      end
+
+      it "self.get_model returns the timeline model or nil" do
+        model = TimelineModel.get_model(name: "foo", scope: "DEFAULT")
+        expect(model).to be_a(TimelineModel)
+        expect(model.as_json["name"]).to eql("foo")
+        expect(model.scope).to eql("DEFAULT")
+        expect(TimelineModel.get_model(name: "missing", scope: "DEFAULT")).to be_nil
+      end
+
+      it "self.get_all_models returns that scope's timeline models" do
+        models = TimelineModel.get_all_models(scope: "DEFAULT")
+        expect(models.keys).to contain_exactly("foo", "bar")
+        expect(models.values).to all(be_a(TimelineModel))
+        expect(models.values.map(&:scope).uniq).to eql(["DEFAULT"])
+      end
+
+      it "self.filter only matches timelines in that scope" do
+        result = TimelineModel.filter("color", "#FF0000", scope: "DEFAULT")
+        expect(result.keys).to eql(["foo"])
+      end
+    end
+
     describe "self.delete" do
       it "delete force timeline" do
         name = "foobar"
