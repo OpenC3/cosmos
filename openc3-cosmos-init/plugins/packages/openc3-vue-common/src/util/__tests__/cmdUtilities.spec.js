@@ -12,7 +12,7 @@
 */
 
 import { describe, expect, it } from 'vitest'
-import { convertToValue } from '../cmdUtilities'
+import { checkRowsLoaded, convertToValue } from '../cmdUtilities'
 import { paramValueFromText } from '../cmdStringParser'
 
 describe('convertToValue', () => {
@@ -32,5 +32,31 @@ describe('convertToValue', () => {
     const row = { type: 'BOOL' }
     row.val = paramValueFromText(row, 'true')
     expect(convertToValue(row)).toBe(true)
+  })
+})
+
+describe('checkRowsLoaded', () => {
+  const editor = {
+    targetName: 'INST',
+    commandName: 'FLTCMD',
+    commandLoading: false,
+    rowsCommand: 'INST FLTCMD',
+  }
+
+  it('passes once the selected command is loaded', () => {
+    expect(() => checkRowsLoaded(editor)).not.toThrow()
+  })
+
+  it('throws while the parameters load', () => {
+    // The rows are empty then, so a command built from them has no parameters
+    expect(() =>
+      checkRowsLoaded({ ...editor, commandLoading: true, rowsCommand: null }),
+    ).toThrow('Command parameters are still loading')
+  })
+
+  it('throws if the rows are for another command', () => {
+    expect(() =>
+      checkRowsLoaded({ ...editor, rowsCommand: 'INST ABORT' }),
+    ).toThrow('Command parameters for INST FLTCMD did not load')
   })
 })
