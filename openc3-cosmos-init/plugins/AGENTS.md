@@ -1,4 +1,11 @@
-# Frontend
+# Frontend packages
+
+- **openc3-tool-base** - Base Vue components for tools
+- **openc3-vue-common** - Shared Vue components
+- **openc3-js-common** - Shared JavaScript utilities
+- **openc3-cosmos-demo** - Demo plugin with test targets (INST, INST2, EXAMPLE, TEMPLATED)
+
+# Frontend commands
 
 ```bash
 cd openc3-cosmos-init/plugins

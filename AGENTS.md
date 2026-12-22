@@ -18,21 +18,6 @@ OpenC3 COSMOS is an open-source command and control system for embedded systems.
 
 Services communicate via Valkey pub/sub and HTTP APIs. WebSockets go through AnyCable.
 
-## Core Library
-
-- **openc3/** - Ruby gem with C extensions for performance-critical operations
-- **openc3/python/** - Python library (uv-managed) with equivalent functionality
-
-## Frontend (pnpm Workspace)
-
-Vue 3 + Vuetify 3, built with Vite. Located in `openc3-cosmos-init/plugins/packages/`:
-
-- **openc3-tool-base** - Base Vue components for tools
-- **openc3-vue-common** - Shared Vue components
-- **openc3-js-common** - Shared JavaScript utilities
-- **openc3-cosmos-tool-\*** - Individual tools (cmdsender, scriptrunner, tlmviewer, etc.)
-- **openc3-cosmos-demo** - Demo plugin with test targets (INST, INST2, EXAMPLE, TEMPLATED)
-
 ## Enterprise vs Core
 
 Set `ENTERPRISE=1` for Enterprise features. Enterprise uses Keycloak authentication; Core uses simple password authentication.
