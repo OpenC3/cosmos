@@ -301,6 +301,18 @@ module OpenC3
         model.create
         expect { model.deploy(File.join(SPEC_DIR, "install"), {}) }.not_to raise_error
       end
+
+      it "allows an inline tool with an external URL without files in the gem" do
+        model = ToolModel.new(folder_name: "EXTERNALLINK", name: "EXTERNALLINK", scope: "DEFAULT", plugin: 'PLUGIN', url: "https://example.com", window: "INLINE")
+        model.create
+        expect { model.deploy(File.join(SPEC_DIR, "install"), {}) }.not_to raise_error
+      end
+
+      it "raises if an inline tool explicitly points its URL at the empty folder" do
+        model = ToolModel.new(folder_name: "NOFILES2", name: "NOFILES2", scope: "DEFAULT", plugin: 'PLUGIN', url: "/tools/NOFILES2", window: "INLINE")
+        model.create
+        expect { model.deploy(File.join(SPEC_DIR, "install"), {}) }.to raise_error(/no files under tools\/NOFILES2/)
+      end
     end
 
     describe "undeploy" do

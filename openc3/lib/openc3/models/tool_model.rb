@@ -267,7 +267,11 @@ module OpenC3
       # fonts first, then CSS, then index.html last (it triggers all other loads)
       filenames = Dir.glob(gem_path + start_path + "**/*")
       filenames.reject! { |f| f == '.' or f == '..' or File.directory?(f) }
-      if filenames.empty? && @window == 'INLINE'
+      # Only INLINE tools load packaged static assets from /tools/<folder_name>/
+      # (see the AppNav.vue single-spa registration and the ToolsController importmap),
+      # so an INLINE tool whose URL points elsewhere never needs gem files.
+      loads_packaged_assets = @url.to_s == "/tools/#{@folder_name}" || @url.to_s.start_with?("/tools/#{@folder_name}/")
+      if filenames.empty? && @window == 'INLINE' && loads_packaged_assets
         raise "Tool '#{@name}' declares folder_name '#{@folder_name}' but the plugin gem contains no files under tools/#{@folder_name}/. " \
               "The tool would install with zero static files and fail to load in the browser (e.g. 404 for /tools/#{@folder_name}/index.html). " \
               "Rename the gem's tool directory to tools/#{@folder_name}/ so it matches the TOOL folder name in plugin.txt."
