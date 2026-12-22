@@ -308,6 +308,18 @@ module OpenC3
         expect { model.deploy(File.join(SPEC_DIR, "install"), {}) }.not_to raise_error
       end
 
+      it "raises if an inline tool points its URL with a query at the empty folder" do
+        model = ToolModel.new(folder_name: "NOFILES_QUERY", name: "NOFILES_QUERY", scope: "DEFAULT", plugin: 'PLUGIN', url: "/tools/NOFILES_QUERY?tab=1", window: "INLINE")
+        model.create
+        expect { model.deploy(File.join(SPEC_DIR, "install"), {}) }.to raise_error(/no files under tools\/NOFILES_QUERY/)
+      end
+
+      it "raises if a hidden inline tool has no URL or files in the gem" do
+        model = ToolModel.new(folder_name: "NOFILES_HIDDEN", name: "NOFILES_HIDDEN", scope: "DEFAULT", plugin: 'PLUGIN', shown: false, window: "INLINE")
+        model.create
+        expect { model.deploy(File.join(SPEC_DIR, "install"), {}) }.to raise_error(/no files under tools\/NOFILES_HIDDEN/)
+      end
+
       it "raises if an inline tool explicitly points its URL at the empty folder" do
         model = ToolModel.new(folder_name: "NOFILES2", name: "NOFILES2", scope: "DEFAULT", plugin: 'PLUGIN', url: "/tools/NOFILES2", window: "INLINE")
         model.create
