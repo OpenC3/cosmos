@@ -9,7 +9,7 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from openc3.packets.custom_limits import CustomLimits
 
@@ -30,7 +30,7 @@ class TempRiseLimits(CustomLimits):
     def call(self, value, packet, item, limits_set):
         # Keep stored (historical) packets separate from realtime packets
         history = self.stored_history if packet.stored else self.history
-        time = (packet.packet_time or datetime.now(timezone.utc)).timestamp()
+        time = (packet.packet_time or datetime.now(UTC)).timestamp()
         # Start over if time went backwards (e.g. the target's clock was reset)
         if history and time < history[-1][0]:
             history.clear()
