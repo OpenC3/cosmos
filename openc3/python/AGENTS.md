@@ -73,3 +73,7 @@ Target data lives on the target's `db_shard`; everything else is on db_shard 0.
 to `db_shard: 0`, so pass `db_shard:` explicitly. When touching code that reads
 or writes Redis, topics, or TSDB, follow the `sharding` skill
 (`.agents/skills/sharding/SKILL.md`).
+
+# Enterprise dependencies
+
+COSMOS Enterprise (the `cosmos-enterprise` checkout next to this repo) builds on this code. `openc3enterprise` imports `openc3.utilities`, `models`, `topics`, `api`, `io`, and `environment`; check enterprise before renaming or changing the signature of anything public there (see Cross-Repo Changes in the root `AGENTS.md`).

@@ -18,10 +18,6 @@ OpenC3 COSMOS is an open-source command and control system for embedded systems.
 
 Services communicate via Valkey pub/sub and HTTP APIs. WebSockets go through AnyCable.
 
-## Enterprise vs Core
-
-Set `ENTERPRISE=1` for Enterprise features. Enterprise uses Keycloak authentication; Core uses simple password authentication.
-
 # Common Commands
 
 ## Docker
@@ -38,17 +34,9 @@ Set `ENTERPRISE=1` for Enterprise features. Enterprise uses Keycloak authenticat
 
 ## Lockfiles
 
-`Gemfile.lock` (openc3 and both APIs), `uv.lock`, and `pnpm-lock.yaml` are
-committed, and the Docker builds install from them frozen. After changing a
-Gemfile, gemspec, `pyproject.toml`, or `package.json`, regenerate the locks
-without upgrading anything else:
-
-```bash
-just lock                                    # or lock-ruby / lock-uv / lock-pnpm
-```
-
-`lock-ruby` uses the Bundler version from the Docker images (`bundler_version`
-in the root `justfile`).
+`Gemfile.lock`, `uv.lock`, and `pnpm-lock.yaml` are committed. After changing a
+Gemfile, gemspec, `pyproject.toml`, or `package.json`, run `just lock` (or
+`lock-ruby` / `lock-uv` / `lock-pnpm`) to regenerate them without upgrading anything else.
 
 # Code Style
 
@@ -69,26 +57,11 @@ in the root `justfile`).
 COSMOS Enterprise (`../cosmos-enterprise`, private) builds on this repo: its
 images start from the core images and add the `openc3-enterprise` gem, and its
 Python and frontend packages import core's. When changing core, check whether
-enterprise depends on what you changed:
+enterprise depends on what you changed. Nested `AGENTS.md` files list what it
+depends on in each area.
 
-- **Optional enterprise hooks in core.** Core loads enterprise code with
-  `begin; require 'openc3-enterprise/...'; rescue LoadError` (e.g. `RolesController`,
-  `utilities/authorization.rb`, `api/api.rb`). Changing one of these files or its
-  fallback means the enterprise version (`openc3-enterprise-gem/lib/openc3-enterprise/`)
-  likely needs the same change. Find them with `grep -rn "openc3-enterprise" openc3/lib openc3-cosmos-*-api`.
-- **Base classes and modules.** Enterprise subclasses `Model`, `Microservice`,
-  `Operator`, `Migration`, `Bucket`, `Secrets`, `TargetFile`, and `ModelController`,
-  and requires many `openc3/models`, `openc3/utilities`, and `openc3/topics` files.
-  Renaming or changing the signature of anything public there can break enterprise.
-- **Python.** `openc3enterprise` imports `openc3.utilities`, `models`, `topics`,
-  `api`, `io`, and `environment`.
-- **Frontend.** Enterprise tools import heavily from `@openc3/vue-common` and
-  `@openc3/js-common`. Treat their exports as a public API.
 - **Environment variables.** A new or renamed variable in `compose.yaml` usually
   also belongs in enterprise's `compose.yaml` and `openc3-helm/openc3/templates/_env-vars.tpl`.
-- **Playwright.** Enterprise specs live in `cosmos-enterprise/playwright/enterprise`
-  (the copy under `playwright/tests/enterprise` here is gitignored). UI changes in
-  shared components can break them.
 
 To check, grep `../cosmos-enterprise` for the changed class, method, export, or
 variable name. If it isn't checked out, say so instead of assuming nothing breaks.

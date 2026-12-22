@@ -45,3 +45,17 @@ Target data lives on the target's `db_shard`; everything else is on db_shard 0.
 to `db_shard: 0`, so pass `db_shard:` explicitly. When touching code that reads
 or writes Redis, topics, or TSDB, follow the `sharding` skill
 (`.agents/skills/sharding/SKILL.md`).
+
+# Enterprise dependencies
+
+COSMOS Enterprise (the `cosmos-enterprise` checkout next to this repo) builds on this code. Before changing it, check what enterprise depends on (see Cross-Repo Changes in the root `AGENTS.md`):
+
+- **Optional enterprise hooks.** Core loads enterprise code with
+  `begin; require 'openc3-enterprise/...'; rescue LoadError` (e.g. `RolesController`,
+  `utilities/authorization.rb`, `api/api.rb`). Changing one of these files or its
+  fallback means the enterprise version (`openc3-enterprise-gem/lib/openc3-enterprise/`)
+  likely needs the same change. Find them with `grep -rn "openc3-enterprise" openc3/lib openc3-cosmos-*-api`.
+- **Base classes and modules.** Enterprise subclasses `Model`, `Microservice`,
+  `Operator`, `Migration`, `Bucket`, `Secrets`, `TargetFile`, and `ModelController`,
+  and requires many `openc3/models`, `openc3/utilities`, and `openc3/topics` files.
+  Renaming or changing the signature of anything public there can break enterprise.
