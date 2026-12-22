@@ -858,6 +858,24 @@ module OpenC3
         redis_items = Store.zrange("DEFAULT__openc3tlm__INST__allitems", 0, -1)
         expect(redis_items.length).to eql 67
       end
+
+      it "adds the items with one Redis call per packet" do
+        packet_count = TargetModel.packet_names("INST", scope: "DEFAULT").length
+        expect(Store.instance(db_shard: 0)).to receive(:zadd).exactly(packet_count * 2).times.and_call_original
+        model = TargetModel.get_model(name: "INST", scope: "DEFAULT")
+        model.update_store(System.new(['INST'], File.join(SPEC_DIR, 'install', 'config', 'targets')))
+        expect(TargetModel.all_item_names("INST", scope: "DEFAULT").length).to eql 67
+        expect(TargetModel.rebuild_target_allitems_list("INST", scope: "DEFAULT").length).to eql 67
+      end
+
+      it "adds one item name, many or none" do
+        TargetModel.add_to_target_allitems_list("INST", "NEW1", scope: "DEFAULT")
+        TargetModel.add_to_target_allitems_list("INST", ["NEW2", "NEW3"], scope: "DEFAULT")
+        TargetModel.add_to_target_allitems_list("INST", [], scope: "DEFAULT")
+        items = TargetModel.all_item_names("INST", scope: "DEFAULT")
+        expect(items).to include("NEW1", "NEW2", "NEW3")
+        expect(items.length).to eql 70
+      end
     end
 
     describe "self.handle_config" do

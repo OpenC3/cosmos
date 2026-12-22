@@ -296,16 +296,29 @@ class TargetModel(Model):
         for packet in cls.packets(target_name, scope=scope):
             if type.upper() == "TLM" and packet["packet_name"] == "LIMITS_GROUP":
                 continue
-            for item in packet["items"]:
-                cls.add_to_target_allitems_list(target_name, item["name"], scope=scope)
+            cls.add_to_target_allitems_list(target_name, [item["name"] for item in packet["items"]], scope=scope)
         # return the new sorted set to let redis do the sorting
         items = cls._store_for_target(target_name, scope).zrange(f"{scope}__openc3tlm__{target_name}__allitems", 0, -1)
         return [item.decode() if isinstance(item, bytes) else item for item in items]
 
     @classmethod
-    def add_to_target_allitems_list(cls, target_name: str, item_name: str, scope: str = OPENC3_SCOPE):
+    def add_to_target_allitems_list(
+        cls, target_name: str, item_names: str | list[str], scope: str = OPENC3_SCOPE
+    ) -> None:
+        """Add item names to the sorted set returned by all_item_names.
+
+        Args:
+            target_name: Name of the target.
+            item_names: Item name or names, all added in one Redis call.
+            scope: Scope of the target.
+        """
+        if isinstance(item_names, str):
+            item_names = [item_names]
+        if not item_names:
+            return
         # https://redis.io/docs/latest/develop/data-types/sorted-sets/#lexicographical-scores
-        cls._store_for_target(target_name, scope).zadd(f"{scope}__openc3tlm__{target_name}__allitems", {item_name: 0})
+        members = dict.fromkeys(item_names, 0)
+        cls._store_for_target(target_name, scope).zadd(f"{scope}__openc3tlm__{target_name}__allitems", members)
 
     # @return [Hash{String => Array<Array<String, String, String>>}]
     @classmethod
@@ -734,16 +747,13 @@ class TargetModel(Model):
                 except Exception as e:
                     Logger.error(f"Invalid text present in {target_name} {packet_name} tlm packet")
                     raise e
-                json_hash = {}
+                json_hash = dict.fromkeys(item.name for item in packet.sorted_items)
                 # LATEST never resolves to the generated LIMITS_GROUP packet so its items
                 # (the limits group names) don't belong in the LATEST item list
-                add_to_allitems = packet_name != "LIMITS_GROUP"
-                for item in packet.sorted_items:
-                    json_hash[item.name] = None
-                    if add_to_allitems:
-                        TargetModel.add_to_target_allitems_list(
-                            target_name, item.name, scope=self.scope or OPENC3_SCOPE
-                        )
+                if packet_name != "LIMITS_GROUP":
+                    TargetModel.add_to_target_allitems_list(
+                        target_name, list(json_hash), scope=self.scope or OPENC3_SCOPE
+                    )
                 # Use Store.hset directly instead of CvtModel.set to avoid circular dependency
                 db_shard_store.hset(
                     f"{self.scope}__tlm__{packet.target_name}",
