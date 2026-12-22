@@ -1,0 +1,6 @@
+ONTOLOGY TEMPERATURE_SENSOR 0.1 "One temperature measurement"
+
+TELEMETRY TEMPERATURE_SENSOR STATUS BIG_ENDIAN "Temperature sensor status"
+  APPEND_ITEM TEMPERATURE 32 FLOAT "Temperature"
+    UNITS Celsius C
+    FORMAT_STRING "%0.1f"

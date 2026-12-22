@@ -1,0 +1,97 @@
+# encoding: ascii-8bit
+
+# Copyright 2026 OpenC3, Inc.
+# All Rights Reserved.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE.md for more details.
+#
+# This file may also be used under the terms of a commercial license
+# if purchased from OpenC3, Inc.
+
+require 'spec_helper'
+require 'openc3/config/config_parser'
+require 'openc3/models/ontology_model'
+
+module OpenC3
+  describe OntologyModel, type: :model do
+    before(:each) do
+      mock_redis()
+    end
+
+    describe "handle_config" do
+      it "only recognizes ONTOLOGY and upcases the name" do
+        parser = ConfigParser.new("https://openc3.com")
+        allow(parser).to receive(:verify_num_parameters)
+        model = OntologyModel.handle_config(parser, "ONTOLOGY", ["mobile_base2"], plugin: 'plugin', scope: "DEFAULT")
+        expect(model.name).to eql 'MOBILE_BASE2'
+        expect(model.plugin).to eql 'plugin'
+        expect { OntologyModel.handle_config(parser, "PANEL", ["PAD"], scope: "DEFAULT") }.to raise_error(ConfigParser::Error)
+        expect { model.handle_config(parser, "OPTIONAL", []) }.to raise_error(ConfigParser::Error)
+      end
+
+      it "rejects names which can't prefix a packet name or be a folder" do
+        parser = ConfigParser.new("https://openc3.com")
+        allow(parser).to receive(:verify_num_parameters)
+        ['../PAD', 'A/B', 'MY PAD', '$PAD', '2PAD', 'PAD_', 'MY__PAD', "PAD\n", ''].each do |name|
+          expect { OntologyModel.handle_config(parser, "ONTOLOGY", [name], scope: "DEFAULT") }.to raise_error(ConfigParser::Error, /Invalid ONTOLOGY name/)
+        end
+      end
+    end
+
+    describe "create" do
+      it "names the plugin which already installed the ontology" do
+        OntologyModel.new(name: 'PAD', plugin: 'first', scope: 'DEFAULT').create
+        expect { OntologyModel.new(name: 'PAD', plugin: 'second', scope: 'DEFAULT').create }.to raise_error("ONTOLOGY PAD is already installed by plugin first")
+        OntologyModel.new(name: 'PAD', plugin: 'second', scope: 'OTHER').create
+        expect(OntologyModel.get(name: 'PAD', scope: 'DEFAULT')['plugin']).to eql 'first'
+        expect(OntologyModel.get(name: 'PAD', scope: 'OTHER')['plugin']).to eql 'second'
+      end
+    end
+
+    describe "deploy" do
+      before(:each) do
+        @gem_path = Dir.mktmpdir
+        dir = File.join(@gem_path, 'ontologies', 'PAD')
+        FileUtils.mkdir_p(dir)
+        File.write(File.join(dir, 'ontology.txt'), "ONTOLOGY PAD 1.0 \"Pad\"\nTELEMETRY PAD STATE BIG_ENDIAN\n  APPEND_ITEM X 8 UINT\nCOMMAND PAD STOP BIG_ENDIAN\n")
+      end
+
+      after(:each) do
+        FileUtils.rm_rf(@gem_path)
+      end
+
+      it "stores the definition" do
+        model = OntologyModel.new(name: 'PAD', plugin: 'plugin', scope: 'DEFAULT')
+        model.create
+        model.deploy(@gem_path, {})
+        expect(OntologyModel.names(scope: 'DEFAULT')).to eql ['PAD']
+        json = OntologyModel.get(name: 'PAD', scope: 'DEFAULT')
+        expect(json).to include('name' => 'PAD', 'version' => '1.0', 'description' => 'Pad', 'plugin' => 'plugin')
+        expect(json['telemetry']['STATE']['items'][0]['name']).to eql 'X'
+        expect(json['commands'].keys).to eql ['STOP']
+      end
+
+      it "only parses the definition when validating" do
+        OntologyModel.new(name: 'PAD', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true)
+        expect(OntologyModel.names(scope: 'DEFAULT')).to be_empty
+        File.write(File.join(@gem_path, 'ontologies', 'PAD', 'ontology.txt'), "ONTOLOGY PAD 1.0\n")
+        expect { OntologyModel.new(name: 'PAD', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true) }.to raise_error(ConfigParser::Error)
+      end
+
+      # Plugin upgrade and uninstall rebuild models from their stored JSON
+      it "is found by plugin and destroyed" do
+        model = OntologyModel.new(name: 'PAD', plugin: 'plugin', scope: 'DEFAULT')
+        model.create
+        model.deploy(@gem_path, {})
+        models = OntologyModel.find_all_by_plugin(plugin: 'plugin', scope: 'DEFAULT')
+        expect(models.keys).to eql ['PAD']
+        expect(models['PAD'].as_json).to eql OntologyModel.get(name: 'PAD', scope: 'DEFAULT')
+        models['PAD'].destroy
+        expect(OntologyModel.names(scope: 'DEFAULT')).to be_empty
+      end
+    end
+  end
+end

@@ -1,0 +1,16 @@
+ONTOLOGY SWITCH 0.1 "Anything that turns on and off"
+
+COMMAND SWITCH ON BIG_ENDIAN "Turn on"
+
+COMMAND SWITCH OFF BIG_ENDIAN "Turn off"
+
+COMMAND SWITCH TOGGLE BIG_ENDIAN "Turn on if off and off if on"
+  OPTIONAL
+
+TELEMETRY SWITCH STATUS BIG_ENDIAN "Switch status"
+  OPTIONAL
+  APPEND_ITEM STATE 8 UINT "Reported state"
+    STATE OFF 0
+    STATE ON 1
+    STATE UNKNOWN 2
+    SEMANTIC "As reported by the device, not as last commanded. UNKNOWN when the device can't tell."

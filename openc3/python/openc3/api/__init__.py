@@ -18,6 +18,7 @@ from .config_api import *
 from .interface_api import *
 from .limits_api import *
 from .offline_access_api import *
+from .ontology_api import *
 from .router_api import *
 from .settings_api import *
 from .shared_resource_api import *
