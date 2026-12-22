@@ -71,8 +71,8 @@ async function section(title, header, getRows) {
 
 function pluginNameVersion(plugin) {
   const gem = (plugin ?? '').split('__')[0].replace(/\.gem$/, '')
-  const [, name, version] = gem.match(/^(.*)-(.*)$/) ?? [null, gem, null]
-  return [name, version]
+  const dash = gem.lastIndexOf('-')
+  return dash === -1 ? [gem, null] : [gem.slice(0, dash), gem.slice(dash + 1)]
 }
 
 async function packetCounts(request) {
@@ -146,7 +146,7 @@ async function storageRows(targets, execSql, scope) {
     }
   })
   return Object.keys(groups)
-    .toSorted()
+    .toSorted((a, b) => a.localeCompare(b))
     .map((key) => groups[key].with(6, groups[key][6].toFixed(1)))
 }
 
