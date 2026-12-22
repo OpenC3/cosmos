@@ -27,6 +27,8 @@ the same file.
 
 <template>
   <div>
+    <system-configuration-report />
+    <v-divider />
     <suppressed-settings />
     <v-divider />
     <default-config-settings />
@@ -63,6 +65,7 @@ the same file.
 
 <script>
 import { Api } from '@openc3/js-common/services'
+import SystemConfigurationReport from './settings/SystemConfigurationReport.vue'
 import SuppressedSettings from './settings/SuppressedSettings.vue'
 import AiChatSettings from './settings/AiChatSettings.vue'
 import DefaultConfigSettings from './settings/DefaultConfigSettings.vue'
@@ -81,6 +84,7 @@ import ContextTagSettings from './settings/ContextTagSettings.vue'
 
 export default {
   components: {
+    SystemConfigurationReport,
     SuppressedSettings,
     AiChatSettings,
     DefaultConfigSettings,
