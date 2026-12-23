@@ -43,32 +43,43 @@ class StreamingObjectFileReader
     @current_time = start_time
   end
 
+  # Yields every packet between the start and end times.
+  #
+  # Reads past the end time rather than stopping there, because a stored file can
+  # go back in time: it holds a batch of one packet type followed by a batch of
+  # the next. The file list only has files that overlap the time range, so this
+  # reads at most the rest of those files.
+  #
+  # @return [Boolean] Whether a packet past the end time was found, which means
+  #   all the packets asked for have been read
   def each
+    reached_end_time = false
     while true
       packet, topic = read()
       if packet and topic
         time = packet.packet_time
         next if time < @start_time
-        # If we reach the end_time that means we found all the packets we asked for
-        # This can be used by callers to know they are done reading
-        return true if @end_time and time > @end_time
+
+        if @end_time and time > @end_time
+          reached_end_time = true
+          next
+        end
         yield packet, topic
       else
         break
       end
     end
-    return false
+    return reached_end_time
   ensure
     close()
   end
 
   # Release every file still open. next_packet_and_topic only unreserves a file
-  # once its reader runs out of packets, so returning early -- reaching
-  # @end_time, or the caller breaking out of each to cancel -- would otherwise
-  # leak those reservations for the life of the process, keeping the files on
-  # disk and out of reach of BucketFileCache's age out sweep.
-  # Offsets are deliberately not applied here: the stream is over in both cases,
-  # and the handoff to realtime only uses offsets from readers that finished.
+  # once its reader runs out of packets, so the caller breaking out of each to
+  # cancel would otherwise leak those reservations for the life of the process,
+  # keeping the files on disk and out of reach of BucketFileCache's age out sweep.
+  # Offsets are deliberately not applied here: the stream is over, and the
+  # handoff to realtime only uses offsets from readers that finished.
   def close
     @open_readers.each do |reader|
       reader.close

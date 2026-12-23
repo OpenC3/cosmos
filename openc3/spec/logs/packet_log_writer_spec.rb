@@ -89,20 +89,22 @@ module OpenC3
         end
       end
 
-      it "starts a new file when stored good times move backward" do
+      it "keeps the same file when stored good times move backward" do
         capture_io do |stdout|
           now = Time.now.to_nsec_from_epoch
           plw = PacketLogWriter.new(@log_dir, 'test')
           # Stored packet at the current time establishes the previous time
           plw.write(:RAW_PACKET, :TLM, 'TGT', 'PKT', now, true, "\x01\x02", nil, '0-0')
-          # A stored packet with a valid but earlier time is a new/overlapping replay
-          # run and must roll a new file rather than log an out of order error
+          # A stored packet with a valid but earlier time is normal and must neither
+          # start a new file nor log an out of order error
           plw.write(:RAW_PACKET, :TLM, 'TGT', 'PKT', now - 1_000_000_000, true, "\x03\x04", nil, '0-0')
           expect(stdout.string).to_not match("out of order time detected")
           threads = plw.shutdown
           threads.each { |t| t.join }
-          # Rolling produces two files (the first is closed when the second opens)
-          expect(@files.keys.length).to eq 2
+          # One file, named with the earliest and latest packet times
+          first = Time.from_nsec_from_epoch(now - 1_000_000_000).to_timestamp
+          last = Time.from_nsec_from_epoch(now).to_timestamp
+          expect(@files.keys).to contain_exactly("#{first}__#{last}__test.bin.gz")
         end
       end
 
