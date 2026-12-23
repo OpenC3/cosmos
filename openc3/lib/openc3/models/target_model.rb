@@ -1097,7 +1097,7 @@ module OpenC3
       (cmd_topics + tlm_topics).each_slice(100) { |topics| Topic.del(topics, db_shard: @db_shard) }
       LimitsEventTopic.delete(@name, scope: @scope)
       db_shard_store = Store.instance(db_shard: @db_shard)
-      db_shard_store.del("#{@scope}__tlm__#{@name}")
+      self.class.store_for_target(@name, scope: @scope).del("#{@scope}__tlm__#{@name}")
       db_shard_store.del("#{@scope}__openc3tlm__#{@name}")
       db_shard_store.del("#{@scope}__openc3cmd__#{@name}")
       db_shard_store.del("#{@scope}__openc3tlm__#{@name}__hidden")
