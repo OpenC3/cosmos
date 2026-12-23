@@ -312,7 +312,9 @@ module OpenC3
     #   first and last times have the same bucket key and overwrite each other.
     # Packets with an invalid time (e.g. 1970 before clock/GPS sync) - realtime or stored -
     #   are segregated into their own file: the first valid packet after a run of 1970s
-    #   rolls a fresh, properly-named file (and vice-versa).
+    #   rolls a fresh, properly-named file (and vice-versa). The exception is packets
+    #   still in the BufferedPacketLogWriter buffer when a file closes. They are all
+    #   written to that file (allow_new_file: false).
     def prepare_write(time_nsec_since_epoch, data_length, redis_topic = nil, redis_offset = nil, allow_new_file: true, process_out_of_order: true, stored: false)
       # An invalid time is a packet from before the clock/GPS synced (e.g. 1970). This
       # applies to both realtime and stored packets so neither taints a file's filename.
@@ -331,13 +333,11 @@ module OpenC3
           # their own file so valid files keep a clean, correctly-timed filename.
           Logger.debug("Log writer start new file due to time validity change")
           start_new_file()
-        elsif !stored and process_out_of_order and @enforce_time_order and @previous_time_nsec_since_epoch and (@previous_time_nsec_since_epoch > time_nsec_since_epoch)
+        elsif !stored and process_out_of_order and @enforce_time_order and @previous_time_nsec_since_epoch and (@previous_time_nsec_since_epoch > time_nsec_since_epoch) and !@out_of_order
           # Warning: Creating new files here can cause lots of files to be created if packets make it through out of order
           # Changed to just a warning to prevent file thrashing
-          unless @out_of_order
-            Logger.warn("Log writer out of order time detected (increase buffer depth?): #{Time.from_nsec_from_epoch(@previous_time_nsec_since_epoch)} #{Time.from_nsec_from_epoch(time_nsec_since_epoch)}")
-            @out_of_order = true
-          end
+          Logger.warn("Log writer out of order time detected (increase buffer depth?): #{Time.from_nsec_from_epoch(@previous_time_nsec_since_epoch)} #{Time.from_nsec_from_epoch(time_nsec_since_epoch)}")
+          @out_of_order = true
         end
       end
       @last_offsets[redis_topic] = redis_offset if redis_topic and redis_offset # This is needed for the redis offset marker entry at the end of the log file
