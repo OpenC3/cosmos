@@ -37,7 +37,7 @@ export GIT_CONFIG_GLOBAL="$WORK/gitconfig"
 : > "$GIT_CONFIG_GLOBAL"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
-unset OPENC3_UPGRADE_REEXEC
+unset OPENC3_UPGRADE_REEXEC OPENC3_CACERT_FILE
 
 FAILED=0
 fail() {
@@ -237,6 +237,12 @@ bundle_certs() {
 }
 [[ "$(bundle_certs)" == "PUBLICKEPT PRIVATEONE" ]] || fail "cacert.pem.bundle doesn't have both files"
 [[ "$(cat "$BUNDLE/selected")" == "./cacert.pem.bundle" ]] || fail "openc3.sh didn't select cacert.pem.bundle"
+OPENC3_CACERT_FILE=/shell/ca.pem bundle_certs > /dev/null
+[[ "$(cat "$BUNDLE/selected")" == "/shell/ca.pem" ]] || fail "openc3.sh overrides the shell's OPENC3_CACERT_FILE"
+echo "OPENC3_CACERT_FILE=/env/ca.pem" > "$BUNDLE/.env.local"
+bundle_certs > /dev/null
+[[ "$(cat "$BUNDLE/selected")" == "unset" ]] || fail "openc3.sh overrides OPENC3_CACERT_FILE from .env.local"
+rm "$BUNDLE/.env.local"
 # .env.local can still select the bundle once cacert.local.pem is gone
 rm "$BUNDLE/cacert.local.pem"
 cert PUBLICADDED >> "$BUNDLE/cacert.pem"

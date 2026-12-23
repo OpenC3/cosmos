@@ -95,7 +95,7 @@ if exist "%~dp0cacert.pem" if defined CACERT_LOCAL (
     @echo WARNING: Could not update cacert.pem.bundle, so TLS connections may fail. Check its permissions and the disk space, then run this again. 1>&2
   )
   del "!CACERT_TMP!" >nul 2>&1
-  if exist "%~dp0cacert.pem.bundle" if not "!CACERT_LOCAL!"=="nul" set "OPENC3_CACERT_FILE=./cacert.pem.bundle"
+  if exist "%~dp0cacert.pem.bundle" if not "!CACERT_LOCAL!"=="nul" if not defined OPENC3_CACERT_FILE set "OPENC3_CACERT_FILE=./cacert.pem.bundle"
 )
 
 REM Load the env files now, with delayed expansion DISABLED, so values that
@@ -186,9 +186,7 @@ GOTO usage
 :startup
   if "%OPENC3_DEVEL%" == "1" (
     CALL openc3 build || exit /b
-    REM Not 'up' here: the first build downloads cacert.pem, and only a new
-    REM openc3 call adds cacert.local.pem to it
-    CALL openc3 run || exit /b
+    !CONTAINER_COMPOSE_CMD! !COMPOSE_ENV_FILES! -f compose.yaml !COMPOSE_OVERRIDE! up -d
   ) else (
     !CONTAINER_COMPOSE_CMD! !COMPOSE_ENV_FILES! -f compose.yaml !COMPOSE_OVERRIDE! up -d
   )

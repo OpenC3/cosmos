@@ -235,7 +235,9 @@ if [[ -f "$CACERT_DIR/cacert.pem" && -n "$CACERT_LOCAL" ]]; then
       { cat "$CACERT_TMP" > "$CACERT_BUNDLE" && chmod a+r "$CACERT_BUNDLE"; }; } ||
     echo "WARNING: Could not update $CACERT_BUNDLE, so TLS connections may fail. Check its permissions and the disk space, then run this again." >&2
   rm -f "$CACERT_TMP"
-  if [[ -f "$CACERT_BUNDLE" && "$CACERT_LOCAL" != /dev/null ]]; then
+  # The env files aren't loaded yet, and an export here would override them
+  if [[ -f "$CACERT_BUNDLE" && "$CACERT_LOCAL" != /dev/null && -z "$OPENC3_CACERT_FILE" ]] &&
+    ! grep -qsE '^[[:space:]]*(export[[:space:]]+)?OPENC3_CACERT_FILE=.' "$CACERT_DIR/${ENV_FILE:-.env}" "$CACERT_DIR/.env.local"; then
     export OPENC3_CACERT_FILE="./cacert.pem.bundle"
   fi
 fi
