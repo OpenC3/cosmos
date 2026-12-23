@@ -248,13 +248,16 @@ GOTO :EOF
   )
 
 :try_cleanup
+  REM After an upgrade from an older version, cmd can resume anywhere in this
+  REM file. %1 is still 'upgrade' then, so never offer or run a cleanup.
+  if not "%1" == "cleanup" GOTO :EOF
   set /P c=Are you sure? Cleanup removes ALL docker volumes and all %COSMOS_NAME% data! [Y/N]?
   if /I "!c!" EQU "Y" goto :cleanup_y
   if /I "!c!" EQU "N" goto :EOF
 goto :try_cleanup
 
 :cleanup_y
-  !CONTAINER_COMPOSE_CMD! !COMPOSE_ENV_FILES! -f compose.yaml !COMPOSE_OVERRIDE! down -t 30 -v
+  if "%1" == "cleanup" !CONTAINER_COMPOSE_CMD! !COMPOSE_ENV_FILES! -f compose.yaml !COMPOSE_OVERRIDE! down -t 30 -v
 
   if "%2" == "local" (
     FOR /d %%a IN (%~dp0plugins\DEFAULT\*) DO RD /S /Q "%%a"
