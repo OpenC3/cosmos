@@ -460,23 +460,23 @@ module OpenC3
         other.add_item(mapping.packet.get_item('X'), 'POSX')
         (config.ontology_mappings['INST']['ADCS'] = []) << other
         sources = { 'HEALTH_STATUS' => 'TEMP1', 'ADCS' => 'POSX' }
-        expected = sources.map { |packet_name, item_name| System.telemetry.packet('INST', packet_name).read(item_name).to_f }
+        expected = sources.to_h { |packet_name, item_name| [packet_name, System.telemetry.packet('INST', packet_name).read(item_name).to_f] }
         written = Queue.new
         allow(TargetModel).to receive(:sync_tlm_packet_counts) { sleep(0.001) }
-        allow(TelemetryDecomTopic).to receive(:write_packet) { |packet, **| written << [Thread.current[:source], packet.read('X')] }
-        threads = sources.keys.each_with_index.map do |packet_name, index|
+        # A scope per source tells which one each packet was written for
+        allow(TelemetryDecomTopic).to receive(:write_packet) { |packet, scope:, **| written << [scope, packet.read('X')] }
+        threads = sources.keys.map do |packet_name|
           Thread.new do
-            Thread.current[:source] = index
             packet = System.telemetry.packet('INST', packet_name)
-            20.times { DecomCommon.publish_ontology_packets(packet, scope: 'DEFAULT', target_names: ['INST'], logger: @logger, name: 'TEST', include_limits_states: true, queued: false) }
+            20.times { DecomCommon.publish_ontology_packets(packet, scope: packet_name, target_names: ['INST'], logger: @logger, name: 'TEST', include_limits_states: true, queued: false) }
           end
         end
         threads.each(&:join)
-        expect(expected.uniq.length).to eql 2
+        expect(expected.values.uniq.length).to eql 2
         expect(written.length).to eql 40
         written.length.times do
-          index, value = written.pop
-          expect(value).to be_within(0.001).of(expected[index])
+          packet_name, value = written.pop
+          expect(value).to be_within(0.001).of(expected[packet_name])
         end
       end
 

@@ -845,7 +845,7 @@ module OpenC3
           raise parser.error(e.message)
         end
 
-      when *ImplementsParser::KEYWORDS
+      when 'IMPLEMENTS', 'MAP_TLM', 'MAP_ITEM', 'READ_CONVERSION', 'POLY_READ_CONVERSION', 'SEG_POLY_READ_CONVERSION'
         @implements_parser.parse(parser, keyword, parameters)
 
       else

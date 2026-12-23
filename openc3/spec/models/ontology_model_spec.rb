@@ -53,7 +53,7 @@ module OpenC3
 
     describe "version_compatible?" do
       it "needs the same major version and at least the requested version" do
-        [['1.2', '1'], ['1.2', '1.2'], ['1.2', '1.1.9'], ['1.0', '1.0.0'], ['1.10', '1.9'], ['0.2.1', '0.2']].each do |version, requested|
+        [['1.2', '1'], ['1.2', '1.2'], ['1.2', '1.1.9'], ['1.0', '1.0.0'], ['1.10', '1.9'], ['0.2.1', '0.2'], ['0.0', '0']].each do |version, requested|
           expect(OntologyModel.version_compatible?(version, requested)).to be(true), "#{version} #{requested}"
         end
         [['1.2', '1.3'], ['1.2', '2'], ['2.0', '1'], ['1.2.0', '1.2.1'], ['0.3', '0.2'], ['0.1', '0']].each do |version, requested|

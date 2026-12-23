@@ -51,7 +51,14 @@ class TestOntologyApi(unittest.TestCase):
         self.assertEqual(OntologyModel.names(scope="DEFAULT"), ["BATTERY", "GAMEPAD"])
 
     def test_compares_versions(self):
-        for version, requested in [("1.2", "1"), ("1.2", "1.1.9"), ("1.0", "1.0.0"), ("1.10", "1.9"), ("0.2.1", "0.2")]:
+        for version, requested in [
+            ("1.2", "1"),
+            ("1.2", "1.1.9"),
+            ("1.0", "1.0.0"),
+            ("1.10", "1.9"),
+            ("0.2.1", "0.2"),
+            ("0.0", "0"),
+        ]:
             self.assertTrue(OntologyModel.version_compatible(version, requested), f"{version} {requested}")
         for version, requested in [
             ("1.2", "1.3"),

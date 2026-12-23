@@ -16,8 +16,6 @@ module OpenC3
   # target.txt or under TARGET in plugin.txt. This only checks syntax.
   # OntologyGenerator checks the names against the ontology and the target's packets.
   class ImplementsParser
-    CONVERSION_KEYWORDS = %w(READ_CONVERSION POLY_READ_CONVERSION SEG_POLY_READ_CONVERSION).freeze
-    KEYWORDS = (%w(IMPLEMENTS MAP_TLM MAP_ITEM) + CONVERSION_KEYWORDS).freeze
     VERSION_REGEX = /\A\d+(\.\d+){0,2}\z/
 
     # location is where the line is, for errors found after parsing
@@ -36,7 +34,7 @@ module OpenC3
     end
 
     # @param parser [ConfigParser] Configuration parser
-    # @param keyword [String] One of KEYWORDS
+    # @param keyword [String] IMPLEMENTS, MAP_TLM, MAP_ITEM, or one of the read conversions
     # @param params [Array<String>] The keyword's parameters
     def parse(parser, keyword, params)
       case keyword
@@ -46,7 +44,7 @@ module OpenC3
         parse_map_tlm(parser, params)
       when 'MAP_ITEM'
         parse_map_item(parser, params)
-      else # CONVERSION_KEYWORDS
+      else # READ_CONVERSION, POLY_READ_CONVERSION, or SEG_POLY_READ_CONVERSION
         raise parser.error("#{keyword} must be under MAP_ITEM") unless @item_map
 
         parser.verify_num_parameters(1, nil, "#{keyword} <Conversion Parameters>")

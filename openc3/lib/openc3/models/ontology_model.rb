@@ -54,7 +54,7 @@ module OpenC3
       segments = version.split('.').map(&:to_i)
       requested_segments = requested_version.split('.').map(&:to_i)
       return false unless segments[0] == requested_segments[0]
-      return false if segments[0] == 0 and segments[1] != requested_segments[1]
+      return false if segments[0] == 0 and segments[1].to_i != requested_segments[1].to_i
 
       Gem::Version.new(version) >= Gem::Version.new(requested_version)
     end
