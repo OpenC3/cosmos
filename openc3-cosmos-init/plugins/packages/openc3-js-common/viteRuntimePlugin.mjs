@@ -80,9 +80,7 @@ const DEFAULT_PACKAGES = ['@openc3/js-common', '@openc3/vue-common']
 // vite: a link: dependency gets no dependencies installed (the enterprise
 // image links /openc3-js-common, outside its pnpm workspace).
 export async function loadMinify(root) {
-  const require = createRequire(path.join(root, 'package.json'))
-  const vite = await import(pathToFileURL(require.resolve('vite')).href)
-  return vite.minify
+  return (await loadVite(root)).minify
 }
 
 export const runtimeManifestPlugin = () => ({
@@ -109,16 +107,52 @@ export const runtimePlugin = ({
       `runtimePlugin needs a runtime named vue<major>-vuetify<major>-v<n>, got ${runtime}`,
     )
   }
+  const runtimeUrl = `/js/runtime/${runtime}/`
   let config
+  let vite
+  let plans
+  let imports
+  let failed = false
   return {
     name: 'openc3-runtime',
     apply: 'build',
     configResolved(resolved) {
       config = resolved
     },
+    // The import map is known before the build: the vendored libraries in
+    // public/js/importmap.json plus each package's folder, which is named by
+    // the hash of its dist files
+    async buildStart() {
+      vite = await loadVite(config.root)
+      const importmap = JSON.parse(
+        fs.readFileSync(
+          path.join(config.publicDir, 'js', 'importmap.json'),
+          'utf8',
+        ),
+      )
+      const sourcemap = Boolean(config.build.sourcemap)
+      plans = packages.map((name) =>
+        planPackage(name, config.root, runtimeUrl, sourcemap),
+      )
+      imports = { ...importmap.imports }
+      for (const plan of plans) Object.assign(imports, plan.imports)
+    },
+    // tool-base's own chunks import the shared packages by URL, so the
+    // browser can load tool-base natively (es-module-shims skips it)
+    outputOptions(options) {
+      return { ...options, paths: (id) => imports[id] ?? id }
+    },
+    // closeBundle runs even when the build failed. Its own error would then
+    // replace the build's, so it does nothing.
+    buildEnd(error) {
+      failed = Boolean(error)
+    },
+    renderError() {
+      failed = true
+    },
     async closeBundle() {
+      if (failed) return
       const outDir = path.resolve(config.root, config.build.outDir)
-      const runtimeUrl = `/js/runtime/${runtime}/`
       const runtimeDir = path.join(outDir, runtimeUrl)
       if (!fs.existsSync(runtimeDir)) {
         throw new Error(
@@ -127,16 +161,22 @@ export const runtimePlugin = ({
       }
       const importmapPath = path.join(outDir, 'js', 'importmap.json')
       const importmap = JSON.parse(fs.readFileSync(importmapPath, 'utf8'))
-      const sourcemap = Boolean(config.build.sourcemap)
-      const minify = sourcemap ? undefined : await loadMinify(config.root)
-      const shared = await Promise.all(
-        packages.map((name) =>
-          sharePackage(name, config.root, runtimeDir, runtimeUrl, minify),
-        ),
+      const minify = config.build.sourcemap ? undefined : vite.minify
+      const rewrite = (file, code) =>
+        rewriteSpecifiers(vite.parseSync, file, code, imports)
+      // The vendored libraries (vue, vuetify, vue-router, pinia)
+      for (const file of listFiles(runtimeDir).filter((f) =>
+        f.endsWith('.js'),
+      )) {
+        const full = path.join(runtimeDir, file)
+        fs.writeFileSync(full, rewrite(full, fs.readFileSync(full, 'utf8')))
+      }
+      await Promise.all(
+        plans.map((plan) => writePackage(plan, runtimeDir, rewrite, minify)),
       )
-      for (const { name, url, imports } of shared) {
-        Object.assign(importmap.imports, imports)
-        config.logger.info(`Runtime ${runtime}: ${name} at ${url}`)
+      for (const plan of plans) {
+        Object.assign(importmap.imports, plan.imports)
+        config.logger.info(`Runtime ${runtime}: ${plan.name} at ${plan.url}`)
       }
       // Everything the runtime holds resolves within it
       const scope = Object.fromEntries(
@@ -146,15 +186,81 @@ export const runtimePlugin = ({
       )
       importmap.scopes = { ...importmap.scopes, [runtimeUrl]: scope }
       fs.writeFileSync(importmapPath, `${JSON.stringify(importmap, null, 2)}\n`)
+      // tool-base's own chunks got URLs from outputOptions. Native loading
+      // fails on any bare specifier left, so fail the build instead.
+      for (const file of fs
+        .readdirSync(outDir)
+        .filter((f) => f.endsWith('.js'))) {
+        const full = path.join(outDir, file)
+        rewriteSpecifiers(
+          vite.parseSync,
+          full,
+          fs.readFileSync(full, 'utf8'),
+          {},
+        )
+      }
     },
   }
 }
 
-// Copy one package's ES build to <runtimeDir>/<package>-<hash>/ and return
-// the import map entries for its exports. Without minify (the coverage build)
-// it copies the files as they are, with their sourcemaps.
-async function sharePackage(name, root, runtimeDir, runtimeUrl, minify) {
-  const sourcemap = !minify
+// The vite of the project at root (see loadMinify)
+function loadVite(root) {
+  const require = createRequire(path.join(root, 'package.json'))
+  return import(pathToFileURL(require.resolve('vite')).href)
+}
+
+// Replace each bare import specifier in code (static imports, re-exports and
+// import() of a string) with its URL from imports. Throws on a bare specifier
+// imports doesn't have: es-module-shims loads the runtime natively, without
+// an import map. parseSync is vite's (oxc).
+export function rewriteSpecifiers(parseSync, file, code, imports) {
+  const { module, errors } = parseSync(file, code, { sourceType: 'module' })
+  if (errors.length) {
+    throw new Error(`Parsing ${file} failed: ${errors[0].message}`)
+  }
+  const requests = new Map()
+  for (const { moduleRequest } of module.staticImports) {
+    requests.set(moduleRequest.start, moduleRequest)
+  }
+  for (const { entries } of module.staticExports) {
+    for (const { moduleRequest } of entries) {
+      if (moduleRequest) requests.set(moduleRequest.start, moduleRequest)
+    }
+  }
+  for (const { moduleRequest } of module.dynamicImports) {
+    const text = code.slice(moduleRequest.start, moduleRequest.end)
+    // Only a plain string: import(x) or a template with ${} isn't knowable
+    const match = /^(["'`])([^"'`$\\]*)\1$/.exec(text)
+    if (match)
+      requests.set(moduleRequest.start, { ...moduleRequest, value: match[2] })
+  }
+  const unresolved = []
+  let result = code
+  for (const request of [...requests.values()].sort(
+    (a, b) => b.start - a.start,
+  )) {
+    if (/^(\.{0,2}\/|[a-z][a-z0-9+.-]*:)/i.test(request.value)) continue
+    const url = imports[request.value]
+    if (!url) {
+      unresolved.push(request.value)
+      continue
+    }
+    result =
+      result.slice(0, request.start) +
+      JSON.stringify(url) +
+      result.slice(request.end)
+  }
+  if (unresolved.length) {
+    throw new Error(
+      `${file} imports ${[...new Set(unresolved)].join(', ')}, which the runtime doesn't have: the browser loads it natively, without an import map`,
+    )
+  }
+  return result
+}
+
+// Which files of one package's ES build go to <package>-<hash>/ in the
+// runtime, and the import map entries for its exports
+function planPackage(name, root, runtimeUrl, sourcemap) {
   const pkgDir = fs.realpathSync(path.join(root, 'node_modules', name))
   const pkg = JSON.parse(
     fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8'),
@@ -172,25 +278,6 @@ async function sharePackage(name, root, runtimeDir, runtimeUrl, minify) {
     hash.update(fs.readFileSync(path.join(distDir, file)))
   }
   const folder = `${name.replace('@', '').replace('/', '-')}-${hash.digest('hex').slice(0, 20)}`
-  const destDir = path.join(runtimeDir, folder)
-  await Promise.all(
-    files.map(async (file) => {
-      const dest = path.join(destDir, file)
-      fs.mkdirSync(path.dirname(dest), { recursive: true })
-      const source = fs.readFileSync(path.join(distDir, file), 'utf8')
-      if (sourcemap || !file.endsWith('.js')) {
-        fs.writeFileSync(dest, source)
-        return
-      }
-      const result = await minify(file, source, { module: true })
-      if (result.errors?.length) {
-        throw new Error(
-          `Minifying ${name}/dist/${file} failed: ${result.errors.map((e) => e.message).join(', ')}`,
-        )
-      }
-      fs.writeFileSync(dest, result.code)
-    }),
-  )
   const url = `${runtimeUrl}${folder}/`
   const imports = {}
   for (const [subpath, target] of Object.entries(pkg.exports ?? {})) {
@@ -199,7 +286,38 @@ async function sharePackage(name, root, runtimeDir, runtimeUrl, minify) {
     imports[path.posix.join(name, subpath)] =
       `${url}${path.posix.relative('./dist', file)}`
   }
-  return { name, url, imports }
+  return { name, distDir, files, folder, url, imports }
+}
+
+// Copy one package's ES build to <runtimeDir>/<folder>/, its bare imports
+// replaced with URLs. Without minify (the coverage build) it keeps the
+// sourcemaps, which the replaced import specifiers shift by a few columns on
+// their lines.
+async function writePackage(plan, runtimeDir, rewrite, minify) {
+  const destDir = path.join(runtimeDir, plan.folder)
+  await Promise.all(
+    plan.files.map(async (file) => {
+      const dest = path.join(destDir, file)
+      fs.mkdirSync(path.dirname(dest), { recursive: true })
+      const source = fs.readFileSync(path.join(plan.distDir, file), 'utf8')
+      if (!file.endsWith('.js')) {
+        fs.writeFileSync(dest, source)
+        return
+      }
+      const code = rewrite(path.join(plan.distDir, file), source)
+      if (!minify) {
+        fs.writeFileSync(dest, code)
+        return
+      }
+      const result = await minify(file, code, { module: true })
+      if (result.errors?.length) {
+        throw new Error(
+          `Minifying ${plan.name}/dist/${file} failed: ${result.errors.map((e) => e.message).join(', ')}`,
+        )
+      }
+      fs.writeFileSync(dest, result.code)
+    }),
+  )
 }
 
 // Every file under dir, as paths relative to it

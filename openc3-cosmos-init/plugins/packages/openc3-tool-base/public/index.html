@@ -48,22 +48,23 @@
       importmap-shim maps that es-module-shims (shim mode) applies. -->
     <script type="importmap-shim" src="/js/importmap.json"></script>
     <script type="importmap-shim" src="/openc3-api/map.json"></script>
-    <!-- See note above for how to update these -->
-    <link rel="modulepreload-shim" href="/js/single-spa.esm-6.0.3.min.js" />
+    <!-- See note above for how to update these. Native preloads: the runtime
+      loads natively (see skip in esms-options.js) -->
+    <link rel="modulepreload" href="/js/single-spa.esm-6.0.3.min.js" />
     <link
-      rel="modulepreload-shim"
+      rel="modulepreload"
       href="/js/runtime/vue3-vuetify3-v1/vue.runtime.esm-browser.prod-3.5.47.min.js"
     />
     <link
-      rel="modulepreload-shim"
+      rel="modulepreload"
       href="/js/runtime/vue3-vuetify3-v1/vuetify-labs.esm-3.13.8.min.js"
     />
     <link
-      rel="modulepreload-shim"
+      rel="modulepreload"
       href="/js/runtime/vue3-vuetify3-v1/vue-router.esm-4.6.5.min.js"
     />
     <link
-      rel="modulepreload-shim"
+      rel="modulepreload"
       href="/js/runtime/vue3-vuetify3-v1/pinia.esm-4.1.0.min.js"
     />
     <script src="/js/browsercheck.js"></script>

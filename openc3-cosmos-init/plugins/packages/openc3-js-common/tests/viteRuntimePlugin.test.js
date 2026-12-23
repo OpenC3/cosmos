@@ -17,9 +17,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { parseSync } from 'vite'
 import {
   RUNTIME,
   RUNTIME_MANIFEST,
+  rewriteSpecifiers,
   runtimeManifestPlugin,
   runtimePlugin,
 } from '../viteRuntimePlugin.mjs'
@@ -45,6 +47,15 @@ test('runtimePlugin defaults to RUNTIME and rejects badly named runtimes', () =>
   assert.throws(() => runtimePlugin({ runtime: 'vue3-vuetify3' }), /runtime/)
 })
 
+test('runtimePlugin leaves a failed build its own error', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-failed-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const plugin = runtimePlugin()
+  plugin.configResolved({ root: dir, build: { outDir: 'dist' } })
+  plugin.buildEnd?.(new Error('Could not load layout.scss'))
+  await plugin.closeBundle()
+})
+
 test('loads vite from the project root, not from where js-common sits', async (t) => {
   // The enterprise image links js-common from a folder with no node_modules,
   // so a bare import of 'vite' in the plugin can't resolve there
@@ -64,4 +75,40 @@ test('loads vite from the project root, not from where js-common sits', async (t
   })
   assert.deepEqual(result.errors, [])
   assert.match(result.code, /42/)
+})
+
+test('rewriteSpecifiers replaces bare imports with their URLs', () => {
+  const imports = {
+    vue: '/js/runtime/v/vue.js',
+    pinia: '/js/runtime/v/pinia.js',
+  }
+  const code = [
+    "import { ref } from 'vue'",
+    "export * from 'pinia'",
+    "export { a } from './a.js'",
+    "import b from '/js/b.js'",
+    "const lazy = () => import('vue')",
+    'const computed = (x) => import(x)',
+  ].join('\n')
+  assert.equal(
+    rewriteSpecifiers(parseSync, 'a.js', code, imports),
+    [
+      'import { ref } from "/js/runtime/v/vue.js"',
+      'export * from "/js/runtime/v/pinia.js"',
+      "export { a } from './a.js'",
+      "import b from '/js/b.js'",
+      'const lazy = () => import("/js/runtime/v/vue.js")',
+      'const computed = (x) => import(x)',
+    ].join('\n'),
+  )
+})
+
+test('rewriteSpecifiers refuses a bare import the runtime lacks', () => {
+  assert.throws(
+    () =>
+      rewriteSpecifiers(parseSync, 'a.js', "import x from 'lodash'", {
+        vue: '/vue.js',
+      }),
+    /a\.js imports lodash, which the runtime doesn't have/,
+  )
 })
