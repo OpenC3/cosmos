@@ -21,6 +21,7 @@ require 'openc3/utilities/questdb_client'
 require 'openc3/logs/packet_log_reader'
 require 'openc3/microservices/decom_common'
 require 'openc3/models/reingest_job_model'
+require 'openc3/models/target_model'
 
 module OpenC3
   class ReingestJobError < StandardError; end
@@ -190,6 +191,7 @@ module OpenC3
     # has no hash, which happens for pre-6.x log files).
     def discover_tables_and_versions(local_files)
       table_names = Set.new
+      tlm_target_names = Set.new
       file_versions = {}
       local_files.each do |local_file|
         reader = PacketLogReader.new
@@ -199,9 +201,19 @@ module OpenC3
           # Use the same sanitization as the TSDB writer so names match the
           # real tables and can't break out of the quoted ALTER TABLE literal
           table_names.add(QuestDBClient.sanitize_table_name(packet.target_name, packet.packet_name, cmd_or_tlm, scope: @scope))
+          tlm_target_names.add(packet.target_name) if cmd_or_tlm == 'TLM'
         end
         ids = reader.instance_variable_get(:@target_ids) || []
         file_versions[local_file] = ids.first ? ids.first.unpack1('H*') : nil
+      end
+      # Ontology packets aren't in the raw logs but reingesting writes them again
+      tlm_target_names.each do |target_name|
+        target = TargetModel.get(name: target_name, scope: @scope)
+        (target&.dig('ontologies') || []).each do |ontology|
+          ontology['telemetry'].each_value do |packet|
+            table_names.add(QuestDBClient.sanitize_table_name(target_name, packet['packet_name'], 'TLM', scope: @scope))
+          end
+        end
       end
       [table_names.to_a, file_versions]
     end

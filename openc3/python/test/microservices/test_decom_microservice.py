@@ -34,6 +34,7 @@ from openc3.topics.topic import Topic
 from openc3.utilities.store import Store
 from openc3.utilities.store_queued import EphemeralStoreQueued, StoreQueued
 from openc3.utilities.time import to_nsec_from_epoch
+from test.microservices.test_decom_common import load_pad
 from test.test_helper import (
     capture_io,
     mock_redis,
@@ -502,6 +503,29 @@ class TestDecomMicroservice(unittest.TestCase):
                 self.assertIn("Exception: Bad command", stdout.getvalue())
             # This is an implementation detail but we want to ensure the error was logged
             self.assertEqual(self.dm.metric.data["decom_error_total"]["value"], 1)
+
+    def test_publishes_ontology_packets_after_the_native_packet(self):
+        load_pad()
+        packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+        packet.received_time = datetime.now(timezone.utc)
+        TelemetryTopic.write_packet(packet, scope="DEFAULT")
+        wait_for(lambda: Store.hget("DEFAULT__tlm__INST", "PAD_STATE"))
+        pad = json.loads(Store.hget("DEFAULT__tlm__INST", "PAD_STATE"))
+        self.assertAlmostEqual(pad["X"], tlm("INST HEALTH_STATUS TEMP1"), places=3)
+        self.assertEqual(self.dm.error_count, 0)
+
+    def test_counts_ontology_packets_which_cant_be_mapped(self):
+        load_pad()
+        mapping = System.telemetry.ontology_mappings("INST", "HEALTH_STATUS")[0]
+        with patch.object(mapping, "apply", side_effect=RuntimeError("bad conversion")):
+            packet = System.telemetry.packet("INST", "HEALTH_STATUS")
+            packet.received_time = datetime.now(timezone.utc)
+            TelemetryTopic.write_packet(packet, scope="DEFAULT")
+            wait_for(lambda: self.dm.error_count == 1)
+        self.assertEqual(str(self.dm.error), "bad conversion")
+        self.assertEqual(self.dm.metric.data["decom_error_total"]["value"], 1)
+        # The native packet is still published
+        self.assertEqual(tlm("INST HEALTH_STATUS TEMP1"), -100.0)
 
     def test_handles_exceptions_in_user_processors(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")

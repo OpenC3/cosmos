@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, Optional
 # This allows us to import types for type hints without causing circular import errors.
 # These imports are only used for static type checking by tools like Pylance/mypy.
 if TYPE_CHECKING:
+    from openc3.packets.ontology_mapping import OntologyMapping
     from openc3.packets.packet import Packet
     from openc3.packets.packet_config import PacketConfig
     from openc3.packets.packet_item import PacketItem
@@ -105,6 +106,18 @@ class Telemetry:
             for item in tlm_packet.sorted_items:
                 item_names.append(item.name)
         return item_names
+
+    def ontology_mappings(self, target_name: str | None, packet_name: str | None) -> list["OntologyMapping"]:
+        """Get the ontology packets filled in from a packet.
+
+        Args:
+            target_name: Upper case target name.
+            packet_name: Upper case packet name.
+
+        Returns:
+            The mappings, empty if there are none.
+        """
+        return self.config.ontology_mappings.get(target_name, {}).get(packet_name, [])
 
     # Set a telemetry value in a packet.
     #

@@ -29,6 +29,48 @@ Ontologies with a version below 1.0 are drafts and can change in any release.
 
 Use [get_ontologies](/docs/guides/scripting-api#get_ontologies) to list the installed ontologies, and [get_ontology](/docs/guides/scripting-api#get_ontology) to see everything one defines.
 
+## Implementing an Ontology
+
+A target implements an ontology by mapping its own telemetry to it with [IMPLEMENTS](/docs/configuration/target#implements) in target.txt:
+
+```cosmos
+IMPLEMENTS GAMEPAD 1
+  MAP_TLM STATE JOYSTICK
+    MAP_ITEM LEFT_X AXIS_0
+      POLY_READ_CONVERSION -1.0 0.0078431373
+    MAP_ITEM BUTTON_BOTTOM BUTTON_CROSS
+    MAP_ITEM DPAD_UP DIRECTION
+      SEG_POLY_READ_CONVERSION 0 1
+      SEG_POLY_READ_CONVERSION 2 0
+      SEG_POLY_READ_CONVERSION 7 1
+      SEG_POLY_READ_CONVERSION 8 0
+```
+
+This example leaves out the rest of the items GAMEPAD requires. It turns a 0 to 255 axis into the -1.0 to 1.0 range of the ontology, and a direction from 0 (up) clockwise to 7 (up left) into a button.
+
+To map a target from someone else's plugin, put the same lines under its [TARGET](/docs/configuration/plugins#target) keyword in plugin.txt instead.
+
+COSMOS checks the mappings when you install the plugin, and lists everything which is missing or doesn't fit. It then adds a telemetry packet to the target for each mapped packet, in this case `GAMEPAD_STATE`. Use it like any other telemetry packet:
+
+```python
+tlm("CONTROLLER GAMEPAD_STATE LEFT_X")
+```
+
+- **Values**: An item gets the converted value of the target's item, or its raw value if it has states. For example, `ON` with a raw value of 1 becomes `PRESSED` with a raw value of 1.
+- **Several packets**: If the target sends the same information in different packets, such as one for USB and one for Bluetooth, add a `MAP_TLM` for each. The ontology packet is updated whenever any of them arrives, so each must map everything the ontology requires. An optional item which isn't mapped from the packet that arrived has no value (None / nil).
+- **Optional items**: The packet only has the items you mapped.
+- **Limits**: Items show the limits state of the item they're mapped from. Set limits on the target's own item.
+- **LATEST**: `LATEST` finds the target's own packets, never ontology packets.
+- **Logs**: Decommutated data includes ontology packets. Raw logs only contain the packets the target sent.
+
+If a target's own packet already has the ontology's name, items and states, it only needs the `IMPLEMENTS` line.
+
+A target keeps the version of the ontology it was installed with. Install its plugin again to use a newer one.
+
+Commands can't be mapped yet, so a target can't implement an ontology which requires commands.
+
+Use [get_ontology_instances](/docs/guides/scripting-api#get_ontology_instances) to find the targets which implement an ontology.
+
 ## Defining an Ontology
 
 A plugin defines an ontology with the [ONTOLOGY](/docs/configuration/plugins#ontology) keyword in its plugin.txt file:

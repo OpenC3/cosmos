@@ -44,6 +44,21 @@ module OpenC3
       super("#{scope}__#{PRIMARY_KEY}")
     end
 
+    # Whether something written for one version of an ontology works with another.
+    # Minor versions only add to an ontology, except before 1.0 when any version
+    # can change it.
+    #
+    # @param version [String] Version of the definition, e.g. 1.2
+    # @param requested_version [String] Version it has to work with, e.g. 1 or 1.2
+    def self.version_compatible?(version, requested_version)
+      segments = version.split('.').map(&:to_i)
+      requested_segments = requested_version.split('.').map(&:to_i)
+      return false unless segments[0] == requested_segments[0]
+      return false if segments[0] == 0 and segments[1] != requested_segments[1]
+
+      Gem::Version.new(version) >= Gem::Version.new(requested_version)
+    end
+
     # Called by the PluginModel to validate its top-level keyword: "ONTOLOGY".
     # ** takes needs_dependencies, which ontologies don't use.
     def self.handle_config(parser, keyword, parameters, plugin: nil, scope:, **)

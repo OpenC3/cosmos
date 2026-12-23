@@ -200,6 +200,13 @@ module OpenC3
       packet.write(item_name, value, value_type)
     end
 
+    # @param target_name [String] Upper case target name
+    # @param packet_name [String] Upper case packet name
+    # @return [Array<OntologyMapping>] The ontology packets filled in from a packet
+    def ontology_mappings(target_name, packet_name)
+      @config.ontology_mappings.dig(target_name, packet_name) || []
+    end
+
     # @param target_name (see #packet_and_item)
     # @param item_name (see #packet_and_item)
     # @return [Array<Packet>] The latest (most recently arrived) packets with

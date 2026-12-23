@@ -560,6 +560,26 @@ class TestTargetModelMultipleDbShards(unittest.TestCase):
         self.assertIn(b"TEMP1", self.shard1.zrange("DEFAULT__openc3tlm__INST__allitems", 0, -1))
         self.assertFalse(self.shard0.exists("DEFAULT__openc3tlm__INST__allitems"))
 
+    def test_latest_leaves_out_generated_ontology_packets(self):
+        packet = Packet("INST", "PAD_STATE", "BIG_ENDIAN")
+        packet.append_item("TEMP1", 32, "FLOAT")
+        packet.append_item("PAD_ONLY", 32, "FLOAT")
+        packet.ontology = {"name": "PAD", "version": "1.0", "packet": "STATE", "instance": None, "label": None}
+        packet.virtual = True
+        packets = {**System.telemetry.packets("INST"), "PAD_STATE": packet}
+        model = TargetModel(name="INST", scope="DEFAULT", db_shard=1)
+        model.update_store_telemetry({"INST": packets})
+        self.assertIsNotNone(self.shard1.hget("DEFAULT__openc3tlm__INST", "PAD_STATE"))
+        for _ in range(2):
+            items = TargetModel.all_item_names("INST", scope="DEFAULT")
+            self.assertIn("TEMP1", items)
+            self.assertNotIn("PAD_ONLY", items)
+            # Rebuilding the list leaves them out too
+            self.shard1.delete("DEFAULT__openc3tlm__INST__allitems")
+        item_map = TargetModel.build_item_to_packet_map("INST", scope="DEFAULT")
+        self.assertNotIn("PAD_STATE", item_map["TEMP1"])
+        self.assertNotIn("PAD_ONLY", item_map)
+
     def test_all_item_names_leaves_out_the_limits_group_items(self):
         # LATEST can't resolve a limits group so listing one breaks get_tlm_available
         packets = System.telemetry.packets("SYSTEM")

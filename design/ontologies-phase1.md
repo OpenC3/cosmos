@@ -52,9 +52,14 @@ run, name clash, uninstall.
 
 - **Install (Ruby):** `TargetModel#deploy` reads `IMPLEMENTS`, `MAP_TLM` and
   `MAP_ITEM`, validates them, and writes a generated file into the target's
-  `cmd_tlm` folder. This has to happen before `System.new`, so the packets land in
+  `cmd_tlm` folder. This happens right after `System.new`, because the checks need
+  the parsed native packets, and before the archive is built, so the packets land in
   the archive, Redis and topic lists the normal way. The file must also load when
   `target.txt` lists its `TELEMETRY` files explicitly.
+- **Several source packets are alternates.** Each must map every required item,
+  because any of them can be the only one a device sends. An optional item the
+  arriving packet doesn't have is null. Combining required items from two packets
+  isn't supported.
 - **Parsing (both languages):** `Target` must accept the new `target.txt` keywords,
   since it raises on unknown ones. `PacketConfig` needs the keywords that link a
   generated packet and item to their source. Generated packets are virtual, so they
@@ -63,8 +68,10 @@ run, name clash, uninstall.
   its ontology packets. Copy times, `stored` and `extra` from the source, and count
   them as subpackets are counted.
   - Ruby: `DecomCommon.decom_and_publish`, shared with reingest.
-  - Python: `decom_microservice.py` has its own copy of that logic, so put the new
-    code in a shared module.
+  - Python: `decom_microservice.py` has its own copy of that logic, so the new code
+    is in `decom_common.py`.
+  - Reingest must also enable deduplication on the ontology packets' tables, which
+    aren't in the raw logs it reads.
 - **Limits:** don't call `check_limits` on ontology packets. Copy each source item's
   limits state, which `Packet#decom` already writes out.
 - **`LATEST`:** skip ontology packets everywhere `LIMITS_GROUP` is skipped, in both

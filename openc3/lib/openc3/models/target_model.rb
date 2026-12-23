@@ -26,6 +26,7 @@ require 'openc3/models/model'
 require 'openc3/models/cvt_model'
 require 'openc3/models/microservice_model'
 require 'openc3/models/microservice_group'
+require 'openc3/models/ontology_model'
 require 'openc3/models/shared_resource_model'
 require 'openc3/topics/limits_event_topic'
 require 'openc3/topics/config_topic'
@@ -36,6 +37,8 @@ require 'openc3/utilities/target_file'
 require 'openc3/utilities/zip'
 require 'openc3/conversions'
 require 'openc3/packets/packet_config'
+require 'openc3/packets/ontology_generator'
+require 'openc3/packets/parsers/implements_parser'
 require 'fileutils'
 require 'ostruct'
 require 'set'
@@ -106,6 +109,10 @@ module OpenC3
     attr_accessor :microservice_group
     attr_accessor :language
     attr_accessor :shared_resource
+    # The ontologies the target implements, from OntologyGenerator
+    attr_accessor :ontologies
+    # Definitions by name of the ontologies in the plugin being installed
+    attr_writer :plugin_ontologies
 
     # NOTE: The following three class methods are used by the ModelController
     # and are reimplemented to enable various Model class methods to work
@@ -469,7 +476,7 @@ module OpenC3
     end
 
     # @return [Array<String>] All the item names for every packet in a target which
-    #   LATEST can resolve. The generated LIMITS_GROUP packet is left out like in
+    #   LATEST can resolve. Generated packets are left out like in
     #   build_item_to_packet_map.
     def self.all_item_names(target_name, type: :TLM, scope:)
       items = store_for_target(target_name, scope: scope).zrange("#{scope}__openc3tlm__#{target_name}__allitems", 0, -1)
@@ -480,7 +487,7 @@ module OpenC3
     def self.rebuild_target_allitems_list(target_name, type: :TLM, scope:)
       packets = packets(target_name, type: type, scope: scope)
       packets.each do |packet|
-        next if type.to_s.upcase == 'TLM' and packet['packet_name'] == PacketConfig::LIMITS_GROUP_PACKET
+        next if type.to_s.upcase == 'TLM' and generated_packet?(packet)
 
         packet['items'].each do |item|
           TargetModel.add_to_target_allitems_list(target_name, item['name'], scope: scope)
@@ -492,6 +499,26 @@ module OpenC3
     def self.add_to_target_allitems_list(target_name, item_name, scope:)
       score = 0 # https://redis.io/docs/latest/develop/data-types/sorted-sets/#lexicographical-scores
       store_for_target(target_name, scope: scope).zadd("#{scope}__openc3tlm__#{target_name}__allitems", score, item_name)
+    end
+
+    # @param ontology_name [String, nil] Only return this ontology
+    # @param version [String, nil] Only return ontologies compatible with this version
+    # @return [Array<Hash>] Each ontology a target implements
+    def self.ontology_instances(ontology_name: nil, version: nil, scope:)
+      all(scope: scope).sort.flat_map do |target_name, target|
+        instances = (target['ontologies'] || []).select { |instance| implements?(instance, ontology_name, version) }
+        instances.map { |instance| { 'target_name' => target_name }.merge(instance) }
+      end
+    end
+
+    # @param instance [Hash] One of a target's ontologies
+    # @param ontology_name [String, nil] Name it must have
+    # @param version [String, nil] Version it must be compatible with
+    # @return [Boolean]
+    def self.implements?(instance, ontology_name, version)
+      return false if ontology_name and instance['ontology'] != ontology_name
+
+      version.nil? or OntologyModel.version_compatible?(instance['version'], version)
     end
 
     # @return [Hash{String => Array<Array<String, String, String>>}] Limits groups keyed
@@ -525,13 +552,19 @@ module OpenC3
       return item_map
     end
 
+    # LATEST never resolves to a packet COSMOS generates: LIMITS_GROUP and packets
+    # mapped to an ontology. Their items can share a name with an item in a native
+    # packet but mean something else, or use a different range.
+    # @param packet [Hash] Telemetry packet hash
+    def self.generated_packet?(packet)
+      packet['packet_name'] == PacketConfig::LIMITS_GROUP_PACKET || (packet['virtual'] == true && packet.key?('ontology'))
+    end
+
     def self.build_item_to_packet_map(target_name, scope:)
       item_map = {}
       packets = packets(target_name, scope: scope)
-      # LATEST never resolves to the generated LIMITS_GROUP packet. Its items are
-      # limits groups which can share a name with an item in another packet.
       packets.each do |packet|
-        next if packet['packet_name'] == PacketConfig::LIMITS_GROUP_PACKET
+        next if generated_packet?(packet)
 
         items = packet['items']
         items.each do |item|
@@ -591,6 +624,7 @@ module OpenC3
       microservice_group: nil,
       language: nil,
       shared_resource: nil,
+      ontologies: [],
       scope:
     )
       super("#{scope}__#{PRIMARY_KEY}", name: name, plugin: plugin, updated_at: updated_at, scope: scope)
@@ -624,6 +658,9 @@ module OpenC3
       @microservice_group = microservice_group
       @language = language
       @shared_resource = shared_resource
+      @ontologies = ontologies
+      @plugin_ontologies = {}
+      @implements_parser = ImplementsParser.new
       @bucket = Bucket.getClient()
       @children = []
     end
@@ -662,6 +699,7 @@ module OpenC3
         'microservice_group' => @microservice_group,
         'language' => @language,
         'shared_resource' => @shared_resource,
+        'ontologies' => @ontologies,
       }
     end
 
@@ -807,6 +845,9 @@ module OpenC3
           raise parser.error(e.message)
         end
 
+      when *ImplementsParser::KEYWORDS
+        @implements_parser.parse(parser, keyword, parameters)
+
       else
         raise ConfigParser::Error.new(parser, "Unknown keyword and parameters for Target: #{keyword} #{parameters.join(" ")}")
       end
@@ -881,6 +922,8 @@ module OpenC3
         target_folder = File.join(temp_dir, @name)
         # Build a System for just this target
         system = System.new([@name], temp_dir)
+        # An XTCE export describes what the target sends. Installing it adds the ontology packets.
+        deploy_ontologies(system, target_folder, validate_only: validate_only) unless variables["xtce_output"]
         check_column_header_lengths(system)
         check_limits_groups(system)
         @language = system.targets[@name].language
@@ -914,6 +957,52 @@ module OpenC3
       ensure
         FileUtils.remove_entry_secure(temp_dir, true)
       end
+    end
+
+    # Add the packets of the ontologies this target implements to its cmd_tlm folder and system
+    def deploy_ontologies(system, target_folder, validate_only:)
+      target = system.targets[@name]
+      filename = File.join(target_folder, 'cmd_tlm', Target::ONTOLOGY_FILENAME)
+      raise "cmd_tlm/#{Target::ONTOLOGY_FILENAME} is reserved for the packets generated by IMPLEMENTS. Rename the file." if File.exist?(filename)
+
+      @ontologies = []
+      implementations = target.implementations + @implements_parser.implementations
+      return if implementations.empty?
+
+      definitions = ontology_definitions(implementations.map(&:ontology_name).uniq, validate_only: validate_only)
+      generator = OntologyGenerator.new(@name, system.packet_config.telemetry[@name] || {})
+      generator.generate(implementations, definitions)
+      @ontologies = generator.instances
+      return if generator.config.empty?
+
+      File.write(filename, generator.config)
+      system.packet_config.process_file(filename, @name, target.language)
+      target.cmd_tlm_files << filename
+      return if validate_only
+
+      key = "#{@scope}/targets/#{@name}/cmd_tlm/#{Target::ONTOLOGY_FILENAME}"
+      @bucket.put_object(bucket: ENV['OPENC3_CONFIG_BUCKET'], key: key, body: generator.config)
+    end
+
+    def ontology_definitions(names, validate_only:)
+      definitions = @plugin_ontologies.slice(*names)
+      missing = names - definitions.keys
+      return definitions if missing.empty?
+
+      begin
+        # One lookup because each waits for several seconds if there's no store
+        definitions = OntologyModel.all(scope: @scope).slice(*missing).merge(definitions)
+      rescue StandardError => e
+        raise unless validate_only
+
+        # openc3cli validate can run without COSMOS. Logger isn't shown there.
+        puts "Warning: Can't check that target #{@name} implements #{missing.join(', ')} because the installed ontologies can't be read: #{e.message}"
+        return definitions
+      end
+      missing -= definitions.keys
+      raise "Target #{@name} implements #{missing.join(', ')} which isn't installed. Install the plugin which defines it first." unless missing.empty?
+
+      definitions
     end
 
     # Version History is an Enterprise feature. The plugin deploy runs in the
@@ -1233,9 +1322,9 @@ module OpenC3
             raise e
           end
           json_hash = {}
-          # LATEST never resolves to the generated LIMITS_GROUP packet so its items
-          # (the limits group names) don't belong in the LATEST item list
-          add_to_allitems = (packet_name != PacketConfig::LIMITS_GROUP_PACKET)
+          # LATEST never resolves to generated packets (see generated_packet?) so
+          # their items don't belong in the LATEST item list
+          add_to_allitems = (packet_name != PacketConfig::LIMITS_GROUP_PACKET and !packet.ontology_generated?)
           packet.sorted_items.each do |item|
             json_hash[item.name] = nil
             TargetModel.add_to_target_allitems_list(target_name, item.name, scope: @scope) if add_to_allitems

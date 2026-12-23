@@ -15,6 +15,7 @@ require 'spec_helper'
 require 'openc3/microservices/decom_common'
 require 'openc3/topics/telemetry_decom_topic'
 require 'openc3/topics/limits_event_topic'
+require 'tempfile'
 
 module OpenC3
   describe DecomCommon do
@@ -347,6 +348,147 @@ module OpenC3
                                               target_names: ['INST'], scope: 'DEFAULT',
                                               logger: logger, name: 'TEST')
         expect(result).to equal(unknown)
+      end
+    end
+    describe 'ontology packets' do
+      before(:each) do
+        text = <<~TEXT
+          TELEMETRY INST PAD_STATE BIG_ENDIAN "Pad"
+            APPEND_ITEM X 32 FLOAT "X"
+              UNITS Volts V
+            APPEND_ITEM OTHER 32 FLOAT "Other"
+            ONTOLOGY PAD 1.0 STATE
+            MAP_TLM HEALTH_STATUS
+              MAP_ITEM X TEMP1
+        TEXT
+        # The shared System's packets are kept between examples
+        @telemetry = System.telemetry.config.telemetry['INST']
+        Tempfile.create('ontology.txt') do |file|
+          file.write(text)
+          file.close
+          System.telemetry.config.process_file(file.path, 'INST')
+        end
+        @errors = []
+        @logger = Logger.new
+      end
+
+      after(:each) do
+        @telemetry.delete('PAD_STATE')
+        System.telemetry.config.ontology_mappings.clear
+      end
+
+      def publish(packet, **options)
+        error_callback = ->(error) { @errors << error.message }
+        DecomCommon.decom_and_publish(packet, scope: 'DEFAULT', target_names: ['INST'], logger: @logger, name: 'TEST', error_callback: error_callback, **options)
+      end
+
+      def topic_json(packet_name)
+        messages = Topic.read_topics(["DEFAULT__DECOM__{INST}__#{packet_name}"], ['0'])
+        messages.values.flatten(1).map { |_id, hash| [hash, JSON.parse(hash['json_data'])] }
+      end
+
+      it 'publishes them after the native packet with their own values' do
+        packet = build_packet
+        packet.write('TEMP1', 0, :RAW)
+        expect(publish(packet)).to eql 2
+        native = CvtModel.get(target_name: 'INST', packet_name: 'HEALTH_STATUS', scope: 'DEFAULT')
+        pad = CvtModel.get(target_name: 'INST', packet_name: 'PAD_STATE', scope: 'DEFAULT')
+        expect(pad['X']).to be_within(0.001).of(native['TEMP1__C'])
+        expect(pad['X__F']).to end_with(' V')
+        expect(pad).to include('OTHER' => nil, 'RECEIVED_TIMESECONDS' => native['RECEIVED_TIMESECONDS'])
+        hash, json = topic_json('PAD_STATE')[-1]
+        expect(hash['stored']).to eql 'false'
+        expect(json['X']).to eql pad['X']
+      end
+
+      it "shows the native item's limits state without another limits change" do
+        packet = build_packet
+        packet.enable_limits('TEMP1')
+        packet.write('TEMP1', 0, :RAW)
+        changes = []
+        System.telemetry.limits_change_callback = proc { |changed_packet, item, *_args| changes << [changed_packet.packet_name, item.name] }
+        publish(packet)
+        native = CvtModel.get(target_name: 'INST', packet_name: 'HEALTH_STATUS', scope: 'DEFAULT')
+        pad = CvtModel.get(target_name: 'INST', packet_name: 'PAD_STATE', scope: 'DEFAULT')
+        expect(native['TEMP1__L']).to eql 'RED_LOW'
+        expect(pad['X__L']).to eql 'RED_LOW'
+        expect(changes.map(&:first).uniq).to eql ['HEALTH_STATUS']
+      end
+
+      it "doesn't put stored packets in the CVT" do
+        packet = build_packet
+        packet.stored = true
+        publish(packet)
+        expect(topic_json('PAD_STATE')[-1][0]['stored']).to eql 'true'
+        expect { CvtModel.get(target_name: 'INST', packet_name: 'PAD_STATE', scope: 'DEFAULT') }.to raise_error(/has no current values in CVT/)
+      ensure
+        packet.stored = false
+      end
+
+      it 'counts them like native packets' do
+        counted = []
+        allow(TargetModel).to receive(:sync_tlm_packet_counts) { |counted_packet, *_args| counted << counted_packet.packet_name }
+        publish(build_packet)
+        expect(counted).to eql ['PAD_STATE']
+      end
+
+      it "writes the native packet and logs once when a mapping can't be applied" do
+        packet = build_packet
+        mapping = System.telemetry.ontology_mappings('INST', 'HEALTH_STATUS')[0]
+        conversion = double('conversion')
+        allow(conversion).to receive(:call).and_raise('bad conversion')
+        mapping.add_item(mapping.packet.get_item('X'), 'TEMP1').read_conversion = conversion
+        messages = []
+        allow(@logger).to receive(:error) { |message| messages << message }
+
+        3.times { expect(publish(packet)).to eql 1 }
+        expect(@errors).to eql ['bad conversion'] * 3
+        expect(messages).to eql ['TEST: Could not map INST HEALTH_STATUS to PAD_STATE: bad conversion']
+        expect(CvtModel.get(target_name: 'INST', packet_name: 'HEALTH_STATUS', scope: 'DEFAULT')).to include('TEMP1')
+        # Works again, then the same error is news
+        allow(conversion).to receive(:call).and_return(1.0)
+        expect(publish(packet)).to eql 2
+        allow(conversion).to receive(:call).and_raise('bad conversion')
+        publish(packet)
+        expect(messages.length).to eql 2
+      end
+
+      it "doesn't mix the values of native packets which arrive in different threads" do
+        config = System.telemetry.config
+        mapping = System.telemetry.ontology_mappings('INST', 'HEALTH_STATUS')[0]
+        other = OntologyMapping.new(mapping.packet, mapping.mutex)
+        other.add_item(mapping.packet.get_item('X'), 'POSX')
+        (config.ontology_mappings['INST']['ADCS'] = []) << other
+        sources = { 'HEALTH_STATUS' => 'TEMP1', 'ADCS' => 'POSX' }
+        expected = sources.map { |packet_name, item_name| System.telemetry.packet('INST', packet_name).read(item_name).to_f }
+        written = Queue.new
+        allow(TargetModel).to receive(:sync_tlm_packet_counts) { sleep(0.001) }
+        allow(TelemetryDecomTopic).to receive(:write_packet) { |packet, **| written << [Thread.current[:source], packet.read('X')] }
+        threads = sources.keys.each_with_index.map do |packet_name, index|
+          Thread.new do
+            Thread.current[:source] = index
+            packet = System.telemetry.packet('INST', packet_name)
+            20.times { DecomCommon.publish_ontology_packets(packet, scope: 'DEFAULT', target_names: ['INST'], logger: @logger, name: 'TEST', include_limits_states: true, queued: false) }
+          end
+        end
+        threads.each(&:join)
+        expect(expected.uniq.length).to eql 2
+        expect(written.length).to eql 40
+        written.length.times do
+          index, value = written.pop
+          expect(value).to be_within(0.001).of(expected[index])
+        end
+      end
+
+      it "writes them to the target's db_shard" do
+        mock_redis()
+        setup_target_db_shards({ 'INST' => 1 })
+        publish(build_packet)
+        expect(Store.instance(db_shard: 1).hexists('DEFAULT__tlm__INST', 'PAD_STATE')).to be true
+        expect(Store.instance(db_shard: 0).hexists('DEFAULT__tlm__INST', 'PAD_STATE')).to be false
+        topic = 'DEFAULT__DECOM__{INST}__PAD_STATE'
+        expect(EphemeralStore.instance(db_shard: 1).exists?(topic)).to be true
+        expect(EphemeralStore.instance(db_shard: 0).exists?(topic)).to be false
       end
     end
   end

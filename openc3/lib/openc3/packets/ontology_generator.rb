@@ -1,0 +1,269 @@
+# encoding: utf-8
+
+# Copyright 2026 OpenC3, Inc.
+# All Rights Reserved.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE.md for more details.
+#
+# This file may also be used under the terms of a commercial license
+# if purchased from OpenC3, Inc.
+
+require 'openc3/models/ontology_model'
+require 'openc3/packets/packet'
+require 'openc3/packets/packet_config'
+
+module OpenC3
+  # Checks a target's IMPLEMENTS lines against the ontologies and the target's own
+  # packets, and writes the ontology packets as definitions PacketConfig can load.
+  # Everything is checked at install so a mapping can't fail once data arrives.
+  class OntologyGenerator
+    HEADER = <<~TEXT
+      # Generated from the IMPLEMENTS lines in target.txt and plugin.txt when the target was installed.
+      # Change those lines and install the plugin again instead of editing this file.
+    TEXT
+    NUMERIC_TYPES = %w(INT UINT FLOAT BOOL).freeze
+    TEXT_TYPES = %w(STRING BLOCK).freeze
+
+    # @return [String] Definitions of the ontology packets, empty if there are none
+    attr_reader :config
+    # @return [Array<Hash>] The ontologies the target implements
+    attr_reader :instances
+
+    # @param target_name [String] Name of the target
+    # @param packets [Hash<String=>Packet>] The target's native telemetry packets
+    def initialize(target_name, packets)
+      @target_name = target_name
+      @packets = packets
+      @config = ''
+      @instances = []
+      @errors = []
+    end
+
+    # @param implementations [Array<ImplementsParser::Implementation>]
+    # @param definitions [Hash<String=>Hash>] Ontology definitions by name. An
+    #   implementation without one only has its native names checked.
+    # @raise [RuntimeError] Lists every problem found
+    def generate(implementations, definitions)
+      implementations.each_with_index do |implementation, index|
+        if implementations.first(index).any? { |other| other.ontology_name == implementation.ontology_name }
+          add_error(implementation, "#{implementation.ontology_name} is already implemented by this target")
+          next
+        end
+        implementation.packet_maps.each { |packet_map| check_source(packet_map) }
+        definition = definitions[implementation.ontology_name]
+        implement(implementation, definition) if definition
+      end
+      unless @errors.empty?
+        raise "Target #{@target_name} doesn't match the ontologies it implements:\n  #{@errors.join("\n  ")}"
+      end
+
+      @config = "#{HEADER}\n#{@config}" unless @config.empty?
+    end
+
+    private
+
+    def add_error(line, message)
+      @errors << "#{line.location}: #{message}"
+    end
+
+    def check_source(packet_map)
+      source = @packets[packet_map.source_name]
+      if source.nil? or packet_map.source_name == PacketConfig::LIMITS_GROUP_PACKET
+        add_error(packet_map, "Telemetry packet #{@target_name} #{packet_map.source_name} does not exist")
+        return
+      end
+
+      packet_map.item_maps.each do |item_map|
+        unless source.items[item_map.source_name]
+          add_error(item_map, "Item #{@target_name} #{packet_map.source_name} #{item_map.source_name} does not exist")
+        end
+      end
+    end
+
+    def implement(implementation, definition)
+      name = implementation.ontology_name
+      unless OntologyModel.version_compatible?(definition['version'], implementation.version)
+        add_error(implementation, "IMPLEMENTS #{name} #{implementation.version} isn't compatible with the installed version #{definition['version']}")
+        return
+      end
+
+      commands = definition['commands'].reject { |_packet_name, packet| packet['optional'] }.keys
+      unless commands.empty?
+        add_error(implementation, "#{name} requires commands (#{commands.join(', ')}). Mapping commands isn't supported yet.")
+        return
+      end
+
+      implementation.packet_maps.each do |packet_map|
+        next if definition['telemetry'][packet_map.packet_name]
+
+        add_error(packet_map, "#{name} has no telemetry packet #{packet_map.packet_name}")
+      end
+
+      telemetry = {}
+      definition['telemetry'].each do |packet_name, packet|
+        native_name = "#{name}_#{packet_name}"
+        packet_maps = implementation.packet_maps.select { |packet_map| packet_map.packet_name == packet_name }
+        if !packet_maps.empty?
+          items = map_packet(implementation, definition, packet, native_name, packet_maps)
+        elsif @packets[native_name]
+          items = match_packet(implementation, definition, packet, native_name)
+        elsif packet['optional']
+          next
+        else
+          add_error(implementation, "#{name} requires telemetry packet #{packet_name}. Map it with MAP_TLM #{packet_name} <Native Packet Name>")
+          next
+        end
+        telemetry[packet_name] = { 'packet_name' => native_name, 'items' => items }
+      end
+      @instances << {
+        'ontology' => name, 'version' => definition['version'], 'instance' => nil, 'label' => nil, 'telemetry' => telemetry
+      }
+    end
+
+    # Define an ontology packet which is filled in from one or more native packets
+    #
+    # @return [Hash<String=>Array<Array(String, String)>>] The native packet and item
+    #   names each item is read from
+    def map_packet(implementation, definition, packet, native_name, packet_maps)
+      if @packets[native_name]
+        add_error(packet_maps[0], "Telemetry packet #{@target_name} #{native_name} already exists. Remove its MAP_TLM lines to use it as is, or rename it.")
+        return {}
+      end
+
+      items = packet['items'].to_h { |item| [item['name'], item] }
+      sources = {}
+      packet_maps.each do |packet_map|
+        check_item_maps(packet_map, items)
+        packet_map.item_maps.each { |item_map| (sources[item_map.item_name] ||= []) << [packet_map.source_name, item_map.source_name] }
+      end
+
+      @config << build_packet(packet, native_name, items.values.select { |item| sources.key?(item['name']) }).to_config(:TELEMETRY)
+      @config << ontology_line(implementation, definition, packet)
+      packet_maps.each do |packet_map|
+        @config << "  MAP_TLM #{packet_map.source_name.quote_if_necessary}\n"
+        packet_map.item_maps.each do |item_map|
+          @config << "    MAP_ITEM #{item_map.item_name.quote_if_necessary} #{item_map.source_name.quote_if_necessary}\n"
+          item_map.conversions.each do |keyword, params|
+            @config << "      #{keyword} #{params.map { |param| param.to_s.quote_if_necessary }.join(' ')}\n"
+          end
+        end
+      end
+      @config << "\n"
+      sources
+    end
+
+    # Each native packet has to provide everything the ontology requires, because
+    # either one can be the only packet the device sends
+    def check_item_maps(packet_map, items)
+      missing = items.values.reject { |item| item['optional'] }.map { |item| item['name'] } - packet_map.item_maps.map(&:item_name)
+      unless missing.empty?
+        add_error(packet_map, "MAP_TLM #{packet_map.packet_name} #{packet_map.source_name} must map required item(s) #{missing.join(', ')}")
+      end
+
+      source = @packets[packet_map.source_name]
+      packet_map.item_maps.each do |item_map|
+        item = items[item_map.item_name]
+        if item.nil?
+          add_error(item_map, "#{packet_map.packet_name} has no item #{item_map.item_name}")
+          next
+        end
+        # What a conversion returns isn't known until it runs
+        next unless item_map.conversions.empty?
+
+        source_item = source&.items&.[](item_map.source_name)
+        problem = mapping_problem(item, source_item) if source_item
+        add_error(item_map, "#{item_map.item_name} can't be read from #{item_map.source_name} without a conversion because #{problem}") if problem
+      end
+    end
+
+    # Use a native packet which already matches the ontology
+    #
+    # @return (see #map_packet)
+    def match_packet(implementation, definition, packet, native_name)
+      native_packet = @packets[native_name]
+      sources = {}
+      packet['items'].each do |item|
+        native_item = native_packet.items[item['name']]
+        if native_item.nil?
+          add_error(implementation, "#{@target_name} #{native_name} must have the required item #{item['name']}") unless item['optional']
+          next
+        end
+        sources[item['name']] = [[native_name, item['name']]]
+        # Readers see this item's own state names, so they have to match too
+        problem = mapping_problem(item, native_item)
+        problem ||= "its states aren't #{state_list(item)}" if state_values(item) != native_item.states
+        add_error(implementation, "#{@target_name} #{native_name} #{item['name']} doesn't match the ontology because #{problem}") if problem
+      end
+      @config << "SELECT_TELEMETRY #{@target_name.quote_if_necessary} #{native_name}\n"
+      @config << ontology_line(implementation, definition, packet)
+      @config << "\n"
+      sources
+    end
+
+    def ontology_line(implementation, definition, packet)
+      "  ONTOLOGY #{implementation.ontology_name} #{definition['version']} #{packet['packet_name'].quote_if_necessary}\n"
+    end
+
+    # @return [String, nil] Why a native item's value can't be used as is
+    def mapping_problem(item, source_item)
+      if source_item.array_size and !item['array_size']
+        return "it's an array"
+      elsif item['array_size'] and !source_item.array_size
+        return "it isn't an array"
+      end
+
+      type = source_type(source_item)
+      return "its value is a #{type}, not a number" if NUMERIC_TYPES.include?(item['data_type']) and TEXT_TYPES.include?(type)
+
+      item_states = state_values(item)
+      source_states = source_item.states
+      return nil unless item_states and source_states
+
+      state, value = source_states.find { |_name, state_value| state_value != 'ANY' and !item_states.value?(state_value) }
+      return "its state #{state} (#{value}) isn't one of #{state_list(item)}" if state
+
+      state, value = source_states.find { |state_name, state_value| item_states.key?(state_name) and item_states[state_name] != state_value }
+      return "its state #{state} is #{value}, not #{item_states[state]}" if state
+
+      nil
+    end
+
+    # The type of the value a mapping reads. Items with states are read as raw values.
+    def source_type(source_item)
+      if source_item.states or source_item.read_conversion.nil?
+        source_item.data_type.to_s
+      else
+        source_item.read_conversion.converted_type.to_s
+      end
+    end
+
+    def state_values(item)
+      item['states']&.transform_values { |state| state['value'] }
+    end
+
+    def state_list(item)
+      return 'defined' unless item['states']
+
+      item['states'].map { |state_name, state| "#{state_name} (#{state['value']})" }.join(', ')
+    end
+
+    def build_packet(definition, native_name, items)
+      packet = Packet.new(@target_name, native_name, definition['endianness'].to_sym, definition['description'].tr('"', "'"))
+      items.each do |item_definition|
+        item = packet.append_item(item_definition['name'], item_definition['bit_size'], item_definition['data_type'].to_sym, item_definition['array_size'])
+        item.description = item_definition['description']
+        item.format_string = item_definition['format_string']
+        item.units_full = item_definition['units_full']
+        item.units = item_definition['units']
+        item.states = state_values(item_definition)
+        # Kept with the packet so a target doesn't change until it's installed again
+        item.meta['RANGE'] = [item_definition['minimum'], item_definition['maximum']] if item_definition['minimum']
+        item.meta['SEMANTIC'] = [item_definition['semantic'].tr('"', "'")] if item_definition['semantic']
+      end
+      packet
+    end
+  end
+end

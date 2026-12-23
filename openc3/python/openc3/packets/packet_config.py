@@ -24,6 +24,7 @@ from openc3.conversions.polynomial_conversion import PolynomialConversion
 from openc3.conversions.segmented_polynomial_conversion import (
     SegmentedPolynomialConversion,
 )
+from openc3.packets.ontology_mapping import OntologyMapping
 from openc3.packets.packet import Packet
 from openc3.packets.parsers.format_string_parser import FormatStringParser
 from openc3.packets.parsers.limits_parser import LimitsParser
@@ -73,6 +74,16 @@ class PacketConfig:
         "TIME",
     ]
 
+    # Packet and item keywords allowed after MAP_TLM. ONTOLOGY, MAP_TLM and MAP_ITEM are
+    # only for the file the Ruby OntologyGenerator writes, which checks the names they give.
+    ONTOLOGY_MAPPING_KEYWORDS = [
+        "MAP_TLM",
+        "MAP_ITEM",
+        "READ_CONVERSION",
+        "POLY_READ_CONVERSION",
+        "SEG_POLY_READ_CONVERSION",
+    ]
+
     # descriptions: Whether to keep packet and item descriptions. Pass False in
     #   processes that never display them (e.g. decom and interface microservices)
     #   to reduce memory on large definitions.
@@ -95,6 +106,9 @@ class PacketConfig:
         # Hash of Hashes. First index by target name and then item name.
         # Returns an array of packets with that target and item.
         self.latest_data = {}
+        # The ontology packets filled in from each native packet, keyed by target name
+        # and then native packet name
+        self.ontology_mappings: dict[str, dict[str, list[OntologyMapping]]] = {}
         self.warnings = []
         self.cmd_id_value_hash = {}
         self.cmd_subpacket_id_value_hash = {}
@@ -336,9 +350,14 @@ class PacketConfig:
                         | "IGNORE_OVERLAP"
                         | "STRUCTURE"
                         | "APPEND_STRUCTURE"
+                        | "ONTOLOGY"
+                        | "MAP_TLM"
+                        | "MAP_ITEM"
                     ):
                         if not self.current_packet:
                             raise parser.error(f"No current packet for {keyword}")
+                        if self._current_ontology_mapping and keyword not in self.ONTOLOGY_MAPPING_KEYWORDS:
+                            raise parser.error(f"{keyword} can't be used after MAP_TLM")
                         self.process_current_packet(parser, keyword, params)
 
                     #######################################################################
@@ -373,6 +392,8 @@ class PacketConfig:
                     ):
                         if not self.current_item:
                             raise parser.error(f"No current item for {keyword}")
+                        if self._current_ontology_mapping and keyword not in self.ONTOLOGY_MAPPING_KEYWORDS:
+                            raise parser.error(f"{keyword} can't be used after MAP_TLM")
                         self.process_current_item(parser, keyword, params)
 
                     case _:
@@ -407,8 +428,9 @@ class PacketConfig:
 
             # Write all telemetry packets for this target
             for packet_name, packet in packets.items():
-                # The limits group packet is generated from the limits groups written below
-                if packet_name == self.LIMITS_GROUP_PACKET:
+                # The limits group packet is generated from the limits groups written below,
+                # and ontology packets are generated from the target's IMPLEMENTS lines
+                if packet_name == self.LIMITS_GROUP_PACKET or packet.ontology_generated:
                     continue
                 if "../" in filename or "..\\" in filename:
                     raise ValueError(f"Path traversal detected in filename: {filename}")
@@ -534,9 +556,30 @@ class PacketConfig:
                             self.tlm_id_signature,
                             self.tlm_unique_id_mode,
                         )
+                if self.current_packet.ontology_generated:
+                    self._remove_latest_data(self.current_packet)
 
             self.current_packet = None
             self.current_item = None
+            self._current_ontology_mapping = None
+
+    def _remove_latest_data(self, packet: Packet) -> None:
+        """Remove a generated ontology packet from the packets LATEST can resolve to.
+
+        Its items can share a name with a native item but use a different range.
+
+        Args:
+            packet: The ontology packet.
+        """
+        target_latest_data = self.latest_data[packet.target_name]
+        for item in packet.sorted_items:
+            if item.name not in target_latest_data:
+                continue
+            packets = [latest_packet for latest_packet in target_latest_data[item.name] if latest_packet is not packet]
+            if packets:
+                target_latest_data[item.name] = packets
+            else:
+                del target_latest_data[item.name]
 
     def dynamic_add_packet(self, packet, cmd_or_tlm="TELEMETRY", affect_ids=False):
         if cmd_or_tlm == "COMMAND":
@@ -668,6 +711,7 @@ class PacketConfig:
         self.current_item = None
         self.current_limits_group = None
         self.current_state_limits_set = None
+        self._current_ontology_mapping: OntologyMapping | None = None
 
     def process_current_packet(self, parser, keyword, params):
         if not self.current_packet:
@@ -910,6 +954,49 @@ class PacketConfig:
                 usage = f"{keyword}"
                 parser.verify_num_parameters(0, 0, usage)
                 self.current_packet.ignore_overlap = True
+
+            case "ONTOLOGY":
+                usage = "ONTOLOGY <Name> <Version> <Ontology Packet Name>"
+                parser.verify_num_parameters(3, 3, usage)
+                if self.current_cmd_or_tlm == PacketConfig.COMMAND_STRING:
+                    raise parser.error("ONTOLOGY only applies to telemetry packets", usage)
+                self.current_packet.ontology = {
+                    "name": params[0].upper(),
+                    "version": params[1],
+                    "packet": params[2].upper(),
+                    "instance": None,
+                    "label": None,
+                }
+
+            case "MAP_TLM":
+                usage = "MAP_TLM <Native Packet Name>"
+                parser.verify_num_parameters(1, 1, usage)
+                if not self.current_packet.ontology:
+                    raise parser.error("MAP_TLM requires ONTOLOGY", usage)
+                self.finish_item()
+                # Never used to identify data, but unlike a VIRTUAL packet it stays visible in the tools
+                self.current_packet.virtual = True
+                self.current_packet.hidden = False
+                self.current_packet.disabled = False
+                lock = self._current_ontology_mapping.lock if self._current_ontology_mapping else None
+                self._current_ontology_mapping = OntologyMapping(self.current_packet, lock)
+                self.ontology_mappings.setdefault(self.current_packet.target_name, {}).setdefault(
+                    params[0].upper(), []
+                ).append(self._current_ontology_mapping)
+
+            case "MAP_ITEM":
+                usage = "MAP_ITEM <Item Name> <Native Item Name>"
+                parser.verify_num_parameters(2, 2, usage)
+                if not self._current_ontology_mapping:
+                    raise parser.error("MAP_ITEM requires MAP_TLM", usage)
+                self.finish_item()
+                item = self.current_packet.items.get(params[0].upper())
+                if not item:
+                    raise parser.error(
+                        f"{params[0]} not found in telemetry packet {self.current_packet.target_name} {self.current_packet.packet_name}",
+                        usage,
+                    )
+                self.current_item = self._current_ontology_mapping.add_item(item, params[1].upper())
 
     def process_current_item(self, parser: ConfigParser, keyword: str, params: list[str]) -> None:
         """Process a keyword which modifies the current item.
@@ -1256,7 +1343,9 @@ class PacketConfig:
         Raises:
             RuntimeError: If there is a current item but no current packet
         """
-        if self.current_item:
+        if self._current_ontology_mapping:
+            self.current_item = None
+        elif self.current_item:
             if not self.current_packet:
                 raise RuntimeError("Cannot finish item without a current packet")
             if not self.descriptions:

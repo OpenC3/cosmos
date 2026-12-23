@@ -59,6 +59,27 @@ class OntologyModel(Model):
         """
         return super().all(f"{scope}__{cls.PRIMARY_KEY}")
 
+    @staticmethod
+    def version_compatible(version: str, requested_version: str) -> bool:
+        """Return whether something written for one version of an ontology works with another.
+
+        Minor versions only add to an ontology, except before 1.0 when any version
+        can change it.
+
+        Args:
+            version: Version of the definition, e.g. 1.2.
+            requested_version: Version it has to work with, e.g. 1 or 1.2.
+
+        Returns:
+            Whether the versions are compatible.
+        """
+        # Missing parts are 0 so 1 and 1.0.0 are the same
+        parts = ([int(part) for part in version.split(".")] + [0, 0])[:3]
+        requested_parts = ([int(part) for part in requested_version.split(".")] + [0, 0])[:3]
+        if parts[0] != requested_parts[0] or (parts[0] == 0 and parts[1] != requested_parts[1]):
+            return False
+        return parts >= requested_parts
+
     def __init__(
         self,
         name: str,

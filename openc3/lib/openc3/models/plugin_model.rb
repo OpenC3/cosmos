@@ -809,7 +809,7 @@ module OpenC3
           plugin_txt_path = tf.path
           if File.exist?(plugin_txt_path)
             # Before everything else so targets in the same plugin can implement them
-            install_ontologies(plugin_txt_path, gem_path: gem_path, plugin_name: plugin_model.name, erb_variables: erb_variables, dry_run: dry_run, scope: scope)
+            ontologies = install_ontologies(plugin_txt_path, gem_path: gem_path, plugin_name: plugin_model.name, erb_variables: erb_variables, dry_run: dry_run, scope: scope)
 
             parser = OpenC3::ConfigParser.new("https://openc3.com")
 
@@ -838,6 +838,7 @@ module OpenC3
                   if current_model and !current_model.is_a?(OpenC3::OntologyModel)
                     current_model.create unless dry_run
                     if current_model.is_a?(OpenC3::TargetModel)
+                      current_model.plugin_ontologies = ontologies
                       current_model.deploy(gem_path, erb_variables, validate_only: dry_run, upgrade_context: upgrade_context)
                     else
                       current_model.deploy(gem_path, erb_variables, validate_only: dry_run)
@@ -862,6 +863,7 @@ module OpenC3
             if current_model and !current_model.is_a?(OpenC3::OntologyModel)
               current_model.create unless dry_run
               if current_model.is_a?(OpenC3::TargetModel)
+                current_model.plugin_ontologies = ontologies
                 current_model.deploy(gem_path, erb_variables, validate_only: dry_run, upgrade_context: upgrade_context)
               else
                 current_model.deploy(gem_path, erb_variables, validate_only: dry_run)
@@ -1763,14 +1765,19 @@ module OpenC3
     end
 
     # Create and deploy each ONTOLOGY in a plugin.txt
+    #
+    # @return [Hash<String=>Hash>] The definitions by name. A dry run doesn't store them.
     def self.install_ontologies(plugin_txt_path, gem_path:, plugin_name:, erb_variables:, dry_run:, scope:)
+      ontologies = {}
       each_plugin_txt_keyword(plugin_txt_path, erb_variables) do |parser, keyword, params|
         next unless keyword == 'ONTOLOGY'
 
         ontology = OntologyModel.handle_config(parser, keyword, params, plugin: plugin_name, scope: scope)
         ontology.create unless dry_run
         ontology.deploy(gem_path, erb_variables, validate_only: dry_run)
+        ontologies[ontology.name] = ontology.as_json
       end
+      ontologies
     end
 
     # Run a PRE_INSTALL_SCRIPT or POST_INSTALL_SCRIPT from the extracted plugin

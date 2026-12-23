@@ -6384,6 +6384,111 @@ end
 </TabItem>
 </Tabs>
 
+### get_ontology_instances
+
+<span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since _Coming Soon_</span></span>
+
+Returns the ontologies targets [implement](/docs/configuration/ontology#implementing-an-ontology) as an array / list of hashes / dicts, in target name order. Each has the `target_name`, `ontology`, `version` and `telemetry`. `telemetry` is keyed by the ontology's packet names, and gives the `packet_name` in the target and its `items`. Each item has the packet and item names of the telemetry it's mapped from. `instance` and `label` are reserved for targets which implement an ontology more than once, and are always None / nil.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Syntax">
+
+```python
+get_ontology_instances("<Ontology Name (optional)>", "<Version (optional)>")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Syntax">
+
+```ruby
+get_ontology_instances("<Ontology Name (optional)>", "<Version (optional)>")
+```
+
+</TabItem>
+</Tabs>
+
+| Parameter     | Description                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------ |
+| Ontology Name | Only return this ontology. Optional, defaults to all ontologies.                                       |
+| Version       | Only return ontologies compatible with this version, e.g. 1 or 1.2. Optional, defaults to any version. |
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Example">
+
+```python
+for instance in get_ontology_instances("GAMEPAD", "1"):
+    state = instance["telemetry"]["STATE"]
+    print(f"{instance['target_name']} {state['packet_name']} {state['items']['LEFT_X']}")
+# CONTROLLER GAMEPAD_STATE [['JOYSTICK', 'AXIS_0']]
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Example">
+
+```ruby
+get_ontology_instances("GAMEPAD", "1").each do |instance|
+  state = instance['telemetry']['STATE']
+  puts "#{instance['target_name']} #{state['packet_name']} #{state['items']['LEFT_X']}"
+end
+# CONTROLLER GAMEPAD_STATE [["JOYSTICK", "AXIS_0"]]
+```
+
+</TabItem>
+</Tabs>
+
+### target_implements
+
+<span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since _Coming Soon_</span></span>
+
+Returns whether a target [implements](/docs/configuration/ontology#implementing-an-ontology) an ontology. Raises an error if the target doesn't exist.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Syntax">
+
+```python
+target_implements("<Target Name>", "<Ontology Name>", "<Version (optional)>")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Syntax">
+
+```ruby
+target_implements("<Target Name>", "<Ontology Name>", "<Version (optional)>")
+```
+
+</TabItem>
+</Tabs>
+
+| Parameter     | Description                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------- |
+| Target Name   | Name of the target                                                                              |
+| Ontology Name | Name of the ontology                                                                            |
+| Version       | Version the ontology must be compatible with, e.g. 1 or 1.2. Optional, defaults to any version. |
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Example">
+
+```python
+if target_implements("CONTROLLER", "GAMEPAD", "1"):
+    print(tlm("CONTROLLER GAMEPAD_STATE LEFT_X"))
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Example">
+
+```ruby
+if target_implements("CONTROLLER", "GAMEPAD", "1")
+  puts tlm("CONTROLLER GAMEPAD_STATE LEFT_X")
+end
+```
+
+</TabItem>
+</Tabs>
+
 ## Interfaces
 
 These methods allow the user to manipulate COSMOS interfaces.
