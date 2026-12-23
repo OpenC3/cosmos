@@ -215,6 +215,33 @@ if [[ -f "$(dirname -- "$0")/compose.override.yaml" ]]; then
   COMPOSE_FILE_ARGS+=(-f "$(dirname -- "$0")/compose.override.yaml")
 fi
 
+# cacert.pem is replaced by upgrades, so users put private CAs in
+# cacert.local.pem. compose.yaml mounts one file, so join the two. Running
+# containers have the bundle mounted: write it in place, only on a change, and
+# never from a failed read. Keep an existing bundle current without
+# cacert.local.pem too: .env.local may select it, with a CA the user removed.
+CACERT_DIR="$(dirname -- "$0")"
+CACERT_BUNDLE="$CACERT_DIR/cacert.pem.bundle"
+CACERT_LOCAL=""
+if [[ -f "$CACERT_DIR/cacert.local.pem" ]]; then
+  CACERT_LOCAL="$CACERT_DIR/cacert.local.pem"
+elif [[ -f "$CACERT_BUNDLE" ]]; then
+  CACERT_LOCAL=/dev/null
+fi
+if [[ -f "$CACERT_DIR/cacert.pem" && -n "$CACERT_LOCAL" ]]; then
+  CACERT_TMP="$(mktemp)"
+  { cat "$CACERT_DIR/cacert.pem" && echo && cat "$CACERT_LOCAL"; } > "$CACERT_TMP" &&
+    { cmp -s "$CACERT_TMP" "$CACERT_BUNDLE" ||
+      { cat "$CACERT_TMP" > "$CACERT_BUNDLE" && chmod a+r "$CACERT_BUNDLE"; }; } ||
+    echo "WARNING: Could not update $CACERT_BUNDLE, so TLS connections may fail. Check its permissions and the disk space, then run this again." >&2
+  rm -f "$CACERT_TMP"
+  # The env files aren't loaded yet, and an export here would override them
+  if [[ -f "$CACERT_BUNDLE" && "$CACERT_LOCAL" != /dev/null && -z "$OPENC3_CACERT_FILE" ]] &&
+    ! grep -qsE '^[[:space:]]*(export[[:space:]]+)?OPENC3_CACERT_FILE=.' "$CACERT_DIR/${ENV_FILE:-.env}" "$CACERT_DIR/.env.local"; then
+    export OPENC3_CACERT_FILE="./cacert.pem.bundle"
+  fi
+fi
+
 $CONTAINER_CMD info | grep -e "rootless$" -e "rootless: true"
 if [[ "$?" -ne 0 ]]; then
   export OPENC3_ROOTFUL=1

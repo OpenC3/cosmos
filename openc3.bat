@@ -79,6 +79,25 @@ if exist "%~dp0.env.local" (
   set COMPOSE_ENV_FILES=!COMPOSE_ENV_FILES! --env-file "%~dp0.env.local"
 )
 
+REM cacert.pem is replaced by upgrades, so users put private CAs in
+REM cacert.local.pem. compose.yaml mounts one file, so join the two. Running
+REM containers have the bundle mounted: write it only on a change, and never
+REM from a failed read. Keep an existing bundle current without
+REM cacert.local.pem too: .env.local may select it, with a CA the user removed.
+set "CACERT_LOCAL="
+if exist "%~dp0cacert.pem.bundle" set "CACERT_LOCAL=nul"
+if exist "%~dp0cacert.local.pem" set "CACERT_LOCAL=%~dp0cacert.local.pem"
+if exist "%~dp0cacert.pem" if defined CACERT_LOCAL (
+  set "CACERT_TMP=%TEMP%\openc3_cacert_%RANDOM%%RANDOM%.pem"
+  (type "%~dp0cacert.pem" && echo. && type "!CACERT_LOCAL!") > "!CACERT_TMP!" && (
+    fc /b "!CACERT_TMP!" "%~dp0cacert.pem.bundle" >nul 2>&1 || copy /y "!CACERT_TMP!" "%~dp0cacert.pem.bundle" >nul
+  ) || (
+    @echo WARNING: Could not update cacert.pem.bundle, so TLS connections may fail. Check its permissions and the disk space, then run this again. 1>&2
+  )
+  del "!CACERT_TMP!" >nul 2>&1
+  if exist "%~dp0cacert.pem.bundle" if not "!CACERT_LOCAL!"=="nul" if not defined OPENC3_CACERT_FILE set "OPENC3_CACERT_FILE=./cacert.pem.bundle"
+)
+
 REM Load the env files now, with delayed expansion DISABLED, so values that
 REM contain '!' (common in the passwords .env.local is meant to hold) are
 REM stored literally instead of being eaten by delayed expansion. Delayed
@@ -229,13 +248,16 @@ GOTO :EOF
   )
 
 :try_cleanup
+  REM After an upgrade from an older version, cmd can resume anywhere in this
+  REM file. %1 is still 'upgrade' then, so never offer or run a cleanup.
+  if not "%1" == "cleanup" GOTO :EOF
   set /P c=Are you sure? Cleanup removes ALL docker volumes and all %COSMOS_NAME% data! [Y/N]?
   if /I "!c!" EQU "Y" goto :cleanup_y
   if /I "!c!" EQU "N" goto :EOF
 goto :try_cleanup
 
 :cleanup_y
-  !CONTAINER_COMPOSE_CMD! !COMPOSE_ENV_FILES! -f compose.yaml !COMPOSE_OVERRIDE! down -t 30 -v
+  if "%1" == "cleanup" !CONTAINER_COMPOSE_CMD! !COMPOSE_ENV_FILES! -f compose.yaml !COMPOSE_OVERRIDE! down -t 30 -v
 
   if "%2" == "local" (
     FOR /d %%a IN (%~dp0plugins\DEFAULT\*) DO RD /S /Q "%%a"

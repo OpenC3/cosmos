@@ -98,7 +98,7 @@ Uploading a `.whl` file on the Admin > Packages tab does not help a plugin insta
 
 ### Certificates
 
-The COSMOS containers are designed to work and be built in the presence of an SSL Decryption device. To support this a cacert.pem file can be placed at the base of the COSMOS project that includes any certificates needed by your organization. **Note**: If you set the path to the ssl file in the `SSL_CERT_FILE` environment variables the openc3 setup script will copy it and place it for the docker container to load.
+The COSMOS containers are designed to work and be built in the presence of an SSL Decryption device. To support this, put any certificates needed by your organization in a `cacert.local.pem` file at the base of the COSMOS project. See [Configuring your certificate authority](/docs/configuration/ssl-tls#configuring-cacertpem-for-your-certificate-authority). **Note**: If you set the path to the ssl file in the `SSL_CERT_FILE` environment variables the openc3 setup script will copy it and place it for the docker container to load.
 
 :::warning[SSL Issues]
 
