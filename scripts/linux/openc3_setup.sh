@@ -53,17 +53,15 @@ else
   echo "Using existing ./cacert.pem"
 fi
 
-CACERT=./cacert.pem
+cp ./cacert.pem openc3-ruby/cacert.pem
 if [[ -f ./cacert.local.pem ]]; then
-  # Joined again here: build-ubi replaces cacert.pem after openc3.sh joined them
-  { cat ./cacert.pem && echo && cat ./cacert.local.pem; } > ./cacert.pem.bundle
-  CACERT=./cacert.pem.bundle
+  # Not copied from cacert.pem.bundle: build-ubi replaces cacert.pem after openc3.sh writes that
+  { echo && cat ./cacert.local.pem; } >> openc3-ruby/cacert.pem
 fi
-cp "$CACERT" openc3-ruby/cacert.pem
-cp "$CACERT" openc3-redis/cacert.pem
-cp "$CACERT" openc3-traefik/cacert.pem
-cp "$CACERT" openc3-buckets/cacert.pem
-cp "$CACERT" openc3-tsdb/cacert.pem
+cp openc3-ruby/cacert.pem openc3-redis/cacert.pem
+cp openc3-ruby/cacert.pem openc3-traefik/cacert.pem
+cp openc3-ruby/cacert.pem openc3-buckets/cacert.pem
+cp openc3-ruby/cacert.pem openc3-tsdb/cacert.pem
 
 docker --version
 if [[ "$?" -ne 0 ]]; then

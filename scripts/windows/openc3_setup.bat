@@ -45,15 +45,13 @@ if not exist .\cacert.pem (
   echo Using existing cacert.pem
 )
 
-set "CACERT_SOURCE=.\cacert.pem"
+copy .\cacert.pem openc3-ruby\cacert.pem
 if exist .\cacert.local.pem (
-  (type .\cacert.pem & echo. & type .\cacert.local.pem) > .\cacert.pem.bundle || exit /b 1
-  set "CACERT_SOURCE=.\cacert.pem.bundle"
+  (echo. && type .\cacert.local.pem) >> openc3-ruby\cacert.pem || exit /b 1
 )
-copy "%CACERT_SOURCE%" openc3-ruby\cacert.pem
-copy "%CACERT_SOURCE%" openc3-redis\cacert.pem
-copy "%CACERT_SOURCE%" openc3-traefik\cacert.pem
-copy "%CACERT_SOURCE%" openc3-buckets\cacert.pem
-copy "%CACERT_SOURCE%" openc3-tsdb\cacert.pem
+copy openc3-ruby\cacert.pem openc3-redis\cacert.pem
+copy openc3-ruby\cacert.pem openc3-traefik\cacert.pem
+copy openc3-ruby\cacert.pem openc3-buckets\cacert.pem
+copy openc3-ruby\cacert.pem openc3-tsdb\cacert.pem
 
 @echo on

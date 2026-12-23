@@ -175,6 +175,20 @@ cert PRIVATEONE >> "$OLD_TARGET/cacert.pem"
 (cd "$OLD_TARGET" && ./scripts/linux/openc3_upgrade.sh v1 > /dev/null 2>&1) || fail "upgrade to v1 exited non-zero"
 [[ ! -e "$OLD_TARGET/cacert.local.pem" ]] || fail "moved CAs for a release that doesn't read cacert.local.pem"
 
+# Without the release history private CAs can't be told apart, so stop before
+# cacert.pem is replaced
+NO_HISTORY="$WORK/no-history"
+make_project "$NO_HISTORY"
+cert PRIVATEONE >> "$NO_HISTORY/cacert.pem"
+cp "$NO_HISTORY/cacert.pem" "$WORK/unmigrated.pem"
+mkdir "$WORK/bin"
+printf '#!/bin/bash\n[[ "$1" != log ]] || exit 1\nexec "%s" "$@"\n' "$(command -v git)" > "$WORK/bin/git"
+chmod +x "$WORK/bin/git"
+if (cd "$NO_HISTORY" && PATH="$WORK/bin:$PATH" ./scripts/linux/openc3_upgrade.sh v2 > /dev/null 2>&1); then
+  fail "upgrade continued without the cacert.pem history"
+fi
+cmp -s "$NO_HISTORY/cacert.pem" "$WORK/unmigrated.pem" || fail "upgrade replaced cacert.pem without moving private CAs"
+
 # An unedited cacert.pem has nothing to move, even with a CA that v2 removed
 UNEDITED="$WORK/unedited"
 make_project "$UNEDITED"

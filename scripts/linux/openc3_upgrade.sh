@@ -49,14 +49,18 @@ pem_certs() {
 # cacert.pem released up to the target, not just the target's: a public CA that
 # Mozilla has since removed would otherwise look private and stay trusted.
 migrate_cacert() {
+  local target="$1" mode="$2"
   local shipped existing current private count
   [[ -f cacert.pem ]] || return 0
   # Only move CAs to where the target release will read them
-  git cat-file -p "$1:openc3.sh" 2> /dev/null | grep -q 'cacert\.local\.pem' || return 0
-  shipped="$(git log --format=%H "$1" -- cacert.pem | while read -r rev; do
+  git cat-file -p "$target:openc3.sh" 2> /dev/null | grep -q 'cacert\.local\.pem' || return 0
+  shipped="$(git log --format=%H "$target" -- cacert.pem | while read -r rev; do
     git cat-file -p "$rev:cacert.pem" 2> /dev/null || true
   done | pem_certs)"
-  [[ -n "$shipped" ]] || return 0
+  if [[ -z "$shipped" ]]; then
+    echo "Error: Could not read the released versions of cacert.pem, so private CAs in yours can't be found." >&2
+    return 1
+  fi
   existing=""
   if [[ -f cacert.local.pem ]]; then
     existing="$(pem_certs < cacert.local.pem)"
@@ -74,7 +78,7 @@ migrate_cacert() {
   [[ -n "$private" ]] || return 0
   count="$(printf '%s\n' "$private" | wc -l | tr -d ' ')"
 
-  if [[ "$2" == "--preview" ]]; then
+  if [[ "$mode" == "--preview" ]]; then
     echo "Would move $count certificate(s) that COSMOS doesn't ship from cacert.pem to cacert.local.pem."
   else
     if [[ -s cacert.local.pem && -n "$(tail -c 1 cacert.local.pem)" ]]; then
