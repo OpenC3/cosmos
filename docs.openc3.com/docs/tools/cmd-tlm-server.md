@@ -95,6 +95,6 @@ The Status tab displays COSMOS system metrics.
 
 ## Log Messages
 
-The Log Messages table sits below all the tabs in the Command and Telemetry Server application. It displays server messages such as limits events (new RED, YELLOW, GREEN values), logging events (new files) and interface events (connecting and disconnecting). It can be filtered by severity or by entering values in the Search box. It can also be paused and resumed to inspect an individual message.
+The Log Messages table sits below all the tabs in the Command and Telemetry Server application. It displays server messages such as limits events (new RED, YELLOW, GREEN values), logging events (new files) and interface events (connecting and disconnecting). It can be filtered by severity or by entering values in the Search box. The search lists messages containing every word entered, in any order and any column, so `HEALTH_STATUS RED` lists the RED limits events for the HEALTH_STATUS packet. If nothing matches exactly, small typos are allowed, except when searching for a limits state like RED or GREEN. It can also be paused and resumed to inspect an individual message.
 
 ![Log Messages](/img/cmd_tlm_server/log_messages.png)
