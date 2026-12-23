@@ -181,7 +181,7 @@ module OpenC3
         raise parser.error('REQUIRED only applies to command parameters') unless @cmd_or_tlm == PacketConfig::COMMAND
 
         @item.required = true
-      when 'SEMANTIC'
+      else # SEMANTIC
         parser.verify_num_parameters(1, 1, 'SEMANTIC <Text>')
         @semantics[@item] = params[0]
       end
@@ -233,6 +233,8 @@ module OpenC3
 
     def item_hash(item, item_keys)
       hash = item.as_json.slice(*item_keys)
+      # PacketItem#as_json leaves out a default of false
+      hash['default'] = false if item.default == false
       hash['optional'] = @optional.key?(item)
       hash['semantic'] = @semantics[item] if @semantics[item]
       hash

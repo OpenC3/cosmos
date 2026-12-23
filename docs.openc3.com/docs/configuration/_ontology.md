@@ -34,31 +34,31 @@ Use [get_ontologies](/docs/guides/scripting-api#get_ontologies) to list the inst
 A plugin defines an ontology with the [ONTOLOGY](/docs/configuration/plugins#ontology) keyword in its plugin.txt file:
 
 ```cosmos
-ONTOLOGY BATTERY
+ONTOLOGY THERMOSTAT
 ```
 
-The definition is in `ontologies/BATTERY/ontology.txt`. Include the ontologies folder in the `s.files` line of the plugin's gemspec.
+The definition is in `ontologies/THERMOSTAT/ontology.txt`. Include the ontologies folder in the `s.files` line of the plugin's gemspec.
 
 ```cosmos
-ONTOLOGY BATTERY 1.0 "Battery"
+ONTOLOGY THERMOSTAT 1.0 "Thermostat"
 
-TELEMETRY BATTERY STATUS BIG_ENDIAN "Battery status"
-  APPEND_ITEM LEVEL 32 FLOAT "Charge remaining"
-    RANGE 0.0 100.0
+TELEMETRY THERMOSTAT STATUS BIG_ENDIAN "Thermostat status"
+  APPEND_ITEM TEMPERATURE 32 FLOAT "Measured temperature"
+    UNITS Celsius C
+  APPEND_ITEM DEMAND 32 FLOAT "Heating or cooling demand"
+    RANGE -100.0 100.0
     UNITS Percent %
-  APPEND_ITEM CURRENT 32 FLOAT "Current"
-    UNITS Amps A
-    SEMANTIC "Positive while charging"
+    SEMANTIC "Positive while heating"
     OPTIONAL
 ```
 
 Commands are defined the same way:
 
 ```cosmos
-COMMAND LIGHT SET_BRIGHTNESS BIG_ENDIAN "Set the brightness"
+COMMAND THERMOSTAT SET_TEMPERATURE BIG_ENDIAN "Set the temperature to hold"
   OPTIONAL
-  APPEND_PARAMETER BRIGHTNESS 32 FLOAT 0.0 100.0 nil "Brightness"
-    UNITS Percent %
+  APPEND_PARAMETER TEMPERATURE 32 FLOAT 5.0 35.0 nil "Temperature"
+    UNITS Celsius C
     REQUIRED
 ```
 

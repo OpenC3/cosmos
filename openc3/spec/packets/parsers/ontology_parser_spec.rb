@@ -165,6 +165,11 @@ module OpenC3
       end
     end
 
+    it "keeps a default of false" do
+      definition = parse("#{COMMAND_HEADER}APPEND_PARAMETER X 8 BOOL false\nAPPEND_PARAMETER Y 8 BOOL true\n")
+      expect(definition['commands'].values[0]['items'].map { |item| item['default'] }).to eql [false, true]
+    end
+
     it "keeps the next packet's items separate after a modifier" do
       expect { parse("#{HEADER}APPEND_ITEM X 8 UINT\nTELEMETRY PAD INFO BIG_ENDIAN\nRANGE 0 1\n") }.to raise_error(ConfigParser::Error, /No current item for RANGE/)
     end
