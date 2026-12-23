@@ -187,10 +187,11 @@ export const runtimePlugin = ({
       importmap.scopes = { ...importmap.scopes, [runtimeUrl]: scope }
       fs.writeFileSync(importmapPath, `${JSON.stringify(importmap, null, 2)}\n`)
       // tool-base's own chunks got URLs from outputOptions. Native loading
-      // fails on any bare specifier left, so fail the build instead.
-      for (const file of fs
-        .readdirSync(outDir)
-        .filter((f) => f.endsWith('.js'))) {
+      // fails on any bare specifier left, so fail the build instead. js/ is
+      // copied from public/, and its runtime was checked above.
+      for (const file of listFiles(outDir).filter(
+        (f) => f.endsWith('.js') && !f.startsWith('js/'),
+      )) {
         const full = path.join(outDir, file)
         rewriteSpecifiers(
           vite.parseSync,

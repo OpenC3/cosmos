@@ -53,7 +53,7 @@ test('runtimePlugin leaves a failed build its own error', async (t) => {
   const plugin = runtimePlugin()
   plugin.configResolved({ root: dir, build: { outDir: 'dist' } })
   plugin.buildEnd?.(new Error('Could not load layout.scss'))
-  await plugin.closeBundle()
+  await assert.doesNotReject(plugin.closeBundle())
 })
 
 test('loads vite from the project root, not from where js-common sits', async (t) => {
