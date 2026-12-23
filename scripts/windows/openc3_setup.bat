@@ -45,7 +45,7 @@ if not exist .\cacert.pem (
   echo Using existing cacert.pem
 )
 
-copy .\cacert.pem openc3-ruby\cacert.pem
+copy .\cacert.pem openc3-ruby\cacert.pem || exit /b 1
 if exist .\cacert.local.pem (
   (echo. && type .\cacert.local.pem) >> openc3-ruby\cacert.pem || exit /b 1
 )

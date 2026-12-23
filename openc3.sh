@@ -224,8 +224,8 @@ if [[ -f "$CACERT_DIR/cacert.pem" && -f "$CACERT_DIR/cacert.local.pem" ]]; then
   CACERT_BUNDLE="$CACERT_DIR/cacert.pem.bundle"
   CACERT_TMP="$(mktemp)"
   { cat "$CACERT_DIR/cacert.pem" && echo && cat "$CACERT_DIR/cacert.local.pem"; } > "$CACERT_TMP" &&
-    { cmp -s "$CACERT_TMP" "$CACERT_BUNDLE" || cat "$CACERT_TMP" > "$CACERT_BUNDLE"; } &&
-    chmod a+r "$CACERT_BUNDLE" ||
+    { cmp -s "$CACERT_TMP" "$CACERT_BUNDLE" ||
+      { cat "$CACERT_TMP" > "$CACERT_BUNDLE" && chmod a+r "$CACERT_BUNDLE"; }; } ||
     echo "WARNING: Could not update $CACERT_BUNDLE. Changes to cacert.local.pem are not applied." >&2
   rm -f "$CACERT_TMP"
   if [[ -f "$CACERT_BUNDLE" ]]; then
