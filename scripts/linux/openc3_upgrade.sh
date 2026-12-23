@@ -81,10 +81,14 @@ migrate_cacert() {
   if [[ "$mode" == "--preview" ]]; then
     echo "Would move $count certificate(s) that COSMOS doesn't ship from cacert.pem to cacert.local.pem."
   else
-    if [[ -s cacert.local.pem && -n "$(tail -c 1 cacert.local.pem)" ]]; then
-      echo >> cacert.local.pem
-    fi
-    printf '%s\n' "$private" | tr '|' '\n' >> cacert.local.pem
+    # Not appended in place: a write that fails partway would leave a cut-off
+    # certificate, and TLS clients reject the whole file. awk adds a missing
+    # final newline.
+    {
+      [[ ! -f cacert.local.pem ]] || LC_ALL=C awk 1 cacert.local.pem
+      printf '%s\n' "$private" | tr '|' '\n'
+    } > cacert.local.pem.tmp
+    mv cacert.local.pem.tmp cacert.local.pem
     echo "Moved $count certificate(s) that COSMOS doesn't ship from cacert.pem to cacert.local.pem."
     echo "Commit cacert.local.pem with the upgrade: git add cacert.local.pem"
   fi
@@ -220,10 +224,11 @@ fi
 # Run the upgrade logic from the version being installed rather than this
 # (older) copy, so fixes to the upgrade itself - like new files to exclude -
 # apply to the upgrade that delivers them. Only hand off to a script that
-# knows about OPENC3_UPGRADE_REEXEC; an older tag's script would hand back.
+# knows about cacert.local.pem; an older tag's script would delete that file
+# or hand back.
 if [[ -z "$OPENC3_UPGRADE_REEXEC" ]]; then
   new_script="$(git cat-file -p "$hash:scripts/linux/openc3_upgrade.sh" 2> /dev/null || true)"
-  if [[ "$new_script" == *OPENC3_UPGRADE_REEXEC* ]]; then
+  if [[ "$new_script" == *cacert.local.pem* ]]; then
     echo "Running the upgrade script from '$tag'."
     OPENC3_UPGRADE_REEXEC=1 exec bash -c "$new_script" "$0" "$@"
   fi

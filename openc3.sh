@@ -218,17 +218,24 @@ fi
 # cacert.pem is replaced by upgrades, so users put private CAs in
 # cacert.local.pem. compose.yaml mounts one file, so join the two. Running
 # containers have the bundle mounted: write it in place, only on a change, and
-# never from a failed read.
+# never from a failed read. Keep an existing bundle current without
+# cacert.local.pem too: .env.local may select it, with a CA the user removed.
 CACERT_DIR="$(dirname -- "$0")"
-if [[ -f "$CACERT_DIR/cacert.pem" && -f "$CACERT_DIR/cacert.local.pem" ]]; then
-  CACERT_BUNDLE="$CACERT_DIR/cacert.pem.bundle"
+CACERT_BUNDLE="$CACERT_DIR/cacert.pem.bundle"
+CACERT_LOCAL=""
+if [[ -f "$CACERT_DIR/cacert.local.pem" ]]; then
+  CACERT_LOCAL="$CACERT_DIR/cacert.local.pem"
+elif [[ -f "$CACERT_BUNDLE" ]]; then
+  CACERT_LOCAL=/dev/null
+fi
+if [[ -f "$CACERT_DIR/cacert.pem" && -n "$CACERT_LOCAL" ]]; then
   CACERT_TMP="$(mktemp)"
-  { cat "$CACERT_DIR/cacert.pem" && echo && cat "$CACERT_DIR/cacert.local.pem"; } > "$CACERT_TMP" &&
+  { cat "$CACERT_DIR/cacert.pem" && echo && cat "$CACERT_LOCAL"; } > "$CACERT_TMP" &&
     { cmp -s "$CACERT_TMP" "$CACERT_BUNDLE" ||
       { cat "$CACERT_TMP" > "$CACERT_BUNDLE" && chmod a+r "$CACERT_BUNDLE"; }; } ||
-    echo "WARNING: Could not update $CACERT_BUNDLE. Changes to cacert.local.pem are not applied." >&2
+    echo "WARNING: Could not update $CACERT_BUNDLE, so TLS connections may fail. Check its permissions and the disk space, then run this again." >&2
   rm -f "$CACERT_TMP"
-  if [[ -f "$CACERT_BUNDLE" ]]; then
+  if [[ -f "$CACERT_BUNDLE" && "$CACERT_LOCAL" != /dev/null ]]; then
     export OPENC3_CACERT_FILE="./cacert.pem.bundle"
   fi
 fi

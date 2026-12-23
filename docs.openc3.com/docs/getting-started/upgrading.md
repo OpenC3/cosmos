@@ -177,6 +177,8 @@ Versions 5.13.0 and 6.0.0 _REQUIRE_ a stop to evaluate the upgrade. Thus if you'
 Downgrades are not necessarily supported. When upgrading COSMOS we need to upgrade databases and sometimes migrate internal data structures. While we perform a full regression test on every release, we recommend upgrading an individual machine with your specific plugins and do local testing before rolling out the upgrade to your production system.
 
 In general, patch releases (x.y.Z) can be downgraded, minor releases (x.Y.z) _might_ be able to be downgraded and major releases (X.y.z) are NOT able to be downgraded.
+
+Releases before _Coming Soon_ don't read `cacert.local.pem`. After downgrading to one, append your private CAs to `cacert.pem`.
 :::
 
 ## Upgrading from COSMOS Core to COSMOS Enterprise

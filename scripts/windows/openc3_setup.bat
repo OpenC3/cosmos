@@ -49,9 +49,9 @@ copy .\cacert.pem openc3-ruby\cacert.pem || exit /b 1
 if exist .\cacert.local.pem (
   (echo. && type .\cacert.local.pem) >> openc3-ruby\cacert.pem || exit /b 1
 )
-copy openc3-ruby\cacert.pem openc3-redis\cacert.pem
-copy openc3-ruby\cacert.pem openc3-traefik\cacert.pem
-copy openc3-ruby\cacert.pem openc3-buckets\cacert.pem
-copy openc3-ruby\cacert.pem openc3-tsdb\cacert.pem
+copy openc3-ruby\cacert.pem openc3-redis\cacert.pem || exit /b 1
+copy openc3-ruby\cacert.pem openc3-traefik\cacert.pem || exit /b 1
+copy openc3-ruby\cacert.pem openc3-buckets\cacert.pem || exit /b 1
+copy openc3-ruby\cacert.pem openc3-tsdb\cacert.pem || exit /b 1
 
 @echo on

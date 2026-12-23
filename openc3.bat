@@ -82,16 +82,20 @@ if exist "%~dp0.env.local" (
 REM cacert.pem is replaced by upgrades, so users put private CAs in
 REM cacert.local.pem. compose.yaml mounts one file, so join the two. Running
 REM containers have the bundle mounted: write it only on a change, and never
-REM from a failed read.
-if exist "%~dp0cacert.pem" if exist "%~dp0cacert.local.pem" (
+REM from a failed read. Keep an existing bundle current without
+REM cacert.local.pem too: .env.local may select it, with a CA the user removed.
+set "CACERT_LOCAL="
+if exist "%~dp0cacert.pem.bundle" set "CACERT_LOCAL=nul"
+if exist "%~dp0cacert.local.pem" set "CACERT_LOCAL=%~dp0cacert.local.pem"
+if exist "%~dp0cacert.pem" if defined CACERT_LOCAL (
   set "CACERT_TMP=%TEMP%\openc3_cacert_%RANDOM%%RANDOM%.pem"
-  (type "%~dp0cacert.pem" && echo. && type "%~dp0cacert.local.pem") > "!CACERT_TMP!" && (
+  (type "%~dp0cacert.pem" && echo. && type "!CACERT_LOCAL!") > "!CACERT_TMP!" && (
     fc /b "!CACERT_TMP!" "%~dp0cacert.pem.bundle" >nul 2>&1 || copy /y "!CACERT_TMP!" "%~dp0cacert.pem.bundle" >nul
   ) || (
-    @echo WARNING: Could not update cacert.pem.bundle. Changes to cacert.local.pem are not applied. 1>&2
+    @echo WARNING: Could not update cacert.pem.bundle, so TLS connections may fail. Check its permissions and the disk space, then run this again. 1>&2
   )
   del "!CACERT_TMP!" >nul 2>&1
-  if exist "%~dp0cacert.pem.bundle" set "OPENC3_CACERT_FILE=./cacert.pem.bundle"
+  if exist "%~dp0cacert.pem.bundle" if not "!CACERT_LOCAL!"=="nul" set "OPENC3_CACERT_FILE=./cacert.pem.bundle"
 )
 
 REM Load the env files now, with delayed expansion DISABLED, so values that
@@ -182,7 +186,9 @@ GOTO usage
 :startup
   if "%OPENC3_DEVEL%" == "1" (
     CALL openc3 build || exit /b
-    !CONTAINER_COMPOSE_CMD! !COMPOSE_ENV_FILES! -f compose.yaml !COMPOSE_OVERRIDE! up -d
+    REM Not 'up' here: the first build downloads cacert.pem, and only a new
+    REM openc3 call adds cacert.local.pem to it
+    CALL openc3 run || exit /b
   ) else (
     !CONTAINER_COMPOSE_CMD! !COMPOSE_ENV_FILES! -f compose.yaml !COMPOSE_OVERRIDE! up -d
   )

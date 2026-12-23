@@ -189,12 +189,59 @@ if (cd "$NO_HISTORY" && PATH="$WORK/bin:$PATH" ./scripts/linux/openc3_upgrade.sh
 fi
 cmp -s "$NO_HISTORY/cacert.pem" "$WORK/unmigrated.pem" || fail "upgrade replaced cacert.pem without moving private CAs"
 
+# A write that fails partway must not leave a cut-off certificate behind: TLS
+# clients reject the whole file, and running the upgrade again wouldn't fix it
+PARTIAL="$WORK/partial"
+make_project "$PARTIAL"
+cert PRIVATEONE >> "$PARTIAL/cacert.pem"
+mkdir "$WORK/partial-bin"
+printf '#!/bin/bash\n[[ "$1" == "|" ]] || exec "%s" "$@"\nhead -c 40\nexit 1\n' "$(command -v tr)" > "$WORK/partial-bin/tr"
+chmod +x "$WORK/partial-bin/tr"
+if (cd "$PARTIAL" && PATH="$WORK/partial-bin:$PATH" ./scripts/linux/openc3_upgrade.sh v2 > /dev/null 2>&1); then
+  fail "upgrade continued after cacert.local.pem could not be written"
+fi
+check_user_files "$PARTIAL" "partial write"
+cmp -s "$PARTIAL/cacert.pem" "$WORK/unmigrated.pem" || fail "partial write: cacert.pem was replaced"
+
 # An unedited cacert.pem has nothing to move, even with a CA that v2 removed
 UNEDITED="$WORK/unedited"
 make_project "$UNEDITED"
 git -C "$UNEDITED" rm -q cacert.local.pem
 (cd "$UNEDITED" && ./scripts/linux/openc3_upgrade.sh v2 > /dev/null 2>&1) || fail "unedited cacert upgrade exited non-zero"
 [[ ! -e "$UNEDITED/cacert.local.pem" ]] || fail "created cacert.local.pem for an unedited cacert.pem"
+
+# --- downgrade ------------------------------------------------------------
+# A release from before cacert.local.pem hands off too, but its script would
+# delete the file
+git -C "$UPSTREAM" checkout -q -b before-local-cas v1
+sed 's/cacert\.local\.pem/unknown.pem/g' "$SCRIPT" > "$UPSTREAM/scripts/linux/openc3_upgrade.sh"
+git -C "$UPSTREAM" commit -q -am v0
+git -C "$UPSTREAM" tag v0
+git -C "$UPSTREAM" checkout -q main
+DOWNGRADE="$WORK/downgrade"
+make_project "$DOWNGRADE"
+downgrade_out="$(cd "$DOWNGRADE" && ./scripts/linux/openc3_upgrade.sh v0 2>&1)" || fail "downgrade exited non-zero: $downgrade_out"
+check_user_files "$DOWNGRADE" "downgrade"
+
+# --- openc3.sh joins cacert.pem and cacert.local.pem ----------------------
+BUNDLE="$WORK/bundle"
+mkdir -p "$BUNDLE/bin"
+cp "$ROOT/openc3.sh" "$ROOT/.env" "$ROOT/compose.yaml" "$BUNDLE/"
+printf '#!/bin/bash\necho "${OPENC3_CACERT_FILE:-unset}" > "%s"\n' "$BUNDLE/selected" > "$BUNDLE/bin/docker"
+chmod +x "$BUNDLE/bin/docker"
+cert PUBLICKEPT > "$BUNDLE/cacert.pem"
+cert PRIVATEONE > "$BUNDLE/cacert.local.pem"
+bundle_certs() {
+  PATH="$BUNDLE/bin:$PATH" "$BUNDLE/openc3.sh" status > /dev/null 2>&1 || true
+  grep -v -e '-----' -e '^$' "$BUNDLE/cacert.pem.bundle" | paste -sd ' ' -
+}
+[[ "$(bundle_certs)" == "PUBLICKEPT PRIVATEONE" ]] || fail "cacert.pem.bundle doesn't have both files"
+[[ "$(cat "$BUNDLE/selected")" == "./cacert.pem.bundle" ]] || fail "openc3.sh didn't select cacert.pem.bundle"
+# .env.local can still select the bundle once cacert.local.pem is gone
+rm "$BUNDLE/cacert.local.pem"
+cert PUBLICADDED >> "$BUNDLE/cacert.pem"
+[[ "$(bundle_certs)" == "PUBLICKEPT PUBLICADDED" ]] || fail "cacert.pem.bundle kept a removed CA"
+[[ "$(cat "$BUNDLE/selected")" == "unset" ]] || fail "openc3.sh overrides .env.local without a cacert.local.pem"
 
 # --- 'cosmos' remote ------------------------------------------------------
 ENT_URL="https://repos.openc3.com/OpenC3/cosmos-enterprise-project.git"
