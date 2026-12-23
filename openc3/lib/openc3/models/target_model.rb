@@ -482,16 +482,19 @@ module OpenC3
       packets.each do |packet|
         next if type.to_s.upcase == 'TLM' and packet['packet_name'] == PacketConfig::LIMITS_GROUP_PACKET
 
-        packet['items'].each do |item|
-          TargetModel.add_to_target_allitems_list(target_name, item['name'], scope: scope)
-        end
+        TargetModel.add_to_target_allitems_list(target_name, packet['items'].map { |item| item['name'] }, scope: scope)
       end
       store_for_target(target_name, scope: scope).zrange("#{scope}__openc3tlm__#{target_name}__allitems", 0, -1) # return the new sorted set to let redis do the sorting
     end
 
-    def self.add_to_target_allitems_list(target_name, item_name, scope:)
+    # @param item_names [String|Array<String>] Item name(s), all added in one Redis call
+    def self.add_to_target_allitems_list(target_name, item_names, scope:)
+      item_names = Array(item_names)
+      return if item_names.empty?
+
       score = 0 # https://redis.io/docs/latest/develop/data-types/sorted-sets/#lexicographical-scores
-      store_for_target(target_name, scope: scope).zadd("#{scope}__openc3tlm__#{target_name}__allitems", score, item_name)
+      members = item_names.map { |item_name| [score, item_name] }
+      store_for_target(target_name, scope: scope).zadd("#{scope}__openc3tlm__#{target_name}__allitems", members)
     end
 
     # @return [Hash{String => Array<Array<String, String, String>>}] Limits groups keyed
@@ -1232,13 +1235,11 @@ module OpenC3
             Logger.error("Invalid text present in #{target_name} #{packet_name} tlm packet")
             raise e
           end
-          json_hash = {}
+          json_hash = packet.sorted_items.to_h { |item| [item.name, nil] }
           # LATEST never resolves to the generated LIMITS_GROUP packet so its items
           # (the limits group names) don't belong in the LATEST item list
-          add_to_allitems = (packet_name != PacketConfig::LIMITS_GROUP_PACKET)
-          packet.sorted_items.each do |item|
-            json_hash[item.name] = nil
-            TargetModel.add_to_target_allitems_list(target_name, item.name, scope: @scope) if add_to_allitems
+          unless packet_name == PacketConfig::LIMITS_GROUP_PACKET
+            TargetModel.add_to_target_allitems_list(target_name, json_hash.keys, scope: @scope)
           end
           CvtModel.set(json_hash, target_name: packet.target_name, packet_name: packet.packet_name, scope: @scope)
         end
