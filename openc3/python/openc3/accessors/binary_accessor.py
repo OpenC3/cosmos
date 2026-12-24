@@ -9,11 +9,18 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+from __future__ import annotations
+
 import math
 import struct
 import sys
+from typing import TYPE_CHECKING, Any
 
 from .accessor import Accessor
+
+
+if TYPE_CHECKING:
+    from openc3.packets.structure_item import StructureItem
 
 
 class BinaryAccessor(Accessor):
@@ -196,7 +203,21 @@ class BinaryAccessor(Accessor):
         else:
             return cls.read(item.bit_offset, item.bit_size, item.data_type, buffer, item.endianness)
 
-    def handle_write_variable_bit_size(self, item, value, buffer):
+    def handle_write_variable_bit_size(self, item: StructureItem, value: Any, buffer: bytearray) -> None:
+        """Resize a variable sized item to fit the value about to be written.
+
+        Updates the item's length field, the buffer, and the bit offsets of the
+        items after it.
+
+        Args:
+            item: The variable sized item.
+            value: The value about to be written.
+            buffer: The packet buffer, resized in place.
+
+        Raises:
+            ValueError: If the item is a FLOAT, or the length field can't represent
+                the new size.
+        """
         adjustment = 0
         # Update length field to new size
         if (item.data_type == "INT" or item.data_type == "UINT") and item.original_array_size is None:
@@ -212,12 +233,15 @@ class BinaryAccessor(Accessor):
 
         # Recalculate bit offsets after this item
         if adjustment != 0 and item.bit_offset >= 0:
+            assert self.packet is not None
             for sitem in self.packet.sorted_items:
-                if sitem.data_type == "DERIVED" or sitem.bit_offset < item.bit_offset:
-                    # Skip items before this item and derived items and items with negative bit offsets
+                # Negative bit offsets are relative to the end of the packet
+                if sitem.data_type == "DERIVED" or sitem.bit_offset < item.bit_offset or sitem == item:
                     continue
-                if sitem != item:
-                    sitem.bit_offset += adjustment
+                # An empty variable sized item before this one shares its bit offset but must not move
+                if sitem.variable_bit_size and sitem < item:
+                    continue
+                sitem.bit_offset += adjustment
 
     def _write_variable_int(self, item, value, buffer):
         # QUIC encoding is currently assumed for individual variable sized integers

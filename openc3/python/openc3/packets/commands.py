@@ -12,9 +12,20 @@
 # A portion of this file was funded by Blue Origin Enterprises, L.P.
 # See https://github.com/OpenC3/cosmos/pull/1953 and https://github.com/OpenC3/cosmos/pull/1963
 
-from datetime import datetime, timezone
+from __future__ import annotations
 
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, TypeGuard
+
+from openc3.accessors.binary_accessor import BinaryAccessor
 from openc3.utilities.cmd_log import _build_cmd_output_string
+
+
+if TYPE_CHECKING:
+    from openc3.packets.packet import Packet
+    from openc3.packets.packet_config import PacketConfig
+    from openc3.packets.packet_item import PacketItem
+    from openc3.system.system import System
 
 
 class Commands:
@@ -31,37 +42,65 @@ class Commands:
 
     LATEST_PACKET_NAME = "LATEST"
 
-    # @param config [PacketConfig] Packet configuration to use to access the
-    #  commands
-    def __init__(self, config, system):
+    def __init__(self, config: PacketConfig, system: System | type[System] | None) -> None:
+        """Creates the command API layer for a packet configuration.
+
+        Args:
+            config: Packet configuration to use to access the commands.
+            system: The System which owns these commands.
+        """
         self.config = config
         self.system = system
 
-    # (see PacketConfig#warnings)
-    def warnings(self):
+    def warnings(self) -> list[str]:
+        """Returns the warnings generated while parsing the packet configuration.
+
+        Returns:
+            The warning messages.
+        """
         return self.config.warnings
 
-    # @return [Array<String>] The command target names (excluding UNKNOWN)
-    def target_names(self):
+    def target_names(self) -> list[str]:
+        """Returns the names of the targets which have commands.
+
+        Returns:
+            The command target names, excluding UNKNOWN.
+        """
         result = list(self.config.commands.keys())
         if "UNKNOWN" in result:
             result.remove("UNKNOWN")
         return result
 
-    # @param target_name [String] The target name
-    # @return [Hash<packet_name=>Packet>] Hash of the command packets for the given
-    #   target name keyed by the packet name
-    def packets(self, target_name):
+    def packets(self, target_name: str) -> dict[str, Packet]:
+        """Returns the command packets for a target.
+
+        Args:
+            target_name: The target name.
+
+        Returns:
+            The target's command packets keyed by packet name.
+
+        Raises:
+            RuntimeError: If the target does not exist.
+        """
         target_packets = self.config.commands.get(target_name.upper(), None)
         if target_packets is None:
             raise RuntimeError(f"Command target '{target_name.upper()}' does not exist (packets lookup)")
         return target_packets
 
-    # @param target_name [String] The target name
-    # @param packet_name [String] The packet name. Must be a defined packet name
-    #   and not 'LATEST'.
-    # @return [Packet] The command packet for the given target and packet name
-    def packet(self, target_name, packet_name):
+    def packet(self, target_name: str, packet_name: str) -> Packet:
+        """Returns a command packet.
+
+        Args:
+            target_name: The target name.
+            packet_name: The packet name. Must be a defined packet name and not 'LATEST'.
+
+        Returns:
+            The command packet for the given target and packet name.
+
+        Raises:
+            RuntimeError: If the target or packet does not exist.
+        """
         target_packets = self.packets(target_name)
         packet = target_packets.get(packet_name.upper(), None)
         if packet is None:
@@ -70,28 +109,48 @@ class Commands:
             )
         return packet
 
-    # @param target_name (see #packet)
-    # @param packet_name (see #packet)
-    # @return [Array<PacketItem>] The command parameters for the given target and packet name
-    def params(self, target_name, packet_name):
+    def params(self, target_name: str, packet_name: str) -> list[PacketItem]:
+        """Returns the parameters of a command.
+
+        Args:
+            target_name: The target name.
+            packet_name: The packet name. Must be a defined packet name and not 'LATEST'.
+
+        Returns:
+            The command parameters for the given target and packet name.
+
+        Raises:
+            RuntimeError: If the target or packet does not exist.
+        """
         return self.packet(target_name, packet_name).sorted_items
 
-    # Identifies an unknown buffer of data as a defined command and sets the
-    # commands's data to the given buffer. Identifying a command uses the fields
-    # marked as ID_PARAMETER to identify if the buffer passed represents the
-    # command defined. Incorrectly sized buffers are still processed but an
-    # error is logged.
-    #
-    # Note: Subsequent requests for the command (using packet) will return
-    # an uninitialized copy of the command. Thus you must use the return value
-    # of this method.
-    #
-    # Note: this method does not increment received_count and it should be
-    # incremented externally if needed.
-    #
-    # @param (see #identify_tlm!)
-    # @return (see #identify_tlm!)
-    def identify(self, packet_data, target_names=None, subpackets=False):
+    def identify(
+        self, packet_data: bytes | bytearray | None, target_names: list[str] | None = None, subpackets: bool = False
+    ) -> Packet | None:
+        """Identifies an unknown buffer of data as a defined command.
+
+        Uses the fields marked as ID_PARAMETER to identify the command and sets
+        the command's data to the given buffer. Incorrectly sized buffers are
+        still processed but an error is logged.
+
+        Subsequent requests for the command (using packet) return an
+        uninitialized copy, so use the return value of this method. This does
+        not increment received_count, which should be incremented externally if
+        needed.
+
+        Args:
+            packet_data: The binary packet data to identify.
+            target_names: Targets to search. Defaults to all command targets.
+            subpackets: Whether to match only subpackets instead of only packets.
+
+        Returns:
+            A copy of the identified command, or None if nothing matched.
+
+        Raises:
+            TypeError: If packet_data is None and a target has a catchall command.
+            VariableBitSizeError: If a length field in the data claims more data
+                than there is.
+        """
         identified_packet = None
 
         if target_names is None:
@@ -103,13 +162,11 @@ class Commands:
             try:
                 target_packets = self.packets(target_name)
             except Exception:
-                # No commands for this target
                 continue
 
             if (not subpackets and self.cmd_unique_id_mode(target_name)) or (
                 subpackets and self.cmd_subpacket_unique_id_mode(target_name)
             ):
-                # Iterate through the packets and see if any represent the buffer
                 for _, packet in target_packets.items():
                     if subpackets:
                         if not packet.subpacket:
@@ -117,11 +174,11 @@ class Commands:
                     else:
                         if packet.subpacket:
                             continue
-                    if packet.identify(packet_data):  # Handles virtual
+                    # Returns False for virtual packets
+                    if packet.identify(packet_data):
                         identified_packet = packet
                         break
             else:
-                # Do a lookup to quickly identify the packet
                 packet = None
                 for _, target_packet in target_packets.items():
                     if target_packet.virtual:
@@ -154,36 +211,46 @@ class Commands:
 
         return identified_packet
 
-    # Returns a copy of the specified command packet with the parameters
-    # initialized to the given params values.
-    #
-    # Note: this method does not increment received_count and it should be
-    # incremented externally if needed.
-    #
-    # @param target_name (see #packet)
-    # @param packet_name (see #packet)
-    # @param params [Hash<param_name=>param_value>] Parameter items to override
-    #   in the given command.
-    # @param range_checking [Boolean] Whether to perform range checking on the
-    #   passed in parameters.
-    # @param raw [Boolean] Indicates whether or not to run conversions on command parameters
-    # @param check_required_params [Boolean] Indicates whether or not to check
-    #   that the required command parameters are present
     def build_cmd(
         self,
-        target_name,
-        packet_name,
-        params=None,
-        range_checking=True,
-        raw=False,
-        check_required_params=True,
-    ):
+        target_name: str,
+        packet_name: str,
+        params: dict[str, Any] | None = None,
+        range_checking: bool = True,
+        raw: bool = False,
+        check_required_params: bool = True,
+    ) -> Packet:
+        """Returns a copy of a command initialized with the given parameters.
+
+        This does not increment received_count, which should be incremented
+        externally if needed.
+
+        Args:
+            target_name: The target name.
+            packet_name: The packet name. Must be a defined packet name and not 'LATEST'.
+            params: Parameter values to override in the command. Values for
+                length fields named by VARIABLE_BIT_SIZE are ignored because
+                they are derived from the variable sized data.
+            range_checking: Whether to range check the given parameters.
+            raw: Whether to write the parameters without running conversions.
+            check_required_params: Whether to check that the required parameters
+                are given.
+
+        Returns:
+            The built command.
+
+        Raises:
+            RuntimeError: If the target or packet does not exist.
+            ValueError: If a required parameter is not given, a given parameter
+                does not exist, or a value is out of range, not a valid state,
+                or can't be written.
+        """
         if params is None:
             params = {}
         target_upcase = target_name.upper()
         packet_upcase = packet_name.upper()
 
-        # Inline packet lookup to avoid redundant .upper() calls through method chain
+        # Inlines packet() to avoid its redundant upper calls
         target_packets = self.config.commands.get(target_upcase)
         if target_packets is None:
             raise RuntimeError(f"Command target '{target_upcase}' does not exist (build_cmd)")
@@ -191,17 +258,18 @@ class Commands:
         if pkt is None:
             raise RuntimeError(f"Command packet '{target_upcase} {packet_upcase}' does not exist (build_cmd)")
 
-        # Use deep_copy to avoid shared item modifications affecting the template
-        # This is critical for variable_bit_size items where handle_write_variable_bit_size
-        # modifies item.bit_offset and item.array_size during writes
+        # Writing a variable_bit_size item modifies the packet's items, which clone
+        # would share with the template
         command = pkt.deep_copy()
+        # Identified commands are clones, so writing them can leave the template's offsets shifted
+        for item in command.sorted_items:
+            if item.parent_item is None:
+                item.bit_offset = item.original_bit_offset
 
-        # Restore the command's buffer to a zeroed string of defined length
-        # This will undo any side effects from earlier commands that may have altered the size
-        # of the buffer
-        command.buffer = bytearray(b"\x00" * command.defined_length)
+        buffer = bytearray(command.defined_length)
+        written_lengths = self._write_defined_lengths(command, buffer)
+        command.buffer = buffer
 
-        # Set time, parameters, and restore defaults
         command.received_time = datetime.now(timezone.utc)
         command.stored = False
         command.extra = None
@@ -211,15 +279,23 @@ class Commands:
         # cause an error that hides the missing parameter.
         if check_required_params:
             self._check_required_params(command, [name.upper() for name in params])
-        command.restore_defaults(command.buffer_no_copy(), list(params.keys()))
+        command.restore_defaults(command.buffer_no_copy(), [*params, *written_lengths])
         command.raw = raw
 
         self._set_parameters(command, params, range_checking)
 
         return command
 
-    # Formatted version of a command
-    def format(self, packet, ignored_parameters=None):
+    def format(self, packet: Packet, ignored_parameters: list[str] | None = None) -> str:
+        """Formats a command as the script call which would send it.
+
+        Args:
+            packet: The command to format.
+            ignored_parameters: Names of parameters to leave out.
+
+        Returns:
+            The formatted command.
+        """
         if ignored_parameters is None:
             ignored_parameters = []
         if packet.raw:
@@ -232,66 +308,239 @@ class Commands:
         items_dict = {item[0]: item[1] for item in items}
         return self.build_cmd_output_string(packet.target_name, packet.packet_name, items_dict, raw, packet)
 
-    def build_cmd_output_string(self, target_name, cmd_name, cmd_params, raw=False, packet=None):
+    def build_cmd_output_string(
+        self,
+        target_name: str | None,
+        cmd_name: str | None,
+        cmd_params: dict[str, Any] | None,
+        raw: bool = False,
+        packet: Packet | None = None,
+    ) -> str:
+        """Builds the script call which would send a command.
+
+        Args:
+            target_name: The target name. UNKNOWN if not given.
+            cmd_name: The command name. UNKNOWN if not given.
+            cmd_params: The parameter values to include.
+            raw: Whether to format the call as cmd_raw instead of cmd.
+            packet: The command, used to format values by type and hide
+                obfuscated ones.
+
+        Returns:
+            The formatted command.
+        """
         method_name = "cmd_raw" if raw else "cmd"
         target_name = target_name if target_name else "UNKNOWN"
         cmd_name = cmd_name if cmd_name else "UNKNOWN"
         packet_hash = packet.as_json() if packet else {}
         return _build_cmd_output_string(method_name, target_name, cmd_name, cmd_params, packet_hash)
 
-    # Returns whether the given command is hazardous. Commands are hazardous
-    # if they are marked hazardous overall or if any of their hardardous states
-    # are set. Thus any given parameter values are first applied to the command
-    # and then checked for hazardous states.
-    #
-    # @param command [Packet] The command to check for hazardous
-    def cmd_pkt_hazardous(self, command):
+    def cmd_pkt_hazardous(self, command: Packet) -> tuple[bool, str | None]:
+        """Returns whether a command is hazardous.
+
+        A command is hazardous if it is marked hazardous overall or if any of its
+        parameters are set to a hazardous state.
+
+        Args:
+            command: The command to check.
+
+        Returns:
+            Whether the command is hazardous, and the hazardous description if any.
+        """
         if command.hazardous:
             return (True, command.hazardous_description)
 
-        # Check each item for hazardous states
         for item_name, item_def in command.items.items():
             if item_def.hazardous:
                 state_name = command.read(item_name)
-                # Nominally the command.read will return a valid state_name
-                # If it doesn't, the if check will fail and we'll fall through to
-                # the bottom where we return [false, nil] which means this
-                # command is not hazardous.
                 if item_def.hazardous.get(state_name) is not None:
                     return (True, item_def.hazardous[state_name])
 
         return (False, None)
 
-    # Returns whether the given command is hazardous. Commands are hazardous
-    # if they are marked hazardous overall or if any of their hardardous states
-    # are set. Thus any given parameter values are first applied to the command
-    # and then checked for hazardous states.
-    #
-    # @param target_name (see #packet)
-    # @param packet_name (see #packet)
-    # @param params (see #build_cmd)
-    def cmd_hazardous(self, target_name, packet_name, params=None):
-        # Build a command without range checking, perform conversions, and don't
-        # check required parameters since we're not actually using the command.
+    def cmd_hazardous(
+        self, target_name: str, packet_name: str, params: dict[str, Any] | None = None
+    ) -> tuple[bool, str | None]:
+        """Returns whether a command is hazardous.
+
+        A command is hazardous if it is marked hazardous overall or if any of its
+        parameters are set to a hazardous state.
+
+        Args:
+            target_name: The target name.
+            packet_name: The packet name. Must be a defined packet name and not 'LATEST'.
+            params: Parameter values to apply before checking (see build_cmd).
+
+        Returns:
+            Whether the command is hazardous, and the hazardous description if any.
+
+        Raises:
+            RuntimeError: If the target or packet does not exist.
+            ValueError: If a parameter does not exist or can't be written.
+        """
         if params is None:
             params = {}
+        # The command is never sent, so skip the range and required checks
         return self.cmd_pkt_hazardous(self.build_cmd(target_name, packet_name, params, False, False, False))
 
-    def all(self):
+    def all(self) -> dict[str, dict[str, Packet]]:
+        """Returns every command.
+
+        Returns:
+            The command packets keyed by target name, then packet name.
+        """
         return self.config.commands
 
-    def dynamic_add_packet(self, packet, affect_ids=False):
+    def dynamic_add_packet(self, packet: Packet, affect_ids: bool = False) -> None:
+        """Adds a command to the packet configuration at runtime.
+
+        Args:
+            packet: The command to add.
+            affect_ids: Whether to also use the command to identify packets.
+        """
         self.config.dynamic_add_packet(packet, "COMMAND", affect_ids=affect_ids)
 
-    def cmd_unique_id_mode(self, target_name):
+    def cmd_unique_id_mode(self, target_name: str) -> bool | None:
+        """Returns whether a target's commands must be identified one by one.
+
+        This is needed when they don't all share the same ID field layout.
+
+        Args:
+            target_name: The target name.
+
+        Returns:
+            True if they must be checked one by one, or None if it was never set
+            for the target.
+        """
         return self.config.cmd_unique_id_mode.get(target_name.upper())
 
-    def cmd_subpacket_unique_id_mode(self, target_name):
+    def cmd_subpacket_unique_id_mode(self, target_name: str) -> bool | None:
+        """Returns whether a target's command subpackets must be identified one by one.
+
+        This is needed when they don't all share the same ID field layout.
+
+        Args:
+            target_name: The target name.
+
+        Returns:
+            True if they must be checked one by one, or None if it was never set
+            for the target.
+        """
         return self.config.cmd_subpacket_unique_id_mode.get(target_name.upper())
 
-    def _set_parameters(self, command, params, range_checking):
-        # Identify length fields that are auto-managed by variable_bit_size arrays
-        # These should not be written directly - the array write will auto-update them
+    def _write_defined_lengths(self, command: Packet, buffer: bytearray) -> list[str]:
+        """Writes the length fields to describe the defined size of their items.
+
+        Setting the buffer and writing a variable sized item both read the item's
+        current size from its length field, so any other length misplaces data.
+
+        Args:
+            command: Deep copy of the command to build.
+            buffer: Zeroed buffer of the command's defined length to write to.
+
+        Returns:
+            Names of the length fields written. Their defaults must not be
+            restored because they may describe another size.
+        """
+        if not self._zeroed_lengths_sized(command):
+            return []
+
+        lengths: dict[str, int | None] = {}
+        for item in self._variable_sized_items(command):
+            length_name = item.variable_bit_size["length_item_name"].upper()
+            length = self._defined_length(item)
+            # One length can't describe items of different sizes
+            lengths[length_name] = length if lengths.get(length_name, length) == length else None
+
+        written_lengths = []
+        for length_name, length in lengths.items():
+            length_item = command.items.get(length_name)
+            if length is None or not self._plain_length(length_item):
+                continue
+            try:
+                # RAW because a write conversion can depend on defaults not restored yet
+                command.write_item(length_item, length, "RAW", buffer)
+            except ValueError:
+                # The defined size is larger than the field can hold, but the value may not be
+                continue
+            written_lengths.append(length_name)
+        if command.fixed_size or len(written_lengths) == len(lengths):
+            return written_lengths
+
+        # Without a fixed size, setting the buffer moves the items to fit their lengths,
+        # so a zero length left among correct ones would misplace the items after it
+        buffer[:] = bytes(len(buffer))
+        return []
+
+    def _zeroed_lengths_sized(self, command: Packet) -> bool:
+        """Returns whether item sizes come from lengths in the zeroed buffer.
+
+        Args:
+            command: The command to check.
+
+        Returns:
+            False if they come from a template or a text based accessor instead.
+        """
+        return command.template is None and isinstance(command.accessor, BinaryAccessor)
+
+    def _variable_sized_items(self, command: Packet) -> list[PacketItem]:
+        """Returns the items sized by a length field.
+
+        Args:
+            command: The command to search.
+
+        Returns:
+            The variable sized items, in packet order.
+        """
+        return [item for item in command.sorted_items if item.variable_bit_size and item.parent_item is None]
+
+    def _plain_length(self, length_item: PacketItem | None) -> TypeGuard[PacketItem]:
+        """Returns whether a number written to a length field early reads back unchanged.
+
+        Early means before the command has its other defaults.
+
+        Args:
+            length_item: Length field of a variable sized item, if it exists.
+
+        Returns:
+            Whether it does.
+        """
+        if length_item is None or length_item.states or length_item.read_conversion:
+            return False
+        return not length_item.variable_bit_size and length_item.parent_item is None
+
+    def _defined_length(self, item: PacketItem) -> int | None:
+        """Returns the length field value for an item's defined size.
+
+        Args:
+            item: Item with a variable_bit_size.
+
+        Returns:
+            The length, or None if no length describes the defined size.
+        """
+        if item.data_type in ("INT", "UINT") and item.original_array_size is None:
+            # QUIC length encoding, see BinaryAccessor.handle_write_variable_bit_size
+            return {6: 0, 14: 1, 30: 2, 62: 3}.get(item.original_bit_size)
+
+        defined_bits = item.original_bit_size if item.original_array_size is None else item.original_array_size
+        length_bits = defined_bits - item.variable_bit_size["length_value_bit_offset"]
+        length, remainder = divmod(length_bits, item.variable_bit_size["length_bits_per_count"])
+        return length if length >= 0 and remainder == 0 else None
+
+    def _set_parameters(self, command: Packet, params: dict[str, Any], range_checking: bool) -> None:
+        """Writes the given parameter values to a command.
+
+        Skips length fields, which are set by writing their variable sized item.
+
+        Args:
+            command: The command to write to.
+            params: The parameter values to write.
+            range_checking: Whether to range check the values.
+
+        Raises:
+            ValueError: If a parameter does not exist, or its value is out of
+                range, not a valid state, or can't be written.
+        """
         auto_length_fields = set()
         for item in command.sorted_items:
             if item.variable_bit_size:
@@ -300,7 +549,7 @@ class Commands:
         for item_name, value in params.items():
             item_upcase = item_name.upper()
 
-            # Skip auto-managed length fields - they will be set when the array is written
+            # Writing the variable sized item sets its length field
             if item_upcase in auto_length_fields:
                 continue
 
@@ -316,20 +565,16 @@ class Commands:
                     else:
                         if value not in item.states.values():
                             if command.raw:
-                                # Raw commands report missing value maps
                                 raise ValueError(
                                     f"Command parameter '{command.target_name} {command.packet_name} {item_upcase}' = {value} not one of {', '.join(map(str, item.states.values()))}"
                                 )
                             else:
-                                # Normal commands report missing state maps
                                 raise ValueError(
                                     f"Command parameter '{command.target_name} {command.packet_name} {item_upcase}' = {value} not one of {', '.join(item.states.keys())}"
                                 )
 
-                # Only range check if we have a min, max and not a string default value
                 minimum = item.minimum
                 maximum = item.maximum
-                # Perform Range Check on command parameter
                 if (
                     minimum is not None
                     and maximum is not None
@@ -344,7 +589,6 @@ class Commands:
                         f"Command parameter '{command.target_name} {command.packet_name} {item_upcase}' = {range_check_value} not in valid range of {minimum} to {maximum}"
                     )
 
-            # Update parameter in command
             try:
                 if command.raw:
                     command.write(item_upcase, value, "RAW")
@@ -357,9 +601,17 @@ class Commands:
                     f"Command parameter '{command.target_name} {command.packet_name} {item_upcase}': {error}"
                 ) from error
 
-    def _check_required_params(self, command, given_item_names):
-        # Script Runner could call this command with only some parameters
-        # so make sure any required parameters were actually passed in.
+    def _check_required_params(self, command: Packet, given_item_names: list[str]) -> None:
+        """Checks that every required parameter was given.
+
+        Args:
+            command: The command to check.
+            given_item_names: The upper case names of the given parameters.
+
+        Raises:
+            ValueError: If a required parameter was not given.
+        """
+        # Script Runner can send a command with only some of its parameters
         for item_name, item_def in command.items.items():
             if item_def.required and item_name not in given_item_names:
                 raise ValueError(

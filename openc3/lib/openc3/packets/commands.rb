@@ -111,25 +111,23 @@ module OpenC3
         begin
           target_packets = packets(target_name)
         rescue RuntimeError
-          # No commands for this target
           next
         end
 
         if (not subpackets and System.commands.cmd_unique_id_mode(target_name)) or (subpackets and System.commands.cmd_subpacket_unique_id_mode(target_name))
-          # Iterate through the packets and see if any represent the buffer
           target_packets.each do |_packet_name, packet|
             if subpackets
               next unless packet.subpacket
             else
               next if packet.subpacket
             end
-            if packet.identify?(packet_data) # Handles virtual
+            # Returns false for virtual packets
+            if packet.identify?(packet_data)
               identified_packet = packet
               break
             end
           end
         else
-          # Do a hash lookup to quickly identify the packet
           packet = nil
           target_packets.each do |_packet_name, target_packet|
             next if target_packet.virtual
@@ -175,7 +173,8 @@ module OpenC3
     # @param target_name (see #packet)
     # @param packet_name (see #packet)
     # @param params [Hash<param_name=>param_value>] Parameter items to override
-    #   in the given command.
+    #   in the given command. Values for length fields named by VARIABLE_BIT_SIZE
+    #   are ignored because they are derived from the variable sized data.
     # @param range_checking [Boolean] Whether to perform range checking on the
     #   passed in parameters.
     # @param raw [Boolean] Indicates whether or not to run conversions on command parameters
@@ -185,22 +184,21 @@ module OpenC3
       target_upcase = target_name.to_s.upcase
       packet_upcase = packet_name.to_s.upcase
 
-      # Lookup the command directly - avoid redundant upcase in packet()/packets()
+      # Inlines packet() to avoid its redundant upcase calls
       target_packets = @config.commands[target_upcase]
       raise "Command target '#{target_upcase}' does not exist (build_cmd)" unless target_packets
       pkt = target_packets[packet_upcase]
       raise "Command packet '#{target_upcase} #{packet_upcase}' does not exist (build_cmd)" unless pkt
-      # Use deep_copy to avoid shared item modifications affecting the template
-      # This is critical for variable_bit_size items where handle_write_variable_bit_size
-      # modifies item.bit_offset and item.array_size during writes
+      # Writing a variable_bit_size item modifies the packet's items, which clone
+      # would share with the template
       command = pkt.deep_copy
+      # Identified commands are clones, so writing them can leave the template's offsets shifted
+      command.sorted_items.each { |item| item.bit_offset = item.original_bit_offset unless item.parent_item }
 
-      # Restore the command's buffer to a zeroed string of defined length
-      # This will undo any side effects from earlier commands that may have altered the size
-      # of the buffer
-      command.buffer = "\x00" * command.defined_length
+      buffer = "\x00" * command.defined_length
+      written_lengths = write_defined_lengths(command, buffer)
+      command.buffer = buffer
 
-      # Set time, parameters, and restore defaults
       command.received_time = Time.now.sys
       command.stored = false
       command.extra = nil
@@ -209,7 +207,7 @@ module OpenC3
       # parameter's default is never used, so it shouldn't be able to
       # cause an error that hides the missing parameter.
       check_required_params(command, params.keys.map { |name| name.to_s.upcase }) if check_required_params
-      command.restore_defaults(command.buffer(false), params.keys)
+      command.restore_defaults(command.buffer(false), params.keys + written_lengths)
       command.raw = raw
 
       set_parameters(command, params, range_checking)
@@ -248,15 +246,10 @@ module OpenC3
     def cmd_pkt_hazardous?(command)
       return [true, command.hazardous_description] if command.hazardous
 
-      # Check each item for hazardous states
       item_defs = command.items
       item_defs.each do |item_name, item_def|
         if item_def.hazardous
           state_name = command.read(item_name)
-          # Nominally the command.read will return a valid state_name
-          # If it doesn't, the if check will fail and we'll fall through to
-          # the bottom where we return [false, nil] which means this
-          # command is not hazardous.
           return [true, item_def.hazardous[state_name]] if item_def.hazardous[state_name]
         end
       end
@@ -273,8 +266,7 @@ module OpenC3
     # @param packet_name (see #packet)
     # @param params (see #build_cmd)
     def cmd_hazardous?(target_name, packet_name, params = {})
-      # Build a command without range checking, perform conversions, and don't
-      # check required parameters since we're not actually using the command.
+      # The command is never sent, so skip the range and required checks
       cmd_pkt_hazardous?(build_cmd(target_name, packet_name, params, false, false, false))
     end
 
@@ -296,9 +288,82 @@ module OpenC3
 
     protected
 
+    # Writes the length fields to describe the defined size of their items. Setting
+    # the buffer and writing a variable sized item both read the item's current
+    # size from its length field, so any other length misplaces data.
+    #
+    # @param command [Packet] Deep copy of the command to build
+    # @param buffer [String] Zeroed buffer of the command's defined length to write to
+    # @return [Array<String>] Names of the length fields written. Their defaults
+    #   must not be restored because they may describe another size.
+    def write_defined_lengths(command, buffer)
+      return [] unless zeroed_lengths_sized?(command)
+
+      items_by_length = variable_sized_items(command).group_by { |item| item.variable_bit_size['length_item_name'].upcase }
+      lengths = items_by_length.transform_values do |items|
+        item_lengths = items.map { |item| defined_length(item) }.uniq
+        # One length can't describe items of different sizes
+        item_lengths.first if item_lengths.length == 1
+      end
+
+      written_lengths = lengths.filter_map do |length_name, length|
+        length_item = command.items[length_name]
+        next unless length and plain_length?(length_item)
+
+        begin
+          # RAW because a write conversion can depend on defaults not restored yet
+          command.write_item(length_item, length, :RAW, buffer)
+          length_name
+        rescue ArgumentError
+          # The defined size is larger than the field can hold, but the value may not be
+          next
+        end
+      end
+      return written_lengths if command.fixed_size or written_lengths.length == lengths.length
+
+      # Without a fixed size, setting the buffer moves the items to fit their lengths,
+      # so a zero length left among correct ones would misplace the items after it
+      buffer.replace("\x00" * buffer.length)
+      return []
+    end
+
+    # @param command [Packet] The command to check
+    # @return [Boolean] Whether item sizes come from lengths in the zeroed buffer,
+    #   rather than from a template or a text based accessor
+    def zeroed_lengths_sized?(command)
+      return (command.template.nil? and command.accessor.is_a?(BinaryAccessor))
+    end
+
+    # @param command [Packet] The command to search
+    # @return [Array<PacketItem>] Items sized by a length field
+    def variable_sized_items(command)
+      return command.sorted_items.select { |item| item.variable_bit_size and not item.parent_item }
+    end
+
+    # @param length_item [PacketItem|nil] Length field of a variable sized item
+    # @return [Boolean] Whether a number written to it before the command has its
+    #   other defaults reads back unchanged
+    def plain_length?(length_item)
+      return false if length_item.nil? or length_item.states or length_item.read_conversion
+
+      return !(length_item.variable_bit_size or length_item.parent_item)
+    end
+
+    # @param item [PacketItem] Item with a variable_bit_size
+    # @return [Integer|nil] Value of the length field for the item's defined size, or
+    #   nil if no length describes it
+    def defined_length(item)
+      if [:INT, :UINT].include?(item.data_type) and not item.original_array_size
+        # QUIC length encoding, see BinaryAccessor#handle_write_variable_bit_size
+        return [6, 14, 30, 62].index(item.original_bit_size)
+      end
+
+      length_bits = (item.original_array_size || item.original_bit_size) - item.variable_bit_size['length_value_bit_offset']
+      length, remainder = length_bits.divmod(item.variable_bit_size['length_bits_per_count'])
+      return length if length >= 0 and remainder == 0
+    end
+
     def set_parameters(command, params, range_checking)
-      # Identify length fields that are auto-managed by variable_bit_size arrays
-      # These should not be written directly - the array write will auto-update them
       auto_length_fields = Set.new
       command.sorted_items.each do |item|
         if item.variable_bit_size
@@ -309,7 +374,7 @@ module OpenC3
       params.each do |item_name, value|
         item_upcase = item_name.to_s.upcase
 
-        # Skip auto-managed length fields - they will be set when the array is written
+        # Writing the variable sized item sets its length field
         next if auto_length_fields.include?(item_upcase)
 
         item = command.get_item(item_upcase)
@@ -322,10 +387,8 @@ module OpenC3
             else
               unless item.states.values.include?(value)
                 if command.raw
-                  # Raw commands report missing value maps
                   raise RangeError, "Command parameter '#{command.target_name} #{command.packet_name} #{item_upcase}' = #{value.to_s.upcase} not one of #{item.states.values.join(', ')}"
                 else
-                  # Normal commands report missing state maps
                   raise RangeError, "Command parameter '#{command.target_name} #{command.packet_name} #{item_upcase}' = #{value.to_s.upcase} not one of #{item.states.keys.join(', ')}"
                 end
               end
@@ -333,9 +396,7 @@ module OpenC3
           end
 
           range = item.range
-          # Don't range check a string default value
           if range and !item.default.is_a?(String)
-            # Perform Range Check on command parameter
             if not range.include?(range_check_value)
               range_check_value = "'#{range_check_value}'" if String === range_check_value
               raise RangeError, "Command parameter '#{command.target_name} #{command.packet_name} #{item_upcase}' = #{range_check_value} not in valid range of #{range.first} to #{range.last}"
@@ -343,7 +404,7 @@ module OpenC3
           end
         end
 
-        # Update parameter in command - use write_item directly to avoid redundant get_item call
+        # write_item avoids the redundant get_item call in write
         begin
           if command.raw
             command.write_item(item, value, :RAW)
@@ -358,8 +419,7 @@ module OpenC3
     end
 
     def check_required_params(command, given_item_names)
-      # Script Runner could call this command with only some parameters
-      # so make sure any required parameters were actually passed in.
+      # Script Runner can send a command with only some of its parameters
       item_defs = command.items
       item_defs.each do |item_name, item_def|
         if item_def.required and not given_item_names.include? item_name
