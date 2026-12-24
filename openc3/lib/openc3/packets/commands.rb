@@ -173,7 +173,8 @@ module OpenC3
     # @param target_name (see #packet)
     # @param packet_name (see #packet)
     # @param params [Hash<param_name=>param_value>] Parameter items to override
-    #   in the given command.
+    #   in the given command. Values for length fields named by VARIABLE_BIT_SIZE
+    #   are ignored because they are derived from the variable sized data.
     # @param range_checking [Boolean] Whether to perform range checking on the
     #   passed in parameters.
     # @param raw [Boolean] Indicates whether or not to run conversions on command parameters
@@ -194,9 +195,9 @@ module OpenC3
       # Identified commands are clones, so writing them can leave the template's offsets shifted
       command.sorted_items.each { |item| item.bit_offset = item.original_bit_offset unless item.parent_item }
 
-      buffer = buffer_with_length_defaults(command)
-      command.buffer = buffer || ("\x00" * command.defined_length)
-      write_given_lengths(command, params) unless buffer
+      buffer = "\x00" * command.defined_length
+      written_lengths = write_defined_lengths(command, buffer)
+      command.buffer = buffer
 
       command.received_time = Time.now.sys
       command.stored = false
@@ -206,7 +207,7 @@ module OpenC3
       # parameter's default is never used, so it shouldn't be able to
       # cause an error that hides the missing parameter.
       check_required_params(command, params.keys.map { |name| name.to_s.upcase }) if check_required_params
-      command.restore_defaults(command.buffer(false), params.keys)
+      command.restore_defaults(command.buffer(false), params.keys + written_lengths)
       command.raw = raw
 
       set_parameters(command, params, range_checking)
@@ -287,58 +288,43 @@ module OpenC3
 
     protected
 
-    # Setting the buffer and writing a variable sized item both read the item's
-    # current size from its length field, so a length of 0 can misplace data.
+    # Writes the length fields to describe the defined size of their items. Setting
+    # the buffer and writing a variable sized item both read the item's current
+    # size from its length field, so any other length misplaces data.
     #
     # @param command [Packet] Deep copy of the command to build
-    # @return [String|nil] Zeroed buffer with the length field defaults written, or
-    #   nil unless they all describe the defined size of their item. Mixing correct
-    #   lengths with zeros would misplace the items after a zero one.
-    def buffer_with_length_defaults(command)
-      return nil unless zeroed_lengths_sized?(command)
+    # @param buffer [String] Zeroed buffer of the command's defined length to write to
+    # @return [Array<String>] Names of the length fields written. Their defaults
+    #   must not be restored because they may describe another size.
+    def write_defined_lengths(command, buffer)
+      return [] unless zeroed_lengths_sized?(command)
 
-      sized_items = variable_sized_items(command)
-      length_items = sized_items.map { |item| command.items[item.variable_bit_size['length_item_name'].upcase] }
-      return nil unless length_items.zip(sized_items).all? do |length_item, item|
-        plain_length?(length_item) and not length_item.write_conversion and
-        length_item.default.is_a?(Integer) and length_item.default == defined_length(item)
+      items_by_length = variable_sized_items(command).group_by { |item| item.variable_bit_size['length_item_name'].upcase }
+      lengths = items_by_length.transform_values do |items|
+        item_lengths = items.map { |item| defined_length(item) }.uniq
+        # One length can't describe items of different sizes
+        item_lengths.first if item_lengths.length == 1
       end
 
-      buffer = "\x00" * command.defined_length
-      begin
-        length_items.each { |length_item| command.write_item(length_item, length_item.default, :CONVERTED, buffer) }
-      rescue ArgumentError
-        # The default doesn't fit its field, which only matters if it ends up used
-        return nil
-      end
-      return buffer
-    end
-
-    # Writes the length fields which won't get their default because they are given,
-    # so that they describe the defined size of their item.
-    #
-    # @param command [Packet] Deep copy of the command to build, with a zeroed buffer
-    # @param params [Hash<param_name=>param_value>] The given parameters
-    def write_given_lengths(command, params)
-      # Setting the buffer of a packet without a fixed size already moved its items
-      # to fit lengths of 0
-      return unless command.fixed_size and zeroed_lengths_sized?(command)
-
-      given_names = params.keys.map { |name| name.to_s.upcase }
-      variable_sized_items(command).each do |item|
-        length_name = item.variable_bit_size['length_item_name'].upcase
-        length = defined_length(item)
+      written_lengths = lengths.filter_map do |length_name, length|
         length_item = command.items[length_name]
-        next unless length and given_names.include?(length_name) and plain_length?(length_item)
+        next unless length and plain_length?(length_item)
 
         begin
           # RAW because a write conversion can depend on defaults not restored yet
-          command.write_item(length_item, length, :RAW)
+          command.write_item(length_item, length, :RAW, buffer)
+          length_name
         rescue ArgumentError
           # The defined size is larger than the field can hold, but the value may not be
           next
         end
       end
+      return written_lengths if command.fixed_size or written_lengths.length == lengths.length
+
+      # Without a fixed size, setting the buffer moves the items to fit their lengths,
+      # so a zero length left among correct ones would misplace the items after it
+      buffer.replace("\x00" * buffer.length)
+      return []
     end
 
     # @param command [Packet] The command to check

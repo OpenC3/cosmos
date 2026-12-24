@@ -844,7 +844,8 @@ class TestCommands(unittest.TestCase):
         cmd = Commands(pc, System)
 
         params = {"DATA_LENGTH": 2, "DATA": b"\x0a\x0b"}
-        self.assertTrue(cmd.build_cmd("TGT1", "STATE_LENGTH", params).buffer.startswith(b"\x02\x0a\x0b"))
+        # The bytes after the data are left over because lengths with states aren't supported
+        self.assertEqual(cmd.build_cmd("TGT1", "STATE_LENGTH", params).buffer, b"\x02\x0a\x0b\x00\x00\x00\x00")
         self.assertEqual(cmd.build_cmd("TGT1", "DEPENDENT_LENGTH", params).buffer, b"\x01\x02\x0a\x0b")
         command = cmd.build_cmd("TGT1", "HEADER_LENGTH", {"HDR.LEN": 4})
         self.assertEqual(command.buffer, b'{"len":4}\x01\x02\x03\x04')
@@ -915,6 +916,39 @@ class TestCommands(unittest.TestCase):
             tf.write("  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 10\n")
             tf.write("  APPEND_PARAMETER DATA 32 BLOCK 0x01020304\n")
             tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH\n")
+            tf.write("COMMAND TGT1 PARTLY_WRITABLE BIG_ENDIAN\n")
+            tf.write("  APPEND_PARAMETER NAME 16 BLOCK 0x0102\n")
+            tf.write("    VARIABLE_BIT_SIZE NAME_LENGTH\n")
+            tf.write("  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 0\n")
+            tf.write("    STATE NINE 9\n")
+            tf.write("  APPEND_PARAMETER DATA 32 BLOCK 0x01020304\n")
+            tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH\n")
+            tf.write("  APPEND_PARAMETER NAME_LENGTH 8 UINT 0 255 2\n")
+            tf.write("  APPEND_PARAMETER REST 0 BLOCK 0x05\n")
+            tf.write("COMMAND TGT1 ZERO_DEFAULT BIG_ENDIAN\n")
+            tf.write("  APPEND_PARAMETER DATA_LENGTH 16 UINT 0 65535 0\n")
+            tf.write("  APPEND_PARAMETER DATA 32 BLOCK 0x00000000\n")
+            tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH\n")
+            tf.write("COMMAND TGT1 ZERO_DEFAULT_OFFSET BIG_ENDIAN\n")
+            tf.write("  APPEND_PARAMETER DATA_LENGTH 16 UINT 0 65535 0\n")
+            tf.write("  APPEND_PARAMETER DATA 32 BLOCK 0x00000000\n")
+            tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH 8 -8\n")
+            tf.write("COMMAND TGT1 SHORT_LENGTH_LAST BIG_ENDIAN\n")
+            tf.write("  APPEND_PARAMETER DATA 32 STRING ab\n")
+            tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH\n")
+            tf.write("  APPEND_PARAMETER DATA_LENGTH 16 UINT 0 65535 4\n")
+            tf.write("COMMAND TGT1 QUIC BIG_ENDIAN\n")
+            tf.write("  APPEND_PARAMETER DATA_LENGTH 2 UINT 0 3 0\n")
+            tf.write("  APPEND_PARAMETER DATA 14 UINT 0 16383 5\n")
+            tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH\n")
+            tf.write("COMMAND TGT1 TWO_LENGTHS BIG_ENDIAN\n")
+            tf.write("  APPEND_PARAMETER DATA_LENGTH 16 UINT 0 65535 0\n")
+            tf.write("  APPEND_PARAMETER DATA 32 BLOCK 0x01020304\n")
+            tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH\n")
+            tf.write("  APPEND_PARAMETER MORE_LENGTH 16 UINT 0 65535 0\n")
+            tf.write("  APPEND_PARAMETER MORE 16 BLOCK 0x0506\n")
+            tf.write("    VARIABLE_BIT_SIZE MORE_LENGTH\n")
+            tf.write("  APPEND_PARAMETER TRAILER 8 UINT 0 255 0xEE\n")
             tf.seek(0)
             pc = PacketConfig()
             pc.process_file(tf.name, "TGT1")
@@ -924,20 +958,80 @@ class TestCommands(unittest.TestCase):
 
         cmd = Commands(pc, System)
 
-        command = cmd.build_cmd("TGT1", "ZERO_SIZE", {"DATA_LENGTH": 4})
-        self.assertEqual(command.buffer, b"\x00\x04\x01\x02\x03\x04\xee")
-        command = cmd.build_cmd("TGT1", "ZERO_SIZE", {"DATA_LENGTH": 4, "DATA": b"\x0a\x0b"})
-        self.assertEqual(command.buffer, b"\x00\x02\x0a\x0b\xee")
-        command = cmd.build_cmd("TGT1", "UNUSABLE_DEFAULT", {"DATA_LENGTH": 1})
-        self.assertEqual(command.buffer, b"\x01\x01")
-        command = cmd.build_cmd("TGT1", "MIXED", {})
-        self.assertEqual(command.buffer, b"a\x04\x01\x02\x03\x04\x00\x01\x05")
-        command = cmd.build_cmd("TGT1", "SHORT_DEFAULT", {"PKT_LENGTH": 3, "DATA": b"\x0a\x0b"})
-        self.assertEqual(command.buffer, b"\x00\x03\x0a\x0b")
-        command = cmd.build_cmd("TGT1", "WRONG_DEFAULT", {"DATA_LENGTH": 2, "DATA": b"\x0a\x0b"})
-        self.assertEqual(command.buffer, b"\x02\x0a\x0b")
-        command = cmd.build_cmd("TGT1", "LENGTH_LAST", {"DATA_LENGTH": 4})
-        self.assertEqual(command.buffer, b"\x01\x02\x03\x04\x00\x04")
+        for packet_name, length_name, params, expected in [
+            ("ZERO_SIZE", "DATA_LENGTH", {}, b"\x00\x04\x01\x02\x03\x04\xee"),
+            ("ZERO_SIZE", "DATA_LENGTH", {"DATA": b"\x0a\x0b"}, b"\x00\x02\x0a\x0b\xee"),
+            ("UNUSABLE_DEFAULT", "DATA_LENGTH", {}, b"\x01\x01"),
+            ("LENGTH_LAST", "DATA_LENGTH", {}, b"\x01\x02\x03\x04\x00\x04"),
+            ("MIXED", "DATA_LENGTH", {}, b"a\x04\x01\x02\x03\x04\x00\x01\x05"),
+            ("PARTLY_WRITABLE", "DATA_LENGTH", {}, b"\x01\x02\x04\x01\x02\x03\x04\x02\x05"),
+            ("SHORT_DEFAULT", "PKT_LENGTH", {"DATA": b"\x0a\x0b"}, b"\x00\x03\x0a\x0b"),
+            ("WRONG_DEFAULT", "DATA_LENGTH", {"DATA": b"\x0a\x0b"}, b"\x02\x0a\x0b"),
+            ("ZERO_DEFAULT", "DATA_LENGTH", {"DATA": b"\x0a\x0b"}, b"\x00\x02\x0a\x0b"),
+            ("ZERO_DEFAULT_OFFSET", "DATA_LENGTH", {"DATA": b"\x0a\x0b"}, b"\x00\x03\x0a\x0b"),
+            ("SHORT_LENGTH_LAST", "DATA_LENGTH", {}, b"ab\x00\x02"),
+            ("QUIC", "DATA_LENGTH", {"DATA": 3}, b"\x03"),
+            ("TWO_LENGTHS", "DATA_LENGTH", {"DATA": b"\x0a\x0b"}, b"\x00\x02\x0a\x0b\x00\x02\x05\x06\xee"),
+        ]:
+            with self.subTest(packet_name=packet_name, params=params):
+                self.assertEqual(cmd.build_cmd("TGT1", packet_name, params).buffer, expected)
+                command = cmd.build_cmd("TGT1", packet_name, {length_name: 1, **params})
+                self.assertEqual(command.buffer, expected)
+
+        params = {"DATA_LENGTH": 1, "MORE_LENGTH": 1, "DATA": b"\x0a\x0b"}
+        command = cmd.build_cmd("TGT1", "TWO_LENGTHS", params)
+        self.assertEqual(command.buffer, b"\x00\x02\x0a\x0b\x00\x02\x05\x06\xee")
+
+    def test_build_cmd_restores_structure_defaults_named_like_a_given_length_field(self):
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt") as tf:
+            tf.write("COMMAND TGT1 INNER BIG_ENDIAN\n")
+            tf.write("  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 7\n")
+            tf.write("  APPEND_PARAMETER VALUE 8 UINT 0 255 9\n")
+            tf.write("COMMAND TGT1 OUTER BIG_ENDIAN\n")
+            tf.write("  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 4\n")
+            tf.write("  APPEND_PARAMETER DATA 32 BLOCK 0x01020304\n")
+            tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH\n")
+            tf.write("  APPEND_STRUCTURE HDR 16 CMD TGT1 INNER\n")
+            tf.seek(0)
+            pc = PacketConfig()
+            pc.process_file(tf.name, "TGT1")
+
+        from openc3.packets.commands import Commands
+        from openc3.system.system import System
+
+        cmd = Commands(pc, System)
+
+        # Given first because the structure keeps its values between builds
+        for params in ({"DATA_LENGTH": 1}, {}):
+            with self.subTest(params=params):
+                command = cmd.build_cmd("TGT1", "OUTER", params)
+                self.assertEqual(command.buffer, b"\x04\x01\x02\x03\x04\x07\x09")
+
+    def test_build_cmd_keeps_the_data_of_different_sized_items_sharing_a_length_field(self):
+        import tempfile
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt") as tf:
+            tf.write("COMMAND TGT1 SHARED BIG_ENDIAN\n")
+            tf.write("  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 2\n")
+            tf.write("  APPEND_PARAMETER DATA 16 BLOCK 0x0102\n")
+            tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH\n")
+            tf.write("  APPEND_PARAMETER MORE 32 BLOCK 0x05060708\n")
+            tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH\n")
+            tf.seek(0)
+            pc = PacketConfig()
+            pc.process_file(tf.name, "TGT1")
+
+        from openc3.packets.commands import Commands
+        from openc3.system.system import System
+
+        cmd = Commands(pc, System)
+
+        params = {"DATA": b"\x0a\x0b", "MORE": b"\x0c\x0d"}
+        for given in (params, {"DATA_LENGTH": 2, **params}):
+            with self.subTest(given=given):
+                self.assertIn(b"\x0c\x0d", cmd.build_cmd("TGT1", "SHARED", given).buffer)
 
     def test_build_cmd_correctly_builds_multiple_variable_bit_size_array_commands(self):
         # Array writes modify the packet's items, so each build needs its own deep copy

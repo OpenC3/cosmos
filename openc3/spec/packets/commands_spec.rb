@@ -835,7 +835,8 @@ module OpenC3
         tf.unlink
 
         params = { "DATA_LENGTH" => 2, "DATA" => "\x0A\x0B" }
-        expect(cmd.build_cmd("TGT1", "STATE_LENGTH", params).buffer).to start_with "\x02\x0A\x0B"
+        # The bytes after the data are left over because lengths with states aren't supported
+        expect(cmd.build_cmd("TGT1", "STATE_LENGTH", params).buffer).to eql "\x02\x0A\x0B\x00\x00\x00\x00"
         expect(cmd.build_cmd("TGT1", "DEPENDENT_LENGTH", params).buffer).to eql "\x01\x02\x0A\x0B"
         command = cmd.build_cmd("TGT1", "HEADER_LENGTH", { "HDR.LEN" => 4 })
         expect(command.buffer).to eql "{\"len\":4}\x01\x02\x03\x04"
@@ -902,6 +903,39 @@ module OpenC3
         tf.puts '  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 10'
         tf.puts '  APPEND_PARAMETER DATA 32 BLOCK 0x01020304'
         tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH'
+        tf.puts 'COMMAND TGT1 PARTLY_WRITABLE BIG_ENDIAN'
+        tf.puts '  APPEND_PARAMETER NAME 16 BLOCK 0x0102'
+        tf.puts '    VARIABLE_BIT_SIZE NAME_LENGTH'
+        tf.puts '  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 0'
+        tf.puts '    STATE NINE 9'
+        tf.puts '  APPEND_PARAMETER DATA 32 BLOCK 0x01020304'
+        tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH'
+        tf.puts '  APPEND_PARAMETER NAME_LENGTH 8 UINT 0 255 2'
+        tf.puts '  APPEND_PARAMETER REST 0 BLOCK 0x05'
+        tf.puts 'COMMAND TGT1 ZERO_DEFAULT BIG_ENDIAN'
+        tf.puts '  APPEND_PARAMETER DATA_LENGTH 16 UINT 0 65535 0'
+        tf.puts '  APPEND_PARAMETER DATA 32 BLOCK 0x00000000'
+        tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH'
+        tf.puts 'COMMAND TGT1 ZERO_DEFAULT_OFFSET BIG_ENDIAN'
+        tf.puts '  APPEND_PARAMETER DATA_LENGTH 16 UINT 0 65535 0'
+        tf.puts '  APPEND_PARAMETER DATA 32 BLOCK 0x00000000'
+        tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH 8 -8'
+        tf.puts 'COMMAND TGT1 SHORT_LENGTH_LAST BIG_ENDIAN'
+        tf.puts '  APPEND_PARAMETER DATA 32 STRING ab'
+        tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH'
+        tf.puts '  APPEND_PARAMETER DATA_LENGTH 16 UINT 0 65535 4'
+        tf.puts 'COMMAND TGT1 QUIC BIG_ENDIAN'
+        tf.puts '  APPEND_PARAMETER DATA_LENGTH 2 UINT 0 3 0'
+        tf.puts '  APPEND_PARAMETER DATA 14 UINT 0 16383 5'
+        tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH'
+        tf.puts 'COMMAND TGT1 TWO_LENGTHS BIG_ENDIAN'
+        tf.puts '  APPEND_PARAMETER DATA_LENGTH 16 UINT 0 65535 0'
+        tf.puts '  APPEND_PARAMETER DATA 32 BLOCK 0x01020304'
+        tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH'
+        tf.puts '  APPEND_PARAMETER MORE_LENGTH 16 UINT 0 65535 0'
+        tf.puts '  APPEND_PARAMETER MORE 16 BLOCK 0x0506'
+        tf.puts '    VARIABLE_BIT_SIZE MORE_LENGTH'
+        tf.puts '  APPEND_PARAMETER TRAILER 8 UINT 0 255 0xEE'
         tf.close
 
         pc = PacketConfig.new
@@ -909,13 +943,71 @@ module OpenC3
         cmd = Commands.new(pc)
         tf.unlink
 
-        expect(cmd.build_cmd("TGT1", "ZERO_SIZE", { "DATA_LENGTH" => 4 }).buffer).to eql "\x00\x04\x01\x02\x03\x04\xEE"
-        expect(cmd.build_cmd("TGT1", "ZERO_SIZE", { "DATA_LENGTH" => 4, "DATA" => "\x0A\x0B" }).buffer).to eql "\x00\x02\x0A\x0B\xEE"
-        expect(cmd.build_cmd("TGT1", "UNUSABLE_DEFAULT", { "DATA_LENGTH" => 1 }).buffer).to eql "\x01\x01"
-        expect(cmd.build_cmd("TGT1", "MIXED", {}).buffer).to eql "a\x04\x01\x02\x03\x04\x00\x01\x05"
-        expect(cmd.build_cmd("TGT1", "SHORT_DEFAULT", { "PKT_LENGTH" => 3, "DATA" => "\x0A\x0B" }).buffer).to eql "\x00\x03\x0A\x0B"
-        expect(cmd.build_cmd("TGT1", "WRONG_DEFAULT", { "DATA_LENGTH" => 2, "DATA" => "\x0A\x0B" }).buffer).to eql "\x02\x0A\x0B"
-        expect(cmd.build_cmd("TGT1", "LENGTH_LAST", { "DATA_LENGTH" => 4 }).buffer).to eql "\x01\x02\x03\x04\x00\x04"
+        [
+          ["ZERO_SIZE", "DATA_LENGTH", {}, "\x00\x04\x01\x02\x03\x04\xEE"],
+          ["ZERO_SIZE", "DATA_LENGTH", { "DATA" => "\x0A\x0B" }, "\x00\x02\x0A\x0B\xEE"],
+          ["UNUSABLE_DEFAULT", "DATA_LENGTH", {}, "\x01\x01"],
+          ["LENGTH_LAST", "DATA_LENGTH", {}, "\x01\x02\x03\x04\x00\x04"],
+          ["MIXED", "DATA_LENGTH", {}, "a\x04\x01\x02\x03\x04\x00\x01\x05"],
+          ["PARTLY_WRITABLE", "DATA_LENGTH", {}, "\x01\x02\x04\x01\x02\x03\x04\x02\x05"],
+          ["SHORT_DEFAULT", "PKT_LENGTH", { "DATA" => "\x0A\x0B" }, "\x00\x03\x0A\x0B"],
+          ["WRONG_DEFAULT", "DATA_LENGTH", { "DATA" => "\x0A\x0B" }, "\x02\x0A\x0B"],
+          ["ZERO_DEFAULT", "DATA_LENGTH", { "DATA" => "\x0A\x0B" }, "\x00\x02\x0A\x0B"],
+          ["ZERO_DEFAULT_OFFSET", "DATA_LENGTH", { "DATA" => "\x0A\x0B" }, "\x00\x03\x0A\x0B"],
+          ["SHORT_LENGTH_LAST", "DATA_LENGTH", {}, "ab\x00\x02"],
+          ["QUIC", "DATA_LENGTH", { "DATA" => 3 }, "\x03"],
+          ["TWO_LENGTHS", "DATA_LENGTH", { "DATA" => "\x0A\x0B" }, "\x00\x02\x0A\x0B\x00\x02\x05\x06\xEE"]
+        ].each do |packet_name, length_name, params, expected|
+          expect(cmd.build_cmd("TGT1", packet_name, params).buffer).to eql expected
+          expect(cmd.build_cmd("TGT1", packet_name, { length_name => 1 }.merge(params)).buffer).to eql expected
+        end
+
+        params = { "DATA_LENGTH" => 1, "MORE_LENGTH" => 1, "DATA" => "\x0A\x0B" }
+        expect(cmd.build_cmd("TGT1", "TWO_LENGTHS", params).buffer).to eql "\x00\x02\x0A\x0B\x00\x02\x05\x06\xEE"
+      end
+
+      it "restores the defaults of a structure's items named like a given length field" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'COMMAND TGT1 INNER BIG_ENDIAN'
+        tf.puts '  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 7'
+        tf.puts '  APPEND_PARAMETER VALUE 8 UINT 0 255 9'
+        tf.puts 'COMMAND TGT1 OUTER BIG_ENDIAN'
+        tf.puts '  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 4'
+        tf.puts '  APPEND_PARAMETER DATA 32 BLOCK 0x01020304'
+        tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH'
+        tf.puts '  APPEND_STRUCTURE HDR 16 CMD TGT1 INNER'
+        tf.close
+
+        pc = PacketConfig.new
+        pc.process_file(tf.path, "TGT1")
+        cmd = Commands.new(pc)
+        tf.unlink
+
+        # Given first because the structure keeps its values between builds
+        [{ "DATA_LENGTH" => 1 }, {}].each do |params|
+          expect(cmd.build_cmd("TGT1", "OUTER", params).buffer).to eql "\x04\x01\x02\x03\x04\x07\x09"
+        end
+      end
+
+      it "keeps the data of different sized items sharing a length field" do
+        tf = Tempfile.new('unittest')
+        tf.puts 'COMMAND TGT1 SHARED BIG_ENDIAN'
+        tf.puts '  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 2'
+        tf.puts '  APPEND_PARAMETER DATA 16 BLOCK 0x0102'
+        tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH'
+        tf.puts '  APPEND_PARAMETER MORE 32 BLOCK 0x05060708'
+        tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH'
+        tf.close
+
+        pc = PacketConfig.new
+        pc.process_file(tf.path, "TGT1")
+        cmd = Commands.new(pc)
+        tf.unlink
+
+        params = { "DATA" => "\x0A\x0B", "MORE" => "\x0C\x0D" }
+        [params, { "DATA_LENGTH" => 2 }.merge(params)].each do |given|
+          expect(cmd.build_cmd("TGT1", "SHARED", given).buffer).to include("\x0C\x0D")
+        end
       end
 
       it "correctly builds multiple variable_bit_size array commands without template corruption" do

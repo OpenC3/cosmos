@@ -912,7 +912,8 @@ module OpenC3
 
         if item.structure
           unless skip_item_names and upcase_skip_item_names.include?(item.name)
-            item.structure.restore_defaults(item.structure.buffer(false), skip_item_names, use_template)
+            # The skipped names are this packet's, so they don't apply to the structure's items
+            item.structure.restore_defaults(item.structure.buffer(false), nil, use_template)
             write_item(item, item.structure.buffer(false), :RAW, buffer)
           end
         elsif not item.default.nil? and not item.parent_item

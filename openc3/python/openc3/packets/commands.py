@@ -266,10 +266,9 @@ class Commands:
             if item.parent_item is None:
                 item.bit_offset = item.original_bit_offset
 
-        buffer = self._buffer_with_length_defaults(command)
-        command.buffer = bytearray(command.defined_length) if buffer is None else buffer
-        if buffer is None:
-            self._write_given_lengths(command, params)
+        buffer = bytearray(command.defined_length)
+        written_lengths = self._write_defined_lengths(command, buffer)
+        command.buffer = buffer
 
         command.received_time = datetime.now(timezone.utc)
         command.stored = False
@@ -280,7 +279,7 @@ class Commands:
         # cause an error that hides the missing parameter.
         if check_required_params:
             self._check_required_params(command, [name.upper() for name in params])
-        command.restore_defaults(command.buffer_no_copy(), list(params.keys()))
+        command.restore_defaults(command.buffer_no_copy(), [*params, *written_lengths])
         command.raw = raw
 
         self._set_parameters(command, params, range_checking)
@@ -429,68 +428,49 @@ class Commands:
         """
         return self.config.cmd_subpacket_unique_id_mode.get(target_name.upper())
 
-    def _buffer_with_length_defaults(self, command: Packet) -> bytearray | None:
-        """Returns a zeroed buffer with the length field defaults written.
+    def _write_defined_lengths(self, command: Packet, buffer: bytearray) -> list[str]:
+        """Writes the length fields to describe the defined size of their items.
 
         Setting the buffer and writing a variable sized item both read the item's
-        current size from its length field, so a length of 0 can misplace data.
+        current size from its length field, so any other length misplaces data.
 
         Args:
             command: Deep copy of the command to build.
+            buffer: Zeroed buffer of the command's defined length to write to.
 
         Returns:
-            The buffer, or None unless the defaults all describe the defined size
-            of their item. Mixing correct lengths with zeros would misplace the
-            items after a zero one.
+            Names of the length fields written. Their defaults must not be
+            restored because they may describe another size.
         """
         if not self._zeroed_lengths_sized(command):
-            return None
+            return []
 
-        length_items = []
-        for item in self._variable_sized_items(command):
-            length_item = command.items.get(item.variable_bit_size["length_item_name"].upper())
-            if not self._plain_length(length_item) or length_item.write_conversion:
-                return None
-            if not isinstance(length_item.default, int) or length_item.default != self._defined_length(item):
-                return None
-            length_items.append(length_item)
-
-        buffer = bytearray(command.defined_length)
-        try:
-            for length_item in length_items:
-                command.write_item(length_item, length_item.default, "CONVERTED", buffer)
-        except ValueError:
-            # The default doesn't fit its field, which only matters if it ends up used
-            return None
-        return buffer
-
-    def _write_given_lengths(self, command: Packet, params: dict[str, Any]) -> None:
-        """Writes the length fields which won't get their default because they are given.
-
-        They are written to describe the defined size of their item.
-
-        Args:
-            command: Deep copy of the command to build, with a zeroed buffer.
-            params: The given parameters.
-        """
-        # Setting the buffer of a packet without a fixed size already moved its items
-        # to fit lengths of 0
-        if not command.fixed_size or not self._zeroed_lengths_sized(command):
-            return
-
-        given_names = [name.upper() for name in params]
+        lengths: dict[str, int | None] = {}
         for item in self._variable_sized_items(command):
             length_name = item.variable_bit_size["length_item_name"].upper()
             length = self._defined_length(item)
+            # One length can't describe items of different sizes
+            lengths[length_name] = length if lengths.get(length_name, length) == length else None
+
+        written_lengths = []
+        for length_name, length in lengths.items():
             length_item = command.items.get(length_name)
-            if length is None or length_name not in given_names or not self._plain_length(length_item):
+            if length is None or not self._plain_length(length_item):
                 continue
             try:
                 # RAW because a write conversion can depend on defaults not restored yet
-                command.write_item(length_item, length, "RAW")
+                command.write_item(length_item, length, "RAW", buffer)
             except ValueError:
                 # The defined size is larger than the field can hold, but the value may not be
                 continue
+            written_lengths.append(length_name)
+        if command.fixed_size or len(written_lengths) == len(lengths):
+            return written_lengths
+
+        # Without a fixed size, setting the buffer moves the items to fit their lengths,
+        # so a zero length left among correct ones would misplace the items after it
+        buffer[:] = bytes(len(buffer))
+        return []
 
     def _zeroed_lengths_sized(self, command: Packet) -> bool:
         """Returns whether item sizes come from lengths in the zeroed buffer.
