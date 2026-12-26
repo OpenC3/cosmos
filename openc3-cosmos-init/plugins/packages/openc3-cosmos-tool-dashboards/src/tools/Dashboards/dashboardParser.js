@@ -15,6 +15,7 @@
 //
 //   DASHBOARD "INST Overview"
 //     COLUMNS 24
+//     ROLE PAD GAMEPAD 1 XBOX1
 //     SETTING POLLING_PERIOD 1
 //   PANEL GRAPH 0 3 8 7 "Temperatures"
 //     ITEM INST HEALTH_STATUS TEMP1
@@ -26,14 +27,20 @@
 // the first PANEL. PANEL <TYPE> <Column> <Row> <Width> <Height> [Title]
 // places a panel on that grid. Column and row are 0 based, height is in grid rows. The
 // keywords a panel accepts come from its entry in panels/registry.js.
+//
+// ROLE <Name> <Ontology> <Version> [Target] lets panels use $<Name> in place of
+// a target name. The model keeps $<Name>; panels/panelRoles.js replaces it with
+// the chosen target when a panel is shown.
 
 import {
   ConfigParserError,
   ConfigParserService,
 } from '@openc3/js-common/services'
+import { isRole, roleName } from '@openc3/js-common/utils'
 import { PANEL_TYPES, UNKNOWN_TYPE, panelProblem } from './panels/registry'
 import { COLUMN_CHOICES, GRID_COLUMNS, MAX_H, clampRect } from './layout'
 import { validateItemOption, validateOption } from './panels/options'
+import { panelRoleNames } from './panels/panelRoles'
 
 export const VALUE_TYPES = ['RAW', 'CONVERTED', 'FORMATTED', 'WITH_UNITS']
 
@@ -45,6 +52,7 @@ const BETA_NOTICE =
 const USAGE = {
   DASHBOARD: 'DASHBOARD <Title>',
   COLUMNS: `COLUMNS <${COLUMN_CHOICES.join(' or ')}>`,
+  ROLE: 'ROLE <Name> <Ontology> <Version> [Target]',
   PANEL: 'PANEL <Type> <Column> <Row> <Width> <Height> [Title]',
   ITEM: 'ITEM <Target> <Packet> <Item> [Value Type]',
   ITEM_SETTING: 'ITEM_SETTING <Name> [Values...] (applies to the ITEM above)',
@@ -57,6 +65,10 @@ const USAGE = {
   END: 'END',
 }
 
+// Single underscores only, because $PAD__STATE__LEFT_X is split at double ones
+const ROLE_NAME = /^[A-Z](?:_?[A-Z0-9])*$/
+const ROLE_VERSION = /^\d+(\.\d+){0,2}$/
+
 let nextUid = 1
 export function panelUid() {
   return nextUid++
@@ -66,7 +78,7 @@ export function emptyDashboard(
   title = 'New Dashboard',
   columns = GRID_COLUMNS,
 ) {
-  return { title, columns, settings: {}, panels: [] }
+  return { title, columns, roles: [], settings: {}, panels: [] }
 }
 
 export function newPanel(type, x, y, w, h, title = '') {
@@ -119,6 +131,37 @@ function toInt(parser, value, name, usage, min, max) {
     )
   }
   return number
+}
+
+// { name, ontology, version, target } from a ROLE line
+function parseRole(parser, parameters, roles) {
+  parser.verify_num_parameters(3, 4, USAGE.ROLE)
+  const fail = (message) => {
+    throw new ConfigParserError(parser, message, USAGE.ROLE)
+  }
+  const [name, ontology, version, target] = parameters
+  const role = {
+    name: name.toUpperCase(),
+    ontology: ontology.toUpperCase(),
+    version,
+    // null: chosen when viewing
+    target: target ? target.toUpperCase() : null,
+  }
+  if (!ROLE_NAME.test(role.name)) {
+    fail(
+      `Invalid role name '${name}'. Start with a letter and use only letters, numbers and single underscores`,
+    )
+  }
+  if (roles.some((other) => other.name === role.name)) {
+    fail(`Role ${role.name} is already defined`)
+  }
+  if (!ROLE_VERSION.test(version)) {
+    fail(`Invalid version '${version}'. Must be a version such as 1 or 1.2`)
+  }
+  if (isRole(target)) {
+    fail(`The target of a role must be a real target, got '${target}'`)
+  }
+  return role
 }
 
 export function parseDashboard(text) {
@@ -178,6 +221,17 @@ export function parseDashboard(text) {
           model.columns = columns
           break
         }
+        case 'ROLE':
+          // Panels are checked against the roles as they're read
+          if (panel || model.panels.length) {
+            throw new ConfigParserError(
+              parser,
+              'ROLE must come before the first PANEL',
+              USAGE.ROLE,
+            )
+          }
+          model.roles.push(parseRole(parser, parameters, model.roles))
+          break
         case 'PANEL': {
           parser.verify_num_parameters(5, 6, USAGE.PANEL)
           if (panel) {
@@ -247,7 +301,7 @@ export function parseDashboard(text) {
           model.panels.push(panel)
           {
             // Keep incomplete panels, but say what's missing
-            const problem = panelProblem(panel)
+            const problem = panelProblem(panel) ?? roleProblem(panel, model)
             const type = panel.type
             panel = null
             if (problem) {
@@ -382,6 +436,15 @@ export function parseDashboard(text) {
   return { model, errors }
 }
 
+function roleProblem(panel, { roles }) {
+  const unknown = panelRoleNames(panel).find(
+    (name) => !roles.some((role) => role.name === roleName(name)),
+  )
+  return unknown
+    ? `${unknown} isn't defined. Add ROLE ${roleName(unknown)} <Ontology> <Version> before the first PANEL`
+    : null
+}
+
 // Quoted when it would otherwise split or be empty; titles pass `always` so
 // they read as text, even single words
 function quote(value, always = false) {
@@ -407,6 +470,12 @@ function settingLines(keyword, indent, settings) {
   return Object.entries(settings || {}).map(
     ([name, values]) =>
       `${indent}${keyword} ${[name, ...values].map((value) => quote(value)).join(' ')}`,
+  )
+}
+
+function roleLines(roles = []) {
+  return roles.map(({ name, ontology, version, target }) =>
+    ['  ROLE', name, ontology, version, target].filter(Boolean).join(' '),
   )
 }
 
@@ -465,6 +534,7 @@ export function serializeDashboard(model) {
     ...(model.columns && model.columns !== GRID_COLUMNS
       ? [`  COLUMNS ${model.columns}`]
       : []),
+    ...roleLines(model.roles),
     ...settingLines('SETTING', '  ', model.settings),
   ]
   const panels = [...model.panels].sort((a, b) => a.y - b.y || a.x - b.x)
@@ -480,13 +550,18 @@ export function serializePanel(panel) {
 }
 
 // Parse one PANEL ... END block. Returns { model: panel, errors } with line
-// numbers relative to the block. `columns` is the dashboard's grid.
-export function parsePanel(text, columns = GRID_COLUMNS) {
-  const header = `DASHBOARD "Panel"\nCOLUMNS ${columns}\n`
-  const { model, errors } = parseDashboard(header + text)
+// numbers relative to the block. `columns` is the dashboard's grid and `roles`
+// its roles.
+export function parsePanel(text, columns = GRID_COLUMNS, roles = []) {
+  const header = [
+    'DASHBOARD "Panel"',
+    `COLUMNS ${columns}`,
+    ...roleLines(roles),
+  ]
+  const { model, errors } = parseDashboard([...header, text].join('\n'))
   const shifted = errors.map((error) => ({
     ...error,
-    lineNumber: error.lineNumber - 2,
+    lineNumber: error.lineNumber - header.length,
   }))
   if (!shifted.length && model.panels.length !== 1) {
     shifted.push({

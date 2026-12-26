@@ -193,7 +193,7 @@ Panels use `<script setup>` and the SDK's composables. Write the `panel` prop ou
 
 ### The panel prop
 
-`panel` is the parsed `PANEL ... END` block: `uid`, `type`, `title`, `x` / `y` / `w` / `h`, `items` (each `{ targetName, packetName, itemName, valueType }`) and its settings. Read settings with `sdk.option` and `sdk.itemOption` rather than from the object. A new panel config comes in as a new `panel` prop, so derive everything from it with `computed`.
+`panel` is the parsed `PANEL ... END` block: `uid`, `type`, `title`, `x` / `y` / `w` / `h`, `items` (each `{ targetName, packetName, itemName, valueType }`) and its settings. Read settings with `sdk.option` and `sdk.itemOption` rather than from the object. If the dashboard uses a [role](../tools/dashboards.md#roles) such as `$PAD`, the panel gets the real target and packet names in its place, in items, targets, commands and `item` settings. A new panel config comes in as a new `panel` prop, so derive everything from it with `computed`.
 
 ### Composables
 

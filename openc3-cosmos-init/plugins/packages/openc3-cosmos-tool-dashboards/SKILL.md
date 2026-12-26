@@ -48,6 +48,7 @@ END
 | --- | --- | --- |
 | `DASHBOARD` | first | `DASHBOARD "<Title>"` |
 | `COLUMNS` | before the first `PANEL` | `COLUMNS <12\|24>`, the grid's width (default 12) |
+| `ROLE` | before the first `PANEL` | `ROLE <Name> <Ontology> <Version> [<Target>]`, see [Roles](#roles) |
 | `SETTING` (dashboard) | before the first `PANEL` | `ICON <mdi-icon>`, `COLOR "<#rrggbb>"`, `POLLING_PERIOD <seconds>` (default 1) |
 | `PANEL` | | `PANEL <Type> <Column> <Row> <Width> <Height> ["Title"]` |
 | `ITEM` | in a panel | `ITEM <Target> <Packet> <Item> [RAW\|CONVERTED\|FORMATTED\|WITH_UNITS]` |
@@ -71,6 +72,36 @@ END
   values.
 - Settings left at their defaults don't need to be written.
 - Comments are dropped when a dashboard is saved from the tool.
+
+## Roles
+
+A role makes a dashboard work with any target that implements an ontology (a
+standard set of telemetry, e.g. `GAMEPAD`). Declare it, then use `$<Name>` as
+the target:
+
+```
+DASHBOARD "Gamepad"
+  ROLE PAD GAMEPAD 1
+
+PANEL STAT 0 0 3 4
+  ITEM $PAD STATE LEFT_X
+END
+```
+
+- Use the ontology's packet and item names after a role (`STATE LEFT_X`), not
+  the target's own. Get them from `get_ontology`, or the plugin's
+  `ontologies/<NAME>/ontology.txt`.
+- `<Version>` is the oldest one with what the dashboard uses. `1` accepts any
+  1.x; before 1.0 the minor version must match.
+- Without `<Target>`, the user chooses one when viewing. Give one only when the
+  dashboard is for that target.
+- Roles work in `ITEM`, in `TARGET` of LIMITS panels (which then list only the
+  items mapped to the ontology) and in settings that name an item, such as
+  `THRESHOLDS`. `SCREEN $PAD <Screen>` shows the chosen target's own screen
+  with that name, so each target needs one. COMMAND panels can't use roles
+  until targets can map commands.
+- Use a role only when the dashboard should work with other targets. For one
+  known target, use its name.
 
 ## The grid
 
@@ -336,7 +367,7 @@ The COSMOS demo plugin has more examples in
 5. **Check it.** Open the dashboard: a banner lists any problems with line
    numbers, and **Code** shows the file with the problems marked. Problems
    include unknown keywords or settings, out-of-range values, and panels
-   missing items.
+   missing items or using a role that isn't declared.
 
 ## Where the format is defined
 

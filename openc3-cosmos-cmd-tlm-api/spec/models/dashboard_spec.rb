@@ -39,6 +39,14 @@ RSpec.describe Dashboard, :type => :model do
       # Both list entries resolve to the same underlying file
       expect(Dashboard.all('DEFAULT')).to eql(['INST/dashboards/das*h.txt', 'INST/dashboards/das*h.txt'])
     end
+
+    it "lists the dashboards of installed targets and ontologies" do
+      OpenC3::OntologyModel.new(name: 'GAMEPAD', scope: 'DEFAULT').create
+      allow(OpenC3::TargetFile).to receive(:all).and_return(
+        ['INST/dashboards/dash.txt', 'GONE/dashboards/dash.txt', 'ONTOLOGY__GAMEPAD/dashboards/dash.txt', 'ONTOLOGY__GONE/dashboards/dash.txt']
+      )
+      expect(Dashboard.all('DEFAULT')).to eql(['INST/dashboards/dash.txt', 'ONTOLOGY__GAMEPAD/dashboards/dash.txt'])
+    end
   end
 
   describe "self.summary" do
@@ -114,6 +122,7 @@ RSpec.describe Dashboard, :type => :model do
       expect { Dashboard.path('..', 'x') }.to raise_error(ArgumentError)
       expect { Dashboard.path('INST', '../../x') }.to raise_error(ArgumentError)
       expect(Dashboard.path('INST', 'OVERVIEW*')).to eql 'INST/dashboards/overview.txt'
+      expect(Dashboard.path('ONTOLOGY__GAMEPAD', 'OVERVIEW')).to eql 'ONTOLOGY__GAMEPAD/dashboards/overview.txt'
     end
   end
 

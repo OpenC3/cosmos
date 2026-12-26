@@ -331,7 +331,14 @@ export const PANEL_TYPES = {
     component: LimitsPanel,
     content: LimitsConfig,
     subtitle: (panel) =>
-      panel.targets.length ? panel.targets.join(', ') : 'All targets',
+      panel.targets
+        .map((target) =>
+          // Only the items of these ontologies (panelRoles.js)
+          [target, ...(panel.roleTargets?.[target]?.ontologies ?? [])].join(
+            ' ',
+          ),
+        )
+        .join(', ') || 'All targets',
     defaults: { w: 4, h: 6 },
     keywords: ['TARGET', 'SETTING'],
     maxItems: 0,

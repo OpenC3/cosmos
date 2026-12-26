@@ -15,11 +15,12 @@
   <div>
     <div class="text-subtitle-2 mb-1">Targets</div>
     <div class="text-caption text-medium-emphasis mb-3">
-      Show out of limits items for these targets. Leave empty for all targets.
+      Show out of limits items for these targets. Leave empty for all targets. A
+      role ($NAME) shows only the items its ontology is mapped from.
     </div>
     <v-autocomplete
       :model-value="panel.targets"
-      :items="targetNames"
+      :items="[...roleNames, ...targetNames]"
       label="Targets"
       placeholder="All targets"
       multiple
@@ -35,7 +36,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, inject, onMounted, ref, unref } from 'vue'
 import { targetNames as loadTargetNames } from '../../composables/targets'
 
 defineProps({
@@ -43,6 +44,8 @@ defineProps({
 })
 defineEmits(['update'])
 
+const roles = inject('roles', [])
+const roleNames = computed(() => unref(roles).map(({ name }) => `$${name}`))
 const targetNames = ref([])
 onMounted(async () => {
   targetNames.value = await loadTargetNames()

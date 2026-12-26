@@ -134,6 +134,23 @@ Only one plugin in a scope can define an ontology with a given name. If your plu
 
 ERB is not run on ontology.txt, because an ontology must be the same on every system.
 
+### Including Dashboards
+
+Put [dashboards](/docs/tools/dashboards) which work with every target that implements the ontology in its `dashboards` folder, such as `ontologies/THERMOSTAT/dashboards/overview.txt`. The Dashboards tool lists them under **Ontologies**.
+
+Use a [role](/docs/tools/dashboards#roles) without a target, so that users can choose one:
+
+```text
+DASHBOARD "Thermostat"
+  ROLE THERMOSTAT THERMOSTAT 1
+
+PANEL STAT 0 0 3 4
+  ITEM $THERMOSTAT STATUS TEMPERATURE
+END
+```
+
+ERB is not run on these files either.
+
 # Ontology Keywords
 
 COSMOS_META

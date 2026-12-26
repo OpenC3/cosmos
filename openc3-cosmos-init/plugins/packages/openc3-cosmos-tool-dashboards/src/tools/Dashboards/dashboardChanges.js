@@ -47,6 +47,7 @@ export function describeDashboardChange(previous, text) {
   if (before.title !== after.title) {
     parts.push(`Renamed "${before.title}" to "${after.title}"`)
   }
+  if (!equal(before.roles, after.roles)) parts.push('Changed roles')
   if (!equal(before.settings, after.settings)) {
     parts.push('Changed dashboard settings')
   }

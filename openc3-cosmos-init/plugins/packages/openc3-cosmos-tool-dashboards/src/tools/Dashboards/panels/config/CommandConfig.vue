@@ -118,8 +118,9 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, inject, ref, unref, watch } from 'vue'
 import { OpenC3Api } from '@openc3/js-common/services'
+import { resolvePacketName } from '@openc3/js-common/utils'
 import { loadCommandParams, unsetRequired } from '../commandParams'
 import { option, withOption } from '../options'
 import {
@@ -133,6 +134,9 @@ const props = defineProps({
   panel: { type: Object, required: true },
 })
 const emit = defineEmits(['update'])
+
+// The target each role stands for (useDashboardRoles)
+const roleAssignments = inject('roleAssignments', {})
 
 const params = ref([])
 const scriptMode = ref(!!props.panel.script)
@@ -180,8 +184,12 @@ async function loadParams() {
   try {
     const loaded = await loadCommandParams(
       new OpenC3Api(),
-      targetName,
-      commandName,
+      ...resolvePacketName(
+        targetName,
+        commandName,
+        unref(roleAssignments),
+        'commands',
+      ),
     )
     // Ignore an answer for a command that has since been replaced
     const current = props.panel.command

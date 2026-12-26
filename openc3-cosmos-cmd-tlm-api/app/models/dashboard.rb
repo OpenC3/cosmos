@@ -13,22 +13,25 @@
 
 require 'openc3/utilities/target_file'
 require 'openc3/models/target_model'
+require 'openc3/models/ontology_model'
 
 # Dashboards are plain text definitions stored with a target just like screens:
 # TARGET/dashboards/<name>.txt. A dashboard may display items from any target,
-# the owning target only determines where the file lives.
+# the owning target only determines where the file lives. Dashboards installed with
+# an ontology are in a folder of their own (see OntologyModel.target_file_folders).
 class Dashboard < OpenC3::TargetFile
   def self.all(scope)
     result = super(scope, ['dashboards'])
-    # Only list dashboards belonging to currently installed targets
-    installed_targets = OpenC3::TargetModel.names(scope: scope)
+    # Only list dashboards belonging to currently installed targets and ontologies
+    installed = OpenC3::TargetModel.names(scope: scope) + OpenC3::OntologyModel.target_file_folders(scope: scope)
     dashboards = []
     result.each do |path|
       filename = strip_modified(path)
       next unless File.extname(filename) == ".txt"
       next if File.basename(filename, ".txt")[0] == '_' # underscore filenames are partials
       target = filename.split('/')[0]
-      next unless installed_targets.include?(target)
+      next unless installed.include?(target)
+
       dashboards << filename
     end
     dashboards

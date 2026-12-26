@@ -9,7 +9,8 @@ TARGET:
       values: .*
     - name: Name
       required: true
-      description: The target name. While this typically matches the Folder Name
+      description: The target name. Can't start with a `$`, which is reserved for the roles used in dashboards.
+        While the target name typically matches the Folder Name
         it can be different to create multiple targets based on the same target definition.
         As in the Example Usage, the target folder is KEYSIGHT_N6700 but the target name is PWR_SUPPLY1.
         To create multiple targets from the same folder, just define multiple TARGET entries

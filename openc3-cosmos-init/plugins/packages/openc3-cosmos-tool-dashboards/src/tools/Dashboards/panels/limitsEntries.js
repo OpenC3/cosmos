@@ -58,6 +58,19 @@ export function resetEntries(previous, items) {
   return entries
 }
 
+// The entries for a panel's targets (all of them when it lists none). A target
+// the panel only names by role shows the items mapped into the role, since
+// other faults on it aren't about the role (see panelRoles.js).
+export function shownEntries(entries, { targets, roleTargets }) {
+  return Object.values(entries).filter(
+    ({ targetName, packetName, itemName }) => {
+      if (targets.length && !targets.includes(targetName)) return false
+      const role = roleTargets?.[targetName]
+      return !role || role.items.includes(`${packetName}__${itemName}`)
+    },
+  )
+}
+
 // Applies a limits event from the LimitsEventsChannel
 export function applyLimitsEvent(entries, event) {
   // The channel also sends LIMITS_SETTINGS and LIMITS_SET events

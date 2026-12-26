@@ -396,6 +396,10 @@ export default class OpenC3Api {
     return this.get_target_names()
   }
 
+  get_ontology_instances(ontology_name = null, version = null) {
+    return this.exec('get_ontology_instances', [ontology_name, version])
+  }
+
   get_tlm(target_name, packet_name) {
     return this.exec('get_tlm', [target_name, packet_name])
   }

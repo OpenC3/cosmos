@@ -43,7 +43,9 @@ module OpenC3
     # Bucket access is a side effect of install_phase2 that none of these
     # examples assert on.
     def stub_s3_client
-      allow(Aws::S3::Client).to receive(:new).and_return(instance_double("Aws::S3::Client").as_null_object)
+      no_objects = double("list_objects_v2", contents: [], is_truncated: false)
+      client = instance_double("Aws::S3::Client", list_objects_v2: no_objects).as_null_object
+      allow(Aws::S3::Client).to receive(:new).and_return(client)
     end
 
     # install_phase2 reads eight fields off the gemspec and the examples differ

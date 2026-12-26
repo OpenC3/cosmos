@@ -285,7 +285,7 @@ const holdLabel = computed(() => {
 // replaces them), with no event here to hook: reload the definition, and
 // reset the values to the presets. The command is replaced whole when it
 // changes, never edited in place.
-watch(() => [props.panel.command, props.panel.script], load)
+watch([() => props.panel.command, () => props.panel.script], load)
 watch(() => props.panel.parameters, applyDefaults, { deep: true })
 
 onMounted(load)
@@ -295,6 +295,9 @@ onUnmounted(() => {
 })
 
 async function load() {
+  // A hold started for the previous command must not send this one
+  clearTimeout(holdTimer)
+  holding.value = false
   loaded.value = false
   params.value = []
   command.value = null

@@ -86,6 +86,16 @@ export function dashboardKey(path) {
   return `${target}/${file.replace(/\.txt$/, '').toUpperCase()}`
 }
 
+// Dashboards installed with an ontology are in a folder of their own
+// (OntologyModel::TARGET_FILE_PREFIX). Returns 'GAMEPAD' for its folder,
+// ONTOLOGY__GAMEPAD, and null for a target's.
+const ONTOLOGY_PREFIX = 'ONTOLOGY__'
+export function ontologyFolder(folder) {
+  return folder.startsWith(ONTOLOGY_PREFIX)
+    ? folder.slice(ONTOLOGY_PREFIX.length)
+    : null
+}
+
 let summaries = null
 
 // Fill in every dashboard's info with one request, once per page; the server

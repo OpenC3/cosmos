@@ -22,6 +22,10 @@ const stub = (name) =>
   fileURLToPath(new URL(`./tests/stubs/${name}`, import.meta.url))
 
 const STUBS = {
+  // Not a stub: the source, so the tests don't need js-common to be built
+  '@openc3/js-common/utils': fileURLToPath(
+    new URL('../openc3-js-common/src/utils/index.js', import.meta.url),
+  ),
   '@openc3/js-common/services': stub('js-common-services.js'),
   '@openc3/vue-common/widgets': stub('vue-common.js'),
   '@openc3/vue-common/util': stub('vue-common.js'),
