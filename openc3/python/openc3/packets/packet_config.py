@@ -978,15 +978,15 @@ class PacketConfig:
                 self.current_packet.virtual = True
                 self.current_packet.hidden = False
                 self.current_packet.disabled = False
-                lock = self._current_ontology_mapping.lock if self._current_ontology_mapping else None
-                self._current_ontology_mapping = OntologyMapping(self.current_packet, lock)
+                values = self._current_ontology_mapping.values if self._current_ontology_mapping else None
+                self._current_ontology_mapping = OntologyMapping(self.current_packet, values)
                 self.ontology_mappings.setdefault(self.current_packet.target_name, {}).setdefault(
                     params[0].upper(), []
                 ).append(self._current_ontology_mapping)
 
             case "MAP_ITEM":
-                usage = "MAP_ITEM <Item Name> <Native Item Name>"
-                parser.verify_num_parameters(2, 2, usage)
+                usage = "MAP_ITEM <Item Name> <Native Item Name (optional)>"
+                parser.verify_num_parameters(1, 2, usage)
                 if not self._current_ontology_mapping:
                     raise parser.error("MAP_ITEM requires MAP_TLM", usage)
                 self.finish_item()
@@ -996,7 +996,8 @@ class PacketConfig:
                         f"{params[0]} not found in telemetry packet {self.current_packet.target_name} {self.current_packet.packet_name}",
                         usage,
                     )
-                self.current_item = self._current_ontology_mapping.add_item(item, params[1].upper())
+                source_name = params[1].upper() if len(params) > 1 else None
+                self.current_item = self._current_ontology_mapping.add_item(item, source_name)
 
     def process_current_item(self, parser: ConfigParser, keyword: str, params: list[str]) -> None:
         """Process a keyword which modifies the current item.

@@ -56,10 +56,16 @@ run, name clash, uninstall.
   the parsed native packets, and before the archive is built, so the packets land in
   the archive, Redis and topic lists the normal way. The file must also load when
   `target.txt` lists its `TELEMETRY` files explicitly.
-- **Several source packets are alternates.** Each must map every required item,
-  because any of them can be the only one a device sends. An optional item the
-  arriving packet doesn't have is null. Combining required items from two packets
-  isn't supported.
+- **Several source packets.** Packets which map none of the same items are combined:
+  together they must map every required item, and each item keeps its last value until
+  its own packet arrives again. Packets which map some of the same items are
+  alternatives, because the device may only send one of them. Each needs every
+  required item its non-alternatives don't provide, and an optional item only the
+  other one has is null, so a button can't stay pressed.
+  - The generator works this out and writes `MAP_ITEM <Item>` without a source for
+    an item which becomes null.
+  - Last values are in memory, so combined packets must be in the same
+    `TARGET_MICROSERVICE DECOM`. Stored packets have their own last values.
 - **Parsing (both languages):** `Target` must accept the new `target.txt` keywords,
   since it raises on unknown ones. `PacketConfig` needs the keywords that link a
   generated packet and item to their source. Generated packets are virtual, so they

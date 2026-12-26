@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -84,6 +84,23 @@ class TestPublishOntologyPackets(unittest.TestCase):
         packet = System.telemetry.packet("INST", "PAD_STATE")
         self.assertIsNone(packet.missing_items)
 
+    def test_combines_items_from_different_native_packets(self):
+        mapping = System.telemetry.ontology_mappings("INST", "HEALTH_STATUS")[0]
+        other = OntologyMapping(mapping.packet, mapping.values)
+        other.add_item(mapping.packet.get_item("OTHER"), "POSX")
+        System.telemetry.config.ontology_mappings["INST"]["ADCS"] = [other]
+        self.publish()
+        health = self.source
+        self.source = System.telemetry.packet("INST", "ADCS")
+        self.source.received_time = health.received_time + timedelta(seconds=1)
+        self.source.stored = False
+        self.source.write("POSX", 1.5)
+        self.assertEqual(self.publish(), 1)
+        pad = CvtModel.get("INST", "PAD_STATE", scope="DEFAULT")
+        self.assertAlmostEqual(pad["X"], health.read("TEMP1"), places=3)
+        self.assertAlmostEqual(pad["OTHER"], 1.5, places=3)
+        self.assertAlmostEqual(pad["RECEIVED_TIMESECONDS"], self.source.received_time.timestamp(), places=3)
+
     def test_publishes_nothing_for_a_packet_which_isnt_mapped(self):
         self.source = System.telemetry.packet("INST", "ADCS")
         self.assertEqual(self.publish(), 0)
@@ -125,7 +142,7 @@ class TestPublishOntologyPackets(unittest.TestCase):
 
     def test_doesnt_mix_the_values_of_native_packets_in_different_threads(self):
         mapping = System.telemetry.ontology_mappings("INST", "HEALTH_STATUS")[0]
-        other = OntologyMapping(mapping.packet, mapping.lock)
+        other = OntologyMapping(mapping.packet, mapping.values)
         other.add_item(mapping.packet.get_item("X"), "POSX")
         System.telemetry.config.ontology_mappings["INST"]["ADCS"] = [other]
         sources = {"HEALTH_STATUS": "TEMP1", "ADCS": "POSX"}

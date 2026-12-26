@@ -34,9 +34,11 @@ module OpenC3
 
     # @param target_name [String] Name of the target
     # @param packets [Hash<String=>Packet>] The target's native telemetry packets
-    def initialize(target_name, packets)
+    # @param decom_groups [Array<Array<String>>] The packet names of each TARGET_MICROSERVICE DECOM
+    def initialize(target_name, packets, decom_groups: [])
       @target_name = target_name
       @packets = packets
+      @decom_groups = decom_groups
       @config = ''
       @instances = []
       @errors = []
@@ -139,6 +141,8 @@ module OpenC3
         check_item_maps(packet_map, items)
         packet_map.item_maps.each { |item_map| (sources[item_map.item_name] ||= []) << [packet_map.source_name, item_map.source_name] }
       end
+      check_required_items(packet_maps, items)
+      check_decom_groups(packet_maps, native_name)
 
       @config << build_packet(packet, native_name, items.values.select { |item| sources.key?(item['name']) }).to_config(:TELEMETRY)
       @config << ontology_line(implementation, definition, packet)
@@ -150,17 +154,63 @@ module OpenC3
             @config << "      #{keyword} #{params.map { |param| param.to_s.quote_if_necessary }.join(' ')}\n"
           end
         end
+        unavailable_items(packet_map, packet_maps).each { |item_name| @config << "    MAP_ITEM #{item_name.quote_if_necessary}\n" }
       end
       @config << "\n"
       sources
     end
 
-    # Each native packet has to provide everything the ontology requires, because
-    # either one can be the only packet the device sends
-    def check_item_maps(packet_map, items)
-      missing = items.values.reject { |item| item['optional'] }.map { |item| item['name'] } - packet_map.item_maps.map(&:item_name)
+    # Native packets which map some of the same items are alternatives, such as one for
+    # USB and one for Bluetooth, so the device may only send one of them. Otherwise
+    # they're combined: each fills in its own items and the others keep their last value.
+    def alternatives?(packet_map, other)
+      packet_map.item_maps.map(&:item_name).intersect?(other.item_maps.map(&:item_name))
+    end
+
+    # @return [Array<String>] The items which have no value once this native packet
+    #   arrives, because only its alternatives have them
+    def unavailable_items(packet_map, packet_maps)
+      alternatives, combined = (packet_maps - [packet_map]).partition { |other| alternatives?(packet_map, other) }
+      alternatives, combined = [alternatives, combined].map { |maps| maps.flat_map(&:item_maps).map(&:item_name).uniq }
+      alternatives - combined - packet_map.item_maps.map(&:item_name)
+    end
+
+    def check_required_items(packet_maps, items)
+      required = items.values.reject { |item| item['optional'] }.map { |item| item['name'] }
+      missing = required - packet_maps.flat_map(&:item_maps).map(&:item_name)
       unless missing.empty?
-        add_error(packet_map, "MAP_TLM #{packet_map.packet_name} #{packet_map.source_name} must map required item(s) #{missing.join(', ')}")
+        source_names = packet_maps.map(&:source_name).join(' or ')
+        add_error(packet_maps[0], "MAP_TLM #{packet_maps[0].packet_name} #{source_names} must map required item(s) #{missing.join(', ')}")
+      end
+
+      packet_maps.each do |packet_map|
+        unavailable = required & unavailable_items(packet_map, packet_maps)
+        next if unavailable.empty?
+
+        source_names = packet_maps.select { |other| !other.equal?(packet_map) and alternatives?(packet_map, other) }.map(&:source_name).join(' and ')
+        add_error(packet_map, "MAP_TLM #{packet_map.packet_name} #{packet_map.source_name} must map required item(s) #{unavailable.join(', ')}, " \
+                              "because it maps some of the same items as #{source_names} and the target may only send one of them")
+      end
+    end
+
+    # The last values are kept in memory, so a process only has those of the packets it decommutates
+    def check_decom_groups(packet_maps, native_name)
+      packet_maps.combination(2) do |packet_map, other|
+        next if alternatives?(packet_map, other)
+        next if decom_group(packet_map) == decom_group(other)
+
+        add_error(other, "#{native_name} combines items from #{packet_map.source_name} and #{other.source_name}, " \
+                         "so list both of them under the same TARGET_MICROSERVICE DECOM")
+      end
+    end
+
+    def decom_group(packet_map)
+      @decom_groups.find_index { |packet_names| packet_names.include?(packet_map.source_name) }
+    end
+
+    def check_item_maps(packet_map, items)
+      if packet_map.item_maps.empty?
+        add_error(packet_map, "MAP_TLM #{packet_map.packet_name} #{packet_map.source_name} doesn't map any items")
       end
 
       source = @packets[packet_map.source_name]

@@ -18,6 +18,16 @@ require 'tempfile'
 
 module OpenC3
   describe OntologyMapping do
+    def load(text)
+      config = PacketConfig.new
+      Tempfile.create('tlm.txt') do |file|
+        file.write(text)
+        file.close
+        config.process_file(file.path, 'TGT')
+      end
+      config
+    end
+
     before(:each) do
       text = <<~TEXT
         TELEMETRY TGT RAW BIG_ENDIAN "Raw"
@@ -52,13 +62,11 @@ module OpenC3
           MAP_TLM ALT
             MAP_ITEM X LEFT_X
             MAP_ITEM BUTTON TOP
+            MAP_ITEM VOLTAGE
+            MAP_ITEM NAME
+            MAP_ITEM AXES
       TEXT
-      @config = PacketConfig.new
-      Tempfile.create('tlm.txt') do |file|
-        file.write(text)
-        file.close
-        @config.process_file(file.path, 'TGT')
-      end
+      @config = load(text)
       @source = @config.telemetry['TGT']['RAW']
       @source.received_time = Time.at(1000)
       @source.write('LEFT_X', 255)
@@ -122,6 +130,76 @@ module OpenC3
       packet = @mapping.apply(@source)
       expect(packet.stored).to be true
       expect(packet.extra).to eql({ 'A' => 1 })
+    end
+
+    describe 'with items from different native packets' do
+      before(:each) do
+        text = <<~TEXT
+          TELEMETRY TGT HEALTH BIG_ENDIAN "Health"
+            APPEND_ITEM PERCENT 8 UINT "Charge"
+          TELEMETRY TGT POWER BIG_ENDIAN "Power"
+            APPEND_ITEM VOLTS 8 UINT "Volts"
+          TELEMETRY TGT BATTERY_STATUS BIG_ENDIAN "Battery"
+            APPEND_ITEM LEVEL 8 UINT "Level"
+            APPEND_ITEM VOLTAGE 8 UINT "Voltage"
+            ONTOLOGY BATTERY 1.0 STATUS
+            MAP_TLM HEALTH
+              MAP_ITEM LEVEL PERCENT
+            MAP_TLM POWER
+              MAP_ITEM VOLTAGE VOLTS
+        TEXT
+        @config = load(text)
+        @time = Time.at(1000)
+      end
+
+      def apply(packet_name, item_name, value, stored: false)
+        source = @config.telemetry['TGT'][packet_name]
+        source.received_time = (@time += 1)
+        source.stored = stored
+        source.write(item_name, value)
+        @config.ontology_mappings['TGT'][packet_name][0].apply(source)
+      end
+
+      def values(packet)
+        packet.decom.slice('LEVEL', 'VOLTAGE')
+      end
+
+      it "keeps the last value of each item" do
+        expect(values(apply('HEALTH', 'PERCENT', 80))).to eql({ 'LEVEL' => 80, 'VOLTAGE' => nil })
+        packet = apply('POWER', 'VOLTS', 12)
+        expect(values(packet)).to eql({ 'LEVEL' => 80, 'VOLTAGE' => 12 })
+        expect(packet.received_time).to eql @time
+        expect(values(apply('POWER', 'VOLTS', 11))).to eql({ 'LEVEL' => 80, 'VOLTAGE' => 11 })
+        expect(values(apply('HEALTH', 'PERCENT', 79))).to eql({ 'LEVEL' => 79, 'VOLTAGE' => 11 })
+      end
+
+      it "keeps the limits state of each item" do
+        limits = @config.telemetry['TGT']['HEALTH'].get_item('PERCENT').limits
+        limits.state = :RED_LOW
+        apply('HEALTH', 'PERCENT', 5)
+        packet = apply('POWER', 'VOLTS', 12)
+        expect(packet.get_item('LEVEL').limits.state).to eql :RED_LOW
+        expect(packet.get_item('VOLTAGE').limits.state).to be_nil
+        limits.state = nil
+        apply('HEALTH', 'PERCENT', 50)
+        expect(apply('POWER', 'VOLTS', 12).get_item('LEVEL').limits.state).to be_nil
+      end
+
+      it "never fills in a live packet from a stored one" do
+        apply('HEALTH', 'PERCENT', 5, stored: true)
+        expect(values(apply('POWER', 'VOLTS', 12))).to eql({ 'LEVEL' => nil, 'VOLTAGE' => 12 })
+        apply('HEALTH', 'PERCENT', 80)
+        expect(values(apply('POWER', 'VOLTS', 9, stored: true))).to eql({ 'LEVEL' => 5, 'VOLTAGE' => 9 })
+        expect(values(apply('HEALTH', 'PERCENT', 79))).to eql({ 'LEVEL' => 79, 'VOLTAGE' => 12 })
+      end
+
+      it "keeps working for a native packet when another has a bad value" do
+        apply('HEALTH', 'PERCENT', 80)
+        mapping = @config.ontology_mappings['TGT']['HEALTH'][0]
+        mapping.add_item(mapping.packet.get_item('LEVEL'), 'PERCENT').read_conversion = double('conversion', call: 'not a number')
+        expect { apply('HEALTH', 'PERCENT', 70) }.to raise_error(ArgumentError)
+        expect(values(apply('POWER', 'VOLTS', 12))).to eql({ 'LEVEL' => 80, 'VOLTAGE' => 12 })
+      end
     end
   end
 end

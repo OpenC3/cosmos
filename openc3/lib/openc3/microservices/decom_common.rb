@@ -104,7 +104,7 @@ module OpenC3
     # @return [Integer] Number of ontology packets published
     def publish_ontology_packets(source, scope:, target_names:, logger:, name:, include_limits_states:, queued:, error_callback: nil)
       System.telemetry.ontology_mappings(source.target_name, source.packet_name).count do |mapping|
-        mapping.mutex.synchronize do
+        mapping.values.mutex.synchronize do
           packet = apply_ontology_mapping(mapping, source, logger: logger, name: name, error_callback: error_callback)
           next false unless packet
 

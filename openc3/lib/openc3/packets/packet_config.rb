@@ -690,8 +690,8 @@ module OpenC3
       @current_packet.virtual = true
       @current_packet.hidden = false
       @current_packet.disabled = false
-      mutex = @current_ontology_mapping&.mutex || Mutex.new
-      @current_ontology_mapping = OntologyMapping.new(@current_packet, mutex)
+      values = @current_ontology_mapping&.values || OntologyMapping::Values.new
+      @current_ontology_mapping = OntologyMapping.new(@current_packet, values)
       target_mappings = (@ontology_mappings[@current_packet.target_name] ||= {})
       (target_mappings[source_name] ||= []) << @current_ontology_mapping
     end
@@ -916,15 +916,15 @@ module OpenC3
         start_ontology_mapping(params[0].upcase)
 
       when 'MAP_ITEM'
-        usage = "MAP_ITEM <Item Name> <Native Item Name>"
-        parser.verify_num_parameters(2, 2, usage)
+        usage = "MAP_ITEM <Item Name> <Native Item Name (optional)>"
+        parser.verify_num_parameters(1, 2, usage)
         raise parser.error("MAP_ITEM requires MAP_TLM", usage) unless @current_ontology_mapping
 
         finish_item()
         item = @current_packet.items[params[0].upcase]
         raise parser.error("#{params[0]} not found in telemetry packet #{@current_packet.target_name} #{@current_packet.packet_name}", usage) unless item
 
-        @current_item = @current_ontology_mapping.add_item(item, params[1].upcase)
+        @current_item = @current_ontology_mapping.add_item(item, params[1]&.upcase)
       end
 
     end

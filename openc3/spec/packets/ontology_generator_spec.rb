@@ -57,6 +57,8 @@ module OpenC3
       TELEMETRY TGT ALT BIG_ENDIAN "Alternate"
         APPEND_ITEM LEFT_X 8 UINT "X"
         APPEND_ITEM TOP 8 UINT "Top"
+      TELEMETRY TGT INFO BIG_ENDIAN "Info"
+        APPEND_ITEM LABEL 64 STRING "Label"
     TEXT
 
     GOOD = <<~TEXT.freeze
@@ -87,13 +89,13 @@ module OpenC3
       JSON.parse(JSON.generate(parsed), allow_nan: true)
     end
 
-    def generate(implements, native: NATIVE, ontology: PAD, definitions: nil)
+    def generate(implements, native: NATIVE, ontology: PAD, definitions: nil, **options)
       implements_parser = ImplementsParser.new
       with_file(implements) do |path|
         parser = ConfigParser.new
         parser.parse_file(path) { |keyword, params| implements_parser.parse(parser, keyword, params) if keyword }
       end
-      generator = OntologyGenerator.new('TGT', native_config(native).telemetry['TGT'])
+      generator = OntologyGenerator.new('TGT', native_config(native).telemetry['TGT'], **options)
       generator.generate(implements_parser.implementations, definitions || { 'PAD' => definition(ontology) })
       generator
     end
@@ -196,7 +198,60 @@ module OpenC3
     end
 
     it "rejects an alternate packet without the required items" do
-      expect { generate("#{GOOD}  MAP_TLM STATE ALT\n    MAP_ITEM X LEFT_X\n") }.to raise_error(/MAP_TLM STATE ALT must map required item\(s\) BUTTON/)
+      expect { generate("#{GOOD}  MAP_TLM STATE ALT\n    MAP_ITEM X LEFT_X\n") }.to raise_error(
+        /:6: MAP_TLM STATE ALT must map required item\(s\) BUTTON, because it maps some of the same items as RAW and the target may only send one of them/
+      )
+    end
+
+    describe "with several native packets" do
+      COMBINED = <<~TEXT.freeze
+        IMPLEMENTS PAD 1
+          MAP_TLM STATE RAW
+            MAP_ITEM X LEFT_X
+          MAP_TLM STATE ALT
+            MAP_ITEM BUTTON TOP
+      TEXT
+
+      def mapped_items(generator)
+        config = native_config(NATIVE + generator.config)
+        config.ontology_mappings['TGT'].transform_values { |mappings| mappings[0].instance_variable_get(:@items).transform_values(&:source_name) }
+      end
+
+      it "combines required items from different packets" do
+        generator = generate(COMBINED)
+        expect(mapped_items(generator)).to eql({ 'RAW' => { 'X' => 'LEFT_X' }, 'ALT' => { 'BUTTON' => 'TOP' } })
+        expect(generator.instances[0]['telemetry']['STATE']['items']).to eql({ 'X' => [['RAW', 'LEFT_X']], 'BUTTON' => [['ALT', 'TOP']] })
+      end
+
+      it "gives an item no value when only an alternative packet has it" do
+        generator = generate("#{GOOD}    MAP_ITEM NAME LABEL\n  MAP_TLM STATE ALT\n    MAP_ITEM X LEFT_X\n    MAP_ITEM BUTTON TOP\n")
+        expect(mapped_items(generator)['ALT']).to eql({ 'X' => 'LEFT_X', 'BUTTON' => 'TOP', 'NAME' => nil })
+      end
+
+      it "combines another packet with alternative ones" do
+        generator = generate("#{GOOD}  MAP_TLM STATE ALT\n    MAP_ITEM X LEFT_X\n    MAP_ITEM BUTTON TOP\n  MAP_TLM STATE INFO\n    MAP_ITEM NAME LABEL\n")
+        expect(mapped_items(generator)).to eql(
+          { 'RAW' => { 'X' => 'LEFT_X', 'BUTTON' => 'TOP' }, 'ALT' => { 'X' => 'LEFT_X', 'BUTTON' => 'TOP' }, 'INFO' => { 'NAME' => 'LABEL' } }
+        )
+      end
+
+      it "rejects required items which no packet maps" do
+        expect { generate(COMBINED.sub('MAP_ITEM BUTTON TOP', 'MAP_ITEM NAME TOP')) }.to raise_error(/:2: MAP_TLM STATE RAW or ALT must map required item\(s\) BUTTON$/)
+      end
+
+      it "rejects a packet without any items" do
+        expect { generate("#{GOOD}  MAP_TLM STATE ALT\n") }.to raise_error(/:6: MAP_TLM STATE ALT doesn't map any items/)
+      end
+
+      it "only combines packets which one microservice decommutates" do
+        error = /:4: PAD_STATE combines items from RAW and ALT, so list both of them under the same TARGET_MICROSERVICE DECOM/
+        expect { generate(COMBINED, decom_groups: [['RAW'], ['ALT']]) }.to raise_error(error)
+        expect { generate(COMBINED, decom_groups: [['ALT']]) }.to raise_error(error)
+        expect { generate(COMBINED, decom_groups: [['RAW', 'ALT'], ['INFO']]) }.not_to raise_error
+        expect { generate(COMBINED, decom_groups: [['INFO'], []]) }.not_to raise_error
+        alternatives = "#{GOOD}  MAP_TLM STATE ALT\n    MAP_ITEM X LEFT_X\n    MAP_ITEM BUTTON TOP\n"
+        expect { generate(alternatives, decom_groups: [['RAW'], ['ALT']]) }.not_to raise_error
+      end
     end
 
     it "rejects required commands but not optional ones" do

@@ -106,8 +106,8 @@ IMPLEMENTS GAMEPAD 1
 ```
 
 - `MAP_TLM <Ontology Packet> <Native Packet>` can repeat for the same ontology
-  packet. The DualSense needs this because it sends `STATE` or `BTSTATE`
-  depending on its mode.
+  packet, to combine items from several native packets, or for alternatives. The
+  DualSense sends `STATE` or `BTSTATE` depending on its mode.
 - `MAP_ITEM` reads the native item's converted value, so existing scaling is kept.
   If the native item has states, it reads the raw value, because state names differ
   between devices (`ON` and `PRESSED`).

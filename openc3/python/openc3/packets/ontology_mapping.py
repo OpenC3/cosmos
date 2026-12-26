@@ -23,12 +23,13 @@ if TYPE_CHECKING:
 class OntologyItemMapping:
     """Fills in one item of an ontology packet from a native item."""
 
-    def __init__(self, item: "PacketItem", source_name: str) -> None:
+    def __init__(self, item: "PacketItem", source_name: str | None) -> None:
         """Create a mapping.
 
         Args:
             item: Item in the ontology packet.
-            source_name: Name of the native item.
+            source_name: Name of the native item, or None if the native packet has no
+                value for the item.
         """
         self.item = item
         self.source_name = source_name
@@ -84,30 +85,67 @@ class OntologyItemMapping:
         return value
 
 
+class OntologyValues:
+    """The last values of an ontology packet, which can come from several native packets."""
+
+    def __init__(self) -> None:
+        """Start without any values."""
+        # Held from apply until the packet is written, because decoms of different native
+        # packets can be threads in one process
+        self.lock = threading.Lock()
+        # Value and limits state by item name. Stored packets can be from any time so they
+        # never fill in a live one.
+        self._live: dict[str, tuple[Any, str | None] | None] = {}
+        self._stored: dict[str, tuple[Any, str | None] | None] = {}
+
+    def get(self, stored: bool) -> dict[str, tuple[Any, str | None] | None]:
+        """Get the last values.
+
+        Args:
+            stored: Whether to get the values of stored packets.
+
+        Returns:
+            Value and limits state by item name.
+        """
+        return self._stored if stored else self._live
+
+    def set(self, stored: bool, values: dict[str, tuple[Any, str | None] | None]) -> None:
+        """Replace the last values.
+
+        Args:
+            stored: Whether they're the values of a stored packet.
+            values: Value and limits state by item name.
+        """
+        if stored:
+            self._stored = values
+        else:
+            self._live = values
+
+
 class OntologyMapping:
     """Fills in an ontology packet from one of the target's native packets."""
 
-    def __init__(self, packet: "Packet", lock: "threading.Lock | None" = None) -> None:
+    def __init__(self, packet: "Packet", values: OntologyValues | None = None) -> None:
         """Create a mapping without any items.
 
         Args:
             packet: The ontology packet.
-            lock: The lock of the packet's other mappings.
+            values: The values of the packet's other mappings.
         """
         self.packet = packet
-        # Held from apply until the packet is written. Shared by the mappings of a packet,
-        # because decoms of different native packets can be threads in one process.
-        self.lock = lock or threading.Lock()
+        # Shared by the mappings of a packet
+        self.values = values or OntologyValues()
         # Message of the last error if the last packet couldn't be mapped
         self.last_error: str | None = None
         self._items: dict[str, OntologyItemMapping] = {}
 
-    def add_item(self, item: "PacketItem", source_name: str) -> OntologyItemMapping:
-        """Map an item.
+    def add_item(self, item: "PacketItem", source_name: str | None) -> OntologyItemMapping:
+        """Map an item. Items which aren't added keep the value another native packet gave them.
 
         Args:
             item: Item in the ontology packet.
-            source_name: Name of the native item.
+            source_name: Name of the native item. None leaves the item without a value
+                when the native packet arrives.
 
         Returns:
             The item's mapping.
@@ -117,9 +155,7 @@ class OntologyMapping:
         return mapping
 
     def apply(self, source: "Packet") -> "Packet":
-        """Fill in the ontology packet.
-
-        Items the native packet has no value for are listed in its missing_items.
+        """Fill in the ontology packet. Items without a value are listed in its missing_items.
 
         Args:
             source: Native packet.
@@ -127,6 +163,7 @@ class OntologyMapping:
         Returns:
             The ontology packet.
         """
+        latest = {**self.values.get(source.stored), **self._read_items(source)}
         items = []
         values = []
         missing_items = []
@@ -134,26 +171,38 @@ class OntologyMapping:
             if item.data_type == "DERIVED":
                 continue
 
-            value = None
-            source_item = None
-            mapping = self._items.get(item.name)
-            if mapping:
-                # Looked up by name because the native packet can be redefined while running
-                source_item = source.items.get(mapping.source_name)
-                if source_item:
-                    value = mapping.read(source, source_item)
-            if source_item is None or value is None:
+            latest_value = latest.get(item.name)
+            if latest_value is None:
                 missing_items.append(item.name)
                 continue
+            value, limits_state = latest_value
             items.append(item)
             values.append(value)
-            limits_state = source_item.limits_state
             if limits_state or item.limits_state:
                 item.limits.state = limits_state
         self.packet.write_items(items, values, "RAW")
+        # Only kept once written, so a bad value can't break the packet for other native packets
+        self.values.set(source.stored, latest)
         self.packet.missing_items = missing_items
         self.packet.packet_time = source.packet_time
         self.packet.received_time = source.received_time
         self.packet.stored = source.stored
         self.packet.extra = source.extra
         return self.packet
+
+    def _read_items(self, source: "Packet") -> dict[str, tuple[Any, str | None] | None]:
+        """Read the values the native packet fills in.
+
+        Args:
+            source: Native packet.
+
+        Returns:
+            Value and limits state by item name, None for an item without a value.
+        """
+        values: dict[str, tuple[Any, str | None] | None] = {}
+        for name, mapping in self._items.items():
+            # Looked up by name because the native packet can be redefined while running
+            source_item = source.items.get(mapping.source_name) if mapping.source_name else None
+            value = mapping.read(source, source_item) if source_item else None
+            values[name] = None if source_item is None or value is None else (value, source_item.limits_state)
+        return values

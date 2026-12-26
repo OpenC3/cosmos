@@ -970,7 +970,7 @@ module OpenC3
       return if implementations.empty?
 
       definitions = ontology_definitions(implementations.map(&:ontology_name).uniq, validate_only: validate_only)
-      generator = OntologyGenerator.new(@name, system.packet_config.telemetry[@name] || {})
+      generator = OntologyGenerator.new(@name, system.packet_config.telemetry[@name] || {}, decom_groups: @target_microservices['DECOM'] || [])
       generator.generate(implementations, definitions)
       @ontologies = generator.instances
       return if generator.config.empty?

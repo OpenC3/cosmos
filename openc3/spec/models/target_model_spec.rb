@@ -1371,6 +1371,16 @@ module OpenC3
         expect { model.deploy(@gem_path, {}) }.to raise_error(/PAD is already implemented by this target/)
       end
 
+      it "only combines packets which one microservice decommutates" do
+        File.write(@tlm_path, "#{File.read(@tlm_path)}\nTELEMETRY TGT SECOND BIG_ENDIAN\n  APPEND_ITEM TOP 8 UINT\n")
+        target_txt(IMPLEMENTS_PAD.sub('    MAP_ITEM LEVEL', "  MAP_TLM STATE SECOND\n    MAP_ITEM LEVEL"))
+        model = build_model(target_microservices: { 'DECOM' => [['RAW'], ['SECOND']] })
+        expect { model.deploy(@gem_path, {}) }.to raise_error(/PAD_STATE combines items from RAW and SECOND/)
+        model.target_microservices = { 'DECOM' => [['RAW', 'SECOND']] }
+        model.deploy(@gem_path, {})
+        expect(TargetModel.ontology_instances(scope: 'DEFAULT')[0]['telemetry']['STATE']['items']).to eql({ 'X' => [['RAW', 'X']], 'LEVEL' => [['SECOND', 'TOP']] })
+      end
+
       it "leaves targets without IMPLEMENTS alone" do
         build_model.deploy(@gem_path, {})
         expect(@files.keys.grep(/#{Target::ONTOLOGY_FILENAME}/)).to be_empty

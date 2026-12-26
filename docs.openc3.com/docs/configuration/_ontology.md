@@ -57,11 +57,37 @@ tlm("CONTROLLER GAMEPAD_STATE LEFT_X")
 ```
 
 - **Values**: An item gets the converted value of the target's item, or its raw value if it has states. For example, `ON` with a raw value of 1 becomes `PRESSED` with a raw value of 1.
-- **Several packets**: If the target sends the same information in different packets, such as one for USB and one for Bluetooth, add a `MAP_TLM` for each. The ontology packet is updated whenever any of them arrives, so each must map everything the ontology requires. An optional item which isn't mapped from the packet that arrived has no value (None / nil).
 - **Optional items**: The packet only has the items you mapped.
 - **Limits**: Items show the limits state of the item they're mapped from. Set limits on the target's own item.
 - **LATEST**: `LATEST` finds the target's own packets, never ontology packets.
 - **Logs**: Decommutated data includes ontology packets. Raw logs only contain the packets the target sent.
+
+### Using Several Packets
+
+If the items are in different packets of the target, add a `MAP_TLM` for each packet:
+
+```cosmos
+IMPLEMENTS IMU 0.1
+  MAP_TLM STATUS GYRO
+    MAP_ITEM GYRO_X X
+    MAP_ITEM GYRO_Y Y
+    MAP_ITEM GYRO_Z Z
+  MAP_TLM STATUS ACCEL
+    MAP_ITEM ACCEL_X X
+    MAP_ITEM ACCEL_Y Y
+    MAP_ITEM ACCEL_Z Z
+```
+
+Together they must map everything the ontology requires. The ontology packet is updated whenever any of them arrives, with that packet's time, and the items from the others keep their last value. After COSMOS starts, an item has no value (None / nil) until its packet arrives.
+
+If the target decommutates its packets in more than one [TARGET_MICROSERVICE](/docs/configuration/plugins#target_microservice), list the packets you combine under the same one.
+
+If the target sends the same information in different packets, such as one for USB and one for Bluetooth, map the same items from each of them. COSMOS treats packets which map any of the same items as alternatives, because the target may only send one of them:
+
+- Each must map every required item, except those a packet which isn't an alternative provides.
+- An optional item which only the other one maps has no value, so a button can't stay pressed after the target switches packets.
+
+### Matching Packets and Versions
 
 If a target's own packet already has the ontology's name, items and states, it only needs the `IMPLEMENTS` line.
 

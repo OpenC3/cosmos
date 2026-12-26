@@ -13,10 +13,11 @@
 import os
 import tempfile
 import unittest
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
 from openc3.config.config_parser import ConfigParser
+from openc3.packets.packet import Packet
 from openc3.packets.packet_config import PacketConfig
 
 
@@ -54,6 +55,24 @@ TELEMETRY TGT PAD_STATE BIG_ENDIAN "Pad"
   MAP_TLM ALT
     MAP_ITEM X LEFT_X
     MAP_ITEM BUTTON TOP
+    MAP_ITEM VOLTAGE
+    MAP_ITEM NAME
+    MAP_ITEM AXES
+"""
+
+BATTERY = """
+TELEMETRY TGT HEALTH BIG_ENDIAN "Health"
+  APPEND_ITEM PERCENT 8 UINT "Charge"
+TELEMETRY TGT POWER BIG_ENDIAN "Power"
+  APPEND_ITEM VOLTS 8 UINT "Volts"
+TELEMETRY TGT BATTERY_STATUS BIG_ENDIAN "Battery"
+  APPEND_ITEM LEVEL 8 UINT "Level"
+  APPEND_ITEM VOLTAGE 8 UINT "Voltage"
+  ONTOLOGY BATTERY 1.0 STATUS
+  MAP_TLM HEALTH
+    MAP_ITEM LEVEL PERCENT
+  MAP_TLM POWER
+    MAP_ITEM VOLTAGE VOLTS
 """
 
 
@@ -123,7 +142,7 @@ class TestOntologyMapping(unittest.TestCase):
 
     def test_shares_a_lock_between_the_mappings_of_a_packet(self):
         # Decoms of different native packets can be threads in one process
-        self.assertIs(self.mapping.lock, self.config.ontology_mappings["TGT"]["ALT"][0].lock)
+        self.assertIs(self.mapping.values.lock, self.config.ontology_mappings["TGT"]["ALT"][0].values.lock)
 
     def test_copies_whether_the_packet_is_stored(self):
         self.source.stored = True
@@ -131,6 +150,60 @@ class TestOntologyMapping(unittest.TestCase):
         packet = self.mapping.apply(self.source)
         self.assertTrue(packet.stored)
         self.assertEqual(packet.extra, {"A": 1})
+
+
+class TestOntologyMappingFromDifferentPackets(unittest.TestCase):
+    def setUp(self):
+        self.config = load(BATTERY)
+        self.time = datetime(2026, 1, 1, tzinfo=UTC)
+
+    def apply(self, packet_name: str, item_name: str, value: int, stored: bool = False) -> Packet:
+        self.time += timedelta(seconds=1)
+        source = self.config.telemetry["TGT"][packet_name]
+        source.received_time = self.time
+        source.stored = stored
+        source.write(item_name, value)
+        return self.config.ontology_mappings["TGT"][packet_name][0].apply(source)
+
+    def assert_values(self, packet: Packet, level: int | None, voltage: int | None) -> None:
+        json = packet.decom()
+        self.assertEqual((json["LEVEL"], json["VOLTAGE"]), (level, voltage))
+
+    def test_keeps_the_last_value_of_each_item(self):
+        self.assert_values(self.apply("HEALTH", "PERCENT", 80), 80, None)
+        packet = self.apply("POWER", "VOLTS", 12)
+        self.assert_values(packet, 80, 12)
+        self.assertEqual(packet.received_time, self.time)
+        self.assert_values(self.apply("POWER", "VOLTS", 11), 80, 11)
+        self.assert_values(self.apply("HEALTH", "PERCENT", 79), 79, 11)
+
+    def test_keeps_the_limits_state_of_each_item(self):
+        limits = self.config.telemetry["TGT"]["HEALTH"].get_item("PERCENT").limits
+        limits.state = "RED_LOW"
+        self.apply("HEALTH", "PERCENT", 5)
+        packet = self.apply("POWER", "VOLTS", 12)
+        self.assertEqual(packet.get_item("LEVEL").limits.state, "RED_LOW")
+        self.assertIsNone(packet.get_item("VOLTAGE").limits.state)
+        limits.state = None
+        self.apply("HEALTH", "PERCENT", 50)
+        self.assertIsNone(self.apply("POWER", "VOLTS", 12).get_item("LEVEL").limits.state)
+
+    def test_never_fills_in_a_live_packet_from_a_stored_one(self):
+        self.apply("HEALTH", "PERCENT", 5, stored=True)
+        self.assert_values(self.apply("POWER", "VOLTS", 12), None, 12)
+        self.apply("HEALTH", "PERCENT", 80)
+        self.assert_values(self.apply("POWER", "VOLTS", 9, stored=True), 5, 9)
+        self.assert_values(self.apply("HEALTH", "PERCENT", 79), 79, 12)
+
+    def test_keeps_working_for_a_native_packet_when_another_has_a_bad_value(self):
+        self.apply("HEALTH", "PERCENT", 80)
+        mapping = self.config.ontology_mappings["TGT"]["HEALTH"][0]
+        conversion = Mock()
+        conversion.call.return_value = "not a number"
+        mapping.add_item(mapping.packet.get_item("LEVEL"), "PERCENT").read_conversion = conversion
+        with self.assertRaises(ValueError):
+            self.apply("HEALTH", "PERCENT", 70)
+        self.assert_values(self.apply("POWER", "VOLTS", 12), 80, 12)
 
 
 class TestOntologyKeywords(unittest.TestCase):

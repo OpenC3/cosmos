@@ -26,8 +26,8 @@ IMPLEMENTS:
     MAP_TLM:
       summary: Fills in a telemetry packet of the ontology from one of the target's own packets
       description: COSMOS adds a packet to the target named after the ontology and its packet,
-        such as GAMEPAD_STATE. If the target can send the same information in more than one packet,
-        repeat MAP_TLM and its items for each of them.
+        such as GAMEPAD_STATE. Repeat MAP_TLM to combine items from several packets, or if the target
+        can send the same information in more than one. See [Using Several Packets](/docs/configuration/ontology#using-several-packets).
       since: _Coming Soon_
       parameters:
         - name: Ontology Packet Name

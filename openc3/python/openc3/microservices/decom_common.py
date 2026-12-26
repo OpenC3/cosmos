@@ -52,7 +52,7 @@ def publish_ontology_packets(
     """
     published = 0
     for mapping in System.telemetry.ontology_mappings(source.target_name, source.packet_name):
-        with mapping.lock:
+        with mapping.values.lock:
             packet = _apply_mapping(mapping, source, logger, name, error_callback)
             if packet is None:
                 continue

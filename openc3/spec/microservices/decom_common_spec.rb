@@ -401,6 +401,25 @@ module OpenC3
         expect(json['X']).to eql pad['X']
       end
 
+      it 'combines items from different native packets' do
+        mapping = System.telemetry.ontology_mappings('INST', 'HEALTH_STATUS')[0]
+        other = OntologyMapping.new(mapping.packet, mapping.values)
+        other.add_item(mapping.packet.get_item('OTHER'), 'POSX')
+        System.telemetry.config.ontology_mappings['INST']['ADCS'] = [other]
+        health = build_packet
+        health.write('TEMP1', 0, :RAW)
+        publish(health)
+        adcs = System.telemetry.packet('INST', 'ADCS')
+        adcs.received_time = health.received_time + 1
+        adcs.stored = false
+        adcs.write('POSX', 1.5)
+        expect(publish(adcs)).to eql 2
+        pad = CvtModel.get(target_name: 'INST', packet_name: 'PAD_STATE', scope: 'DEFAULT')
+        expect(pad['X']).to be_within(0.001).of(health.read('TEMP1'))
+        expect(pad['OTHER']).to be_within(0.001).of(1.5)
+        expect(pad['RECEIVED_TIMESECONDS']).to be_within(0.001).of(adcs.received_time.to_f)
+      end
+
       it "shows the native item's limits state without another limits change" do
         packet = build_packet
         packet.enable_limits('TEMP1')
@@ -456,7 +475,7 @@ module OpenC3
       it "doesn't mix the values of native packets which arrive in different threads" do
         config = System.telemetry.config
         mapping = System.telemetry.ontology_mappings('INST', 'HEALTH_STATUS')[0]
-        other = OntologyMapping.new(mapping.packet, mapping.mutex)
+        other = OntologyMapping.new(mapping.packet, mapping.values)
         other.add_item(mapping.packet.get_item('X'), 'POSX')
         (config.ontology_mappings['INST']['ADCS'] = []) << other
         sources = { 'HEALTH_STATUS' => 'TEMP1', 'ADCS' => 'POSX' }
