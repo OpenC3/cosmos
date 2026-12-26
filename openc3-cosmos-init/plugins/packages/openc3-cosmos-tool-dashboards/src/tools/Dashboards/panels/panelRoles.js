@@ -1,0 +1,141 @@
+/*
+# Copyright 2026 OpenC3, Inc.
+# All Rights Reserved.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE.md for more details.
+#
+# This file may also be used under the terms of a commercial license
+# if purchased from OpenC3, Inc.
+*/
+
+import { toRaw } from 'vue'
+import {
+  RoleError,
+  isRole,
+  resolvePacketName,
+  resolveTargetName,
+  roleName,
+  roleNativeItems,
+} from '@openc3/js-common/utils'
+import { itemSettingNames } from './options'
+import { equal } from '../composables/equal'
+
+// Every name in a panel which can be a role ($PAD), without repeats
+export function panelRoleNames(panel) {
+  const names = [
+    ...(panel.items ?? []).map((item) => item.targetName),
+    ...(panel.targets ?? []),
+    panel.command?.targetName,
+    panel.screen?.targetName,
+    ...itemSettingNames(panel.type).map((name) => panel.settings?.[name]?.[0]),
+  ]
+  return [
+    ...new Set(names.filter(isRole).map((name) => String(name).toUpperCase())),
+  ]
+}
+
+function resolveItem(item, roles) {
+  const [targetName, packetName] = resolvePacketName(
+    item.targetName,
+    item.packetName,
+    roles,
+  )
+  return { ...item, targetName, packetName }
+}
+
+// SETTING values <Target> <Packet> <Item>
+function resolveItemSettings(panel, roles) {
+  const settings = { ...panel.settings }
+  for (const name of itemSettingNames(panel.type)) {
+    if (!isRole(settings[name]?.[0])) continue
+    const [target, packet, ...rest] = settings[name].map((value) =>
+      value.toUpperCase(),
+    )
+    settings[name] = [...resolvePacketName(target, packet, roles), ...rest]
+  }
+  return settings
+}
+
+// { TARGET: { ontologies, items: ['PACKET__ITEM', ...] } } for targets the
+// panel only names by role: which part of the target the panel is about. A
+// target which is also named directly is left out, as all of it is shown.
+function roleTargets(targets, roles) {
+  const result = {}
+  for (const name of targets.filter(isRole)) {
+    const target = resolveTargetName(name, roles)
+    if (targets.includes(target)) continue
+    const { ontologies = [], items = [] } = result[target] ?? {}
+    const native = roleNativeItems(name, roles).map((item) => item.join('__'))
+    result[target] = {
+      ontologies: [...new Set([...ontologies, roles[roleName(name)].ontology])],
+      items: [...new Set([...items, ...native])],
+    }
+  }
+  return result
+}
+
+// Returns resolve(panel, roles) => { panel, problem }, where panel is a copy
+// with real names in place of roles. `problem` is the RoleError when that isn't
+// possible yet, and then panel is the one passed in. Panels without roles are
+// passed through as the same object.
+//
+// A part of a copy which comes out the same as last time is the same object,
+// since panels start over when theirs is replaced: CommandPanel would clear a
+// half filled form whenever anything else on the dashboard changed.
+export function createPanelResolver() {
+  const previous = new WeakMap()
+  function stable(source, value) {
+    const key = toRaw(source)
+    const last = previous.get(key)
+    if (last && equal(last, value)) return last
+    previous.set(key, value)
+    return value
+  }
+
+  function copy(panel, roles) {
+    const { items, targets, command, screen, settings } = panel
+    const result = { ...panel }
+    if (items?.length) {
+      result.items = stable(
+        items,
+        items.map((item) => resolveItem(item, roles)),
+      )
+    }
+    if (targets?.length) {
+      result.targets = stable(targets, [
+        ...new Set(targets.map((name) => resolveTargetName(name, roles))),
+      ])
+      result.roleTargets = roleTargets(targets, roles)
+    }
+    if (command) {
+      const [targetName, commandName] = resolvePacketName(
+        command.targetName,
+        command.commandName,
+        roles,
+        'commands',
+      )
+      result.command = stable(command, { ...command, targetName, commandName })
+    }
+    if (screen) {
+      const targetName = resolveTargetName(screen.targetName, roles)
+      result.screen = stable(screen, { ...screen, targetName })
+    }
+    if (settings) {
+      result.settings = stable(settings, resolveItemSettings(panel, roles))
+    }
+    return stable(panel, result)
+  }
+
+  return function resolve(panel, roles) {
+    if (!panelRoleNames(panel).length) return { panel, problem: null }
+    try {
+      return { panel: copy(panel, roles), problem: null }
+    } catch (error) {
+      if (!(error instanceof RoleError)) throw error
+      return { panel, problem: error }
+    }
+  }
+}

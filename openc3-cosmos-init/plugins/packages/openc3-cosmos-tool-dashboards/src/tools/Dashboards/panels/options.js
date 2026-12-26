@@ -205,6 +205,13 @@ export function optionDefs(type) {
   return PANEL_TYPES[type]?.options || []
 }
 
+// Names of the panel's settings which are telemetry items
+export function itemSettingNames(type) {
+  return optionDefs(type)
+    .filter((def) => def.type === 'item')
+    .map((def) => def.name)
+}
+
 export function option(panel, name) {
   return read(optionDefs(panel.type), panel.settings, name)
 }

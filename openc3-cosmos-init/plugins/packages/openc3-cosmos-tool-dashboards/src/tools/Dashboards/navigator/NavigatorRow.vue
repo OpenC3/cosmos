@@ -52,7 +52,7 @@
           data-test="navigator-row-folder"
           @click.stop="$emit('folder')"
         >
-          {{ target }}/</button
+          {{ ontologyFolder(target) ?? target }}/</button
         >{{ file }}
       </span>
       <span v-if="info" class="flex-shrink-0 text-no-wrap">
@@ -94,7 +94,7 @@
 <script setup>
 import { computed } from 'vue'
 import DashboardAvatar from '../components/DashboardAvatar.vue'
-import { navigator } from './navigatorStore'
+import { navigator, ontologyFolder } from './navigatorStore'
 
 // One dashboard in the navigator: its title, and where it's saved
 // (TARGET/name.txt). Its title and icon come from the navigator's summaries

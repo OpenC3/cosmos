@@ -178,6 +178,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { OpenC3Api } from '@openc3/js-common/services'
+import { isRole } from '@openc3/js-common/utils'
 import { ScreenEditor } from '@openc3/vue-common/components'
 import { targetNames } from '../../composables/targets'
 import { listScreens, loadScreen, newScreenText, screenKey } from '../screens'
@@ -345,6 +346,10 @@ async function load() {
   // Not written yet: the draft's text is all there is
   if (props.panel.screenNew) {
     original.value = ''
+    return
+  }
+  if (isRole(screen.targetName)) {
+    loadError.value = `This screen belongs to whichever target is chosen for ${screen.targetName}. Edit it in Telemetry Viewer.`
     return
   }
   const key = screenKey(screen)

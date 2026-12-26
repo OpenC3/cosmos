@@ -635,7 +635,7 @@ PANEL:
 ONTOLOGY:
   summary: Define an ontology
   example: ONTOLOGY GAMEPAD
-  description: Defines a standard set of commands and telemetry that targets can implement, such as GAMEPAD or BATTERY. Ontologies are installed before the rest of the plugin.
+  description: Defines a standard set of commands and telemetry that targets can implement, such as GAMEPAD or BATTERY. Ontologies are installed before the rest of the plugin, with any dashboards in the ontology's dashboards folder.
   since: _Coming Soon_
   parameters:
     - name: Name

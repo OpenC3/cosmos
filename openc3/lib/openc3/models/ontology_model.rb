@@ -13,17 +13,22 @@
 
 require 'openc3/models/model'
 require 'openc3/packets/parsers/ontology_parser'
+require 'openc3/utilities/bucket'
 
 module OpenC3
   # An ontology installed by a plugin:
   #
   #   ONTOLOGY GAMEPAD
   #
-  # stores the definition in ontologies/GAMEPAD/ontology.txt from the plugin gem.
+  # stores the definition in ontologies/GAMEPAD/ontology.txt from the plugin gem, and
+  # installs the dashboards in ontologies/GAMEPAD/dashboards.
   class OntologyModel < Model
     PRIMARY_KEY = 'openc3_ontologies'
     # The name prefixes packet names and is a path segment in the plugin
     NAME_REGEX = /\A[A-Z](?:_?[A-Z0-9])*\z/
+    # Target names can't contain a double underscore, so an ontology's files never
+    # mix with those of a target which has the same name
+    TARGET_FILE_PREFIX = 'ONTOLOGY__'
 
     attr_accessor :version
     attr_accessor :description
@@ -42,6 +47,13 @@ module OpenC3
 
     def self.all(scope: nil)
       super("#{scope}__#{PRIMARY_KEY}")
+    end
+
+    # The folders of the installed ontologies' files, which are stored next to those of targets
+    #
+    # @return [Array<String>]
+    def self.target_file_folders(scope:)
+      names(scope: scope).map { |name| "#{TARGET_FILE_PREFIX}#{name}" }
     end
 
     # Whether something written for one version of an ontology works with another.
@@ -114,7 +126,34 @@ module OpenC3
       @description = definition['description']
       @commands = definition['commands']
       @telemetry = definition['telemetry']
-      update() unless validate_only
+      return if validate_only
+
+      update()
+      deploy_dashboards(gem_path)
+    end
+
+    def undeploy
+      bucket = Bucket.getClient()
+      keys = bucket.list_objects(bucket: ENV['OPENC3_CONFIG_BUCKET'], prefix: target_files_key).map(&:key)
+      # S3 deletes up to 1000 objects at a time
+      keys.each_slice(1000) { |batch| bucket.delete_objects(bucket: ENV['OPENC3_CONFIG_BUCKET'], keys: batch) }
+    rescue StandardError => e
+      Logger.error("Error undeploying ontology model #{@name} in scope #{@scope} due to #{e}")
+    end
+
+    private
+
+    def target_files_key
+      "#{@scope}/targets/#{TARGET_FILE_PREFIX}#{@name}/"
+    end
+
+    def deploy_dashboards(gem_path)
+      folder = File.join(gem_path, 'ontologies', @name, 'dashboards')
+      Dir.glob('*.txt', base: folder).each do |filename|
+        # The Dashboards tool only looks for lowercase names
+        key = "#{target_files_key}dashboards/#{filename.downcase}"
+        Bucket.getClient().put_object(bucket: ENV['OPENC3_CONFIG_BUCKET'], key: key, body: File.read(File.join(folder, filename), mode: 'rb'))
+      end
     end
   end
 end

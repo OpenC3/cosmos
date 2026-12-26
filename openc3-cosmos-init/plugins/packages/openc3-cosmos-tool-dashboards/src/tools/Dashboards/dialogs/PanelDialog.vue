@@ -106,6 +106,8 @@ const show = defineModel({ type: Boolean })
 // The dashboard's grid width (COLUMNS)
 const injectedColumns = inject('columns', 12)
 const columns = computed(() => unref(injectedColumns))
+// The dashboard's roles, which its panels can use as targets
+const roles = inject('roles', [])
 
 const draft = ref(props.panel ? cloneData(props.panel) : null)
 const tab = ref('settings')
@@ -129,7 +131,7 @@ function update(change) {
   }
 }
 function parsePanel(text) {
-  return parsePanelText(text, columns.value)
+  return parsePanelText(text, columns.value, unref(roles))
 }
 // Code edits replace the draft but keep it the same panel
 function applyCode(panel) {

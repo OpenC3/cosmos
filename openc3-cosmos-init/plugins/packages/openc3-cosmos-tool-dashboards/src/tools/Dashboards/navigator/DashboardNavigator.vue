@@ -60,7 +60,7 @@
         />
       </div>
       <div class="d-flex flex-grow-1 min-h-0">
-        <!-- Starred, then one folder per target -->
+        <!-- Starred, then one folder per target and per ontology -->
         <nav
           v-if="showPlaces"
           :class="[
@@ -91,33 +91,35 @@
                 </span>
               </template>
             </v-list-item>
-            <v-list-subheader>Folders</v-list-subheader>
-            <v-list-item
-              v-for="folder in folders"
-              :key="folder.target"
-              :active="`folder:${folder.target}` === activeView"
-              :class="{
-                'key-focus':
-                  placesFocused && `folder:${folder.target}` === activeView,
-              }"
-              :prepend-icon="
-                `folder:${folder.target}` === activeView
-                  ? 'mdi-folder-open-outline'
-                  : 'mdi-folder-outline'
-              "
-              :disabled="!folder.count"
-              :data-test="`navigator-folder-${folder.target}`"
-              @click="view = `folder:${folder.target}`"
-            >
-              <v-list-item-title class="mono">
-                {{ folder.target }}/
-              </v-list-item-title>
-              <template #append>
-                <span class="text-caption text-medium-emphasis num">
-                  {{ folder.count }}
-                </span>
-              </template>
-            </v-list-item>
+            <template v-for="group in folderGroups" :key="group.title">
+              <v-list-subheader>{{ group.title }}</v-list-subheader>
+              <v-list-item
+                v-for="folder in group.folders"
+                :key="folder.target"
+                :active="`folder:${folder.target}` === activeView"
+                :class="{
+                  'key-focus':
+                    placesFocused && `folder:${folder.target}` === activeView,
+                }"
+                :prepend-icon="
+                  `folder:${folder.target}` === activeView
+                    ? 'mdi-folder-open-outline'
+                    : 'mdi-folder-outline'
+                "
+                :disabled="!folder.count"
+                :data-test="`navigator-folder-${folder.target}`"
+                @click="view = `folder:${folder.target}`"
+              >
+                <v-list-item-title class="mono">
+                  {{ folder.name }}/
+                </v-list-item-title>
+                <template #append>
+                  <span class="text-caption text-medium-emphasis num">
+                    {{ folder.count }}
+                  </span>
+                </template>
+              </v-list-item>
+            </template>
           </v-list>
         </nav>
         <section
@@ -214,14 +216,20 @@
 <script setup>
 import { computed, ref, shallowRef, useTemplateRef } from 'vue'
 import NavigatorRow from './NavigatorRow.vue'
-import { loadSummaries, navigator, toggleStar } from './navigatorStore'
+import {
+  loadSummaries,
+  navigator,
+  ontologyFolder,
+  toggleStar,
+} from './navigatorStore'
 
 // Matches NavigatorRow's min-height
 const ROW_HEIGHT = 56
 
 // Find and open dashboards like a file explorer: Starred on the left, then
 // a folder per target, since each dashboard is a file saved
-// in a target (TARGET/dashboards/name.txt). Search covers every folder, and
+// in a target (TARGET/dashboards/name.txt), and a folder per ontology which
+// came with dashboards. Search covers every folder, and
 // the folders then count the matches. Rows scroll virtually and fetch their
 // titles as they're shown, so hundreds of dashboards stay quick.
 const props = defineProps({
@@ -274,15 +282,27 @@ const starred = computed(() => {
 })
 // For each row's star
 const starredKeys = computed(() => new Set(navigator.starred))
-// Every target with dashboards, counting the matches
-const folders = computed(() => {
+// Every target, then every ontology, with dashboards, counting the matches
+const folderGroups = computed(() => {
   const counts = {}
   for (const key of props.dashboards) counts[key.split('/')[0]] = 0
   for (const key of matches.value) counts[key.split('/')[0]]++
-  return Object.keys(counts)
+  const all = Object.keys(counts)
     .sort((a, b) => a.localeCompare(b))
-    .map((target) => ({ target, count: counts[target] }))
+    .map((target) => ({
+      target,
+      ontology: ontologyFolder(target),
+      name: ontologyFolder(target) ?? target,
+      count: counts[target],
+    }))
+  return [
+    { title: 'Folders', folders: all.filter((folder) => !folder.ontology) },
+    { title: 'Ontologies', folders: all.filter((folder) => folder.ontology) },
+  ].filter(({ title, folders }) => title === 'Folders' || folders.length)
 })
+const folders = computed(() =>
+  folderGroups.value.flatMap((group) => group.folders),
+)
 // Starred, else the current dashboard's folder, else the first folder
 const defaultView = computed(() => {
   if (navigator.starred.length) return 'starred'
@@ -313,8 +333,10 @@ const heading = computed(() => {
     const target = active.slice(7)
     return {
       icon: 'mdi-folder-open-outline',
-      label: target,
-      path: `${target}/dashboards/`,
+      label: ontologyFolder(target) ?? target,
+      path: ontologyFolder(target)
+        ? 'Installed with the ontology'
+        : `${target}/dashboards/`,
       class: 'mono',
     }
   }

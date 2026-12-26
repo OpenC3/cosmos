@@ -64,7 +64,7 @@
         @pointerleave="hoveredUid === panel.uid && (hoveredUid = null)"
       >
         <panel-frame
-          :panel="panel"
+          :panel="editing ? panel : shown[panel.uid].panel"
           :level="levelOf(panel.uid)"
           :editing="canArrange"
           :dragging="!!drag && drag.uid === panel.uid"
@@ -77,10 +77,17 @@
           @nudge="(change) => nudge(panel, change)"
           @fullscreen="toggleFullscreen(panel.uid)"
         >
+          <div
+            v-if="shown[panel.uid].problem"
+            class="d-flex align-center justify-center flex-grow-1 pa-4 text-center text-body-2 text-medium-emphasis"
+            data-test="panel-role-problem"
+          >
+            {{ shown[panel.uid].problem.message }}
+          </div>
           <component
             :is="types[panel.type].component"
-            v-if="rendered(panel)"
-            :panel="panel"
+            v-else-if="rendered(panel)"
+            :panel="shown[panel.uid].panel"
           />
           <!-- Virtualized: far off screen, so nothing is rendered or
                streamed until it scrolls near -->
@@ -125,6 +132,7 @@ import { PANEL_TYPES as types, panelTitle } from './panels/registry'
 import { LEVEL_LABELS, stateToLevel, worstLevel } from './status'
 import { itemKey } from './composables/tlmPoller'
 import { pollType } from './panels/tlmPanel'
+import { createPanelResolver } from './panels/panelRoles'
 import { SeriesStore } from './composables/seriesStore'
 import {
   BREAKPOINT_NOTES as notes,
@@ -143,13 +151,15 @@ import {
 // desktop, tablet or phone layout. In edit mode on the desktop layout panels
 // can be dragged, resized and nudged; changes are reported with `layout` as
 // { uid: rect }. The parent reads `health` ({ level, critical, caution,
-// worstUid, worstTitle } over every panel, for the dashboard's health
-// banner) through the template ref.
+// unassigned, worstUid, worstTitle } over every panel, for the dashboard's
+// health banner) through the template ref.
 const props = defineProps({
   panels: { type: Array, required: true },
   editing: { type: Boolean, default: false },
   // The dashboard's COLUMNS
   columns: { type: Number, default: 12 },
+  // The target each role stands for (useDashboardRoles)
+  roles: { type: Object, default: () => ({}) },
 })
 const emit = defineEmits(['configure', 'duplicate', 'delete', 'layout'])
 
@@ -218,11 +228,21 @@ const layout = computed(() =>
   deriveLayout(props.panels, breakpoint.value, props.columns),
 )
 const nextRow = computed(() => bottomRow(Object.values(layout.value)))
+// uid => { panel, problem }: the panel with real targets in place of roles.
+// Only for showing it. Edits take the panel from props, or the dashboard would
+// be saved with the targets instead of its roles.
+const resolvePanel = createPanelResolver()
+const shown = computed(() =>
+  Object.fromEntries(
+    props.panels.map((panel) => [panel.uid, resolvePanel(panel, props.roles)]),
+  ),
+)
 // uid => poll keys for each virtualized (unmounted) panel with items
 const probes = computed(() => {
   const result = {}
-  for (const panel of props.panels) {
-    if (rendered(panel) || !panel.items?.length) continue
+  for (const source of props.panels) {
+    const { panel, problem } = shown.value[source.uid]
+    if (problem || rendered(source) || !panel.items?.length) continue
     result[panel.uid] = panel.items.map((item) => itemKey(item, pollType(item)))
   }
   return result
@@ -248,6 +268,8 @@ const health = computed(() => {
     level,
     critical: count('critical'),
     caution: count('caution'),
+    unassigned: Object.values(shown.value).filter(({ problem }) => problem)
+      .length,
     worstUid: worst?.uid,
     worstTitle: worst?.title,
   }
@@ -466,6 +488,8 @@ function rendered(panel) {
 // The panel's status: its own report while mounted, else from polling its
 // items (a virtualized SCREEN keeps its last report)
 function levelOf(uid) {
+  // Nothing is shown, but the last report could still be there
+  if (shown.value[uid]?.problem) return null
   const keys = probes.value[uid]
   if (!keys || !poller) return levels[uid]
   return worstLevel(keys.map((key) => stateToLevel(poller.values[key]?.state)))

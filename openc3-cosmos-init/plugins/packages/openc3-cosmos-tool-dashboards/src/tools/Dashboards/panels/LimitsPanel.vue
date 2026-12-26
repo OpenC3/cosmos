@@ -86,7 +86,7 @@ import { OutOfLimitsSync } from '@openc3/vue-common/util'
 import StatusSymbol from '../components/StatusSymbol.vue'
 import { panelProps, usePanel } from './panelBase'
 import { baseKey, itemKey } from '../composables/tlmPoller'
-import { applyLimitsEvent, resetEntries } from './limitsEntries'
+import { applyLimitsEvent, resetEntries, shownEntries } from './limitsEntries'
 import { formatTelemetry } from '../composables/format'
 import { dependOn } from '../composables/dependOn'
 import { LEVEL_LABELS, limitsReason, stateToLevel } from '../status'
@@ -130,12 +130,7 @@ let clock = null
 // from an earlier start is dropped
 let generation = 0
 
-const visible = computed(() => {
-  const targets = props.panel.targets
-  return Object.values(entries.value).filter(
-    (entry) => !targets.length || targets.includes(entry.targetName),
-  )
-})
+const visible = computed(() => shownEntries(entries.value, props.panel))
 const rows = computed(() =>
   visible.value
     .map((entry) => {

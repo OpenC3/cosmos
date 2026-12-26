@@ -57,6 +57,9 @@ export function useDashboardFile({
   ask,
   confirmDiscard,
   startEditing,
+  // Optional: resolves when everything a dashboard needs before it's shown,
+  // given its model, is loaded
+  prepare = () => Promise.resolve(),
   // Optional: resolves when a just loaded dashboard has its first values
   firstValues = () => Promise.resolve(),
 }) {
@@ -125,9 +128,10 @@ export function useDashboardFile({
       if (request === openRequest) opening.value = null
       return
     }
+    const parsed = parseDashboard(fetched)
+    await prepare(parsed.model)
     // Another dashboard was picked while this one loaded
     if (request !== openRequest) return
-    const parsed = parseDashboard(fetched)
     load({ target, name }, parsed.model, parsed.errors, fetched)
     rememberCurrent({ syncUrl })
     // Keep the loading screen up until the new grid has rendered, laid its
@@ -165,6 +169,9 @@ export function useDashboardFile({
       router.replace({
         name: 'Dashboards',
         params: { target, dashboard: name },
+        // The targets chosen in the URL are for the dashboard it names. It's
+        // this one when only the case is different.
+        query: routeKey(route.params) === currentKey.value ? route.query : {},
       })
     }
   }

@@ -155,6 +155,17 @@
       >
         Code
       </v-btn>
+      <!-- A role without a target is in the prompt below instead -->
+      <template v-for="role in roles" :key="role.name">
+        <role-picker
+          v-if="editing || role.instance"
+          :role="role"
+          :editing="editing"
+          :can-save="canSaveRoles"
+          @choose="(target) => chooseRole(role.name, target)"
+          @save-default="saveRole(role.name)"
+        />
+      </template>
       <template v-if="!editing">
         <v-btn
           v-if="!isPhone"
@@ -244,6 +255,43 @@
       <span class="font-weight-bold">Dashboards is in beta.</span>
       Panels, the editor and the dashboard file format can change in any release
       without notice, and dashboards made now may need updating.
+    </v-alert>
+
+    <v-alert
+      v-if="current && roles.length && rolesError"
+      type="error"
+      variant="tonal"
+      density="compact"
+      class="rounded-0"
+      data-test="roles-error"
+    >
+      Unable to look up the targets for this dashboard: {{ rolesError }}
+      <template #append>
+        <v-btn size="small" variant="outlined" @click="loadInstances">
+          Retry
+        </v-btn>
+      </template>
+    </v-alert>
+    <v-alert
+      v-if="current && !editing && unassigned.length"
+      type="info"
+      variant="tonal"
+      density="compact"
+      class="rounded-0"
+      data-test="roles-prompt"
+    >
+      <div
+        v-for="role in unassigned"
+        :key="role.name"
+        class="d-flex flex-wrap align-center ga-3 py-1"
+      >
+        <span>{{ rolePrompt(role) }}</span>
+        <role-picker
+          v-if="role.targets.length"
+          :role="role"
+          @choose="(target) => chooseRole(role.name, target)"
+        />
+      </div>
     </v-alert>
 
     <!-- Overall health across the top: the worst status of any panel, in
@@ -363,7 +411,12 @@
         <v-progress-circular indeterminate color="secondary" />
         Loading {{ opening }}…
       </output>
-      <dashboard-grid ref="grid" :panels="model.panels" :columns="columns" />
+      <dashboard-grid
+        ref="grid"
+        :panels="model.panels"
+        :columns="columns"
+        :roles="assignments"
+      />
       <div
         v-if="!model.panels.length"
         class="d-flex flex-column align-center ga-3 py-12 text-medium-emphasis"
@@ -384,6 +437,7 @@
       <dashboard-grid
         :panels="model.panels"
         :columns="columns"
+        :roles="assignments"
         editing
         @configure="configurePanel"
         @layout="moveOrResize"
@@ -499,18 +553,26 @@ import DashboardAvatar from './components/DashboardAvatar.vue'
 import DashboardStylePicker from './components/DashboardStylePicker.vue'
 import { dashboardStyle } from './dashboardStyle'
 import ItemDetails from './components/ItemDetails.vue'
+import RolePicker from './components/RolePicker.vue'
 import TimeRangePicker from './components/TimeRangePicker.vue'
 import StatusSymbol from './components/StatusSymbol.vue'
 import { loadTimeRange, saveTimeRange } from './composables/timeRange'
 import { useChromeInsets } from './composables/chromeInsets'
 import DashboardDialog from './dialogs/DashboardDialog.vue'
 import DashboardNavigator from './navigator/DashboardNavigator.vue'
-import { dashboardUrl, isStarred, toggleStar } from './navigator/navigatorStore'
+import {
+  dashboardUrl,
+  isStarred,
+  ontologyFolder,
+  toggleStar,
+} from './navigator/navigatorStore'
 import PanelDialog from './dialogs/PanelDialog.vue'
 import CodeDialog from './dialogs/CodeDialog.vue'
 import HelpDialog from './dialogs/HelpDialog.vue'
 import { useDashboardHistory } from './composables/useDashboardHistory'
 import { routeKey, useDashboardFile } from './composables/useDashboardFile'
+import { useDashboardRoles } from './composables/useDashboardRoles'
+import { useOntologyInstances } from './composables/useOntologyInstances'
 import { usePlayback } from './composables/usePlayback'
 import { cloneData } from './composables/clone'
 import { loadPanelPlugins } from './composables/panelPlugins'
@@ -611,6 +673,12 @@ const healthUnderHeader = computed(
 const helpOpen = ref(false)
 const helpTopic = ref('shortcuts')
 
+const {
+  instances,
+  loadError: rolesError,
+  load: loadInstances,
+} = useOntologyInstances()
+
 // Undo / redo and unsaved changes, over snapshots taken after each edit
 const history = useDashboardHistory(model, { apply: replaceModel })
 const { canUndo, canRedo, undo, redo } = history
@@ -640,8 +708,32 @@ const {
   ask,
   confirmDiscard,
   startEditing,
+  // Each time, as targets come and go with plugins
+  prepare: async (opened) => {
+    if (opened.roles.length) await loadInstances()
+  },
   firstValues: () => poller.nextPoll(),
 })
+const {
+  roles,
+  unassigned,
+  assignments,
+  choose: chooseRole,
+  saveAsDefault: saveRole,
+} = useDashboardRoles({
+  model,
+  editing,
+  currentKey,
+  history,
+  save,
+  instances,
+  load: loadInstances,
+})
+// Saving writes the dashboard from its panels, which would drop lines with
+// problems. Phones only view dashboards.
+const canSaveRoles = computed(
+  () => !isPhone.value && !saving.value && !errors.value.length,
+)
 
 // On while editing: panels keep showing telemetry but don't send
 // commands (reactive unwraps the computed, so panels read editing.on)
@@ -654,6 +746,7 @@ const health = computed(
       level: null,
       critical: 0,
       caution: 0,
+      unassigned: 0,
       worstUid: null,
     },
 )
@@ -673,8 +766,8 @@ const REDO_KEY = formatShortcut(isMac ? 'Mod+Shift+Z' : 'Mod+Y')
 const isDesktop = computed(() => breakpoint.value === 'desktop')
 // A copy starts in the same target as its source, named NAME_COPY
 const dashboardDialogTarget = computed(() => {
-  const key = duplicateKey.value || currentKey.value
-  return key ? key.split('/')[0] : null
+  const target = (duplicateKey.value || currentKey.value)?.split('/')[0]
+  return target && !ontologyFolder(target) ? target : null
 })
 const dashboardDialogName = computed(() =>
   duplicateKey.value ? `${duplicateKey.value.split('/')[1]}_COPY` : '',
@@ -701,12 +794,19 @@ const pollingPeriod = computed(() => {
 // the panel to go to when something is out of limits. Null when no panel
 // shows a status.
 const healthBanner = computed(() => {
-  const { level, critical, caution, worstTitle } = health.value
+  const {
+    level,
+    critical,
+    caution,
+    unassigned: waiting,
+    worstTitle,
+  } = health.value
   const panels = (count) => `${count} panel${count === 1 ? '' : 's'}`
   if (critical || caution) {
     const parts = []
     if (critical) parts.push(`${panels(critical)} critical`)
     if (caution) parts.push(`${panels(caution)} caution`)
+    if (waiting) parts.push(`${panels(waiting)} not shown`)
     return {
       label: critical ? 'Critical' : 'Caution',
       detail: parts.join(' · '),
@@ -717,8 +817,14 @@ const healthBanner = computed(() => {
     return { label: 'Stale', detail: 'No current telemetry', worst: null }
   }
   if (level === 'normal') {
-    return { label: 'Nominal', detail: null, worst: null }
+    return {
+      label: 'Nominal',
+      detail: waiting ? `${panels(waiting)} not shown` : null,
+      worst: null,
+    }
   }
+  // The prompt to choose a target says why
+  if (waiting) return null
   // Just opened: the panels haven't reported yet. Hold the banner's place
   // (neutral, not the last dashboard's status) so the grid doesn't jump
   // when they do.
@@ -809,14 +915,22 @@ provide(
 )
 // The grid's COLUMNS, 12 or 24, for the panel dialog
 provide('columns', columns)
+// The dashboard's ROLEs, and the target each stands for, for the panel dialog
+provide(
+  'roles',
+  computed(() => model.value.roles),
+)
+provide('roleAssignments', assignments)
 
 // Leaving with unsaved edits asks first; resolving false cancels
 onBeforeRouteLeave(() => confirmDiscard())
 // Browser back / forward between dashboards too. The URL already names the
 // dashboard being opened, so open() leaves it alone.
 onBeforeRouteUpdate(async (to) => {
-  if (!(await confirmDiscard())) return false
   const key = routeKey(to.params)
+  // Only the targets chosen for its roles changed
+  if (key && key === currentKey.value) return
+  if (!(await confirmDiscard())) return false
   if (!loading.value && key && key !== currentKey.value) {
     void open(key, { syncUrl: false })
   }
@@ -937,6 +1051,14 @@ function confirmDiscard() {
     cancelText: 'Keep editing',
     okClass: 'error',
   })
+}
+function rolePrompt({ name, ontology, version, missing, targets }) {
+  if (missing) {
+    return `${missing} isn't installed or doesn't implement ${ontology} ${version}, so it can't be used for ${name}.`
+  }
+  return targets.length
+    ? `Choose a target for ${name}. It needs ${ontology} ${version}.`
+    : `No installed target implements ${ontology} ${version}, which ${name} needs.`
 }
 function openHelp(topic) {
   helpTopic.value = topic

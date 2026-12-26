@@ -92,15 +92,46 @@ module OpenC3
         expect { OntologyModel.new(name: 'PAD', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true) }.to raise_error(ConfigParser::Error)
       end
 
+      it "installs its dashboards apart from the targets' files" do
+        folder = File.join(@gem_path, 'ontologies', 'PAD', 'dashboards')
+        FileUtils.mkdir_p(folder)
+        File.write(File.join(folder, 'Overview.txt'), "DASHBOARD \"<%= not_erb %>\"\n")
+        File.write(File.join(folder, 'notes.md'), "Not a dashboard")
+        bucket = instance_double("OpenC3::AwsBucket")
+        allow(Bucket).to receive(:getClient).and_return(bucket)
+        model = OntologyModel.new(name: 'PAD', scope: 'DEFAULT')
+        model.create
+        model.deploy(@gem_path, {}, validate_only: true)
+        expect(bucket).to receive(:put_object).once.with(bucket: ENV['OPENC3_CONFIG_BUCKET'], key: 'DEFAULT/targets/ONTOLOGY__PAD/dashboards/overview.txt', body: "DASHBOARD \"<%= not_erb %>\"\n")
+        model.deploy(@gem_path, {})
+        expect(OntologyModel.target_file_folders(scope: 'DEFAULT')).to eql ['ONTOLOGY__PAD']
+      end
+
       # Plugin upgrade and uninstall rebuild models from their stored JSON
-      it "is found by plugin and destroyed" do
+      it "is found by plugin and destroyed with its dashboards" do
+        bucket = instance_double("OpenC3::AwsBucket")
+        allow(Bucket).to receive(:getClient).and_return(bucket)
         model = OntologyModel.new(name: 'PAD', plugin: 'plugin', scope: 'DEFAULT')
         model.create
         model.deploy(@gem_path, {})
         models = OntologyModel.find_all_by_plugin(plugin: 'plugin', scope: 'DEFAULT')
         expect(models.keys).to eql ['PAD']
         expect(models['PAD'].as_json).to eql OntologyModel.get(name: 'PAD', scope: 'DEFAULT')
+        key = 'DEFAULT/targets/ONTOLOGY__PAD/dashboards/overview.txt'
+        expect(bucket).to receive(:list_objects).with(bucket: ENV['OPENC3_CONFIG_BUCKET'], prefix: 'DEFAULT/targets/ONTOLOGY__PAD/').and_return([double(key: key)])
+        expect(bucket).to receive(:delete_objects).with(bucket: ENV['OPENC3_CONFIG_BUCKET'], keys: [key])
         models['PAD'].destroy
+        expect(OntologyModel.names(scope: 'DEFAULT')).to be_empty
+      end
+
+      it "is destroyed even if its dashboards can't be" do
+        allow(Bucket).to receive(:getClient).and_raise(Aws::S3::Errors::ServiceError.new(nil, "unavailable"))
+        model = OntologyModel.new(name: 'PAD', scope: 'DEFAULT')
+        model.create
+        capture_io do |stdout|
+          model.destroy
+          expect(stdout.string).to include("Error undeploying ontology model PAD in scope DEFAULT due to unavailable")
+        end
         expect(OntologyModel.names(scope: 'DEFAULT')).to be_empty
       end
     end

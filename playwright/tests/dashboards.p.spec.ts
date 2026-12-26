@@ -308,6 +308,45 @@ test('sends commands with hold and click confirmation', async ({ page, utils }) 
   await deleteDashboard(page, name)
 })
 
+test('asks for the target of a role and keeps the role on save', async ({
+  page,
+  utils,
+}) => {
+  const name = uniqueName('PW_ROLE')
+  await createDashboard(page, name)
+  await setCode(page, [
+    'DASHBOARD "Role Test"',
+    // No target can implement a version this high
+    '  ROLE PAD GAMEPAD 99',
+    'PANEL STAT 0 0 4 4 "Stick"',
+    '  ITEM $PAD STATE LEFT_X',
+    'END',
+    'PANEL STAT 4 0 4 4 "Real target"',
+    '  ITEM INST HEALTH_STATUS TEMP1',
+    'END',
+  ])
+  await expect(page.locator('[data-test="role-PAD"]')).toContainText(
+    'Choose when viewing',
+  )
+  await expect(page.locator('[data-test="panel-role-problem"]')).toHaveText(
+    'No target is chosen for $PAD',
+  )
+  await expect(page.locator('[data-test="stat-value"]')).not.toHaveText('--')
+
+  await save(page)
+  await page.reload()
+  await expect(page.locator('[data-test="roles-prompt"]')).toContainText(
+    'No installed target implements GAMEPAD 99, which PAD needs.',
+  )
+  await page.locator('[data-test="dashboard-code-btn"]').click()
+  const code = page.locator('[data-test="dashboard-code"] textarea')
+  await expect(code).toHaveValue(/ROLE PAD GAMEPAD 99\n/)
+  await expect(code).toHaveValue(/ITEM \$PAD STATE LEFT_X/)
+  await page.locator('[data-test="code-dialog"]').getByLabel('Close').click()
+
+  await deleteDashboard(page, name)
+})
+
 test('keeps a missing plugin panel as written', async ({ page, utils }) => {
   const name = uniqueName('PW_PLUGIN')
   await createDashboard(page, name)

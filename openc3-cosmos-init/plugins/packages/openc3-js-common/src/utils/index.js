@@ -13,6 +13,17 @@
 
 export { prependBasePath } from './routeUtils'
 export { formatBytesToString } from './formatter'
+export {
+  RoleError,
+  chooseInstance,
+  conformingInstances,
+  isRole,
+  ontologyVersionCompatible,
+  resolvePacketName,
+  resolveTargetName,
+  roleName,
+  roleNativeItems,
+} from './ontologyRoles'
 export { tokenizedFilter, tokenizedSearch, tokenizedSort } from './search'
 export {
   sharedResourceMembers,

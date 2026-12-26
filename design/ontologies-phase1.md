@@ -115,6 +115,14 @@ packets, `LATEST`, and every validation error. Writes for a target on a non-zero
 Tests: roles survive load and save, Duplicate and Configure keep `$PAD`, target
 selection order, and dashboards without roles are unchanged.
 
+Decided while building it:
+
+- An ontology's dashboards are stored in `targets/ONTOLOGY__<NAME>/dashboards`.
+  Target names can't contain `__`, so they never mix with a target's.
+- `$` target names are rejected at install.
+- `COMMAND $BASE STOP` is accepted, but shows that the command isn't there until
+  `get_ontology_instances` returns command mappings (design phase 2).
+
 ### PR 5: panels
 
 - **SDK:** access by ontology name, `has()` for optional parts, and live values

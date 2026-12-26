@@ -25,6 +25,7 @@ Click **Dashboards** in the header (or press **Ctrl+O**, **⌘O** on a Mac) to o
 
 - **Starred** lists the dashboards you've starred. Star a dashboard with the star next to its name in the header or in the list. Stars are saved in your browser only.
 - **Folders** has one folder per target. Each dashboard is saved in a target, as `TARGET/dashboards/NAME.txt`.
+- **Ontologies** has one folder per [ontology](../configuration/ontology.md) that comes with dashboards. They work with any target which implements the ontology: see [Choosing Targets](#choosing-targets). It's left out when there are none.
 - **Search** covers every folder by name and title; pick a folder to narrow the results.
 - Each row shows the dashboard's icon, title, file and number of panels. The dashboard you have open is tagged **Open**. Use the copy icon to duplicate a dashboard into another target or name.
 - **New** creates an empty dashboard.
@@ -59,6 +60,21 @@ Graphs and sparklines show the last few minutes of history, backfilled when the 
 
 Hover over any graph or sparkline to see the values at that time. The time is shared, so every graph and sparkline on the dashboard marks the same moment.
 
+### Choosing Targets
+
+Some dashboards work with any target that implements an [ontology](../configuration/ontology.md), such as any gamepad. They use a **role**, a name like `$PAD` that stands for a target, in place of the target's name. The header has a menu for each role, listing the targets that implement its ontology.
+
+Your choice is added to the URL, such as `?PAD=XBOX1`, so you can share a link to the dashboard with that target. **Save as default** in the same menu saves the target in the dashboard for everyone.
+
+When a dashboard opens, each role gets its target from the first of these that names one:
+
+1. The URL
+2. The target saved in the dashboard
+3. The target you last chose for this dashboard in this browser
+4. The only target that implements the ontology
+
+If that target isn't installed or doesn't implement the ontology, Dashboards asks you to choose. It never switches to a different target by itself, because a command could then go to the wrong one. Panels which use a role without a target stay empty until you choose, and the health banner counts them as not shown.
+
 ### Playback
 
 Click **Playback** to look at the dashboard as it was at an earlier time, using the same playback controls as [Telemetry Viewer](tlm-viewer.md). Pick a date and time, then play, pause, step or skip. Every panel shows the telemetry as of the playback time, graphs show the time range leading up to it, and commands are disabled. Click **Playback** again to go back to live telemetry.
@@ -73,6 +89,7 @@ Click **Edit** to change the open dashboard. While editing, telemetry keeps upda
 - With a panel focused, the **arrow keys** move it and **Shift+arrows** resize it
 - **Undo** and **Redo** (**Ctrl+Z**, **Ctrl+Shift+Z**) step through your changes
 - Click the dashboard's icon to pick its icon and color, and edit its title next to it
+- If the dashboard has [roles](#roles), choosing a target in the header changes the target saved in the dashboard. **Choose when viewing** saves none.
 - **Save** writes the dashboard; **Cancel** goes back to the saved version
 
 ### The Panel Dialog
@@ -152,6 +169,7 @@ END
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DASHBOARD`    | `DASHBOARD <Title>`: first line of the file                                                                                                                     |
 | `COLUMNS`      | `COLUMNS <12 or 24>`: the grid, before the first panel. 12 when left out.                                                                                       |
+| `ROLE`         | `ROLE <Name> <Ontology> <Version> [Target]`: a [role](#roles), before the first panel                                                                            |
 | `SETTING`      | `SETTING <Name> [Values...]`: after `DASHBOARD`, a dashboard setting (`ICON`, `COLOR`, `POLLING_PERIOD` in seconds); inside a panel, one of the panel's options |
 | `PANEL`        | `PANEL <Type> <Column> <Row> <Width> <Height> [Title]`: starts a panel. Column and row start at 0; width is in columns and height in rows.                      |
 | `ITEM`         | `ITEM <Target> <Packet> <Item> [Value Type]`: a telemetry item                                                                                                  |
@@ -164,6 +182,34 @@ END
 | `END`          | Ends a panel                                                                                                                                                    |
 
 Settings are only written when they differ from their defaults.
+
+### Roles
+
+A role lets a dashboard work with any target that implements an [ontology](../configuration/ontology.md). Add a `ROLE` line in the **Code** dialog, then use the role's name with a `$` anywhere a panel takes a target:
+
+```text
+DASHBOARD "Gamepad"
+  ROLE PAD GAMEPAD 1 XBOX1
+
+PANEL GRAPH 0 0 8 7 "Left stick"
+  ITEM $PAD STATE LEFT_X
+  ITEM $PAD STATE LEFT_Y
+END
+
+PANEL LIMITS 8 0 4 7 "Limits"
+  TARGET $PAD
+END
+```
+
+- **Name**: starts with a letter, and only has letters, numbers and single underscores.
+- **Version**: the oldest version of the ontology that has what the dashboard uses. `1` accepts 1.0, 1.1 and later, but not 2.0. Before 1.0, the minor version must match: `0.1` doesn't accept 0.2.
+- **Target**: the target to use unless another one is chosen. Leave it out to [choose when viewing](#choosing-targets), which is best for dashboards that you share.
+
+Packets and items use the ontology's names, such as `STATE LEFT_X`. The target's own packets can't be used with a role, because another target wouldn't have them. A Limits panel with a role only lists the target's items which are mapped to the ontology.
+
+A Screen panel with a role, such as `SCREEN $PAD OVERVIEW`, shows the chosen target's own screen with that name. Roles can't be used inside a screen yet.
+
+Command panels accept roles, but targets can't map commands to an ontology yet, so the panel says that the command isn't there.
 
 :::tip[Start from Telemetry Viewer]
 In [Telemetry Viewer](tlm-viewer.md), **File > Convert to Dashboard** saves the open screens as a new dashboard, one Screen panel per screen, ready to rearrange and add to.

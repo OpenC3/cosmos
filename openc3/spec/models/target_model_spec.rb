@@ -867,6 +867,17 @@ module OpenC3
         TargetModel.handle_config(parser, "TARGET", ["TEST", "TEST"], scope: "DEFAULT")
         expect { TargetModel.handle_config(parser, "TARGETS", ["TEST", "TEST"], scope: "DEFAULT") }.to raise_error(ConfigParser::Error)
       end
+
+      it "reserves names starting with $ for roles" do
+        tf = Tempfile.new('plugin.txt')
+        tf.puts 'TARGET TEST $PAD'
+        tf.close
+        parser = ConfigParser.new
+        expect do
+          parser.parse_file(tf.path) { |keyword, params| TargetModel.handle_config(parser, keyword, params, scope: "DEFAULT") }
+        end.to raise_error(ConfigParser::Error, /Invalid TARGET name: \$PAD. Names starting with '\$' are reserved for roles/)
+        tf.unlink
+      end
     end
 
     describe "initialize" do
