@@ -172,16 +172,21 @@ class TestCmdResponseProtocol(unittest.TestCase):
         self.interface.connect()
         self.read_result = None
 
+        protocol = self.interface.read_protocols[0]
+
         # write blocks waiting for the response so spawn a thread
         def my_read():
-            time.sleep(0.001)
+            # Data read before the write isn't identified as its response
+            deadline = time.time() + 5
+            while protocol.response_packet is None and time.time() < deadline:
+                time.sleep(0.001)
             self.read_result = self.interface.read()
 
         thread = threading.Thread(target=my_read)
         thread.start()
 
         self.interface.write(packet)
-        time.sleep(0.003)
+        thread.join()
         self.assertEqual(TestCmdResponseProtocol.write_buffer, b"SOUR:VOLT 11, (@1)")
         self.assertEqual(self.read_result.read("VOLTAGE"), (10))
 
