@@ -51,7 +51,7 @@ A panel type can't reuse a built-in name (`STAT`, `GAUGE`, `STATE`, `VALUES`, `G
 
 ## Step 2: How a Panel Is Loaded
 
-The `PANEL BATTERY` line in `plugin.txt` installs `tools/panels/BATTERY/BATTERY.js` from the plugin gem. When Dashboards opens, it loads every installed panel before parsing any dashboard. Each panel's file is a SystemJS module whose default export is a function. Dashboards calls it with the **panel SDK** and registers the panel type it returns. That's the generated `src/BatteryPanel.js`:
+The `PANEL BATTERY` line in `plugin.txt` installs `tools/panels/BATTERY/BATTERY.js` from the plugin gem. When Dashboards opens, it loads every installed panel before parsing any dashboard. Each panel's file is an ES module whose default export is a function. Dashboards calls it with the **panel SDK** and registers the panel type it returns. That's the generated `src/BatteryPanel.js`:
 
 ```js
 import { setSdk } from "./panelSdk";
@@ -240,7 +240,7 @@ Options: `extraPollKeys: () => keys` to poll more than the items, and `panelLeve
 | `components.LimitsBar`, `components.Sparkline`, `components.StatusSymbol`                                                                                         | Building blocks from the built-in panels.                                                          |
 | `version`                                                                                                                                                         | The SDK version, bumped on breaking changes.                                                       |
 
-Vuetify components (`v-btn`, `v-icon`, ...) work in templates as they do in COSMOS tools. `vue` and `vuetify` are provided by COSMOS, so they aren't bundled into the panel.
+Vuetify components (`v-btn`, `v-icon`, ...) work in templates as they do in COSMOS tools. `vue`, `vuetify` and the plugin API of `@openc3/js-common` and `@openc3/vue-common` are provided by the COSMOS runtime (see [Runtimes](custom-tools.md#runtimes)), so they aren't bundled into the panel. The generated config's `runtimeManifestPlugin()` records which runtime the panel is built against ([Which runtime a plugin uses](frontend-architecture.md#which-runtime-a-plugin-uses)).
 
 ## Step 6: Build and Install
 

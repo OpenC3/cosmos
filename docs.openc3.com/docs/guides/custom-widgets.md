@@ -187,6 +187,7 @@ Ensure your `vite.config.js` file is configured to properly build your widgets:
 import { defineConfig } from "vite";
 import VitePluginStyleInject from "vite-plugin-style-inject";
 import vue from "@vitejs/plugin-vue";
+import { runtimeManifestPlugin } from "@openc3/js-common/viteRuntimePlugin";
 
 const DEFAULT_EXTENSIONS = [".mjs", ".js", ".ts", ".jsx", ".tsx", ".json"];
 
@@ -197,15 +198,29 @@ export default defineConfig({
     sourcemap: true,
     lib: {
       entry: "./src/YourcustomWidget.vue",
-      name: "YourcustomWidget",
-      fileName: (format, entryName) => `${entryName}.${format}.min.js`,
-      formats: ["umd"],
+      // An ES module, loaded with importShim() so its vue and vuetify imports
+      // resolve through the import map to the copies COSMOS shares
+      fileName: () => "YourcustomWidget.js",
+      formats: ["es"],
     },
-    rollupOptions: {
-      external: ["vue", "vuetify"],
+    rolldownOptions: {
+      // Provided by COSMOS through its import map (the runtime and the
+      // plugin API of js-common and vue-common), so the widget only contains
+      // its own code. See Custom Tools > Runtimes
+      external: [
+        "single-spa",
+        "vue",
+        "pinia",
+        "vue-router",
+        "vuetify",
+        /^@openc3\/(js-common\/(services|utils)|vue-common\/(components|composables|icons|plugins|util|widgets))$/,
+      ],
+      // Only the one .js file is installed, so keep any dynamic imports in it
+      output: { codeSplitting: false },
     },
   },
-  plugins: [vue(), VitePluginStyleInject()],
+  // runtimeManifestPlugin records the COSMOS runtime the widget is built against
+  plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin()],
   resolve: {
     extensions: [...DEFAULT_EXTENSIONS, ".vue"], // not recommended but saves us from having to change every SFC import
   },

@@ -10,7 +10,7 @@
 # if purchased from OpenC3, Inc.
 
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from openc3.logs.log_writer import LogWriter
@@ -58,7 +58,7 @@ class TestLogWriterDbShard(unittest.TestCase):
             topic, minid, False, limit, db_shard=db_shard
         )
         writer.cleanup_offsets = [dict.fromkeys(topics, "3-0")]
-        writer.cleanup_times = [datetime.now(timezone.utc) - timedelta(seconds=1)]
+        writer.cleanup_times = [datetime.now(UTC) - timedelta(seconds=1)]
         try:
             # Approximate trimming may leave a short stream untouched, so trim exactly
             with (

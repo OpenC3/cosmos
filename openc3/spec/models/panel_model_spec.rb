@@ -83,6 +83,23 @@ module OpenC3
         PanelModel.new(name: 'MAP', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true)
       end
 
+      it "records the frontend runtime from the build's manifest" do
+        File.write(File.join(@gem_path, 'tools', 'panels', 'MAP', 'openc3-runtime.json'), '{ "runtime": "vue3-vuetify3-v1" }')
+        bucket = double('bucket')
+        allow(Bucket).to receive(:getClient).and_return(bucket)
+        allow(bucket).to receive(:put_object)
+        model = PanelModel.new(name: 'MAP', scope: 'DEFAULT')
+        model.create
+        model.deploy(@gem_path, {})
+        expect(PanelModel.get(name: 'MAP', scope: 'DEFAULT')['runtime']).to eql 'vue3-vuetify3-v1'
+      end
+
+      it "refuses a frontend runtime COSMOS doesn't serve" do
+        File.write(File.join(@gem_path, 'tools', 'panels', 'MAP', 'openc3-runtime.json'), '{ "runtime": "vue3-vuetify4-v1" }')
+        allow(ToolModel).to receive(:all).and_return({ 'Base' => { 'runtimes' => { 'vue3-vuetify3-v1' => {} } } })
+        expect { PanelModel.new(name: 'MAP', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true) }.to raise_error(/Panel MAP was built against the vue3-vuetify4-v1 frontend runtime/)
+      end
+
       it "removes the bundle on undeploy" do
         bucket = double('bucket')
         allow(Bucket).to receive(:getClient).and_return(bucket)

@@ -167,7 +167,7 @@ localStorage.setItem(
 
 How it works: the cmd-tlm-api `ToolsController#importmap` maps
 `@openc3/tool-<toolname>` to `/tools/<toolname>/main.js`, and single-spa loads
-the tool with `System.import('@openc3/tool-<toolname>')`. import-map-overrides
+the tool with `importShim('@openc3/tool-<toolname>')` (es-module-shims). import-map-overrides
 replaces that entry with the local URL. Instead of the snippet, the user can
 set only `devtools`, refresh, click the `{...}` button in the bottom right,
 find `@openc3/tool-<toolname>`, and paste the local URL there. To remove the

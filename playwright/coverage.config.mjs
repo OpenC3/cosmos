@@ -60,6 +60,12 @@ const TOOL_PACKAGES = {
       }),
 }
 
+// tool-base copies the js-common and vue-common builds into its runtime,
+// /js/runtime/<runtime>/openc3-<package>-<content hash>/, and serves them
+// through the import map
+const SHARED_COMMON =
+  /\/js\/runtime\/[\w-]+\/(openc3-(?:js|vue)-common)-[0-9a-f]{20}\//
+
 /** @type {import('monocart-coverage-reports').CoverageReportOptions} */
 const coverageOptions = {
   name: 'OpenC3 COSMOS Playwright Coverage',
@@ -80,18 +86,26 @@ const coverageOptions = {
     'cobertura', // coverage/cobertura-coverage.xml (codecov also accepts this)
     'console-summary',
   ],
-  // Only our tool bundles served from bucket storage; skips vue/vuetify/
-  // single-spa importmap externals, any anonymous eval'd scripts, and the
-  // static sites (/tools/staticdocs docusaurus bundles etc.)
+  // Only our tool bundles served from bucket storage, plus the js-common and
+  // vue-common builds in tool-base's runtime; skips vue/
+  // vuetify/single-spa importmap externals, any anonymous eval'd scripts, and
+  // the static sites (/tools/staticdocs docusaurus bundles etc.)
   entryFilter: (entry) =>
-    !entry.url.includes('/tools/static') &&
-    /\/tools\/[^/]+\/.+\.js/.test(entry.url),
+    SHARED_COMMON.test(entry.url) ||
+    (!entry.url.includes('/tools/static') &&
+      /\/tools\/[^/]+\/.+\.js/.test(entry.url)),
   // After sourcemap remap, keep only original package sources
   sourceFilter: (sourcePath) =>
     !sourcePath.includes('node_modules') && /\bsrc\b/.test(sourcePath),
   // Normalize map-relative paths to repo-relative so reports and codecov
   // paths match the checkout
   sourcePath: (filePath, info) => {
+    // js-common and vue-common served by tool-base: their own sources are
+    // map-relative to the package's dist (../src/...)
+    const shared = SHARED_COMMON.exec(info?.distFile || '')?.[1]
+    if (shared && /^(\.\.\/)+src\//.test(filePath)) {
+      return `${CORE_PACKAGES}/${shared}/${filePath.replace(/^(\.\.\/)+/, '')}`
+    }
     // Shared packages pulled in from another package's dist (the path still
     // names them, e.g. ../../openc3-vue-common/src/...) always come from core
     const marker = filePath.lastIndexOf('openc3-')

@@ -10,7 +10,7 @@
 # if purchased from OpenC3, Inc.
 
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
 import psycopg
@@ -140,7 +140,7 @@ def iso(seconds):
 
 def iso_to_nsec(value):
     seconds, fraction = value.rstrip("Z").split(".")
-    whole = datetime.strptime(seconds, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc)
+    whole = datetime.strptime(seconds, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
     return int(whole.timestamp()) * 1_000_000_000 + int(fraction.ljust(9, "0"))
 
 

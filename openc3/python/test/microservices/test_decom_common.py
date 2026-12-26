@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -56,7 +56,7 @@ class TestPublishOntologyPackets(unittest.TestCase):
         self.logger = Mock()
         self.errors: list[str] = []
         self.source = System.telemetry.packet("INST", "HEALTH_STATUS")
-        self.source.received_time = datetime.now(timezone.utc)
+        self.source.received_time = datetime.now(UTC)
         self.source.stored = False
         self.source.write("TEMP1", 0, "RAW")
 
@@ -170,7 +170,7 @@ class TestPublishOntologyPacketsMultipleDbShards(unittest.TestCase):
         setup_system(db_shards={"INST": 1})
         load_pad()
         source = System.telemetry.packet("INST", "HEALTH_STATUS")
-        source.received_time = datetime.now(timezone.utc)
+        source.received_time = datetime.now(UTC)
         source.stored = False
         publish_ontology_packets(
             source,

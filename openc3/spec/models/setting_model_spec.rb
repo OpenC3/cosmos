@@ -258,10 +258,11 @@ module OpenC3
       # Console offers but the table doesn't list can't be seeded at all. This
       # reads the setting names straight out of the Vue components so the two
       # can't drift. The path is repo-only, not shipped in the gem.
-      SETTINGS_VUE_DIR = File.expand_path(
-        '../../../openc3-cosmos-init/plugins/packages/openc3-vue-common/src/tools/admin/tabs/settings',
+      VUE_COMMON_SRC = File.expand_path(
+        '../../../openc3-cosmos-init/plugins/packages/openc3-vue-common/src',
         __dir__
       )
+      SETTINGS_VUE_DIR = File.join(VUE_COMMON_SRC, 'tools/admin/tabs/settings')
 
       # Names the components pass to loadSetting / saveSetting, resolving the
       # `const settingName = 'time_zone'` indirection those files use.
@@ -299,7 +300,8 @@ module OpenC3
       # displays. Three shapes appear in these files:
       #   saveSetting(NAME, JSON.stringify({...}))  -> JSON text, so :json_text
       #   saveSetting(NAME, this.saveObj)           -> ditto, via a method
-      #   saveSetting(NAME, this.someFlag)          -> the data() initial value
+      #   saveSetting(NAME, this.someFlag)          -> the data() initial value,
+      #                                                a literal or an imported constant
       # Anything else yields nil and is not asserted on.
       def infer_type(source, token, prop_source)
         index = source =~ /saveSetting\(\s*#{Regexp.escape(token)}\s*,/
@@ -311,11 +313,23 @@ module OpenC3
         return nil unless prop
         body = prop_source[/#{prop}:\s*function[^\n]*\n(.*?)\n\s{4}\},/m, 1]
         return :json_text if body&.include?('JSON.stringify')
-        case prop_source[/^\s+#{prop}:\s*(.+?),?\s*$/, 1]
+        value = prop_source[/^\s+#{prop}:\s*(.+?),?\s*$/, 1]
+        value = imported_literal(source, value) || value if value&.match?(/\A[A-Z_][A-Z0-9_]*\z/)
+        case value
         when 'true', 'false' then :boolean
         when /\A'.*'\z/, /\A".*"\z/ then :string
         else nil # unrecognized shape - the caller reports it as unresolved
         end
+      end
+
+      # Right-hand side of `export const NAME = ...` in the '@/...' file the
+      # component imports NAME from, e.g. ThemeSettings' DEFAULT_THEME
+      def imported_literal(source, name)
+        path = source[/import\s*\{[^}]*\b#{name}\b[^}]*\}\s*from\s*'@\/([^']+)'/, 1]
+        file = path && File.join(VUE_COMMON_SRC, path)
+        return nil unless file && File.exist?(file)
+
+        File.read(file)[/^export\s+const\s+#{name}\s*=\s*(.+?);?\s*$/, 1]
       end
 
       # @return [Hash] setting name => type the component saves
@@ -514,6 +528,8 @@ module OpenC3
         expect { SettingModel.validate_setting!('ai_chat', false) }.to_not raise_error
         expect { SettingModel.validate_setting!('news_feed', true) }.to_not raise_error
         expect { SettingModel.validate_setting!('theme', 'cosmosDarkSlate') }.to_not raise_error
+        expect { SettingModel.validate_setting!('theme', 'cosmosDarkAstro') }.to_not raise_error
+        expect { SettingModel.validate_setting!('theme', 'cosmosDark') }.to_not raise_error
         expect { SettingModel.validate_setting!('subtitle', 'anything at all') }.to_not raise_error
       end
 

@@ -115,7 +115,9 @@ module OpenC3
     def self.get_cache_control(filename)
       # Allow caching for files that have a filename versioning strategy
       has_version_number = /(-|_|\.)\d+(-|_|\.)\d+(-|_|\.)\d+\./.match(filename)
-      has_content_hash = /[\.-][a-f0-9]{20}\./.match(filename)
+      # A content hash in the file name, or in the name of a folder whose files
+      # all change with it (js/runtime/<runtime>/openc3-vue-common-<hash>/ in tool-base)
+      has_content_hash = /[\.-][a-f0-9]{20}[\.\/]/.match(filename)
       # Font files are immutable assets deployed with plugins and safe to cache
       is_font = /\.(woff2?|eot|ttf|otf)$/.match(filename)
       return nil if has_version_number or has_content_hash or is_font

@@ -124,5 +124,30 @@ module OpenC3
         expect(files.length).to eql 1
       end
     end
+
+    describe "get_cache_control" do
+      it "caches files with a version number" do
+        expect(BucketUtilities.get_cache_control("/gem/tools/base/js/runtime/vue3-vuetify3-v1/vue-router.esm-4.6.5.min.js")).to be_nil
+      end
+
+      it "caches files with a content hash" do
+        expect(BucketUtilities.get_cache_control("/gem/tools/admin/main-0285ac9d52f91ec24bf9.js")).to be_nil
+      end
+
+      it "caches files in a folder named with a content hash" do
+        expect(BucketUtilities.get_cache_control("/gem/tools/base/js/runtime/vue3-vuetify3-v1/openc3-vue-common-d58d967eae95303547ee/components.js")).to be_nil
+        expect(BucketUtilities.get_cache_control("/gem/tools/base/js/runtime/vue3-vuetify3-v1/openc3-vue-common-d58d967eae95303547ee/tools/admin.js")).to be_nil
+      end
+
+      it "caches fonts" do
+        expect(BucketUtilities.get_cache_control("/gem/tools/base/fonts/roboto.woff2")).to be_nil
+      end
+
+      it "doesn't cache other files" do
+        expect(BucketUtilities.get_cache_control("/gem/tools/base/index.html")).to eql 'no-store'
+        expect(BucketUtilities.get_cache_control("/gem/tools/admin/main.js")).to eql 'no-store'
+        expect(BucketUtilities.get_cache_control("/gem/tools/base/js/runtime/vue3-vuetify3-v1/openc3-vue-common/components.js")).to eql 'no-store'
+      end
+    end
   end
 end

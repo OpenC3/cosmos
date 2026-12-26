@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import traceback
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from openc3.config.config_parser import ConfigParser
@@ -407,7 +407,7 @@ class DecomMicroservice(Microservice):
         if packet.packet_time is not None:
             packet_time = packet.packet_time
         else:
-            packet_time = datetime.now(timezone.utc)
+            packet_time = datetime.now(UTC)
         custom = item.limits.custom_for(System.limits_set())
         if item.limits.state is None and item.limits.enabled and custom is not None:
             # Custom limits returned no limits state (or failed)

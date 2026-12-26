@@ -10,7 +10,7 @@
 # if purchased from OpenC3, Inc.
 
 import json
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 
 from requests import Response
@@ -319,7 +319,7 @@ def _build_activity_data(kind: str, start: datetime | date, stop: datetime | dat
 # naive datetimes are treated as UTC and dates are treated as midnight UTC.
 def _format_activity_time(time: datetime | date) -> str:
     if isinstance(time, datetime) and time.utcoffset() is not None:
-        time = time.astimezone(timezone.utc)
+        time = time.astimezone(UTC)
     return time.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 

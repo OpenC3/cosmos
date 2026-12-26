@@ -196,7 +196,7 @@
 #       #
 #       #   TIME_ZONE                local | UTC
 #       #   TIME_FORMAT              ampm | 24hr
-#       #   THEME                    cosmosDark | cosmosDarkCobalt |
+#       #   THEME                    cosmosDarkAstro | cosmosDarkCobalt |
 #       #                            cosmosDarkIndigo | cosmosDarkSlate |
 #       #                            cosmosDarkEmerald
 #       #   AI_CHAT                  boolean

@@ -13,7 +13,7 @@
 import os
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import Mock
 
 from openc3.config.config_parser import ConfigParser
@@ -71,7 +71,7 @@ class TestOntologyMapping(unittest.TestCase):
     def setUp(self):
         self.config = load(PAD)
         self.source = self.config.telemetry["TGT"]["RAW"]
-        self.source.received_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        self.source.received_time = datetime(2026, 1, 1, tzinfo=UTC)
         self.source.write("LEFT_X", 255)
         self.source.write("TOP", "ON")
         self.source.write("VOLTS", 25, "RAW")

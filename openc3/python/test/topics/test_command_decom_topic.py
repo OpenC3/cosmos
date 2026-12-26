@@ -164,7 +164,7 @@ class TestCommandDecomTopicMultipleDbShards(unittest.TestCase):
 
     def test_writes_and_reads_the_target_db_shard(self):
         packet = System.commands.packet("INST", "COLLECT")
-        packet.received_time = datetime.datetime.now(datetime.timezone.utc)
+        packet.received_time = datetime.datetime.now(datetime.UTC)
         packet.received_count = 3
         CommandDecomTopic.write_packet(packet, scope="DEFAULT")
         self.assertEqual(shard_redis(1).xlen("DEFAULT__DECOMCMD__{INST}__COLLECT"), 1)

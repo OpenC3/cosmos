@@ -112,6 +112,27 @@ RSpec.describe ToolsController, type: :controller do
       expect(response).to have_http_status(:ok)
       result = JSON.parse(response.body)
       expect(result["imports"]).to eq({})
+      expect(result).not_to have_key("scopes")
+    end
+
+    it "scopes tools, widgets and panels built against a runtime other than the default" do
+      v1 = { "vue" => "/js/runtime/vue3-vuetify3-v1/vue.js" }
+      v2 = { "vue" => "/js/runtime/vue3-vuetify3-v2/vue.js" }
+      runtimes = { "vue3-vuetify3-v1" => v1, "vue3-vuetify3-v2" => v2 }
+      OpenC3::ToolModel.new(name: "Base", folder_name: "base", shown: false, runtimes: runtimes, default_runtime: "vue3-vuetify3-v2").create
+      OpenC3::ToolModel.new(name: "Old", folder_name: "old", runtime: "vue3-vuetify3-v1").create
+      OpenC3::ToolModel.new(name: "New", folder_name: "new", runtime: "vue3-vuetify3-v2").create
+      OpenC3::WidgetModel.new(name: "BIG", runtime: "vue3-vuetify3-v1", scope: "DEFAULT").create
+      OpenC3::PanelModel.new(name: "MAP", runtime: "vue3-vuetify3-v1", scope: "DEFAULT").create
+      allow(OpenC3::ScopeModel).to receive(:names).and_return(["DEFAULT"])
+      allow(OpenC3::ScopeModel).to receive(:all).and_return({ "DEFAULT" => {} })
+
+      get :importmap
+
+      expect(response).to have_http_status(:ok)
+      result = JSON.parse(response.body)
+      expect(result["imports"]).to include("@openc3/tool-old" => "/tools/old/main.js", "@openc3/tool-new" => "/tools/new/main.js")
+      expect(result["scopes"]).to eq({ "/tools/old/" => v1, "/tools/widgets/BigWidget/" => v1, "/tools/panels/MAP/" => v1 })
     end
   end
 

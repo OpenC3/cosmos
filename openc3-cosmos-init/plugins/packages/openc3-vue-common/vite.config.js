@@ -1,7 +1,6 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
-import sourcemaps from 'rollup-plugin-sourcemaps2'
 
 // monaco-editor 0.56's entry point registers the css / html / json /
 // typescript language services, and each one spawns its own web worker with
@@ -15,7 +14,10 @@ import sourcemaps from 'rollup-plugin-sourcemaps2'
 // Monarch syntax highlighting (which runs on the main thread) and every
 // editor contribution are unaffected.
 const monacoLanguageServiceStub = () => {
-  const stub = resolve(__dirname, './build/monaco-language-service-stub.js')
+  const stub = resolve(
+    import.meta.dirname,
+    './build/monaco-language-service-stub.js',
+  )
   return {
     name: 'openc3:monaco-language-service-stub',
     enforce: 'pre',
@@ -62,8 +64,17 @@ export default defineConfig(({ mode }) => {
         },
         name: '@openc3/vue-common',
       },
-      rollupOptions: {
-        external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
+      rolldownOptions: {
+        external: [
+          'single-spa',
+          'vue',
+          'pinia',
+          'vue-router',
+          'vuetify',
+          // Imported, not bundled: tool-base serves js-common through the
+          // import map, so vue-common and the tools share one copy
+          /^@openc3\/js-common\//,
+        ],
         preserveEntrySignatures: 'strict',
         onwarn: (warning, warn) => {
           const ignoredWarnings = [
@@ -87,17 +98,10 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
-    plugins: [
-      monacoLanguageServiceStub(),
-      vue(),
-      // Chain the prebuilt @openc3/js-common dist sourcemaps into this
-      // build's maps so coverage resolves to their original src (rollup
-      // does not read dependency .map files on its own)
-      coverageBuild && sourcemaps(),
-    ],
+    plugins: [monacoLanguageServiceStub(), vue()],
     resolve: {
       alias: {
-        '@': resolve(__dirname, './src'),
+        '@': resolve(import.meta.dirname, './src'),
       },
       dedupe: ['single-spa', 'vue', 'vuetify', 'vue-router', 'pinia'],
     },

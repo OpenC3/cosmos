@@ -1,26 +1,3 @@
-import { defineConfig } from 'vite'
-import VitePluginStyleInject from 'vite-plugin-style-inject'
-import vue from '@vitejs/plugin-vue'
+import { widgetConfig } from './vite-widget.config.js'
 
-const DEFAULT_EXTENSIONS = ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json']
-
-export default defineConfig({
-  build: {
-    outDir: 'tools/widgets/DataviewertimeWidget',
-    emptyOutDir: true,
-    sourcemap: true,
-    lib: {
-      entry: './src/DataviewertimeWidget.vue',
-      name: 'DataviewertimeWidget',
-      fileName: (format, entryName) => `${entryName}.${format}.min.js`,
-      formats: ['umd'],
-    },
-    rollupOptions: {
-      external: ['single-spa', 'vue', 'pinia', 'vue-router', 'vuetify'],
-    },
-  },
-  plugins: [vue(), VitePluginStyleInject()],
-  resolve: {
-    extensions: [...DEFAULT_EXTENSIONS, '.vue'], // not recommended but saves us from having to change every SFC import
-  },
-})
+export default widgetConfig('DataviewertimeWidget')

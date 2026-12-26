@@ -10943,7 +10943,7 @@ create_timeline_activity(name, kind:, start:, stop:, data: {})
 <TabItem value="python" label="Python Example">
 
 ```python
-now = datetime.now(timezone.utc)
+now = datetime.now(UTC)
 start = now + timedelta(hours=1)
 stop = start + timedelta(hours=1)
 act = create_timeline_activity("PythonTL", kind="RESERVE", start=start, stop=stop) # =>
@@ -11037,7 +11037,7 @@ update_timeline_activity(name, id:, kind:, start:, stop:, uuid:, data: {})
 
 ```python
 # First create an activity
-now = datetime.now(timezone.utc)
+now = datetime.now(UTC)
 start = now + timedelta(hours=1)
 stop = start + timedelta(hours=1)
 act = create_timeline_activity("PythonTL", kind="COMMAND", start=start, stop=stop,
@@ -11171,7 +11171,7 @@ get_timeline_activities(name, start: nil, stop: nil, limit: nil)
 <TabItem value="python" label="Python Example">
 
 ```python
-now = datetime.now(timezone.utc)
+now = datetime.now(UTC)
 acts = get_timeline_activities("PythonTL", start=now - timedelta(hours=2), stop=now, limit=1000) # =>
 # [{ "name"=>"PythonTL", ... }, { "name"=>"PythonTL", ... }]
 ```
