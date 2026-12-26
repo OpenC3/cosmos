@@ -27,8 +27,8 @@ class TestTelemetryTopic(unittest.TestCase):
         self.addCleanup(shard_patch.stop)
 
         self.packet = Packet("TARGET", "PACKET")
-        self.packet.received_time = datetime.datetime.now(datetime.timezone.utc)
-        self.packet.packet_time = datetime.datetime.now(datetime.timezone.utc)
+        self.packet.received_time = datetime.datetime.now(datetime.UTC)
+        self.packet.packet_time = datetime.datetime.now(datetime.UTC)
         self.packet.received_count = 1
 
     @patch("openc3.topics.telemetry_topic.Topic.write_topic")
@@ -68,11 +68,11 @@ class TestTelemetryTopicMultipleDbShards(unittest.TestCase):
 
     def test_writes_to_the_target_db_shard(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.datetime.now(datetime.timezone.utc)
+        packet.received_time = datetime.datetime.now(datetime.UTC)
         TelemetryTopic.write_packet(packet, scope="DEFAULT")
         TelemetryTopic.write_packet(packet, queued=True, scope="DEFAULT")
         system_packet = System.telemetry.packet("SYSTEM", "LIMITS_CHANGE")
-        system_packet.received_time = datetime.datetime.now(datetime.timezone.utc)
+        system_packet.received_time = datetime.datetime.now(datetime.UTC)
         TelemetryTopic.write_packet(system_packet, scope="DEFAULT")
 
         self.assertEqual(shard_redis(1).xlen("DEFAULT__TELEMETRY__{INST}__HEALTH_STATUS"), 2)

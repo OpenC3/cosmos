@@ -146,7 +146,7 @@ Below is a simple example for using the streaming API to retrieve telemetry data
 
 ```python
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from openc3.script.web_socket_api import StreamingWebSocketApi
 from openc3.utilities.time import to_nsec_from_epoch
 
@@ -160,7 +160,7 @@ os.environ["OPENC3_API_PASSWORD"] = "password"
 # os.environ["OPENC3_KEYCLOAK_REALM"] = "openc3"
 # os.environ["OPENC3_KEYCLOAK_URL"] = "http://127.0.0.1:2900/auth"
 
-now = datetime.now(timezone.utc)
+now = datetime.now(UTC)
 # Open a file to write CSV data
 with open("telemetry_data.csv", "w") as csv:
     # Connect to the streaming API

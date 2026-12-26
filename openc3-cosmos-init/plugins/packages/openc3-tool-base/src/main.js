@@ -10,8 +10,6 @@ import router from './router'
 
 defineCustomElements()
 
-Object.getPrototypeOf(System).firstGlobalProp = true
-
 const app = createApp(App)
 // Each tool is its own Vue app on the same page, and Vue numbers useId() per
 // app starting from the same value, so the navigation and the tool would

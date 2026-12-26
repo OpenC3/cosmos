@@ -60,10 +60,9 @@ import platform
 import statistics
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
-
 
 # Add openc3 python path for imports
 # Path: openc3/test/integration/tsdb/python -> openc3/python
@@ -107,7 +106,7 @@ pytestmark = [
 
 # Packet timestamps are spaced 1ms apart starting at a fixed time so every run
 # writes the same partitions and SAMPLE BY buckets.
-BASE_TS_NS = int(datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp() * 1_000_000_000)
+BASE_TS_NS = int(datetime(2026, 1, 1, tzinfo=UTC).timestamp() * 1_000_000_000)
 ROW_SPACING_NS = 1_000_000
 
 
@@ -233,7 +232,7 @@ def _record(scenario, metrics, client):
     result = {
         "label": LABEL,
         "scenario": scenario,
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "host": platform.node(),
         **_server_info(client),
         **_client_info(client),
@@ -520,9 +519,9 @@ class TestPerfQuery:
         if count < BULK_ROWS:
             pytest.skip("bulk_wide table incomplete, run test_bulk_wide first")
 
-        start_iso = datetime.fromtimestamp(BASE_TS_NS / 1e9, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        start_iso = datetime.fromtimestamp(BASE_TS_NS / 1e9, tz=UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         end_ns = BASE_TS_NS + BULK_ROWS * ROW_SPACING_NS
-        end_iso = datetime.fromtimestamp(end_ns / 1e9, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        end_iso = datetime.fromtimestamp(end_ns / 1e9, tz=UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         where = f"WHERE PACKET_TIMESECONDS >= '{start_iso}' AND PACKET_TIMESECONDS < '{end_iso}'"
         queries = {
             "select_star": f'SELECT *, CAST(PACKET_TIMESECONDS AS LONG) as "__pkt_time_ns" FROM "{self.TABLE}" {where}',

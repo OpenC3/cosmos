@@ -145,7 +145,7 @@ class TestTelemetryDecomTopicMultipleDbShards(unittest.TestCase):
 
     def test_writes_the_topic_and_current_values_to_the_target_db_shard(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.datetime.now(datetime.timezone.utc)
+        packet.received_time = datetime.datetime.now(datetime.UTC)
         TelemetryDecomTopic.write_packet(packet, scope="DEFAULT")
         shard0 = shard_redis(0)
         shard1 = shard_redis(1)
@@ -158,7 +158,7 @@ class TestTelemetryDecomTopicMultipleDbShards(unittest.TestCase):
     def test_queues_the_topic_and_current_values_on_the_target_db_shard(self):
         # test_helper makes StoreQueued write through, so this checks the shard routing
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.datetime.now(datetime.timezone.utc)
+        packet.received_time = datetime.datetime.now(datetime.UTC)
         TelemetryDecomTopic.write_packet(packet, scope="DEFAULT", queued=True)
         shard0 = shard_redis(0)
         shard1 = shard_redis(1)

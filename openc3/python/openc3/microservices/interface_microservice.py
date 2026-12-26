@@ -21,7 +21,7 @@ import threading
 import time
 import traceback
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from openc3.config.config_parser import ConfigParser
@@ -206,7 +206,7 @@ class InterfaceCmdHandlerThread:
                         )
                         command = command.clone()
                         command.buffer = msg_hash[b"raw"]
-                        command.received_time = datetime.now(timezone.utc)
+                        command.received_time = datetime.now(UTC)
                         CommandTopic.write_packet(command, scope=self.scope)
                         self.logger.info(
                             f"write_raw sent {len(msg_hash[b'raw'])} bytes to {self.interface.name}",
@@ -455,7 +455,7 @@ class InterfaceCmdHandlerThread:
                 command.target_name, command.packet_name, 1, scope=self.scope
             )
             command.received_count = orig_command.received_count
-            command.received_time = datetime.now(timezone.utc)
+            command.received_time = datetime.now(UTC)
 
             validate = ConfigParser.handle_true_false(msg_hash.get(b"validate", b"TRUE").decode())
             try:
@@ -1047,7 +1047,7 @@ class InterfaceMicroservice(Microservice):
         if not self.cancel_thread:
             InterfaceStatusModel.set(self.interface.as_json(), queued=True, scope=self.scope)
         if packet.received_time is None:
-            packet.received_time = datetime.now(timezone.utc)
+            packet.received_time = datetime.now(UTC)
 
         if packet.identified():
             if packet.target_name not in self.interface.tlm_target_names:

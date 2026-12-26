@@ -1635,20 +1635,47 @@ CSS_ONLY_PKGS = {
   '@astrouxds/astro-web-components' => 'astro-web-components',
 }
 
-# The basename a package is vendored under in public/js or public/css. vue and
-# vuetify don't ship the build we want under their own name, and the css-only
-# packages drop their npm scope. Every place that has to build or match a
-# vendored filename goes through here so index.html, importmap.json and the
-# downloader can't disagree about what the file is called.
-def tool_base_asset_name(package)
+# The basename a package is vendored under in public/js or public/css (dir).
+# vue and vuetify don't ship the build we want under their own name, and the
+# css-only packages drop their npm scope. The ES module builds of the import
+# map packages carry .esm in the name because COSMOS 7 vendored their SystemJS
+# builds as <package>-<version>.min.js: reusing that URL would let a browser
+# cache hand the old System.register file to es-module-shims. Every place that
+# has to build or match a vendored filename goes through here so index.html,
+# importmap.json and the downloader can't disagree about what the file is called.
+def tool_base_asset_name(package, dir = 'js')
   case package
   when 'vue'
-    'vue.runtime.global.prod'
+    'vue.runtime.esm-browser.prod'
   when 'vuetify'
-    'vuetify-labs'
+    dir == 'css' ? 'vuetify-labs' : 'vuetify-labs.esm'
+  when 'single-spa', 'pinia', 'vue-router'
+    "#{package}.esm"
   else
     CSS_ONLY_PKGS[package] || package
   end
+end
+
+# The runtime tool-base vendors vue, vuetify, vue-router and pinia into
+# (public/js/runtime/<runtime>/), alongside the js-common and vue-common its
+# build adds (viteRuntimePlugin.mjs). Plugins built against a runtime keep
+# loading it, so it only takes backwards compatible updates. A major version
+# of any of these packages needs a new runtime: change RUNTIME in
+# viteRuntimePlugin.mjs (read here) and rename the runtime folder, keeping the
+# old runtime folder. Runtimes are named vue<major>-vuetify<major>-v<n>: a vue
+# or vuetify major starts a new name at v1, a vue-router or pinia major
+# increments n.
+TOOL_BASE_RUNTIME = File.read(File.join(ROOT_DIR, 'openc3-cosmos-init', 'plugins', 'packages', 'openc3-js-common', 'viteRuntimePlugin.mjs'))[/^export const RUNTIME = '([^']+)'/, 1] or
+  raise('RUNTIME not found in viteRuntimePlugin.mjs')
+TOOL_BASE_RUNTIME_PKGS = %w(vue vuetify vue-router pinia)
+
+# The folder under public/ a package's file is vendored into: its stylesheet
+# goes in css, a runtime package's script in the runtime, everything else in js
+def tool_base_asset_dir(package, dir = 'js')
+  return 'css' if dir == 'css' || CSS_ONLY_PKGS[package]
+  return "js/runtime/#{TOOL_BASE_RUNTIME}" if TOOL_BASE_RUNTIME_PKGS.include?(package)
+
+  'js'
 end
 
 def check_tool_base(path, base_pkgs, force: false)
@@ -1699,8 +1726,7 @@ def check_tool_base(path, base_pkgs, force: false)
     packages.each do |package, latest|
       # vue and vuetify are special cases due to the package names
       alt_package = tool_base_asset_name(package)
-      # css-only packages live in public/css, everything else in public/js
-      dir = CSS_ONLY_PKGS[package] ? 'css' : 'js'
+      dir = tool_base_asset_dir(package)
       # Ensure we're only matching package names followed by numbers
       # This prevents vue- from matching vue-router-
       existing = Dir["public/#{dir}/#{alt_package}-[0-9]*"][0]
@@ -1713,6 +1739,10 @@ def check_tool_base(path, base_pkgs, force: false)
         next
       end
       existing_version = existing.to_s[/(\d+\.\d+\.\d+)/, 1]
+      if TOOL_BASE_RUNTIME_PKGS.include?(package) && major_version_change?(existing_version, latest)
+        puts "ERROR: #{package} #{existing_version} => #{latest} is a major update, which breaks the plugins built against runtime #{TOOL_BASE_RUNTIME}. Add a new runtime instead (see TOOL_BASE_RUNTIME)."
+        next
+      end
       version_matches = existing && existing.include?(latest)
       from_label = existing || 'none'
       prompt = version_matches ? "Re-download #{package} (#{alt_package}) #{latest}?" : "Update #{package} (#{alt_package}) from #{from_label} to #{latest}?"
@@ -1720,35 +1750,35 @@ def check_tool_base(path, base_pkgs, force: false)
         puts "Updating #{package} to #{latest} (existing: #{from_label})..."
         # Handle nuances in individual packages
         # Search here to get the URLs: https://cdnjs.com/
+        # The shared dependencies in public/js/importmap.json are loaded as ES
+        # modules through es-module-shims, so each one has to be the browser
+        # ES module build: self-contained except for bare imports of the other
+        # shared dependencies ('vue'), which the import map resolves.
         case package
         when 'vue'
-          outfile = "public/js/#{package}.global-#{latest}.js"
-          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}.global.js --output #{outfile}`
-          validate_outfile(outfile, package, latest)
-          # Remove the old non-prod base file only when the version changed; on a
-          # forced same-version re-download the new file has the same name.
-          if existing && !version_matches
-            old_base_filename = existing.sub('vue.runtime.global.prod', 'vue.global').sub('.min.js', '.js')
-            FileUtils.rm_f old_base_filename
-          end
-          outfile = "public/js/#{package}.runtime.global.prod-#{latest}.min.js"
-          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}.runtime.global.prod.js --output #{outfile}`
+          # Runtime-only (no template compiler) production ES module build
+          outfile = "public/#{dir}/#{alt_package}-#{latest}.min.js"
+          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}.runtime.esm-browser.prod.js --output #{outfile}`
           validate_outfile(outfile, package, latest)
         when 'single-spa'
-          outfile = "public/js/#{package}-#{latest}.min.js"
-          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/lib/es5/system/#{package}.min.js --output #{outfile}`
+          outfile = "public/js/#{alt_package}-#{latest}.min.js"
+          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/lib/es2015/esm/#{package}.min.js --output #{outfile}`
           validate_outfile(outfile, package, latest)
-          outfile = "public/js/#{package}-#{latest}.min.js.map"
-          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/lib/es5/system/#{package}.min.js.map --output #{outfile}`
+          # Point the sourceMappingURL at the renamed map
+          File.write(outfile, File.read(outfile).sub("sourceMappingURL=#{package}.min.js.map", "sourceMappingURL=#{alt_package}-#{latest}.min.js.map"))
+          outfile = "public/js/#{alt_package}-#{latest}.min.js.map"
+          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/lib/es2015/esm/#{package}.min.js.map --output #{outfile}`
           validate_outfile(outfile, package, latest)
         when 'vuetify'
           old_css = Dir["public/css/vuetify-*"][0] # Delete the existing vuetify css (if a different version)
           FileUtils.rm_f(old_css) if old_css && !old_css.include?(latest)
-          outfile = "public/css/#{package}-labs-#{latest}.min.css"
+          outfile = "public/css/#{tool_base_asset_name(package, 'css')}-#{latest}.min.css"
           `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}-labs.min.css --output #{outfile}`
           validate_outfile(outfile, package, latest)
-          outfile = "public/js/#{package}-labs-#{latest}.min.js"
-          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}-labs.min.js --output #{outfile}`
+          # vuetify only publishes the labs ES module unminified. jsDelivr
+          # serves a minified copy of any file when .min.js is requested.
+          outfile = "public/#{dir}/#{alt_package}-#{latest}.min.js"
+          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}-labs.esm.min.js --output #{outfile}`
           validate_outfile(outfile, package, latest)
         when 'import-map-overrides'
           outfile = "public/js/#{package}-#{latest}.min.js"
@@ -1761,20 +1791,10 @@ def check_tool_base(path, base_pkgs, force: false)
           outfile = "public/js/#{package}-#{latest}.min.js"
           `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/lib/keycloak.min.js --output #{outfile}`
           validate_outfile(outfile, package, latest)
-        when 'pinia'
-          # pinia ships browser globals as pinia.iife.prod.js (minified prod build)
-          outfile = "public/js/#{package}-#{latest}.min.js"
-          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}.iife.prod.js --output #{outfile}`
-          validate_outfile(outfile, package, latest)
-        when 'systemjs'
-          # systemjs browser build lives at dist/system.min.js (not systemjs.min.js)
-          outfile = "public/js/#{package}-#{latest}.min.js"
-          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/system.min.js --output #{outfile}`
-          validate_outfile(outfile, package, latest)
-        when 'vue-router'
-          # vue-router ships the minified prod IIFE global at dist/vue-router.global.prod.js
-          outfile = "public/js/#{package}-#{latest}.min.js"
-          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}.global.prod.js --output #{outfile}`
+        when 'pinia', 'vue-router'
+          # Both ship the minified browser ES module at dist/<package>.esm-browser.prod.js
+          outfile = "public/#{dir}/#{alt_package}-#{latest}.min.js"
+          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}.esm-browser.prod.js --output #{outfile}`
           validate_outfile(outfile, package, latest)
         when '@astrouxds/astro-web-components'
           # Only the global stylesheet (design tokens, .rux-* utility classes and
@@ -1788,6 +1808,9 @@ def check_tool_base(path, base_pkgs, force: false)
           `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{alt_package}/#{alt_package}.css --output #{outfile}`
           validate_outfile(outfile, package, latest)
         else
+          # Includes es-module-shims, which is only published unminified:
+          # jsDelivr minifies any file when .min.js is requested. That's its
+          # default (CSP) build, not es-module-shims.wasm.js.
           outfile = "public/js/#{package}-#{latest}.min.js"
           `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}.min.js --output #{outfile}`
           validate_outfile(outfile, package, latest)
@@ -1798,8 +1821,9 @@ def check_tool_base(path, base_pkgs, force: false)
         if CSS_ONLY_PKGS[package]
           html.gsub!(/#{alt_package}-\d+\.\d+\.\d+\.css/, "#{alt_package}-#{latest}.css")
         else
-          html.gsub!(/#{alt_package}-\d+\.\d+\.\d+\.min\.js/, "#{alt_package}-#{latest}.min.js")
-          html.gsub!(/#{alt_package}-\d+\.\d+\.\d+\.min\.css/, "#{alt_package}-#{latest}.min.css")
+          html.gsub!(/#{Regexp.escape(alt_package)}-\d+\.\d+\.\d+\.min\.js/, "#{alt_package}-#{latest}.min.js")
+          css_package = tool_base_asset_name(package, 'css')
+          html.gsub!(/#{Regexp.escape(css_package)}-\d+\.\d+\.\d+\.min\.css/, "#{css_package}-#{latest}.min.css")
         end
         File.open("public/index.html", 'w') {|file| file.puts html }
         if package == 'keycloak-js'
@@ -1809,11 +1833,11 @@ def check_tool_base(path, base_pkgs, force: false)
         end
       end
     end
-    # index.html, auth.js and the SystemJS import map are all separate from the
+    # index.html, auth.js and the import map are all separate from the
     # downloaded files, so a run that was interrupted (or declined) between the
     # download and the rewrite leaves them pointing at a version that is no
-    # longer on disk -- which the browser only reports as a SystemJS Error#3 at
-    # runtime. Sync all three unconditionally, not just on an accepted prompt,
+    # longer on disk -- which the browser only reports as a failed module
+    # fetch at runtime. Sync all three unconditionally, not just on an accepted prompt,
     # so a previously missed update is repaired on the next run.
     sync_versioned_refs(packages)
     sync_versioned_refs(packages, path: 'public/js/auth.js')
@@ -1834,14 +1858,15 @@ def sync_versioned_refs(packages, path: 'public/index.html')
   changed = false
   packages.each do |package, latest|
     next unless latest
-    asset = tool_base_asset_name(package)
     # Only rewrite once the file the new reference points at is actually on
     # disk, otherwise a failed download would swap a working reference for a
     # 404. Each package uses exactly one of these shapes, and vuetify uses two
     # (the labs js and its stylesheet).
     [['js', '.min.js'], ['css', '.min.css'], ['css', '.css']].each do |dir, ext|
+      asset = tool_base_asset_name(package, dir)
       target = "#{asset}-#{latest}#{ext}"
-      next unless File.exist?(File.join('public', dir, target))
+      next unless File.exist?(File.join('public', tool_base_asset_dir(package, dir), target))
+
       updated = html.gsub(/#{Regexp.escape(asset)}-\d+\.\d+\.\d+#{Regexp.escape(ext)}/, target)
       next if updated == html
       html = updated
@@ -1874,7 +1899,7 @@ end
 
 # Update public/js/importmap.json so every import points at the versioned file
 # we have on disk. The import map keys are the bare package names ('vue') while
-# the values are the on-disk filenames ('/js/vue.runtime.global.prod-X.Y.Z.min.js'),
+# the values are the on-disk filenames ('/js/vue.runtime.esm-browser.prod-X.Y.Z.min.js'),
 # so match on the key and only swap the version out of the path.
 # packages is a Hash of package name => version (from package.json)
 def sync_importmap(packages, path: 'public/js/importmap.json')
@@ -1885,7 +1910,7 @@ def sync_importmap(packages, path: 'public/js/importmap.json')
   imports.each do |package, url|
     latest = packages[package]
     if latest.nil?
-      # vuex (and anything else not in base_pkgs) isn't version managed here
+      # Anything not in base_pkgs isn't version managed here
       local = File.join('public', url.sub(%r{\A/}, ''))
       puts "ERROR: #{path} references #{url} which doesn't exist" unless File.exist?(local)
       next

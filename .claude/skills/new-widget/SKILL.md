@@ -96,7 +96,7 @@ pnpm vite preview --port 2999 --strictPort
 ```
 
 - `vite preview` serves `build.outDir` (`tools/widgets/<NameWidget>`) at the
-  root, so the bundle is at `http://localhost:2999/<NameWidget>.umd.min.js`.
+  root, so the bundle is at `http://localhost:2999/<NameWidget>.js`.
   Start the preview server only after the first build has written that file.
 - `--strictPort` makes the server fail instead of quietly switching ports. If
   port 2999 is taken (for example, by another widget's preview server), pick
@@ -104,7 +104,7 @@ pnpm vite preview --port 2999 --strictPort
 - Vite's default CORS policy allows `localhost` origins, so COSMOS on
   `localhost:2900` can fetch the bundle.
 - Check that it's served:
-  `curl -sI http://localhost:2999/<NameWidget>.umd.min.js` should return 200.
+  `curl -sI http://localhost:2999/<NameWidget>.js` should return 200.
 
 ### 4. Override the widget URL in the browser (the user does this)
 
@@ -115,15 +115,15 @@ DevTools console, paste it, and refresh:
 ```js
 localStorage.setItem('devtools', true)
 localStorage.setItem(
-  'import-map-override:http://localhost:2900/tools/widgets/<NameWidget>/<NameWidget>.umd.min.js',
-  'http://localhost:2999/<NameWidget>.umd.min.js',
+  'import-map-override:http://localhost:2900/tools/widgets/<NameWidget>/<NameWidget>.js',
+  'http://localhost:2999/<NameWidget>.js',
 )
 ```
 
 How it works: TlmViewer's `DynamicWidget` (in openc3-vue-common) loads
-`${window.location.origin}/tools/widgets/<NameWidget>/<NameWidget>.umd.min.js`
-through SystemJS. SystemJS also applies import-map entries keyed by full URLs,
-so this override sends that request to the local preview server. If COSMOS is
+`${window.location.origin}/tools/widgets/<NameWidget>/<NameWidget>.js`
+with es-module-shims' `importShim()`. Import maps also apply to entries keyed
+by full URLs, so this override sends that request to the local preview server. If COSMOS is
 on a different host or port, change the key's origin to match. To remove the
 override, delete the entry from the `{...}` devtools panel or call
 `localStorage.removeItem(...)` with the same key.

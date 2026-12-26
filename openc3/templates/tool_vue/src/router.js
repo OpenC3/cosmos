@@ -22,7 +22,7 @@ const routes = [
     component: NotFound,
   },
 ]
-routes.forEach((route) => prependBasePath(route))
+routes.forEach((route) => prependBasePath(route, __BASE_URL__))
 
 export default createRouter({
   history: createWebHistory(),

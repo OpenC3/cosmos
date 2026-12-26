@@ -27,10 +27,9 @@ class ScriptsController < ApplicationController
   # Matches the following test cases:
   # class  MySuite  <  TestSuite
   #   class MySuite < OpenC3::Suite
-  # class MySuite < Cosmos::TestSuite
   # class MySuite < Suite # comment
   # # class MySuite < Suite # <-- doesn't match commented out
-  SUITE_REGEX = /^\s*class\s+\w+\s+<\s+(Cosmos::|OpenC3::)?(Suite|TestSuite)/
+  SUITE_REGEX = /^\s*class\s+\w+\s+<\s+(OpenC3::)?(Suite|TestSuite)/
   PYTHON_SUITE_REGEX = /^\s*class\s+\w+\s*\(\s*(Suite|TestSuite)\s*\)/
   MAX_LIFECYCLE_COMMENT_LENGTH = 1000
   # Script Runner identifies its tab's script locks with a UUID

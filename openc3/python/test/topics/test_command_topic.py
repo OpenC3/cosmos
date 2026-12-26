@@ -112,7 +112,7 @@ class TestCommandTopicMultipleDbShards(unittest.TestCase):
 
     def test_write_packet_writes_to_the_target_db_shard(self):
         packet = System.commands.packet("INST", "ABORT")
-        packet.received_time = datetime.datetime.now(datetime.timezone.utc)
+        packet.received_time = datetime.datetime.now(datetime.UTC)
         CommandTopic.write_packet(packet, scope="DEFAULT")
         self.assertEqual(self.shard1.xlen("DEFAULT__COMMAND__{INST}__ABORT"), 1)
         self.assertFalse(self.shard0.exists("DEFAULT__COMMAND__{INST}__ABORT"))

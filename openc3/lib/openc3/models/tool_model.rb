@@ -20,6 +20,7 @@ require 'openc3/topics/config_topic'
 # require 'openc3/models/scope_model' # Circular require
 require 'openc3/utilities/bucket'
 require 'openc3/utilities/bucket_utilities'
+require 'openc3/utilities/frontend_runtime'
 require 'rack'
 
 module OpenC3
@@ -44,6 +45,11 @@ module OpenC3
     attr_accessor :needs_dependencies
     attr_accessor :disable_erb
     attr_accessor :import_map_items
+    # The frontend runtime the tool was built against (FrontendRuntime)
+    attr_accessor :runtime
+    # tool-base only: the runtimes it serves ({ name => imports }) and the default
+    attr_accessor :runtimes
+    attr_accessor :default_runtime
 
     # NOTE: The following three class methods are used by the ModelController
     # and are reimplemented to enable various Model class methods to work
@@ -144,6 +150,9 @@ module OpenC3
       needs_dependencies: false,
       disable_erb: nil,
       import_map_items: nil,
+      runtime: nil,
+      runtimes: nil,
+      default_runtime: nil,
       scope: nil  # NOTE: deprecated since 7.3.0 as tools are always created in the DEFAULT scope, see TOOL_SCOPE
     )
       # Tools are always created in the DEFAULT scope regardless of the scope
@@ -165,6 +174,9 @@ module OpenC3
       @needs_dependencies = needs_dependencies
       @disable_erb = disable_erb
       @import_map_items = import_map_items
+      @runtime = runtime
+      @runtimes = runtimes
+      @default_runtime = default_runtime
     end
 
     def create(update: false, force: false, queued: false)
@@ -215,7 +227,26 @@ module OpenC3
         'needs_dependencies' => @needs_dependencies,
         'disable_erb' => @disable_erb,
         'import_map_items' => @import_map_items,
+        'runtime' => @runtime,
+        'runtimes' => @runtimes,
+        'default_runtime' => @default_runtime,
       }
+    end
+
+    # Record the frontend runtime the tool was built against, and for
+    # tool-base the runtimes it serves (see FrontendRuntime)
+    def deploy_runtime(tool_path, validate_only)
+      @runtime = FrontendRuntime.read_manifest(tool_path)
+      FrontendRuntime.verify_served(@runtime, "Tool #{@name}", self.class.all)
+      importmap = File.join(tool_path, 'js', 'importmap.json')
+      if File.exist?(importmap)
+        runtimes, default_runtime = FrontendRuntime.read_importmap(importmap)
+        unless runtimes.empty?
+          @runtimes = runtimes
+          @default_runtime = default_runtime
+        end
+      end
+      update if !validate_only and (@runtime or @runtimes)
     end
 
     def handle_config(parser, keyword, parameters)
@@ -263,6 +294,7 @@ module OpenC3
 
       variables["tool_name"] = @name
       start_path = "/tools/#{@folder_name}/"
+      deploy_runtime(gem_path + start_path, validate_only)
       # Sort files so dependencies are uploaded before dependents:
       # fonts first, then CSS, then index.html last (it triggers all other loads)
       filenames = Dir.glob(gem_path + start_path + "**/*")
@@ -285,7 +317,9 @@ module OpenC3
 
         # Load tool files
         data = File.read(filename, mode: "rb")
-        erb_disabled = check_disable_erb(filename)
+        # Built JS bundles are never ERB templates and can contain ERB-like
+        # text (e.g. DOMPurify's /<%[\w\W]*|^[\w\W]*%>/g regex)
+        erb_disabled = File.extname(filename) == '.js' || check_disable_erb(filename)
         unless erb_disabled
           data = ERB.new(data.comment_erb(), trim_mode: "-").result(binding.set_variables(variables)) if data.is_printable?
         end

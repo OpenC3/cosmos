@@ -75,13 +75,13 @@ You can execute rake tasks using `openc3.sh cli rake`. The most typical usage is
 
 <span class="badge badge--secondary since-heading">Since 5.5.0</span>
 
-IRB stands for Interactive Ruby and is a way to start a Ruby interpreter that you can play around with. When using it from the CLI, it includes the COSMOS Ruby path so you can `require 'cosmos'` and try out various methods. For example:
+IRB stands for Interactive Ruby and is a way to start a Ruby interpreter that you can play around with. When using it from the CLI, it includes the COSMOS Ruby path so you can `require 'openc3'` and try out various methods. For example:
 
 ```bash
 % openc3.sh cli irb
-irb(main):001:0> require 'cosmos'
+irb(main):001:0> require 'openc3'
 => true
-irb(main):002:0> Cosmos::Api::WHITELIST
+irb(main):002:0> OpenC3::Api::WHITELIST
 =>
 ["get_interface",
  "get_interface_names",

@@ -23,9 +23,8 @@ import socket
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
-
 
 sys.path.insert(
     0,
@@ -151,7 +150,7 @@ def send_command(target_name, cmd_name="NOOP"):
 def packet(target_name, packet_name):
     pkt = Packet(target_name, packet_name)
     pkt.buffer = b"\x00" * 64
-    pkt.received_time = datetime.now(timezone.utc)
-    pkt.packet_time = datetime.now(timezone.utc)
+    pkt.received_time = datetime.now(UTC)
+    pkt.packet_time = datetime.now(UTC)
     pkt.received_count = 1
     return pkt

@@ -9,7 +9,7 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from openc3.api import WHITELIST
@@ -335,7 +335,7 @@ def set_limits(
             "limits_set": limits_set,
             "persistence": persistence,
             "enabled": enabled,
-            "time_nsec": to_nsec_from_epoch(datetime.now(timezone.utc)),
+            "time_nsec": to_nsec_from_epoch(datetime.now(UTC)),
             "message": message,
         }
         LimitsEventTopic.write(event, scope=scope)
@@ -416,7 +416,7 @@ def set_state_color(
             "item_name": item_name,
             "state_name": state_name,
             "color": color,
-            "time_nsec": to_nsec_from_epoch(datetime.now(timezone.utc)),
+            "time_nsec": to_nsec_from_epoch(datetime.now(UTC)),
             "message": message,
         }
         LimitsEventTopic.write(event, scope=scope)
@@ -536,7 +536,7 @@ def set_limits_set(limits_set: str, scope: str = OPENC3_SCOPE) -> None:
         {
             "type": "LIMITS_SET",
             "set": str(limits_set),
-            "time_nsec": to_nsec_from_epoch(datetime.now(timezone.utc)),
+            "time_nsec": to_nsec_from_epoch(datetime.now(UTC)),
             "message": message,
         },
         scope=scope,
@@ -657,7 +657,7 @@ def _limits_group(args: tuple[str, ...], method_name: str, action: str, cascade:
         "type": "LIMITS_GROUP_ENABLE_STATE",
         "group_name": group_name,
         "enabled": enabled,
-        "time_nsec": to_nsec_from_epoch(datetime.now(timezone.utc)),
+        "time_nsec": to_nsec_from_epoch(datetime.now(UTC)),
         "message": message,
     }
     # Groups stored before they were owned by a target have no target name
@@ -694,7 +694,7 @@ def _set_limits_enabled(target_name: str, packet_name: str, item_name: str, enab
         "packet_name": packet_name,
         "item_name": item_name,
         "enabled": enabled,
-        "time_nsec": to_nsec_from_epoch(datetime.now(timezone.utc)),
+        "time_nsec": to_nsec_from_epoch(datetime.now(UTC)),
         "message": message,
     }
     LimitsEventTopic.write(event, scope=scope)

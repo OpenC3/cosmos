@@ -15,7 +15,7 @@ import re
 import threading
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import Mock, patch
 
 from openc3.api.tlm_api import tlm
@@ -97,7 +97,7 @@ class TestDecomMicroservice(unittest.TestCase):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
         packet.extra = {}
         packet.extra["STATUS"] = "OK"
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         for stdout in capture_io():
             TelemetryTopic.write_packet(packet, scope="DEFAULT")
             # Limits messages are logged before the CVT is written, so wait for
@@ -208,7 +208,7 @@ class TestDecomMicroservice(unittest.TestCase):
     def test_limits_change_with_zero_value_is_not_disabled(self):
         """A telemetry value of 0 must report a limits change, not 'is disabled'."""
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         item = packet.get_item("TEMP1")
         item.limits.state = "BLUE"
 
@@ -223,7 +223,7 @@ class TestDecomMicroservice(unittest.TestCase):
 
     def test_limits_change_includes_the_change_type(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         item = packet.get_item("COLLECTS")
         item.limits.change_type = "SEQUENCE"
         item.limits.state = "RED"
@@ -243,7 +243,7 @@ class TestDecomMicroservice(unittest.TestCase):
             pass
 
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         item = packet.get_item("TEMP1")
         original = item.limits.values
         item.limits.custom = {"DEFAULT": TempRiseLimits()}
@@ -269,7 +269,7 @@ class TestDecomMicroservice(unittest.TestCase):
         mock_limits_set.return_value = "TVAC"
 
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
 
         # TEMP4 only has DEFAULT limits (no TVAC), TEMP1 has both DEFAULT and TVAC
         temp4 = packet.get_item("TEMP4")
@@ -296,7 +296,7 @@ class TestDecomMicroservice(unittest.TestCase):
 
     def test_reports_an_item_without_limits_in_the_current_limits_set(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         temp4 = packet.get_item("TEMP4")
         original = temp4.limits.values
         try:
@@ -315,7 +315,7 @@ class TestDecomMicroservice(unittest.TestCase):
 
     def test_reports_an_item_with_state_without_a_color_in_the_current_limits_set(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         item = packet.get_item("GROUND1STATUS")
         item.limits.enabled = True
         item.limits.state = None
@@ -331,7 +331,7 @@ class TestDecomMicroservice(unittest.TestCase):
 
     def test_shows_the_green_range_of_undefined_none_limits(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         temp4 = packet.get_item("TEMP4")
         original = temp4.limits.values
         try:
@@ -357,7 +357,7 @@ class TestDecomMicroservice(unittest.TestCase):
         mock_limits_set.return_value = "TVAC"
 
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
 
         # TEMP4 only has DEFAULT limits: -80.0 -70.0 60.0 80.0 (no green/blue range)
         temp4 = packet.get_item("TEMP4")
@@ -397,7 +397,7 @@ class TestDecomMicroservice(unittest.TestCase):
 
         with patch.object(self.dm, "decom_packet", side_effect=busy_decom_packet):
             packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-            packet.received_time = datetime.now(timezone.utc)
+            packet.received_time = datetime.now(UTC)
             TelemetryTopic.write_packet(packet, scope="DEFAULT")
             self.assertTrue(entered.wait(5))
 
@@ -475,7 +475,7 @@ class TestDecomMicroservice(unittest.TestCase):
 
     def test_passes_queued_to_write_packet(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         msg_hash = {
             b"target_name": b"INST",
             b"packet_name": b"HEALTH_STATUS",
@@ -508,7 +508,7 @@ class TestDecomMicroservice(unittest.TestCase):
         processor = Processor()
         processor.call = lambda packet, buffer: exec("raise RuntimeError('Bad processor')")
         packet.processors["TEMP1"] = processor
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         for stdout in capture_io():
             TelemetryTopic.write_packet(packet, scope="DEFAULT")
             # The processor error is logged before the CVT is written, so wait
@@ -529,7 +529,7 @@ class TestDecomMicroservice(unittest.TestCase):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
         temp1 = packet.get_item("TEMP1")
         temp1.limits.response = DelayedLimitsResponse()
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         TelemetryTopic.write_packet(packet, scope="DEFAULT")
         time.sleep(0.02)
 
@@ -589,7 +589,7 @@ class TestDecomMicroservice(unittest.TestCase):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
         temp1 = packet.get_item("TEMP1")
         temp1.limits.response = BadLimitsResponse()
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         for stdout in capture_io():
             TelemetryTopic.write_packet(packet, scope="DEFAULT")
             # Wait for async processing to complete with retries for CI reliability
@@ -680,7 +680,7 @@ class TestDecomMicroserviceStoredLimitsMode(unittest.TestCase):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
         temp1 = packet.get_item("TEMP1")
         temp1.limits.response = TrackingLimitsResponse()
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         packet.stored = True
 
         for stdout in capture_io():
@@ -706,7 +706,7 @@ class TestDecomMicroserviceStoredLimitsMode(unittest.TestCase):
         self._start_decom_with_mode("DISABLE")
 
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         packet.stored = True
 
         for stdout in capture_io():
@@ -819,7 +819,7 @@ class TestDecomMicroserviceMultipleDbShards(unittest.TestCase):
 
     def test_decommutates_telemetry_on_the_target_db_shard(self):
         packet = System.telemetry.packet("INST", "HEALTH_STATUS")
-        packet.received_time = datetime.now(timezone.utc)
+        packet.received_time = datetime.now(UTC)
         TelemetryTopic.write_packet(packet, scope="DEFAULT")
         wait_for(lambda: self.shard1.exists("DEFAULT__DECOM__{INST}__HEALTH_STATUS"))
         self.assertEqual(self.shard1.xlen("DEFAULT__DECOM__{INST}__HEALTH_STATUS"), 1)
