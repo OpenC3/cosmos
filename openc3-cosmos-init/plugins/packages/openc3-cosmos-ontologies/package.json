@@ -1,0 +1,9 @@
+{
+  "name": "@openc3/cosmos-ontologies",
+  "version": "7.7.1-beta0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "true"
+  }
+}

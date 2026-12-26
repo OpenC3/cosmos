@@ -225,6 +225,8 @@ ruby /openc3/bin/openc3cli initsettings || exit 1
 ruby /openc3/bin/openc3cli removeenterprise || exit 1
 ruby /openc3/bin/openc3cli load /openc3/plugins/gems/openc3-tool-base-*.gem || exit 1
 ruby /openc3/bin/openc3cli load /openc3/plugins/gems/openc3-cosmos-tool-iframe-*.gem || exit 1
+# Before localinit and the demo because the targets they install can implement these
+ruby /openc3/bin/openc3cli load /openc3/plugins/gems/openc3-cosmos-ontologies-*.gem || exit 1
 
 if [ ! -z $OPENC3_DEFAULT_QUEUE ]; then
     ruby /openc3/bin/openc3cli createqueue $OPENC3_DEFAULT_QUEUE DEFAULT || exit 1

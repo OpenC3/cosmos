@@ -632,6 +632,16 @@ PANEL:
         guide for more details.
       required: true
       values: .+
+ONTOLOGY:
+  summary: Define an ontology
+  example: ONTOLOGY GAMEPAD
+  description: Defines a standard set of commands and telemetry that targets can implement, such as GAMEPAD or BATTERY. Ontologies are installed before the rest of the plugin.
+  since: _Coming Soon_
+  parameters:
+    - name: Name
+      description: Name of the ontology, which is also the name of its folder. For example, `ONTOLOGY GAMEPAD` is defined by the file ontologies/GAMEPAD/ontology.txt. Must start with a letter and only contain letters, numbers, and single underscores. See [Ontologies](ontology.md) for more details.
+      required: true
+      values: .+
 SCRIPT_ENGINE:
   summary: Define a script engine to add language support to Script Runner
   example: SCRIPT_ENGINE .print print_script_engine.py

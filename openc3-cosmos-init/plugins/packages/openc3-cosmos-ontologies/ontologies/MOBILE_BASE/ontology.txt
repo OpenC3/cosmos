@@ -1,0 +1,24 @@
+ONTOLOGY MOBILE_BASE 0.1 "Robot or vehicle which drives, walks or rolls"
+
+COMMAND MOBILE_BASE VELOCITY BIG_ENDIAN "Move at a fraction of maximum speed"
+  APPEND_PARAMETER VX 32 FLOAT -1.0 1.0 0.0 "Forward speed"
+    SEMANTIC "Forward is positive"
+  APPEND_PARAMETER VY 32 FLOAT -1.0 1.0 0.0 "Sideways speed"
+    SEMANTIC "Left is positive"
+    OPTIONAL
+  APPEND_PARAMETER WZ 32 FLOAT -1.0 1.0 0.0 "Turn rate"
+    SEMANTIC "Turning left (counterclockwise from above) is positive"
+
+COMMAND MOBILE_BASE STOP BIG_ENDIAN "Stop all motion immediately"
+
+COMMAND MOBILE_BASE ARM BIG_ENDIAN "Get ready to move, for example by standing up"
+  OPTIONAL
+
+COMMAND MOBILE_BASE DISARM BIG_ENDIAN "Stop and ignore VELOCITY until armed"
+  OPTIONAL
+
+TELEMETRY MOBILE_BASE STATUS BIG_ENDIAN "Mobile base status"
+  OPTIONAL
+  APPEND_ITEM ARMED 8 UINT "Whether the base accepts VELOCITY"
+    STATE FALSE 0
+    STATE TRUE 1
