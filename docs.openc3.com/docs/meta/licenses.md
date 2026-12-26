@@ -16,6 +16,7 @@ Obviously, the total license text applies, but the Limitations is the key sectio
 1. You may not provide the software or its functionality to third parties as any part of a hosted or managed service.
 2. You may not distribute any changes made to the software on a commercial basis.
 3. You may not alter, remove, or obscure any licensing, copyright, or other notices of the licensor in the software. Any use of the licensor’s trademarks is subject to applicable law.
+4. You may not use the software, or any portion or modification of it, to develop, offer, or support a competing product.
 
 As the copyright holder, OpenC3 is able to license the product and derivatives commercially. No-one else can do this. OpenC3 is also able to license legacy Ball Aerospace COSMOS code under IP agreement.
 
