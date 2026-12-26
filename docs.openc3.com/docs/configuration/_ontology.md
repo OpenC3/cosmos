@@ -134,6 +134,12 @@ Only one plugin in a scope can define an ontology with a given name. If your plu
 
 ERB is not run on ontology.txt, because an ontology must be the same on every system.
 
+### Panels
+
+Dashboards has a [panel](/docs/tools/dashboards#panels-for-ontologies) for every installed ontology, made from its definition: a bar for each item with a range, a lamp for each item with two states where one is 0, and the value for the rest. Descriptions, units, ranges and states in the ontology therefore make a better panel.
+
+To design your own, add a [custom panel](/docs/guides/custom-panels#panels-for-an-ontology) with the ontology's name to the plugin.
+
 ### Including Dashboards
 
 Put [dashboards](/docs/tools/dashboards) which work with every target that implements the ontology in its `dashboards` folder, such as `ontologies/THERMOSTAT/dashboards/overview.txt`. The Dashboards tool lists them under **Ontologies**.

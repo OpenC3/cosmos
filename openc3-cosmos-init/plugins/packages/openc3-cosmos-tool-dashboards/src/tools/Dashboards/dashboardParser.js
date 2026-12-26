@@ -133,6 +133,17 @@ function toInt(parser, value, name, usage, min, max) {
   return number
 }
 
+// Why a name can't be used for a new role, or null
+export function roleNameProblem(name, roles) {
+  if (!ROLE_NAME.test(name)) {
+    return `Invalid role name '${name}'. Start with a letter and use only letters, numbers and single underscores`
+  }
+  if (roles.some((role) => role.name === name)) {
+    return `Role ${name} is already defined`
+  }
+  return null
+}
+
 // { name, ontology, version, target } from a ROLE line
 function parseRole(parser, parameters, roles) {
   parser.verify_num_parameters(3, 4, USAGE.ROLE)
@@ -147,14 +158,8 @@ function parseRole(parser, parameters, roles) {
     // null: chosen when viewing
     target: target ? target.toUpperCase() : null,
   }
-  if (!ROLE_NAME.test(role.name)) {
-    fail(
-      `Invalid role name '${name}'. Start with a letter and use only letters, numbers and single underscores`,
-    )
-  }
-  if (roles.some((other) => other.name === role.name)) {
-    fail(`Role ${role.name} is already defined`)
-  }
+  const problem = roleNameProblem(role.name, roles)
+  if (problem) fail(problem)
   if (!ROLE_VERSION.test(version)) {
     fail(`Invalid version '${version}'. Must be a version such as 1 or 1.2`)
   }
@@ -363,6 +368,13 @@ export function parseDashboard(text) {
         case 'TARGET':
           requireKeyword(keyword)
           parser.verify_num_parameters(1, 1, USAGE.TARGET)
+          if (panel.targets.length >= PANEL_TYPES[panel.type].maxTargets) {
+            throw new ConfigParserError(
+              parser,
+              `${panel.type} panels show 1 target`,
+              USAGE.TARGET,
+            )
+          }
           panel.targets.push(parameters[0].toUpperCase())
           break
         case 'COMMAND':
@@ -440,8 +452,13 @@ function roleProblem(panel, { roles }) {
   const unknown = panelRoleNames(panel).find(
     (name) => !roles.some((role) => role.name === roleName(name)),
   )
-  return unknown
-    ? `${unknown} isn't defined. Add ROLE ${roleName(unknown)} <Ontology> <Version> before the first PANEL`
+  if (unknown) {
+    return `${unknown} isn't defined. Add ROLE ${roleName(unknown)} <Ontology> <Version> before the first PANEL`
+  }
+  const needed = PANEL_TYPES[panel.type].ontology
+  const role = roles.find(({ name }) => name === roleName(panel.targets[0]))
+  return needed && role && role.ontology !== needed.ontology
+    ? `$${role.name} is for ${role.ontology}, but this panel needs ${needed.ontology} ${needed.version}`
     : null
 }
 

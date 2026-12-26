@@ -53,7 +53,7 @@ END
 | `PANEL` | | `PANEL <Type> <Column> <Row> <Width> <Height> ["Title"]` |
 | `ITEM` | in a panel | `ITEM <Target> <Packet> <Item> [RAW\|CONVERTED\|FORMATTED\|WITH_UNITS]` |
 | `ITEM_SETTING` | after an `ITEM` | `ITEM_SETTING <Name> <Values...>`, applies to the `ITEM` above it |
-| `TARGET` | LIMITS panels | `TARGET <Target>` |
+| `TARGET` | LIMITS panels, panels for an ontology | `TARGET <Target>` |
 | `COMMAND` | COMMAND panels | `COMMAND <Target> <Command>` |
 | `PARAMETER` | COMMAND panels | `PARAMETER <Parameter> <Value>` |
 | `SCRIPT` | COMMAND panels | `SCRIPT <TARGET/procedures/file.rb>` |
@@ -207,6 +207,24 @@ Any number of `ITEM`s. Each row shows a status symbol, the name, a limits bar
 
 - **Sizes:** rows are 36px. Height `ceil((36 × items + 68) / 56)` fits every
   row: 4 items → 4, 7 items → 6, 10 items → 8. Taller lists scroll.
+
+### BATTERY, GAMEPAD and other ontologies: one target
+Panels for targets that implement an ontology, with one `TARGET` (a target or
+a role) and no items or settings. `BATTERY` shows the charge, voltage, current
+and charging state. `GAMEPAD` shows the sticks, triggers and buttons, about 10
+times a second. Other installed ontologies have a panel named after them that
+lists their items, such as `IMU`.
+
+- Prefer these over separate STAT and VALUES panels when the target implements
+  the ontology. `get_ontology_instances` lists what each target implements.
+- **Sizes:** BATTERY is 3×3, down to 1×2. GAMEPAD is 5×7 or larger, down to
+  2×4. Others are 4×4 by default.
+
+```
+PANEL GAMEPAD 0 0 6 8
+  TARGET $PAD
+END
+```
 
 ### LIMITS: what is out of limits
 `TARGET` lines pick the targets; leave them out for all targets. Each row

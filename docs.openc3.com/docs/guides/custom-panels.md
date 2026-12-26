@@ -10,7 +10,7 @@ sidebar_custom_props:
 Dashboards are built from panels: Stat, Gauge, Graph, Values, Limits, Command, Screen and so on. A plugin can add its own panel types. They show up in the panel type picker under **Plugins**, get the same panel dialog, polling, limits status, playback and edit mode as the built-in panels, and are saved in dashboard files like any other panel:
 
 ```
-PANEL BATTERY 0 0 3 3 "Main Bus"
+PANEL THERMAL 0 0 3 3 "Main Bus Temperature"
   ITEM INST HEALTH_STATUS TEMP1
   SETTING DECIMALS 2
 END
@@ -23,47 +23,47 @@ Panels are written in Vue.js 3 using the Composition API. Use the [Panel Generat
 In the root directory of an existing plugin (or one made with the [Plugin Generator](/docs/getting-started/generators#plugin-generator)), run the panel generator with a CapitalCase name ending in `Panel`:
 
 ```bash
-openc3-cosmos-gse % openc3.sh cli generate panel BatteryPanel
-Panel BatteryPanel successfully generated!
-Use it in a dashboard as PANEL BATTERY. Be sure BATTERY does not overlap a built-in panel type: https://docs.openc3.com/docs/guides/custom-panels
+openc3-cosmos-gse % openc3.sh cli generate panel ThermalPanel
+Panel ThermalPanel successfully generated!
+Use it in a dashboard as PANEL THERMAL. Be sure THERMAL does not overlap a built-in panel type: https://docs.openc3.com/docs/guides/custom-panels
 ```
 
-The panel type is the name without `Panel`, uppercased: `BatteryPanel` is `PANEL BATTERY`. This creates:
+The panel type is the name without `Panel`, uppercased: `ThermalPanel` is `PANEL THERMAL`. This creates:
 
 ```
 openc3-cosmos-gse/
 ├── package.json                  # pnpm build script and dependencies
 ├── pnpm-workspace.yaml
 ├── Rakefile                      # rake build runs pnpm build, then gem build
-├── plugin.txt                    # PANEL BATTERY was appended
-├── vite-BatteryPanel.config.js   # builds tools/panels/BATTERY/BATTERY.js
+├── plugin.txt                    # PANEL THERMAL was appended
+├── vite-ThermalPanel.config.js   # builds tools/panels/THERMAL/THERMAL.js
 └── src/
     ├── panelSdk.js               # holds the panel SDK, shared by all panels
-    ├── BatteryPanel.js           # the panel type definition (entry point)
-    └── BatteryPanel.vue          # the panel component
+    ├── ThermalPanel.js           # the panel type definition (entry point)
+    └── ThermalPanel.vue          # the panel component
 ```
 
 Run the generator again for more panels in the same plugin. Each one gets its own `.js`, `.vue` and vite config, and its build is appended to the `build` script in `package.json`.
 
 :::warning[Built-in panel types]
-A panel type can't reuse a built-in name (`STAT`, `GAUGE`, `STATE`, `VALUES`, `GRAPH`, `LIMITS`, `COMMAND`, `SCREEN`) or another plugin's. Dashboards reports the clash and skips the panel.
+A panel type can't reuse a built-in name (`STAT`, `GAUGE`, `STATE`, `VALUES`, `GRAPH`, `LIMITS`, `COMMAND`, `SCREEN`) or another plugin's. The panels which ship with COSMOS for its [standard ontologies](../configuration/ontology.md), `BATTERY` and `GAMEPAD`, also have names to avoid. If a plugin of yours already had a panel by one of these names before you upgraded COSMOS, yours is used instead.
 :::
 
 ## Step 2: How a Panel Is Loaded
 
-The `PANEL BATTERY` line in `plugin.txt` installs `tools/panels/BATTERY/BATTERY.js` from the plugin gem. When Dashboards opens, it loads every installed panel before parsing any dashboard. Each panel's file is an ES module whose default export is a function. Dashboards calls it with the **panel SDK** and registers the panel type it returns. That's the generated `src/BatteryPanel.js`:
+The `PANEL THERMAL` line in `plugin.txt` installs `tools/panels/THERMAL/THERMAL.js` from the plugin gem. When Dashboards opens, it loads every installed panel before parsing any dashboard. Each panel's file is an ES module whose default export is a function. Dashboards calls it with the **panel SDK** and registers the panel type it returns. That's the generated `src/ThermalPanel.js`:
 
 ```js
 import { setSdk } from "./panelSdk";
-import BatteryPanel from "./BatteryPanel.vue";
+import ThermalPanel from "./ThermalPanel.vue";
 
 export default (sdk) => {
   setSdk(sdk);
   return {
-    label: "Battery",
+    label: "Thermal",
     description: "One telemetry value with its limits status",
     icon: "mdi-puzzle-outline",
-    component: BatteryPanel,
+    component: ThermalPanel,
     content: "items",
     maxItems: 1,
     defaults: { w: 3, h: 3 },
@@ -89,20 +89,21 @@ If a dashboard uses a panel type whose plugin isn't installed, the panel shows a
 
 Everything about a panel type except its body is in the definition the entry function returns. These are the same fields the built-in panels use:
 
-| Field                          | Description                                                                                                                                                                          |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `component`                    | **Required.** The Vue component that draws the panel body. It gets the panel as its `panel` prop.                                                                                    |
-| `label`, `description`, `icon` | Shown in the panel type picker. `icon` is any [Material Design Icon](https://pictogrammers.com/library/mdi/) name, e.g. `mdi-battery`. Defaults to the type name and a puzzle piece. |
-| `content`                      | What the top of the panel dialog edits: `'items'` (telemetry items, the default), `'targets'` (like Limits), `'command'` (like Command) or `'screen'` (like Screen).                 |
-| `maxItems`                     | Most `ITEM` lines allowed. `null` for no limit (the default), `0` for none.                                                                                                          |
-| `options`                      | The panel's `SETTING`s. See [Step 4](#step-4-add-settings).                                                                                                                          |
-| `itemOptions`                  | `ITEM_SETTING`s each item understands, same format as `options` (e.g. a line `COLOR`).                                                                                               |
-| `keywords`                     | Keywords allowed inside `PANEL ... END`. Defaults to `['ITEM', 'ITEM_SETTING', 'SETTING']`.                                                                                          |
-| `defaults`                     | `{ w, h }` size for a new panel, in grid cells. Defaults to 4 x 4.                                                                                                                   |
-| `minSize`                      | `{ w, h }` smallest size, when the panel needs more than 2 x 2.                                                                                                                      |
-| `validate`                     | `(panel) => message` when the panel is incomplete, else `null`. Panels with `ITEM` already need one item.                                                                            |
-| `title`, `subtitle`            | `(panel) => string` for the panel header. The title defaults to the panel's title, then its single item's name.                                                                      |
-| `beforeSave`                   | `async (panel) => void`, run when the panel dialog saves. Throw to keep the dialog open with the error shown.                                                                        |
+| Field                          | Description                                                                                                                                                                              |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `component`                    | **Required.** The Vue component that draws the panel body. It gets the panel as its `panel` prop.                                                                                        |
+| `label`, `description`, `icon` | Shown in the panel type picker. `icon` is any [Material Design Icon](https://pictogrammers.com/library/mdi/) name, e.g. `mdi-thermometer`. Defaults to the type name and a puzzle piece. |
+| `content`                      | What the top of the panel dialog edits: `'items'` (telemetry items, the default), `'targets'` (like Limits), `'command'` (like Command) or `'screen'` (like Screen).                     |
+| `maxItems`                     | Most `ITEM` lines allowed. `null` for no limit (the default), `0` for none.                                                                                                              |
+| `ontology`                     | Name and version of an ontology, e.g. `'GAMEPAD 1'`. The panel then shows any target that implements it. See [Panels for an Ontology](#panels-for-an-ontology).                          |
+| `options`                      | The panel's `SETTING`s. See [Step 4](#step-4-add-settings).                                                                                                                              |
+| `itemOptions`                  | `ITEM_SETTING`s each item understands, same format as `options` (e.g. a line `COLOR`).                                                                                                   |
+| `keywords`                     | Keywords allowed inside `PANEL ... END`. Defaults to `['ITEM', 'ITEM_SETTING', 'SETTING']`.                                                                                              |
+| `defaults`                     | `{ w, h }` size for a new panel, in grid cells. Defaults to 4 x 4.                                                                                                                       |
+| `minSize`                      | `{ w, h }` smallest size, when the panel needs more than 2 x 2.                                                                                                                          |
+| `validate`                     | `(panel) => message` when the panel is incomplete, else `null`. Panels with `ITEM` already need one item.                                                                                |
+| `title`, `subtitle`            | `(panel) => string` for the panel header. The title defaults to the panel's title, then its single item's name.                                                                          |
+| `beforeSave`                   | `async (panel) => void`, run when the panel dialog saves. Throw to keep the dialog open with the error shown.                                                                            |
 
 ## Step 4: Add Settings
 
@@ -122,12 +123,12 @@ options: [
     ],
   },
   {
-    name: 'CAPACITY',
+    name: 'FULL_SCALE',
     type: 'number',
-    label: 'Capacity',
+    label: 'Full scale',
     default: 100,
     min: 1,
-    unit: 'Ah',
+    unit: 'C',
     // Only shown for the bar style
     when: (get) => get('STYLE') === 'BAR',
   },
@@ -137,7 +138,7 @@ options: [
 | Type      | Value                                  | In the dashboard file                     |
 | --------- | -------------------------------------- | ----------------------------------------- |
 | `boolean` | `true` / `false`                       | `SETTING SHOW_UNITS FALSE`                |
-| `number`  | number, or `null`                      | `SETTING CAPACITY 40`                     |
+| `number`  | number, or `null`                      | `SETTING FULL_SCALE 40`                   |
 | `select`  | one of `items`' values                 | `SETTING STYLE RING`                      |
 | `text`    | string                                 | `SETTING NOTE "Main bus"`                 |
 | `color`   | `'#rrggbb'`                            | `SETTING COLOR "#938bdb"`                 |
@@ -147,7 +148,7 @@ Optional fields: `help` (caption under the control), `when` (`(get, panel) => bo
 
 ## Step 5: Write the Component
 
-The generated `src/BatteryPanel.vue` shows one value with its limits status:
+The generated `src/ThermalPanel.vue` shows one value with its limits status:
 
 ```html
 <template>
@@ -201,16 +202,18 @@ Call one of these at the top of `<script setup>`. They poll the right items, rep
 
 **`sdk.useTlmPanel(props, options?)`** is for panels that show their `ITEM`s. It returns everything `usePanel` does, plus:
 
-| Name                 | Description                                                                                                                                                                              |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `itemStates`         | One entry per item: `item`, `label`, `path`, `text` (formatted), `number` (or `null`), `units`, `level` (`'normal'`, `'caution'`, `'critical'`, ...), `stale`, `changedAt` and `limits`. |
-| `first`              | `itemStates[0]`, for single value panels.                                                                                                                                                |
-| `packetTime`         | Received time of the first item's packet, when the type declares a boolean `PACKET_TIME` option and it's on.                                                                             |
-| `showDetails(item?)` | Opens the item details sheet (default: the first item), where the dashboard offers it.                                                                                                   |
+| Name                 | Description                                                                                                                                                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `itemStates`         | One entry per item: `item`, `label`, `path`, `text` (formatted), `value` (as received, e.g. a state's name), `number` (or `null`), `units`, `level` (`'normal'`, `'caution'`, `'critical'`, ...), `stale`, `changedAt` and `limits`. |
+| `first`              | `itemStates[0]`, for single value panels.                                                                                                                                                                                            |
+| `packetTime`         | Received time of the first item's packet, when the type declares a boolean `PACKET_TIME` option and it's on.                                                                                                                         |
+| `showDetails(item?)` | Opens the item details sheet (default: the first item), where the dashboard offers it.                                                                                                                                               |
 
-Options: `extraPollKeys: () => keys` to poll more than the items, and `panelLevel: () => level` to report a status other than the worst item's.
+Options: `extraPollKeys: () => keys` to poll more than the items, `panelLevel: () => level` to report a status other than the worst item's, and `live: true` (see `usePanel`).
 
-**`sdk.usePanel(props, options?)`** is the base for every panel. Options: `pollKeys: () => keys` (build keys with `sdk.itemKey(item, sdk.pollType(item))`) and `panelLevel: () => level` (e.g. `worstOf(keys)`). These getters are first read when the panel mounts, so they can use computeds declared after the call. It returns:
+**`sdk.useOntologyPanel(props, options?)`** is for [panels for an ontology](#panels-for-an-ontology). It takes the same options as `useTlmPanel` and returns the same things, plus `target`, `item` and `has`.
+
+**`sdk.usePanel(props, options?)`** is the base for every panel. Options: `pollKeys: () => keys` (build keys with `sdk.itemKey(item, sdk.pollType(item))`), `panelLevel: () => level` (e.g. `worstOf(keys)`) and `live: true`, which gets the values about 10 times a second instead of once a polling period. Only use it for something that has to follow a hand, such as a gamepad's sticks, because each open dashboard sends that many requests. The getters are first read when the panel mounts, so they can use computeds declared after the call. It returns:
 
 | Name                         | Description                                                                                                                         |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -225,6 +228,59 @@ Options: `extraPollKeys: () => keys` to poll more than the items, and `panelLeve
 | `openDetails`                | The details sheet opener, or `null` where details aren't offered.                                                                   |
 
 **`sdk.useTlmSeries(props, base, options?)`** adds history over the dashboard's time range (the header's time picker), backfilled when the dashboard opens and streamed live, like the Graph and Stat panels. Pass what `usePanel` or `useTlmPanel` returned as `base`. It returns `series` (`[times in seconds, then one array of values per item]`, oldest first, updated in place), `latest`, `now`, `duration`, `hover` and `setHover(time)` for the hover shared across the dashboard's graphs. Options: `seriesItems: () => items` (default: the panel's items), `seriesUpdated()` (about once a second) and `seriesReset()` (when the series start over).
+
+### Panels for an ontology
+
+An [ontology](../configuration/ontology.md) is a standard set of telemetry that any target can implement. A panel for one works with every target which does, and people choose the target instead of items:
+
+```
+PANEL COMPASS 0 0 3 4
+  TARGET ROVER1
+END
+```
+
+The target can also be a [role](../tools/dashboards.md#roles) such as `$NAV`, which lets each person choose the target when they view the dashboard. Set `ontology` in the panel type instead of `content`, `keywords` and `maxItems`, and the panel dialog lists the targets and roles:
+
+```js
+export default (sdk) => {
+  setSdk(sdk);
+  return {
+    label: "Compass",
+    icon: "mdi-compass-outline",
+    component: CompassPanel,
+    ontology: "COMPASS 1",
+  };
+};
+```
+
+The version is the oldest one with what the panel uses. `1` accepts any 1.x. Before version 1.0 the minor version must match, so write `0.1`.
+
+The component calls `sdk.useOntologyPanel(props)` and uses the ontology's packet and item names, whatever the target calls its own:
+
+```html
+<script setup>
+  import { computed } from "vue";
+  import { sdk } from "./panelSdk";
+
+  const props = defineProps({
+    panel: { type: Object, required: true },
+  });
+
+  const { item, has } = sdk.useOntologyPanel(props);
+
+  const heading = computed(() => item("STATUS", "HEADING").number);
+  // Optional in the ontology, so not every target has it
+  const showsPitch = computed(() => has("STATUS", "PITCH"));
+</script>
+```
+
+| Name                 | Description                                                                                                                                                       |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `target`             | Name of the target shown.                                                                                                                                         |
+| `item(packet, item)` | The item's entry in `itemStates`, or `null` if the target doesn't have it. Its `level` is the limits state of the target's own item. Call it inside a `computed`. |
+| `has(packet, item)`  | Whether the target has an optional item. `has(packet)` is whether it has the packet.                                                                              |
+
+An ontology without a panel of its own gets one named after it, such as `PANEL IMU`, with a bar for each item that has a range, a lamp for each one that is on or off, and the value for the rest. To replace it, name your panel after the ontology. The exception is an ontology with the name of a built-in panel type, which gets none.
 
 ### Other SDK helpers
 

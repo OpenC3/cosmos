@@ -135,6 +135,25 @@ Decided while building it:
   without a controller can try them.
 - Change the `BATTERY` example in the custom panel guide, which would now clash.
 
+Decided while building it:
+
+- A panel definition has `ontology: 'GAMEPAD 1'`. The resolver gives the shown copy
+  the target's ontology items as its `items`, so polling, limits and off-screen status
+  work as they do for other panels.
+- "Live" is a second poll of only the live keys, every 0.1 s, rather than streaming.
+  Its cost is bounded, and staleness, limits and playback work the same way. Only
+  `GAMEPAD` uses it.
+- Every installed ontology without a panel by its name gets a generated one, with the
+  same type name (`PANEL IMU`). It also stands in for a panel which fails to load.
+  Ontologies with required commands are left out of the type picker until design phase
+  2.
+- `BATTERY` takes its colors from the target's own limits only. It has no thresholds
+  of its own.
+- A user's panel wins over a standard one with the same name. Otherwise a plugin with
+  a `BATTERY` panel, the example in the 7.x guide, would stop COSMOS from starting.
+- INST and INST2 both implement `BATTERY` and `GAMEPAD`, in Ruby and Python, so one
+  dashboard can switch between them.
+
 ## Checks for every PR
 
 - YAML in `openc3/data/config` for new keywords, and `scripting-api.md` for new API
@@ -142,7 +161,7 @@ Decided while building it:
 - Release notes. Reserved names (`$` targets, the `BATTERY` and `GAMEPAD` panel
   types) can affect existing plugins.
 - **Enterprise:** its `init.sh` has its own list of plugins to load, so it needs
-  `openc3-cosmos-ontologies` too. Its MCP server lists the API methods it exposes, so
+  `openc3-cosmos-ontologies` too, before the demo plugin, which implements two of them. Its MCP server lists the API methods it exposes, so
   each new method has to be added there.
 
 ## Risks
@@ -150,7 +169,7 @@ Decided while building it:
 | Risk | Plan |
 | --- | --- |
 | Each mapped packet adds decom, CVT and TSDB work, and controllers report quickly | Measure with a real DualSense in PR 2 before merging |
-| Stick movement looks laggy, since interface and decom writes batch every 100 ms by default | Measure in PR 5. The intervals can already be lowered per target |
+| Stick movement looks laggy, since interface and decom writes batch every 100 ms by default | Measured in PR 5: 156 ms (median) and 261 ms (95%) until a poll has the movement, without the API request and drawing. 92 ms and 144 ms with 20 ms batches, which can be set per target |
 | A generated name matches a native packet | Rejected at install |
 | `cli validate` can't look up an ontology | Report it as a warning, not a failure |
 

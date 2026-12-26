@@ -272,26 +272,26 @@ openc3-cosmos-gse % openc3.sh cli generate panel
 Usage: cli generate panel NAME
 ...
 
-openc3-cosmos-gse % openc3.sh cli generate panel BatteryPanel
-Panel BatteryPanel successfully generated!
-Use it in a dashboard as PANEL BATTERY. Be sure BATTERY does not overlap a built-in panel type: https://docs.openc3.com/docs/guides/custom-panels
+openc3-cosmos-gse % openc3.sh cli generate panel ThermalPanel
+Panel ThermalPanel successfully generated!
+Use it in a dashboard as PANEL THERMAL. Be sure THERMAL does not overlap a built-in panel type: https://docs.openc3.com/docs/guides/custom-panels
 ```
 
 This creates the following files and directories:
 
 | Name                        | Description                                                                                                                                         |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| src/BatteryPanel.js         | The panel type definition: label, icon, size, what the panel dialog edits and the panel's settings. Dashboards calls it with the panel SDK.         |
-| src/BatteryPanel.vue        | Fully functional panel which displays one telemetry value with its limits status, using the Composition API and the panel SDK's `useTlmPanel`.      |
+| src/ThermalPanel.js         | The panel type definition: label, icon, size, what the panel dialog edits and the panel's settings. Dashboards calls it with the panel SDK.         |
+| src/ThermalPanel.vue        | Fully functional panel which displays one telemetry value with its limits status, using the Composition API and the panel SDK's `useTlmPanel`.      |
 | src/panelSdk.js             | Holds the panel SDK for the plugin's panel components. Shared by every panel in the plugin and only created by the first one.                       |
-| vite-BatteryPanel.config.js | Builds the panel into tools/panels/BATTERY/BATTERY.js.                                                                                              |
+| vite-ThermalPanel.config.js | Builds the panel into tools/panels/THERMAL/THERMAL.js.                                                                                              |
 | package.json                | Build script and dependencies. When the plugin already has one, the panel's build is added to its `build` script instead.                           |
 | Rakefile                    | Runs the pnpm build before building the gem. Not changed when the plugin already has a package.json.                                                |
 
 It also updates the plugin.txt file to add the new panel:
 
 ```cosmos
-PANEL BATTERY
+PANEL THERMAL
 ```
 
 ## Tool Generator

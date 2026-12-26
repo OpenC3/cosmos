@@ -4,6 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "true"
+    "lint": "eslint src",
+    "build": "vite build -c vite-BatteryPanel.config.js && vite build -c vite-GamepadPanel.config.js"
+  },
+  "dependencies": {
+    "@openc3/js-common": "workspace:*"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.1.1",
+    "prettier": "3.10.3",
+    "sass": "1.109.0",
+    "vite": "8.4.4",
+    "vite-plugin-style-inject": "0.0.1",
+    "vue": "3.5.47"
   }
 }

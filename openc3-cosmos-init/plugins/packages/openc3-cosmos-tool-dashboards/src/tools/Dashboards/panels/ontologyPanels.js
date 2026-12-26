@@ -1,0 +1,98 @@
+/*
+# Copyright 2026 OpenC3, Inc.
+# All Rights Reserved.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE.md for more details.
+#
+# This file may also be used under the terms of a commercial license
+# if purchased from OpenC3, Inc.
+*/
+
+import OntologyPanel from './OntologyPanel.vue'
+import { PANEL_TYPES, registerPanelType } from './registry'
+
+// The version to ask for so that every compatible version is accepted, whichever
+// one is installed now: 1 for 1.2, and 0.1 for 0.1.3 since any 0.x can differ
+export function compatibleVersion(version) {
+  const [major, minor = '0'] = version.split('.')
+  return major === '0' ? `0.${minor}` : major
+}
+
+// Whether no target can implement the ontology yet, because targets can't map
+// commands
+function needsCommands({ commands }) {
+  return Object.values(commands ?? {}).some((command) => !command.optional)
+}
+
+// Adds a panel type for each installed ontology ({ name: definition } from
+// get_ontologies) which has none by that name, made from its definition. Call it
+// after registering the plugins' own panels, which are better.
+export function registerOntologyPanels(definitions) {
+  const names = Object.keys(definitions).sort((a, b) => a.localeCompare(b))
+  for (const name of names) {
+    // Also an ontology named like a built-in type, which then has no panel
+    if (PANEL_TYPES[name]) continue
+    const definition = definitions[name]
+    registerPanelType(name, {
+      description: definition.description,
+      icon: 'mdi-view-list-outline',
+      component: OntologyPanel,
+      ontology: `${name} ${compatibleVersion(definition.version)}`,
+      definition,
+      virtual: true,
+      hidden: needsCommands(definition),
+    })
+  }
+}
+
+// What OntologyPanel draws, from the ontology's definition and what the target has
+// of it. Returns a section per packet: { name, rows, indicators } where indicators
+// are the items which are just on or off. Each entry is { name, description,
+// packetName, range, onState }.
+export function ontologySections(definition, has) {
+  return Object.values(definition.telemetry)
+    .filter((packet) => has(packet.packet_name))
+    .map((packet) => {
+      const entries = packet.items
+        .filter((item) => has(packet.packet_name, item.name))
+        .map((item) => ({
+          name: item.name,
+          description: item.description,
+          packetName: packet.packet_name,
+          range: itemRange(item),
+          onState: onState(item),
+        }))
+      return {
+        name: packet.packet_name,
+        rows: entries.filter((entry) => !entry.onState),
+        indicators: entries.filter((entry) => entry.onState),
+      }
+    })
+}
+
+function itemRange({ minimum, maximum }) {
+  return typeof minimum === 'number' && typeof maximum === 'number'
+    ? { min: minimum, max: maximum }
+    : null
+}
+
+// The state which means on, for an item whose two states are 0 and something else
+function onState({ states }) {
+  const entries = Object.entries(states ?? {})
+  if (entries.length !== 2) return null
+  const on = entries.filter(([, state]) => state.value !== 0)
+  return on.length === 1 ? on[0][0] : null
+}
+
+// The filled part of a range's bar in percent, from zero (or the end of the range
+// nearest to it) to the value
+export function rangeFill({ min, max }, value) {
+  if (value === null) return null
+  const percent = (number) =>
+    ((Math.min(max, Math.max(min, number)) - min) / (max - min)) * 100
+  const [from, to] = [percent(0), percent(value)].sort((a, b) => a - b)
+  return { left: from, width: to - from }
+}

@@ -95,4 +95,74 @@ describe('TlmPoller', () => {
     await settle(300)
     expect(calls()).toBe(2)
   })
+
+  describe('live keys', () => {
+    const polled = (key) =>
+      poller.api.get_tlm_values.mock.calls.filter(([keys]) =>
+        keys.includes(key),
+      ).length
+
+    beforeEach(async () => {
+      poller.register(['SLOW'])
+      poller.register(['STICK'], { live: true })
+      poller.start(1)
+      await settle(1000)
+      poller.api.get_tlm_values.mockClear()
+    })
+
+    it('polls them faster than the rest, and in one poll only', async () => {
+      await settle(2000)
+      expect(polled('STICK')).toBeGreaterThanOrEqual(19)
+      expect(polled('SLOW')).toBe(2)
+      const together = poller.api.get_tlm_values.mock.calls.some(
+        ([keys]) => keys.includes('STICK') && keys.includes('SLOW'),
+      )
+      expect(together).toBe(false)
+    })
+
+    it('stops when the panel goes away, but not for others with the key', async () => {
+      poller.register(['STICK'])
+      poller.unregister(['STICK'], { live: true })
+      await settle(2000)
+      expect(polled('STICK')).toBe(2)
+      expect(poller.values.STICK).toBeDefined()
+    })
+
+    it('moves along with the keys', async () => {
+      poller.replace(['STICK'], ['STICK2'], { live: true })
+      await settle(2000)
+      expect(poller.values.STICK).toBeUndefined()
+      expect(polled('STICK')).toBe(0)
+      expect(polled('STICK2')).toBeGreaterThanOrEqual(8)
+    })
+
+    it('leaves it to the regular poll until a failure is over', async () => {
+      poller.api.get_tlm_values.mockRejectedValueOnce(new Error('down'))
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      await settle(200)
+      expect(polled('STICK')).toBe(1)
+      await settle(2000)
+      expect(polled('STICK')).toBeGreaterThanOrEqual(9)
+    })
+
+    it("doesn't run in playback or while stopped", async () => {
+      poller.setPlaybackTime(new Date(0))
+      await settle(1000)
+      expect(polled('STICK')).toBe(1)
+      poller.setPlaybackTime(null)
+      await settle(1000)
+      expect(polled('STICK')).toBeGreaterThanOrEqual(8)
+      poller.stop()
+      poller.api.get_tlm_values.mockClear()
+      await settle(1000)
+      expect(calls()).toBe(0)
+    })
+
+    it('still ticks for panels which sample, when every key is live', async () => {
+      poller.unregister(['SLOW'])
+      const { tick } = poller.clock
+      await settle(3000)
+      expect(poller.clock.tick).toBe(tick + 3)
+    })
+  })
 })

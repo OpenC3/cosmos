@@ -128,6 +128,45 @@ export function resolvePacketName(
   return [instance.target_name, packets[packetName].packet_name]
 }
 
+/**
+ * What a target implements of an ontology, its entry from `instances`. The name can
+ * be a real target's or a role's. `instances` is null until they're known.
+ */
+export function resolveInstance(
+  targetName,
+  { ontology, version },
+  roles,
+  instances,
+) {
+  const needed = `${ontology} ${version}`
+  if (isRole(targetName)) {
+    const role = assignedRole(targetName, roles)
+    const { instance } = role
+    if (
+      role.ontology !== ontology ||
+      !ontologyVersionCompatible(instance.version, version)
+    ) {
+      throw new RoleError(
+        `${targetName} is ${role.ontology} ${instance.version}, not ${needed}`,
+        { role: roleName(targetName) },
+      )
+    }
+    return instance
+  }
+  if (!instances) {
+    throw new RoleError(`Waiting to find out which targets implement ${needed}`)
+  }
+  const instance = conformingInstances(instances, { ontology, version }).find(
+    (each) => each.target_name === targetName,
+  )
+  if (!instance) {
+    throw new RoleError(
+      `${targetName} isn't installed or doesn't implement ${needed}`,
+    )
+  }
+  return instance
+}
+
 /** The target's own [packet name, item name]s which the role's items are read from */
 export function roleNativeItems(targetName, roles) {
   const { instance } = assignedRole(targetName, roles)

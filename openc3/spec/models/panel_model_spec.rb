@@ -57,6 +57,34 @@ module OpenC3
       end
     end
 
+    describe "create" do
+      let(:default_plugin) { 'openc3-cosmos-ontologies-8.0.0.gem__20260101000000' }
+
+      it "names the plugin which already has the panel" do
+        PanelModel.new(name: 'BATTERY', plugin: default_plugin, scope: 'DEFAULT').create
+        model = PanelModel.new(name: 'BATTERY', plugin: 'mine-1.0.0.gem__1', scope: 'DEFAULT')
+        expect { model.create }.to raise_error("PANEL BATTERY is already installed by plugin #{default_plugin}")
+      end
+
+      it "keeps a user's panel over one which ships with COSMOS" do
+        PanelModel.new(name: 'BATTERY', plugin: 'mine-1.0.0.gem__1', scope: 'DEFAULT').create
+        model = PanelModel.new(name: 'BATTERY', plugin: default_plugin, scope: 'DEFAULT')
+        expect(Logger).to receive(:warn).with(/PANEL BATTERY is already installed by plugin mine-1.0.0.gem__1/, scope: 'DEFAULT')
+        model.create
+
+        Dir.mktmpdir do |gem_path|
+          dir = File.join(gem_path, 'tools', 'panels', 'BATTERY')
+          FileUtils.mkdir_p(dir)
+          File.write(File.join(dir, 'BATTERY.js'), 'export default {}')
+          File.write(File.join(dir, 'openc3-runtime.json'), '{ "runtime": "vue3-vuetify3-v1" }')
+          expect(Bucket).not_to receive(:getClient)
+          model.deploy(gem_path, {})
+        end
+        expect(PanelModel.get(name: 'BATTERY', scope: 'DEFAULT')['plugin']).to eql 'mine-1.0.0.gem__1'
+        expect(PanelModel.find_all_by_plugin(plugin: default_plugin, scope: 'DEFAULT')).to be_empty
+      end
+    end
+
     describe "deploy / undeploy" do
       before(:each) do
         @gem_path = Dir.mktmpdir

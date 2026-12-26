@@ -163,6 +163,7 @@
           :editing="editing"
           :can-save="canSaveRoles"
           @choose="(target) => chooseRole(role.name, target)"
+          @remove="removeRole(role.name)"
           @save-default="saveRole(role.name)"
         />
       </template>
@@ -258,7 +259,7 @@
     </v-alert>
 
     <v-alert
-      v-if="current && roles.length && rolesError"
+      v-if="current && rolesError && needsInstances(model)"
       type="error"
       variant="tonal"
       density="compact"
@@ -416,6 +417,7 @@
         :panels="model.panels"
         :columns="columns"
         :roles="assignments"
+        :instances="instances"
       />
       <div
         v-if="!model.panels.length"
@@ -438,6 +440,7 @@
         :panels="model.panels"
         :columns="columns"
         :roles="assignments"
+        :instances="instances"
         editing
         @configure="configurePanel"
         @layout="moveOrResize"
@@ -577,6 +580,7 @@ import { usePlayback } from './composables/usePlayback'
 import { cloneData } from './composables/clone'
 import { loadPanelPlugins } from './composables/panelPlugins'
 import { PANEL_TYPES, defaultPanelType } from './panels/registry'
+import { needsInstances } from './panels/panelRoles'
 import { TlmPoller } from './composables/tlmPoller'
 import { ItemInfo } from './composables/itemInfo'
 import {
@@ -710,7 +714,7 @@ const {
   startEditing,
   // Each time, as targets come and go with plugins
   prepare: async (opened) => {
-    if (opened.roles.length) await loadInstances()
+    if (needsInstances(opened)) await loadInstances()
   },
   firstValues: () => poller.nextPoll(),
 })
@@ -719,6 +723,7 @@ const {
   unassigned,
   assignments,
   choose: chooseRole,
+  remove: removeRole,
   saveAsDefault: saveRole,
 } = useDashboardRoles({
   model,
@@ -827,12 +832,13 @@ const healthBanner = computed(() => {
   if (waiting) return null
   // Just opened: the panels haven't reported yet. Hold the banner's place
   // (neutral, not the last dashboard's status) so the grid doesn't jump
-  // when they do.
-  if (showsStatus.value) {
+  // when they do. Once there are values, none of the items has limits.
+  if (showsStatus.value && !hasValues.value) {
     return { label: 'Waiting for telemetry', detail: null, worst: null }
   }
   return null
 })
+const hasValues = computed(() => Object.keys(poller.values).length > 0)
 // Panels that report a status: ones with items, limits or a screen
 const showsStatus = computed(() =>
   model.value.panels.some(
@@ -921,6 +927,12 @@ provide(
   computed(() => model.value.roles),
 )
 provide('roleAssignments', assignments)
+// Which targets implement which ontologies, for choosing a panel's target
+provide('ontologyInstances', {
+  instances,
+  loadError: rolesError,
+  load: loadInstances,
+})
 
 // Leaving with unsaved edits asks first; resolving false cancels
 onBeforeRouteLeave(() => confirmDiscard())
@@ -1163,7 +1175,9 @@ function configurePanel(panel) {
   panelDialogOpens.value++
   panelDialog.value = true
 }
-function savePanel(draft) {
+// role is one to add with the panel, or null. Undo takes away both.
+function savePanel(draft, role) {
+  if (role) model.value.roles = [...model.value.roles, role]
   const panels = model.value.panels
   const index = panels.findIndex((p) => p.uid === draft.uid)
   if (index === -1) {
