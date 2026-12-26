@@ -63,6 +63,16 @@ test('allows typos when nothing matches as typed', () => {
   assert.deepEqual(search('tmep mega'), ['TEMP1_MEGA', 'TEMP1MEAN'])
 })
 
+test('allows no typos when asked not to', () => {
+  const exact = (query) =>
+    tokenizedSearch(rows, query, 'name', { typos: false }).map(
+      (row) => row.name,
+    )
+  assert.deepEqual(exact('grnd1status'), [])
+  assert.deepEqual(exact('tmep mega'), [])
+  assert.deepEqual(exact('temp1m'), ['TEMP1MAX', 'TEMP1MIN', 'TEMP1MEAN'])
+})
+
 test('ranks earlier matches first and keeps the order otherwise', () => {
   assert.deepEqual(search('mi'), ['TEMP1MIN', 'TEMP1_MICRO'])
 })

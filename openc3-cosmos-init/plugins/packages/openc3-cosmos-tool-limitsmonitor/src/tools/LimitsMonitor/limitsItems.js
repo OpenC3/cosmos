@@ -36,6 +36,17 @@ export function overallState(items, ignored) {
   return overall
 }
 
+// How many rows that aren't ignored are RED and how many are YELLOW
+export function limitsCounts(items, ignored) {
+  const counts = { red: 0, yellow: 0 }
+  for (const item of items) {
+    if (isIgnored(ignored, item.key)) continue
+    if (item.limitsState?.includes('RED')) counts.red += 1
+    else if (item.limitsState?.includes('YELLOW')) counts.yellow += 1
+  }
+  return counts
+}
+
 // Merges a reload after missed limits events (get_out_of_limits items) into
 // the rows. Rows stay until the operator hides them, so a row whose item is
 // back in limits is kept and shown GREEN, and a row keeps the time it was
