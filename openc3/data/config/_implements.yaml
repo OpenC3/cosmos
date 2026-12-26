@@ -1,0 +1,76 @@
+---
+IMPLEMENTS:
+  summary: Declares that the target implements an ontology
+  description: Everything the ontology requires must be mapped, and COSMOS checks the mappings
+    when the plugin is installed. See [Implementing an Ontology](/docs/configuration/ontology#implementing-an-ontology)
+    for more information. The keywords below it can be in target.txt or under TARGET in plugin.txt, but
+    a target can only implement each ontology once.
+  since: _Coming Soon_
+  parameters:
+    - name: Ontology Name
+      required: true
+      description: Name of an ontology installed by this plugin or another one
+      values: .+
+    - name: Version
+      required: true
+      description: Version of the ontology the mappings were written for, e.g. 1 or 1.2.
+        A later minor version also works. Before version 1.0, the minor version must be the same.
+      values: \d+(\.\d+){0,2}
+  example: |
+    IMPLEMENTS GAMEPAD 1
+      MAP_TLM STATE JOYSTICK
+        MAP_ITEM LEFT_X AXIS_0
+          POLY_READ_CONVERSION -1.0 0.0078431373
+        MAP_ITEM BUTTON_BOTTOM BUTTON_CROSS
+  modifiers:
+    MAP_TLM:
+      summary: Fills in a telemetry packet of the ontology from one of the target's own packets
+      description: COSMOS adds a packet to the target named after the ontology and its packet,
+        such as GAMEPAD_STATE. Repeat MAP_TLM to combine items from several packets, or if the target
+        can send the same information in more than one. See [Using Several Packets](/docs/configuration/ontology#using-several-packets).
+      since: _Coming Soon_
+      parameters:
+        - name: Ontology Packet Name
+          required: true
+          description: Name of the telemetry packet in the ontology
+          values: .+
+        - name: Packet Name
+          required: true
+          description: Name of the target's telemetry packet
+          values: .+
+      modifiers:
+        MAP_ITEM:
+          summary: Fills in an item from one of the target's own items
+          description: The item gets the converted value, or the raw value if the target's item has
+            states, because state names differ between targets. Add a conversion below it if
+            the units, range or state values don't match the ontology.
+          since: _Coming Soon_
+          parameters:
+            - name: Ontology Item Name
+              required: true
+              description: Name of the item in the ontology packet
+              values: .+
+            - name: Item Name
+              required: true
+              description: Name of the target's item
+              values: .+
+          modifiers:
+            READ_CONVERSION:
+              summary: Applies a conversion class to the target's value
+              description: See [Conversions](/docs/configuration/conversions) for more information.
+              parameters:
+                - name: Class Filename
+                  required: true
+                  description: The filename which contains the Ruby or Python class
+                  values: .*
+                - name: Parameter
+                  required: false
+                  description: Additional parameter values for the conversion which are passed to the class constructor.
+                  values: .*
+            POLY_READ_CONVERSION:
+              summary: Applies a polynomial conversion to the target's value
+              description: See [Polynomial Conversion](/docs/configuration/conversions#polynomial_conversion) for more information.
+            SEG_POLY_READ_CONVERSION:
+              summary: Applies a segmented polynomial conversion to the target's value
+              description: Also useful for turning ranges of a value into states.
+                See [Segmented Polynomial Conversion](/docs/configuration/conversions#segmented_polynomial_conversion) for more information.

@@ -261,3 +261,4 @@ TARGET:
           values: .+
       example: |
         SHARED_RESOURCE THERMAL_VAC_CHAMBER
+    <%= MetaConfigParser.load('_implements.yaml').to_meta_config_yaml(4) %>

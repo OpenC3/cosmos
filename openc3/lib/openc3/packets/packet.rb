@@ -119,6 +119,12 @@ module OpenC3
     # @return [Boolean] Catchall flag - Used to prevent warnings for catchall packets
     attr_accessor :catchall
 
+    # @return [Hash, nil] Which ontology packet this is, if it's one
+    attr_accessor :ontology
+
+    # @return [Array<String>, nil] Names of the items decom gives a nil value
+    attr_accessor :missing_items
+
     # Valid format types
     VALUE_TYPES = [:RAW, :CONVERTED, :FORMATTED]
 
@@ -307,6 +313,11 @@ module OpenC3
 
     def packet_time=(time)
       @packet_time = time
+    end
+
+    # @return [Boolean] Whether COSMOS fills in this packet from the packets it's mapped from
+    def ontology_generated?
+      @virtual && !@ontology.nil?
     end
 
     def virtual=(v)
@@ -1350,6 +1361,7 @@ module OpenC3
         config['related_items'] = @related_items
       end
       config['ignore_overlap'] = true if @ignore_overlap
+      config['ontology'] = @ontology if @ontology
 
       config
     end
@@ -1362,6 +1374,8 @@ module OpenC3
       @sorted_items.each do |item|
         if item.hidden
           json_hash.delete(item.name)
+        elsif @missing_items&.include?(item.name)
+          json_hash[item.name] = nil
         else
           given_raw = json_hash[item.name]
           if item.states or (item.read_conversion and item.data_type != :DERIVED)

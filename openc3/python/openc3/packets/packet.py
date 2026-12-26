@@ -109,6 +109,10 @@ class Packet(Structure):
         self.obfuscated_items = []
         self.obfuscated_items_hash = {}
         self.catchall = False
+        # Which ontology packet this is, if it's one
+        self.ontology: dict[str, Any] | None = None
+        # Names of the items decom gives a None value
+        self.missing_items: list[str] | None = None
 
     @property
     def target_name(self):
@@ -200,6 +204,11 @@ class Packet(Structure):
 
         self.__received_count = received_count
         self.read_conversion_cache = {}
+
+    @property
+    def ontology_generated(self) -> bool:
+        """Whether COSMOS fills in this packet from the packets it's mapped from."""
+        return self.virtual and self.ontology is not None
 
     @property
     def virtual(self):
@@ -1424,6 +1433,8 @@ class Packet(Structure):
             config["related_items"] = self.related_items
         if self.ignore_overlap:
             config["ignore_overlap"] = self.ignore_overlap
+        if self.ontology:
+            config["ontology"] = self.ontology
         if self.obfuscated_items:
             config["obfuscated_items"] = [item.name for item in self.obfuscated_items]
         else:
@@ -1437,6 +1448,9 @@ class Packet(Structure):
 
         # Now read all other value types - no accessor required
         for item in self.sorted_items:
+            if self.missing_items and item.name in self.missing_items:
+                json_hash[item.name] = None
+                continue
             given_raw = json_hash[item.name]
             if item.states or (item.read_conversion and item.data_type != "DERIVED"):
                 json_hash[f"{item.name}__C"] = self.read_item(item, "CONVERTED", self.buffer, given_raw)

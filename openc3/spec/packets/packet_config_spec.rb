@@ -1865,6 +1865,53 @@ module OpenC3
           tf.unlink
         end
       end
+
+      context "with ONTOLOGY" do
+        let(:native) { "TELEMETRY TGT1 RAW BIG_ENDIAN\n  APPEND_ITEM X 8 UINT\n" }
+        let(:pad) { "TELEMETRY TGT1 PAD_STATE BIG_ENDIAN\n  APPEND_ITEM X 32 FLOAT\n  APPEND_ITEM LEVEL 32 FLOAT\n" }
+
+        def process(text)
+          Tempfile.create('unittest') do |file|
+            file.write(text)
+            file.close
+            @pc.process_file(file.path, "TGT1")
+          end
+        end
+
+        it "describes a generated packet which LATEST never resolves to" do
+          process("#{native}#{pad}  ONTOLOGY PAD 1.0 STATE\n  MAP_TLM RAW\n    MAP_ITEM X X\n    MAP_ITEM LEVEL X\n")
+          packet = @pc.telemetry["TGT1"]["PAD_STATE"]
+          expect(packet.as_json['ontology']).to eql({ 'name' => 'PAD', 'version' => '1.0', 'packet' => 'STATE', 'instance' => nil, 'label' => nil })
+          expect(packet.ontology_generated?).to be true
+          expect(packet.disabled).to be false
+          expect(@pc.telemetry["TGT1"]["RAW"].as_json).not_to include('ontology')
+          expect(@pc.latest_data["TGT1"]["X"].map(&:packet_name)).to eql ["RAW"]
+          expect(@pc.latest_data["TGT1"]).not_to include("LEVEL")
+        end
+
+        it "leaves generated packets out of written config" do
+          process("#{native}#{pad}  ONTOLOGY PAD 1.0 STATE\n  MAP_TLM RAW\n    MAP_ITEM X X\n    MAP_ITEM LEVEL X\n")
+          Dir.mktmpdir do |dir|
+            @pc.to_config(dir)
+            text = File.read(File.join(dir, 'TGT1', 'cmd_tlm', 'tgt1_tlm.txt'))
+            expect(text).to include('RAW')
+            expect(text).not_to include('PAD_STATE')
+          end
+        end
+
+        {
+          "  MAP_TLM RAW\n" => /MAP_TLM requires ONTOLOGY/,
+          "  ONTOLOGY PAD 1.0 STATE\n  MAP_ITEM X X\n" => /MAP_ITEM requires MAP_TLM/,
+          "  ONTOLOGY PAD 1.0 STATE\n  MAP_TLM RAW\n    MAP_ITEM NOPE X\n" => /NOPE not found/,
+          "  ONTOLOGY PAD 1.0 STATE\n  MAP_TLM RAW\n  APPEND_ITEM Y 8 UINT\n" => /APPEND_ITEM can't be used after MAP_TLM/,
+          "  ONTOLOGY PAD 1.0 STATE\n  MAP_TLM RAW\n    MAP_ITEM X X\n      UNITS Volts V\n" => /UNITS can't be used after MAP_TLM/,
+          "COMMAND TGT1 CMD BIG_ENDIAN\n  ONTOLOGY PAD 1.0 STATE\n" => /ONTOLOGY only applies to telemetry packets/,
+        }.each do |text, error|
+          it "complains #{error.source}" do
+            expect { process(pad + text) }.to raise_error(ConfigParser::Error, error)
+          end
+        end
+      end
     end
   end
 end

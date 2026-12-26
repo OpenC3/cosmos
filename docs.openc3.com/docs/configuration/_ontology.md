@@ -29,6 +29,74 @@ Ontologies with a version below 1.0 are drafts and can change in any release.
 
 Use [get_ontologies](/docs/guides/scripting-api#get_ontologies) to list the installed ontologies, and [get_ontology](/docs/guides/scripting-api#get_ontology) to see everything one defines.
 
+## Implementing an Ontology
+
+A target implements an ontology by mapping its own telemetry to it with [IMPLEMENTS](/docs/configuration/target#implements) in target.txt:
+
+```cosmos
+IMPLEMENTS GAMEPAD 1
+  MAP_TLM STATE JOYSTICK
+    MAP_ITEM LEFT_X AXIS_0
+      POLY_READ_CONVERSION -1.0 0.0078431373
+    MAP_ITEM BUTTON_BOTTOM BUTTON_CROSS
+    MAP_ITEM DPAD_UP DIRECTION
+      SEG_POLY_READ_CONVERSION 0 1
+      SEG_POLY_READ_CONVERSION 2 0
+      SEG_POLY_READ_CONVERSION 7 1
+      SEG_POLY_READ_CONVERSION 8 0
+```
+
+This example leaves out the rest of the items GAMEPAD requires. It turns a 0 to 255 axis into the -1.0 to 1.0 range of the ontology, and a direction from 0 (up) clockwise to 7 (up left) into a button.
+
+To map a target from someone else's plugin, put the same lines under its [TARGET](/docs/configuration/plugins#target) keyword in plugin.txt instead.
+
+COSMOS checks the mappings when you install the plugin, and lists everything which is missing or doesn't fit. It then adds a telemetry packet to the target for each mapped packet, in this case `GAMEPAD_STATE`. Use it like any other telemetry packet:
+
+```python
+tlm("CONTROLLER GAMEPAD_STATE LEFT_X")
+```
+
+- **Values**: An item gets the converted value of the target's item, or its raw value if it has states. For example, `ON` with a raw value of 1 becomes `PRESSED` with a raw value of 1.
+- **Optional items**: The packet only has the items you mapped.
+- **Limits**: Items show the limits state of the item they're mapped from. Set limits on the target's own item.
+- **LATEST**: `LATEST` finds the target's own packets, never ontology packets.
+- **Logs**: Decommutated data includes ontology packets. Raw logs only contain the packets the target sent.
+
+### Using Several Packets
+
+If the items are in different packets of the target, add a `MAP_TLM` for each packet:
+
+```cosmos
+IMPLEMENTS IMU 0.1
+  MAP_TLM STATUS GYRO
+    MAP_ITEM GYRO_X X
+    MAP_ITEM GYRO_Y Y
+    MAP_ITEM GYRO_Z Z
+  MAP_TLM STATUS ACCEL
+    MAP_ITEM ACCEL_X X
+    MAP_ITEM ACCEL_Y Y
+    MAP_ITEM ACCEL_Z Z
+```
+
+Together they must map everything the ontology requires. The ontology packet is updated whenever any of them arrives, with that packet's time, and the items from the others keep their last value. After COSMOS starts, an item has no value (None / nil) until its packet arrives.
+
+If the target decommutates its packets in more than one [TARGET_MICROSERVICE](/docs/configuration/plugins#target_microservice), list the packets you combine under the same one.
+
+If the target sends the same information in different packets, such as one for USB and one for Bluetooth, map the same items from each of them. COSMOS treats packets which map any of the same items as alternatives, because the target may only send one of them:
+
+- Each must map every required item, except those a packet which isn't an alternative provides.
+- An optional item which only the other one maps has no value, so a button can't stay pressed after the target switches packets.
+
+### Matching Packets and Versions
+
+If a target's own packet already has the ontology's name, items and states, it only needs the `IMPLEMENTS` line.
+
+A target keeps the version of the ontology it was installed with. Install its plugin again to use a newer one.
+
+Commands can't be mapped yet, so a target can't implement an ontology which requires commands.
+
+Use [get_ontology_instances](/docs/guides/scripting-api#get_ontology_instances) to find the targets which implement an ontology.
+
 ## Defining an Ontology
 
 A plugin defines an ontology with the [ONTOLOGY](/docs/configuration/plugins#ontology) keyword in its plugin.txt file:

@@ -12,11 +12,12 @@
 # if purchased from OpenC3, Inc.
 
 require 'openc3/models/ontology_model'
+require 'openc3/models/target_model'
 
 module OpenC3
   module Api
     WHITELIST ||= []
-    WHITELIST.push('get_ontologies', 'get_ontology')
+    WHITELIST.push('get_ontologies', 'get_ontology', 'get_ontology_instances', 'target_implements')
 
     # Get the definitions of all installed ontologies
     #
@@ -33,6 +34,33 @@ module OpenC3
     def get_ontology(ontology_name, manual: false, scope: $openc3_scope, token: $openc3_token)
       authorize(permission: 'system', manual: manual, scope: scope, token: token)
       OntologyModel.get(name: ontology_name.upcase, scope: scope)
+    end
+
+    # Get the ontologies targets implement
+    #
+    # @param ontology_name [String] Only return this ontology. nil returns all of them.
+    # @param version [String] Only return ontologies compatible with this version
+    # @return [Array<Hash>] The target_name, ontology, version, instance, label, and
+    #   telemetry of each. telemetry is keyed by ontology packet name and gives its
+    #   packet_name in the target and its items, each with the [packet name, item name]
+    #   of the native items it's read from.
+    def get_ontology_instances(ontology_name = nil, version = nil, manual: false, scope: $openc3_scope, token: $openc3_token)
+      authorize(permission: 'system', manual: manual, scope: scope, token: token)
+      TargetModel.ontology_instances(ontology_name: ontology_name&.upcase, version: version&.to_s, scope: scope)
+    end
+
+    # Check whether a target implements an ontology
+    #
+    # @param target_name [String] Target name
+    # @param ontology_name [String] Ontology name
+    # @param version [String] Version the ontology must be compatible with. nil allows any version.
+    # @return [Boolean] Whether the target implements the ontology
+    def target_implements(target_name, ontology_name, version = nil, manual: false, scope: $openc3_scope, token: $openc3_token)
+      authorize(permission: 'system', target_name: target_name, manual: manual, scope: scope, token: token)
+      target = TargetModel.get(name: target_name.upcase, scope: scope)
+      raise "Target '#{target_name.upcase}' does not exist" unless target
+
+      (target['ontologies'] || []).any? { |instance| TargetModel.implements?(instance, ontology_name.upcase, version&.to_s) }
     end
   end
 end

@@ -13,6 +13,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from pathlib import Path
 
 from openc3.system.target import Target
 from test.test_helper import TEST_DIR
@@ -248,6 +249,22 @@ class TestTarget(unittest.TestCase):
         """Test that target.filename is None if target.txt doesn't exist"""
         target = Target(self.target_name, self.temp_dir)
         self.assertIsNone(target.filename)
+
+    def test_loads_the_generated_ontology_packets_last(self):
+        self.create_cmd_tlm_files(["a.txt", "z.txt", Target.ONTOLOGY_FILENAME])
+        files = [os.path.basename(str(file)) for file in Target(self.target_name, Path(self.temp_dir)).cmd_tlm_files]
+        self.assertEqual(files, ["a.txt", "z.txt", Target.ONTOLOGY_FILENAME])
+        # target.txt doesn't have to list it
+        self.create_target_txt("TELEMETRY z.txt\n")
+        files = [os.path.basename(str(file)) for file in Target(self.target_name, Path(self.temp_dir)).cmd_tlm_files]
+        self.assertEqual(files, ["z.txt", Target.ONTOLOGY_FILENAME])
+
+    def test_accepts_the_ontology_keywords_ruby_handles_at_install(self):
+        self.create_target_txt(
+            "IMPLEMENTS PAD 1\n  MAP_TLM STATE RAW\n    MAP_ITEM X LEFT_X\n      POLY_READ_CONVERSION 0 1\n"
+            "      SEG_POLY_READ_CONVERSION 0 1\n      READ_CONVERSION my_conversion.py\n"
+        )
+        Target(self.target_name, Path(self.temp_dir))
 
     def test_filename_is_set_if_target_txt_exists(self):
         """Test that target.filename is set if target.txt exists"""

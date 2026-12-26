@@ -1285,6 +1285,15 @@ module OpenC3
         expect(OntologyModel.get(name: 'PAD', scope: 'DEFAULT')['plugin']).to eql 'name__0'
       end
 
+      it "gives targets the ontologies of the same plugin, which a dry run doesn't store" do
+        given = []
+        allow_any_instance_of(TargetModel).to receive(:deploy) { |model, *| given << model.instance_variable_get(:@plugin_ontologies) }
+        lines = ["TARGET INST INST", "  IMPLEMENTS PAD 1", "TARGET INST INST2", "ONTOLOGY PAD"]
+        install(lines, files, validate_only: true)
+        expect(given.map { |ontologies| ontologies['PAD']['telemetry'].keys }).to eql [['STATE'], ['STATE']]
+        expect(OntologyModel.names(scope: 'DEFAULT')).to be_empty
+      end
+
       it "validates the definition without storing it in a dry run" do
         install(["ONTOLOGY PAD"], files, validate_only: true)
         expect(OntologyModel.names(scope: 'DEFAULT')).to be_empty

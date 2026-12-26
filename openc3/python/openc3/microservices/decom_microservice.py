@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from openc3.config.config_parser import ConfigParser
+from openc3.microservices.decom_common import publish_ontology_packets
 from openc3.microservices.interface_decom_common import (
     handle_build_cmd,
     handle_get_tlm_buffer,
@@ -306,8 +307,28 @@ class DecomMicroservice(Microservice):
                 scope=self.scope,
                 queued=self.queued,
             )
+            publish_ontology_packets(
+                packet_or_subpacket,
+                scope=self.scope,
+                target_names=self.target_names or [],
+                logger=self.logger,
+                name=self.name,
+                include_limits_states=not disable_stored_limits,
+                queued=self.queued,
+                error_callback=self._ontology_error,
+            )
         diff = time.time() - start  # seconds as a float
         self.metric.set(name="decom_duration_seconds", value=diff, type="gauge", unit="seconds")
+
+    def _ontology_error(self, error: Exception) -> None:
+        """Count an ontology packet which couldn't be mapped.
+
+        Args:
+            error: The exception raised.
+        """
+        self.error_count += 1
+        self.metric.set(name="decom_error_total", value=self.error_count, type="counter")
+        self.error = error
 
     def handle_subpacket(self, packet, subpacket):
         # Subpacket received time always = packet.received_time

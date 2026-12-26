@@ -17,6 +17,7 @@
 
 require 'openc3/config/config_parser'
 require 'openc3/packets/packet'
+require 'openc3/packets/ontology_mapping'
 require 'openc3/packets/parsers/packet_parser'
 require 'openc3/packets/parsers/packet_item_parser'
 require 'openc3/packets/parsers/limits_parser'
@@ -54,6 +55,10 @@ module OpenC3
     # can't contain them so every group has its own column (TEMP.A and TEMP_A would share one).
     LIMITS_GROUP_COLUMN_INVALID_CHARS = /[?\.,'"\\\/:\)\(\+=\-\*\%~;!@#\$\^&]/
 
+    # Packet and item keywords allowed after MAP_TLM. ONTOLOGY, MAP_TLM and MAP_ITEM are
+    # only for the file OntologyGenerator writes, which checks the names they give.
+    ONTOLOGY_MAPPING_KEYWORDS = %w(MAP_TLM MAP_ITEM READ_CONVERSION POLY_READ_CONVERSION SEG_POLY_READ_CONVERSION).freeze
+
     # @return [String] The name of this configuration. To be used by higher
     #   level classes to store information about the current PacketConfig.
     attr_accessor :name
@@ -87,6 +92,10 @@ module OpenC3
     #   used to perform lookups when the packet and item are known but the
     #   packet is not.
     attr_reader :latest_data
+
+    # @return [Hash<String=>Hash<String=>Array(OntologyMapping)>>] The ontology packets
+    #   filled in from each native packet, keyed by target name and then native packet name
+    attr_reader :ontology_mappings
 
     # @return [Hash<String>=>Hash<Array>=>Packet] Hash keyed by target name
     # that returns a hash keyed by an array of id values. The id values resolve to the packet
@@ -129,6 +138,7 @@ module OpenC3
       # Hash of Hashes. First index by target name and then item name.
       # Returns an array of packets with that target and item.
       @latest_data = {}
+      @ontology_mappings = {}
       @warnings = []
       @cmd_id_value_hash = {}
       @cmd_subpacket_id_value_hash = {}
@@ -315,8 +325,9 @@ module OpenC3
               'APPEND_ARRAY_PARAMETER', 'ALLOW_SHORT', 'HAZARDOUS', 'PROCESSOR', 'META',\
               'DISABLE_MESSAGES', 'HIDDEN', 'DISABLED', 'VIRTUAL', 'CATCHALL', 'RESTRICTED', 'ACCESSOR', 'TEMPLATE', 'TEMPLATE_BASE64', 'TEMPLATE_FILE',\
               'RESPONSE', 'ERROR_RESPONSE', 'SCREEN', 'RELATED_ITEM', 'IGNORE_OVERLAP', 'VALIDATOR', 'SUBPACKET', 'SUBPACKETIZER',\
-              'STRUCTURE', 'APPEND_STRUCTURE'
+              'STRUCTURE', 'APPEND_STRUCTURE', 'ONTOLOGY', 'MAP_TLM', 'MAP_ITEM'
             raise parser.error("No current packet for #{keyword}") unless @current_packet
+            raise parser.error("#{keyword} can't be used after MAP_TLM") if @current_ontology_mapping and !ONTOLOGY_MAPPING_KEYWORDS.include?(keyword)
 
             process_current_packet(parser, keyword, params)
 
@@ -330,6 +341,7 @@ module OpenC3
               'MINIMUM_VALUE', 'MAXIMUM_VALUE', 'DEFAULT_VALUE', 'OVERFLOW', 'OVERLAP', 'KEY', 'VARIABLE_BIT_SIZE',\
               'OBFUSCATE'
             raise parser.error("No current item for #{keyword}") unless @current_item
+            raise parser.error("#{keyword} can't be used after MAP_TLM") if @current_ontology_mapping and !ONTOLOGY_MAPPING_KEYWORDS.include?(keyword)
 
             process_current_item(parser, keyword, params)
 
@@ -423,8 +435,9 @@ module OpenC3
           # Doesn't exist
         end
         packets.each do |packet_name, packet|
-          # The limits group packet is generated from the limits groups written below
-          next if packet_name == LIMITS_GROUP_PACKET
+          # The limits group packet is generated from the limits groups written below,
+          # and ontology packets are generated from the target's IMPLEMENTS lines
+          next if packet_name == LIMITS_GROUP_PACKET or packet.ontology_generated?
 
           File.open(filename, 'a') do |file|
             file.puts packet.to_config(:TELEMETRY)
@@ -515,9 +528,11 @@ module OpenC3
               build_id_metadata(@current_packet, @tlm_id_value_hash, @tlm_id_signature, @tlm_unique_id_mode)
             end
           end
+          remove_latest_data(@current_packet) if @current_packet.ontology_generated?
         end
         @current_packet = nil
         @current_item = nil
+        @current_ontology_mapping = nil
       end
     end
 
@@ -656,10 +671,36 @@ module OpenC3
       end
     end
 
+    # LATEST never resolves to a generated ontology packet. Its items can share a name
+    # with a native item but use a different range.
+    def remove_latest_data(packet)
+      target_latest_data = @latest_data[packet.target_name]
+      packet.sorted_items.each do |item|
+        packets = target_latest_data[item.name]
+        next unless packets
+
+        packets.delete_if { |latest_packet| latest_packet.equal?(packet) }
+        target_latest_data.delete(item.name) if packets.empty?
+      end
+    end
+
+    # Start mapping the current ontology packet from a native packet
+    def start_ontology_mapping(source_name)
+      # Never used to identify data, but unlike a VIRTUAL packet it stays visible in the tools
+      @current_packet.virtual = true
+      @current_packet.hidden = false
+      @current_packet.disabled = false
+      values = @current_ontology_mapping&.values || OntologyMapping::Values.new
+      @current_ontology_mapping = OntologyMapping.new(@current_packet, values)
+      target_mappings = (@ontology_mappings[@current_packet.target_name] ||= {})
+      (target_mappings[source_name] ||= []) << @current_ontology_mapping
+    end
+
     def reset_processing_variables
       @current_cmd_or_tlm = nil
       @current_packet = nil
       @current_item = nil
+      @current_ontology_mapping = nil
       @current_limits_group = nil
       @current_state_limits_set = nil
     end
@@ -856,6 +897,34 @@ module OpenC3
         parser.verify_num_parameters(0, 0, usage)
         @current_packet.ignore_overlap = true
 
+      when 'ONTOLOGY'
+        usage = "ONTOLOGY <Name> <Version> <Ontology Packet Name>"
+        parser.verify_num_parameters(3, 3, usage)
+        raise parser.error("ONTOLOGY only applies to telemetry packets", usage) if @current_cmd_or_tlm == COMMAND
+
+        @current_packet.ontology = {
+          'name' => params[0].upcase, 'version' => params[1], 'packet' => params[2].upcase,
+          'instance' => nil, 'label' => nil,
+        }
+
+      when 'MAP_TLM'
+        usage = "MAP_TLM <Native Packet Name>"
+        parser.verify_num_parameters(1, 1, usage)
+        raise parser.error("MAP_TLM requires ONTOLOGY", usage) unless @current_packet.ontology
+
+        finish_item()
+        start_ontology_mapping(params[0].upcase)
+
+      when 'MAP_ITEM'
+        usage = "MAP_ITEM <Item Name> <Native Item Name (optional)>"
+        parser.verify_num_parameters(1, 2, usage)
+        raise parser.error("MAP_ITEM requires MAP_TLM", usage) unless @current_ontology_mapping
+
+        finish_item()
+        item = @current_packet.items[params[0].upcase]
+        raise parser.error("#{params[0]} not found in telemetry packet #{@current_packet.target_name} #{@current_packet.packet_name}", usage) unless item
+
+        @current_item = @current_ontology_mapping.add_item(item, params[1]&.upcase)
       end
 
     end
@@ -1079,7 +1148,9 @@ module OpenC3
 
     # Finish updating packet item
     def finish_item
-      if @current_item
+      if @current_ontology_mapping
+        @current_item = nil
+      elsif @current_item
         @current_item.description = nil unless @descriptions
         @current_packet.set_item(@current_item)
         if @current_cmd_or_tlm == TELEMETRY

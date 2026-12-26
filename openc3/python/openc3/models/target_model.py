@@ -23,6 +23,7 @@ from typing import Any
 from openc3.environment import OPENC3_CONFIG_BUCKET, OPENC3_SCOPE
 from openc3.models.microservice_model import MicroserviceModel
 from openc3.models.model import Model
+from openc3.models.ontology_model import OntologyModel
 from openc3.system.system import System
 from openc3.topics.topic import Topic
 from openc3.utilities.bucket import Bucket
@@ -266,7 +267,7 @@ class TargetModel(Model):
     def all_item_names(cls, target_name: str, type: str = "TLM", scope: str = OPENC3_SCOPE) -> list[str]:
         """Get the item names of every packet in a target which LATEST can resolve.
 
-        The generated LIMITS_GROUP packet is left out like in build_item_to_packet_map.
+        Generated packets are left out like in build_item_to_packet_map.
 
         Args:
             target_name: Name of the target.
@@ -294,7 +295,7 @@ class TargetModel(Model):
             The sorted item names.
         """
         for packet in cls.packets(target_name, scope=scope):
-            if type.upper() == "TLM" and packet["packet_name"] == "LIMITS_GROUP":
+            if type.upper() == "TLM" and cls.generated_packet(packet):
                 continue
             for item in packet["items"]:
                 cls.add_to_target_allitems_list(target_name, item["name"], scope=scope)
@@ -306,6 +307,43 @@ class TargetModel(Model):
     def add_to_target_allitems_list(cls, target_name: str, item_name: str, scope: str = OPENC3_SCOPE):
         # https://redis.io/docs/latest/develop/data-types/sorted-sets/#lexicographical-scores
         cls._store_for_target(target_name, scope).zadd(f"{scope}__openc3tlm__{target_name}__allitems", {item_name: 0})
+
+    @classmethod
+    def ontology_instances(
+        cls, ontology_name: str | None = None, version: str | None = None, scope: str = OPENC3_SCOPE
+    ) -> list[dict[str, Any]]:
+        """Get the ontologies targets implement.
+
+        Args:
+            ontology_name: Only return this ontology.
+            version: Only return ontologies compatible with this version.
+            scope: Scope of the targets.
+
+        Returns:
+            Each ontology a target implements, in target name order.
+        """
+        return [
+            {"target_name": target_name, **instance}
+            for target_name, target in sorted(cls.all(scope=scope).items())
+            for instance in target.get("ontologies") or []
+            if cls.implements(instance, ontology_name, version)
+        ]
+
+    @staticmethod
+    def implements(instance: dict[str, Any], ontology_name: str | None, version: str | None) -> bool:
+        """Return whether one of a target's ontologies matches.
+
+        Args:
+            instance: One of a target's ontologies.
+            ontology_name: Name it must have, or None for any.
+            version: Version it must be compatible with, or None for any.
+
+        Returns:
+            Whether it matches.
+        """
+        if ontology_name is not None and instance["ontology"] != ontology_name:
+            return False
+        return version is None or OntologyModel.version_compatible(instance["version"], version)
 
     # @return [Hash{String => Array<Array<String, String, String>>}]
     @classmethod
@@ -337,13 +375,27 @@ class TargetModel(Model):
         TargetModel.item_map_cache[item_map_key] = [time.time(), item_map]
         return item_map
 
+    @staticmethod
+    def generated_packet(packet: dict[str, Any]) -> bool:
+        """Return whether COSMOS generates a packet, so LATEST never resolves to it.
+
+        These are LIMITS_GROUP and packets mapped to an ontology. Their items can share
+        a name with an item in a native packet but mean something else, or use a
+        different range.
+
+        Args:
+            packet: Telemetry packet definition.
+
+        Returns:
+            Whether the packet is generated.
+        """
+        return packet["packet_name"] == "LIMITS_GROUP" or (packet.get("virtual") is True and "ontology" in packet)
+
     @classmethod
     def build_item_to_packet_map(cls, target_name: str, scope: str = OPENC3_SCOPE):
         item_map = {}
-        # LATEST never resolves to the generated LIMITS_GROUP packet. Its items are
-        # limits groups which can share a name with an item in another packet.
         for packet in cls.packets(target_name, scope=scope):
-            if packet["packet_name"] == "LIMITS_GROUP":
+            if cls.generated_packet(packet):
                 continue
             items = packet["items"]
             for item in items:
@@ -687,6 +739,7 @@ class TargetModel(Model):
         microservice_group=None,
         language=None,
         shared_resource: str | None = None,
+        ontologies: list[dict[str, Any]] | None = None,
         scope: str = OPENC3_SCOPE,
     ):
         if target_microservices is None:
@@ -708,6 +761,7 @@ class TargetModel(Model):
         self.microservice_group = microservice_group
         self.language = language
         self.shared_resource = shared_resource
+        self.ontologies = ontologies or []
         super().__init__(
             f"{scope}__{self.PRIMARY_KEY}",
             name=name,
@@ -735,9 +789,9 @@ class TargetModel(Model):
                     Logger.error(f"Invalid text present in {target_name} {packet_name} tlm packet")
                     raise e
                 json_hash = {}
-                # LATEST never resolves to the generated LIMITS_GROUP packet so its items
-                # (the limits group names) don't belong in the LATEST item list
-                add_to_allitems = packet_name != "LIMITS_GROUP"
+                # LATEST never resolves to generated packets (see generated_packet) so
+                # their items don't belong in the LATEST item list
+                add_to_allitems = packet_name != "LIMITS_GROUP" and not packet.ontology_generated
                 for item in packet.sorted_items:
                     json_hash[item.name] = None
                     if add_to_allitems:

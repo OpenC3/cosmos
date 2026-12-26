@@ -436,6 +436,13 @@ module OpenC3
       expect(reloaded.packets_written).to eql(550)
     end
 
+    it 'enables DEDUP on the ontology packets it writes again' do
+      telemetry = { 'STATE' => { 'packet_name' => 'PAD_STATE', 'items' => {} } }
+      TargetModel.new(name: 'INST', ontologies: [{ 'ontology' => 'PAD', 'version' => '1.0', 'telemetry' => telemetry }], scope: 'DEFAULT').create
+      run_job
+      expect(@alter_sql.grep(/DEDUP ENABLE/).join).to include('DEFAULT__TLM__INST__HEALTH_STATUS', 'DEFAULT__TLM__INST__PAD_STATE')
+    end
+
     describe 'multiple db_shards' do
       it 'alters the tables on the target db_shard' do
         TargetModel.new(name: 'INST', scope: 'DEFAULT', db_shard: 1).create

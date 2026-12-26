@@ -44,9 +44,9 @@ module OpenC3
     #   than writing them directly to Redis.
     # @param metric [Metric, nil] Optional; when set, records decom_duration_seconds.
     # @param error_callback [Proc, nil] Called as error_callback.call(exception) when
-    #   Packet#process or Packet#check_limits raises. The microservice uses this to
-    #   bump its decom_error_total metric.
-    # @return [Integer] Number of (sub)packets published.
+    #   Packet#process or Packet#check_limits raises, or an ontology packet can't be
+    #   mapped. The microservice uses this to bump its decom_error_total metric.
+    # @return [Integer] Number of (sub)packets and ontology packets published.
     def decom_and_publish(packet, scope:, target_names:, logger:, name:,
                           check_limits: true, stored_limits_mode: 'PROCESS',
                           queued: false, metric: nil, error_callback: nil)
@@ -80,6 +80,14 @@ module OpenC3
                                          queued: queued,
                                          scope: scope)
         published += 1
+        published += publish_ontology_packets(packet_or_subpacket,
+                                              scope: scope,
+                                              target_names: target_names,
+                                              logger: logger,
+                                              name: name,
+                                              include_limits_states: !disable_stored_limits,
+                                              queued: queued,
+                                              error_callback: error_callback)
       end
 
       if metric
@@ -88,6 +96,42 @@ module OpenC3
       end
 
       published
+    end
+
+    # Publish the ontology packets a native packet is mapped to. Their limits aren't
+    # checked because their items show the limits state of the native items.
+    #
+    # @return [Integer] Number of ontology packets published
+    def publish_ontology_packets(source, scope:, target_names:, logger:, name:, include_limits_states:, queued:, error_callback: nil)
+      System.telemetry.ontology_mappings(source.target_name, source.packet_name).count do |mapping|
+        mapping.values.mutex.synchronize do
+          packet = apply_ontology_mapping(mapping, source, logger: logger, name: name, error_callback: error_callback)
+          next false unless packet
+
+          TargetModel.sync_tlm_packet_counts(packet, target_names, scope: scope)
+          begin
+            TelemetryDecomTopic.write_packet(packet, include_limits_states: include_limits_states, queued: queued, scope: scope)
+          ensure
+            packet.missing_items = nil
+          end
+          true
+        end
+      end
+    end
+
+    # @return [Packet, nil] The filled in ontology packet, nil if there was an error
+    def apply_ontology_mapping(mapping, source, logger:, name:, error_callback:)
+      packet = mapping.apply(source)
+      mapping.last_error = nil
+      packet
+    rescue StandardError => e
+      error_callback&.call(e)
+      # A bad conversion fails on every packet, so only log when the error changes
+      if e.message != mapping.last_error
+        logger.error "#{name}: Could not map #{source.target_name} #{source.packet_name} to #{mapping.packet.packet_name}: #{e.message}"
+      end
+      mapping.last_error = e.message
+      nil
     end
 
     # Identify a subpacket and (except for stored telemetry) update the CVT.

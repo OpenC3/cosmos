@@ -42,6 +42,32 @@ module OpenC3
         expect(Target.new("TGT", '/path', saved).dir).to eql saved
       end
 
+      it "loads the generated ontology packets last even when target.txt lists its files" do
+        tgt_path = File.join(OpenC3::USERPATH, 'target_spec_temp', 'TEST')
+        cmd_tlm = File.join(tgt_path, 'cmd_tlm')
+        FileUtils.mkdir_p(cmd_tlm)
+        ['a.txt', 'z.txt', Target::ONTOLOGY_FILENAME].each { |name| FileUtils.touch(File.join(cmd_tlm, name)) }
+        expect(Target.new('TEST', nil, tgt_path).cmd_tlm_files.map { |name| File.basename(name) }).to eql ['a.txt', 'z.txt', Target::ONTOLOGY_FILENAME]
+        File.write(File.join(tgt_path, 'target.txt'), "TELEMETRY z.txt\n")
+        expect(Target.new('TEST', nil, tgt_path).cmd_tlm_files.map { |name| File.basename(name) }).to eql ['z.txt', Target::ONTOLOGY_FILENAME]
+      ensure
+        FileUtils.rm_r(tgt_path)
+      end
+
+      it "reads the ontologies target.txt implements" do
+        tgt_path = File.join(OpenC3::USERPATH, 'target_spec_temp', 'TEST')
+        FileUtils.mkdir_p(tgt_path)
+        File.write(File.join(tgt_path, 'target.txt'), "LANGUAGE python\nIMPLEMENTS PAD 1\n  MAP_TLM STATE RAW\n    MAP_ITEM X LEFT_X\n      POLY_READ_CONVERSION 0 1\n")
+        implementation = Target.new('TEST', nil, tgt_path).implementations[0]
+        expect(implementation.ontology_name).to eql 'PAD'
+        expect(implementation.location).to eql 'target.txt:2'
+        expect(implementation.packet_maps[0].item_maps[0].conversions).to eql [['POLY_READ_CONVERSION', ['0', '1']]]
+        File.write(File.join(tgt_path, 'target.txt'), "MAP_TLM STATE RAW\n")
+        expect { Target.new('TEST', nil, tgt_path) }.to raise_error(ConfigParser::Error, /MAP_TLM must be under IMPLEMENTS/)
+      ensure
+        FileUtils.rm_r(tgt_path)
+      end
+
       it "records all the command and telemetry files in the target directory" do
         tgt_name = "TEST"
         tgt_path = File.join(OpenC3::USERPATH, 'target_spec_temp', tgt_name)

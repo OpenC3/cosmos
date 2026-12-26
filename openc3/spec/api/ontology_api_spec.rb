@@ -41,6 +41,40 @@ module OpenC3
       end
     end
 
+    describe "targets which implement ontologies" do
+      before(:each) do
+        battery = { 'ontology' => 'BATTERY', 'version' => '1.2', 'instance' => nil, 'label' => nil,
+                    'telemetry' => { 'STATUS' => { 'packet_name' => 'BATTERY_STATUS', 'items' => { 'LEVEL' => [['HK', 'BATT']] } } } }
+        gamepad = { 'ontology' => 'GAMEPAD', 'version' => '2.1', 'instance' => nil, 'label' => nil, 'telemetry' => {} }
+        TargetModel.new(name: 'ROVER', ontologies: [battery, gamepad], scope: 'DEFAULT').create
+        TargetModel.new(name: 'CAR', ontologies: [battery], scope: 'DEFAULT').create
+        TargetModel.new(name: 'INST', scope: 'DEFAULT').create
+      end
+
+      it "gets their packets and native items" do
+        instances = @api.get_ontology_instances(scope: 'DEFAULT')
+        expect(instances.map { |instance| [instance['target_name'], instance['ontology']] }).to eql [['CAR', 'BATTERY'], ['ROVER', 'BATTERY'], ['ROVER', 'GAMEPAD']]
+        expect(instances[0].except('telemetry')).to eql({ 'target_name' => 'CAR', 'ontology' => 'BATTERY', 'version' => '1.2', 'instance' => nil, 'label' => nil })
+        expect(instances[0]['telemetry']).to eql({ 'STATUS' => { 'packet_name' => 'BATTERY_STATUS', 'items' => { 'LEVEL' => [['HK', 'BATT']] } } })
+      end
+
+      it "filters them by name and version" do
+        expect(@api.get_ontology_instances('battery', scope: 'DEFAULT').length).to eql 2
+        expect(@api.get_ontology_instances('BATTERY', '1.1', scope: 'DEFAULT').length).to eql 2
+        expect(@api.get_ontology_instances('BATTERY', 2, scope: 'DEFAULT')).to be_empty
+        expect(@api.get_ontology_instances(scope: 'OTHER')).to be_empty
+      end
+
+      it "checks one target" do
+        expect(@api.target_implements('rover', 'gamepad', scope: 'DEFAULT')).to be true
+        expect(@api.target_implements('CAR', 'GAMEPAD', scope: 'DEFAULT')).to be false
+        expect(@api.target_implements('CAR', 'BATTERY', '1.2', scope: 'DEFAULT')).to be true
+        expect(@api.target_implements('CAR', 'BATTERY', '1.3', scope: 'DEFAULT')).to be false
+        expect(@api.target_implements('INST', 'BATTERY', scope: 'DEFAULT')).to be false
+        expect { @api.target_implements('NOPE', 'BATTERY', scope: 'DEFAULT') }.to raise_error("Target 'NOPE' does not exist")
+      end
+    end
+
     describe "get_ontology" do
       it "gets an ontology whatever the case" do
         ontology = @api.get_ontology('battery', scope: 'DEFAULT')

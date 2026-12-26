@@ -1275,6 +1275,168 @@ module OpenC3
       end
     end
 
+    describe "deploying ontologies" do
+      before(:each) do
+        @bucket = double('bucket').as_null_object
+        allow(Bucket).to receive(:getClient).and_return(@bucket)
+        @files = {}
+        allow(@bucket).to receive(:put_object) { |key:, body:, **| @files[key] = body.respond_to?(:read) ? body.read : body }
+        @gem_path = Dir.mktmpdir
+        cmd_tlm = File.join(@gem_path, 'targets', 'TGT', 'cmd_tlm')
+        FileUtils.mkdir_p(cmd_tlm)
+        @tlm_path = File.join(cmd_tlm, 'tlm.txt')
+        File.write(@tlm_path, "TELEMETRY TGT RAW BIG_ENDIAN\n  APPEND_ITEM X 8 UINT\n  APPEND_ITEM TOP 8 UINT\n")
+        OntologyModel.new(name: 'PAD', version: '1.0', telemetry: pad_telemetry, plugin: 'STANDARD', scope: 'DEFAULT').create
+        TargetModel.clear_packet_cache
+      end
+
+      after(:each) do
+        FileUtils.rm_rf(@gem_path)
+        TargetModel.clear_packet_cache
+      end
+
+      def pad_telemetry
+        definition = nil
+        Tempfile.create('ontology.txt') do |file|
+          file.write("ONTOLOGY PAD 1.0\nTELEMETRY PAD STATE BIG_ENDIAN\n  APPEND_ITEM X 32 FLOAT\n  APPEND_ITEM LEVEL 32 FLOAT\n")
+          file.close
+          definition = OntologyParser.parse_file(file.path, 'PAD')
+        end
+        definition['telemetry'] || definition[:telemetry]
+      end
+
+      def target_txt(text)
+        File.write(File.join(@gem_path, 'targets', 'TGT', 'target.txt'), text)
+      end
+
+      def build_model(**options)
+        model = TargetModel.new(folder_name: 'TGT', name: 'TGT', plugin: 'PLUGIN', scope: 'DEFAULT', **options)
+        model.create
+        allow(model).to receive(:deploy_microservices)
+        model
+      end
+
+      IMPLEMENTS_PAD = "IMPLEMENTS PAD 1\n  MAP_TLM STATE RAW\n    MAP_ITEM X X\n    MAP_ITEM LEVEL TOP\n".freeze
+
+      it "adds the ontology packets to the target" do
+        target_txt(IMPLEMENTS_PAD)
+        build_model.deploy(@gem_path, {})
+        expect(@files["DEFAULT/targets/TGT/cmd_tlm/#{Target::ONTOLOGY_FILENAME}"]).to include('TELEMETRY TGT PAD_STATE')
+        packet = TargetModel.packet('TGT', 'PAD_STATE', scope: 'DEFAULT')
+        expect(packet['ontology']).to include('name' => 'PAD', 'version' => '1.0', 'packet' => 'STATE')
+        expect(TargetModel.ontology_instances(scope: 'DEFAULT')).to eql [{
+          'target_name' => 'TGT', 'ontology' => 'PAD', 'version' => '1.0', 'instance' => nil, 'label' => nil,
+          'telemetry' => { 'STATE' => { 'packet_name' => 'PAD_STATE', 'items' => { 'X' => [['RAW', 'X']], 'LEVEL' => [['RAW', 'TOP']] } } },
+        }]
+      end
+
+      it "gives the microservices the ontology packets in the target archive" do
+        target_txt(IMPLEMENTS_PAD)
+        build_model.deploy(@gem_path, {})
+        names = []
+        Zip::File.open_buffer(StringIO.new(@files['DEFAULT/target_archives/TGT/TGT_current.zip'])) { |zip| names = zip.map(&:name) }
+        expect(names).to include("TGT/cmd_tlm/#{Target::ONTOLOGY_FILENAME}")
+      end
+
+      it "maps targets with Python conversions" do
+        File.write(@tlm_path, "TELEMETRY TGT RAW BIG_ENDIAN\n  APPEND_ITEM X 8 UINT\n    READ_CONVERSION native.py\n  APPEND_ITEM TOP 8 UINT\n")
+        target_txt("LANGUAGE python\n#{IMPLEMENTS_PAD}      READ_CONVERSION level.py 2\n")
+        build_model.deploy(@gem_path, {})
+        expect(@files["DEFAULT/targets/TGT/cmd_tlm/#{Target::ONTOLOGY_FILENAME}"]).to include("MAP_ITEM LEVEL TOP\n      READ_CONVERSION level.py 2")
+        expect(TargetModel.packet('TGT', 'PAD_STATE', scope: 'DEFAULT')['items'].map { |item| item['name'] }).to include('X', 'LEVEL')
+      end
+
+      it "never resolves LATEST to the ontology packets" do
+        target_txt(IMPLEMENTS_PAD)
+        build_model.deploy(@gem_path, {})
+        TargetModel.class_variable_set(:@@item_map_cache, {})
+        map = TargetModel.get_item_to_packet_map('TGT', scope: 'DEFAULT')
+        expect(map['X']).to eql ['RAW']
+        expect(map).not_to include('LEVEL')
+        expect(TargetModel.all_item_names('TGT', scope: 'DEFAULT')).to include('X', 'TOP')
+        expect(TargetModel.all_item_names('TGT', scope: 'DEFAULT')).not_to include('LEVEL')
+        expect(TargetModel.rebuild_target_allitems_list('TGT', scope: 'DEFAULT')).not_to include('LEVEL')
+      end
+
+      it "accepts mappings from plugin.txt" do
+        model = build_model
+        Tempfile.create('plugin.txt') do |file|
+          file.write(IMPLEMENTS_PAD.gsub('X X', 'X NOPE'))
+          file.close
+          parser = ConfigParser.new
+          parser.parse_file(file.path) { |keyword, params| model.handle_config(parser, keyword, params) if keyword }
+        end
+        expect { model.deploy(@gem_path, {}) }.to raise_error(/plugin\.txt:3: Item TGT RAW NOPE does not exist/)
+        target_txt("IMPLEMENTS PAD 1\n")
+        expect { model.deploy(@gem_path, {}) }.to raise_error(/PAD is already implemented by this target/)
+      end
+
+      it "only combines packets which one microservice decommutates" do
+        File.write(@tlm_path, "#{File.read(@tlm_path)}\nTELEMETRY TGT SECOND BIG_ENDIAN\n  APPEND_ITEM TOP 8 UINT\n")
+        target_txt(IMPLEMENTS_PAD.sub('    MAP_ITEM LEVEL', "  MAP_TLM STATE SECOND\n    MAP_ITEM LEVEL"))
+        model = build_model(target_microservices: { 'DECOM' => [['RAW'], ['SECOND']] })
+        expect { model.deploy(@gem_path, {}) }.to raise_error(/PAD_STATE combines items from RAW and SECOND/)
+        model.target_microservices = { 'DECOM' => [['RAW', 'SECOND']] }
+        model.deploy(@gem_path, {})
+        expect(TargetModel.ontology_instances(scope: 'DEFAULT')[0]['telemetry']['STATE']['items']).to eql({ 'X' => [['RAW', 'X']], 'LEVEL' => [['SECOND', 'TOP']] })
+      end
+
+      it "leaves targets without IMPLEMENTS alone" do
+        build_model.deploy(@gem_path, {})
+        expect(@files.keys.grep(/#{Target::ONTOLOGY_FILENAME}/)).to be_empty
+        expect(TargetModel.get(name: 'TGT', scope: 'DEFAULT')['ontologies']).to eql []
+      end
+
+      it "doesn't let a plugin ship the generated file" do
+        target_txt(IMPLEMENTS_PAD)
+        File.write(File.join(File.dirname(@tlm_path), Target::ONTOLOGY_FILENAME), "\n")
+        expect { build_model.deploy(@gem_path, {}) }.to raise_error(/#{Target::ONTOLOGY_FILENAME} is reserved/)
+      end
+
+      it "leaves ontology packets out of an XTCE export" do
+        target_txt(IMPLEMENTS_PAD)
+        Dir.mktmpdir do |output_dir|
+          expect { build_model.deploy(@gem_path, { 'xtce_output' => output_dir }) }.to output.to_stdout
+          xtce = Dir[File.join(output_dir, '**', '*.xtce')]
+          expect(xtce.length).to eql 1
+          expect(File.read(xtce[0])).not_to include('PAD_STATE')
+        end
+      end
+
+      it "needs the ontology to be installed" do
+        target_txt(IMPLEMENTS_PAD.sub('PAD 1', 'OTHER 1'))
+        model = build_model
+        expect { model.deploy(@gem_path, {}) }.to raise_error(/Target TGT implements OTHER which isn't installed/)
+        expect { model.deploy(@gem_path, {}, validate_only: true) }.to raise_error(/isn't installed/)
+      end
+
+      it "uses the ontologies of the plugin being installed" do
+        target_txt(IMPLEMENTS_PAD.sub('PAD 1', 'NEW 1'))
+        model = build_model
+        model.plugin_ontologies = { 'NEW' => { 'name' => 'NEW', 'version' => '1.0', 'commands' => {}, 'telemetry' => pad_telemetry } }
+        model.deploy(@gem_path, {}, validate_only: true)
+        expect(model.ontologies[0]['ontology']).to eql 'NEW'
+        expect(@files).to be_empty
+      end
+
+      it "warns in a dry run which can't read the installed ontologies" do
+        target_txt(IMPLEMENTS_PAD)
+        model = build_model
+        allow(OntologyModel).to receive(:all).and_raise('no connection')
+        expect { model.deploy(@gem_path, {}, validate_only: true) }.to output(/Warning: Can't check that target TGT implements PAD .*no connection/).to_stdout
+        expect { model.deploy(@gem_path, {}) }.to raise_error('no connection')
+        target_txt(IMPLEMENTS_PAD.sub('X X', 'X NOPE'))
+        expect { expect { model.deploy(@gem_path, {}, validate_only: true) }.to raise_error(/NOPE does not exist/) }.to output(/Warning/).to_stdout
+      end
+
+      it "puts the ontology packets on the target's db_shard" do
+        target_txt(IMPLEMENTS_PAD)
+        build_model(db_shard: 1).deploy(@gem_path, {})
+        expect(Store.instance(db_shard: 1).hexists('DEFAULT__openc3tlm__TGT', 'PAD_STATE')).to be true
+        expect(Store.instance(db_shard: 0).hexists('DEFAULT__openc3tlm__TGT', 'PAD_STATE')).to be false
+      end
+    end
+
     describe "check_column_header_lengths" do
       def build_system(packet)
         packet_config = double("PacketConfig", telemetry: { "INST" => { "PKT" => packet } }, commands: {})

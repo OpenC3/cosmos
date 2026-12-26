@@ -16,6 +16,7 @@
 # if purchased from OpenC3, Inc.
 
 require 'openc3/config/config_parser'
+require 'openc3/packets/parsers/implements_parser'
 require 'pathname'
 
 module OpenC3
@@ -23,6 +24,9 @@ module OpenC3
   # accessed through interfaces and have command and telemetry definition files
   # which define their access.
   class Target
+    # The ontology packets TargetModel#deploy generates from IMPLEMENTS
+    ONTOLOGY_FILENAME = 'generated_ontologies.txt'.freeze
+
     # @return [String] Name of the target. This can be overridden when
     #   the system processes the target.
     attr_reader :name
@@ -47,6 +51,9 @@ module OpenC3
     # @return [Array<String>] List of configuration files which define the
     #   commands and telemetry for this target
     attr_reader :cmd_tlm_files
+
+    # @return [Array<ImplementsParser::Implementation>] The ontologies target.txt says this target implements
+    attr_reader :implementations
 
     # @return [String] Target filename for this target
     attr_reader :filename
@@ -80,6 +87,7 @@ module OpenC3
       @ignored_parameters = []
       @ignored_items = []
       @cmd_tlm_files = []
+      @implementations = []
       @interface = nil
       @routers = []
       @cmd_cnt = 0
@@ -94,6 +102,7 @@ module OpenC3
       else
         add_cmd_tlm_partials()
       end
+      add_ontology_file()
     end
 
     # Parses the target configuration file
@@ -102,6 +111,7 @@ module OpenC3
     def process_file(filename)
       Logger.instance.info "Processing target definition in file '#{filename}'"
       parser = ConfigParser.new("https://docs.openc3.com/docs/configuration/target")
+      implements_parser = ImplementsParser.new
       # run_erb is false: ERB is only rendered once, at plugin install time
       # (TargetModel#deploy). At runtime target files are read already-rendered
       # from the bucket, so they are treated as data, not re-executed as code.
@@ -166,11 +176,15 @@ module OpenC3
         when 'CMD_UNIQUE_ID_MODE', 'TLM_UNIQUE_ID_MODE'
           # Deprecated - Now autodetected
 
+        when 'IMPLEMENTS', 'MAP_TLM', 'MAP_ITEM', 'READ_CONVERSION', 'POLY_READ_CONVERSION', 'SEG_POLY_READ_CONVERSION'
+          implements_parser.parse(parser, keyword, parameters)
+
         else
           # blank lines will have a nil keyword and should not raise an exception
           raise parser.error("Unknown keyword '#{keyword}'") if keyword
         end # case keyword
       end
+      @implementations = implements_parser.implementations
     end
 
     def as_json(*_a)
@@ -245,6 +259,16 @@ module OpenC3
       partial_files.sort!
       @cmd_tlm_files.concat(partial_files)
       @cmd_tlm_files.uniq!
+    end
+
+    # The generated file is used even when target.txt lists its files, and is last
+    # because it selects packets the other files define
+    def add_ontology_file
+      filename = File.join(@dir, 'cmd_tlm', ONTOLOGY_FILENAME)
+      return unless File.exist?(filename)
+
+      @cmd_tlm_files.delete(filename)
+      @cmd_tlm_files << filename
     end
   end
 end

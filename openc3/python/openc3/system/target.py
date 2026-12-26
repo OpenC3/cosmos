@@ -23,6 +23,9 @@ class Target:
     accessed through interfaces and have command and telemetry definition files
     which define their access."""
 
+    # The ontology packets the Ruby TargetModel generates from IMPLEMENTS at install
+    ONTOLOGY_FILENAME = "generated_ontologies.txt"
+
     def __init__(self, target_name: str, path: os.PathLike[str], gem_path: str | None = None):
         """Creates a new target by processing the target.txt file in the directory
         given by the path joined with the target_name. Records all the command
@@ -49,6 +52,7 @@ class Target:
             self.add_all_cmd_tlm()
         else:
             self.add_cmd_tlm_partials()
+        self._add_ontology_file()
 
     def process_file(self, filename: str):
         """Parses the target configuration file
@@ -86,6 +90,17 @@ class Target:
 
                 case "CMD_UNIQUE_ID_MODE" | "TLM_UNIQUE_ID_MODE":
                     # Deprecated - Now autodetected
+                    pass
+
+                case (
+                    "IMPLEMENTS"
+                    | "MAP_TLM"
+                    | "MAP_ITEM"
+                    | "READ_CONVERSION"
+                    | "POLY_READ_CONVERSION"
+                    | "SEG_POLY_READ_CONVERSION"
+                ):
+                    # Ruby checks these at install and generates ONTOLOGY_FILENAME from them
                     pass
 
                 case _:
@@ -159,3 +174,13 @@ class Target:
                 partial_files.append(filename)
         partial_files.sort()
         self.cmd_tlm_files = list(dict.fromkeys(self.cmd_tlm_files + partial_files))
+
+    def _add_ontology_file(self) -> None:
+        """Add the generated file even when target.txt lists its files.
+
+        It's last because it selects packets the other files define.
+        """
+        filename = os.path.join(self.dir or "", "cmd_tlm", self.ONTOLOGY_FILENAME)
+        if os.path.exists(filename):
+            self.cmd_tlm_files = [file for file in self.cmd_tlm_files if str(file) != filename]
+            self.cmd_tlm_files.append(filename)

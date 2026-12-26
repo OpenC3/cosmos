@@ -105,3 +105,4 @@ TLM_UNIQUE_ID_MODE:
     to force a brute force identification method.
   since: 4.4.0
   deprecated: Since 6.10.0 this condition is now automatically detected
+<%= MetaConfigParser.load('_implements.yaml').to_meta_config_yaml(0) %>
