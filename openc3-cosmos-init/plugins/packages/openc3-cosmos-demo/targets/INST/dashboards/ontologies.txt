@@ -1,0 +1,24 @@
+# Dashboards is a beta feature: this file format can change in any release
+DASHBOARD "<%= target_name %> Gamepad and Battery"
+  # Works with any target which implements these. Choose others in the header.
+  ROLE PAD GAMEPAD 1 <%= target_name %>
+  ROLE BATT BATTERY 1 <%= target_name %>
+  SETTING ICON mdi-controller
+  SETTING COLOR "#938bdb"
+
+PANEL GAMEPAD 0 0 6 8
+  TARGET $PAD
+END
+
+PANEL BATTERY 6 0 3 3
+  TARGET $BATT
+END
+
+PANEL VALUES 9 0 3 3 "Left stick"
+  ITEM $PAD STATE LEFT_X
+  ITEM $PAD STATE LEFT_Y
+END
+
+PANEL GRAPH 6 3 6 5 "Battery level"
+  ITEM $BATT STATUS LEVEL
+END

@@ -28,6 +28,10 @@ module OpenC3
   # the telemetry to simulate an active target.
   class SimInst < SimulatedTarget
     SOLAR_PANEL_DFLTS = [-179.0, 179.0, -179.0, 179.0, -95.0] unless defined? SOLAR_PANEL_DFLTS
+    HANDSET_BUTTONS = %w(
+      BTN_NORTH BTN_WEST BTN_SOUTH BTN_EAST L1 R1 L2_BTN R2_BTN
+      START SELECT HAT_UP HAT_DOWN HAT_LEFT HAT_RIGHT L3 R3
+    ) unless defined? HANDSET_BUTTONS
 
     def initialize(target_name)
       super(target_name)
@@ -129,6 +133,13 @@ module OpenC3
       packet.CcsdsSeqFlags = 'NOGROUP'
       packet.CcsdsLength = packet.buffer.length - 7
 
+      ['POWER', 'HANDSET'].each do |name|
+        packet = @tlm_packets[name]
+        packet.enable_method_missing
+        packet.CcsdsSeqFlags = 'NOGROUP'
+        packet.CcsdsLength = packet.buffer.length - 7
+      end
+
       packet = @tlm_packets['MEMDUMP']
       packet.enable_method_missing
       packet.CcsdsSeqFlags = 'NOGROUP'
@@ -171,6 +182,8 @@ module OpenC3
       set_rate('XMLTLM', 500)
       set_rate('HTMLTLM', 500)
       set_rate('HYBRIDTLM', 500)
+      set_rate('POWER', 100)
+      set_rate('HANDSET', 10)
     end
 
     def tick_period_seconds
@@ -476,6 +489,37 @@ module OpenC3
           packet.timesec = time.tv_sec - @time_offset
           packet.timeus = time.tv_usec
           packet.ccsdsseqcnt += 1
+
+        when 'POWER'
+          packet.timesec = time.tv_sec - @time_offset
+          packet.timeus = time.tv_usec
+          packet.ccsdsseqcnt += 1
+          # Discharges for two minutes and then charges for one
+          seconds = (count_100hz / 100) % 180
+          charging = seconds >= 120
+          used = charging ? (180 - seconds) / 60.0 : seconds / 120.0
+          # Low enough for its limits, unless quiet
+          lowest = @quiet ? 40.0 : 15.0
+          charge = 100.0 - ((100.0 - lowest) * used)
+          packet.batt_charge = charge
+          packet.batt_voltage = (10500 + (charge * 21)).round
+          packet.batt_current = charging ? -2500 : 1250
+          packet.charger = charging ? 'CONNECTED' : 'DISCONNECTED'
+
+        when 'HANDSET'
+          packet.timesec = time.tv_sec - @time_offset
+          packet.timeus = time.tv_usec
+          packet.ccsdsseqcnt += 1
+          angle = count_100hz / 100.0
+          packet.lx = (127.5 + (127.5 * Math.cos(angle))).round
+          packet.ly = (127.5 - (127.5 * Math.sin(angle))).round
+          packet.rx = (127.5 + (127.5 * Math.sin(angle / 2))).round
+          packet.ry = (127.5 - (127.5 * Math.sin(angle / 3))).round
+          # One button at a time, with a trigger's travel while it's pressed
+          pressed = HANDSET_BUTTONS[(count_100hz / 100) % HANDSET_BUTTONS.length]
+          HANDSET_BUTTONS.each { |button| packet.write(button, button == pressed ? 1 : 0) }
+          packet.l2 = pressed == 'L2_BTN' ? 200 : 0
+          packet.r2 = pressed == 'R2_BTN' ? 200 : 0
         end
       end
 

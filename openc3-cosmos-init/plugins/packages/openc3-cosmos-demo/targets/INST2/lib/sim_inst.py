@@ -10,6 +10,7 @@
 # if purchased from OpenC3, Inc.
 
 import os
+import math
 import time
 import base64
 import random
@@ -29,6 +30,24 @@ from openc3.utilities.crc import Crc32
 # the telemetry to simulate an active target.
 class SimInst(SimulatedTarget):
     SOLAR_PANEL_DFLTS = [-179.0, 179.0, -179.0, 179.0, -95.0]
+    HANDSET_BUTTONS = [
+        "BTN_NORTH",
+        "BTN_WEST",
+        "BTN_SOUTH",
+        "BTN_EAST",
+        "L1",
+        "R1",
+        "L2_BTN",
+        "R2_BTN",
+        "START",
+        "SELECT",
+        "HAT_UP",
+        "HAT_DOWN",
+        "HAT_LEFT",
+        "HAT_RIGHT",
+        "L3",
+        "R3",
+    ]
 
     def __init__(self, target_name):
         super().__init__(target_name)
@@ -126,6 +145,11 @@ class SimInst(SimulatedTarget):
         packet.write("CcsdsSeqFlags", "NOGROUP")
         packet.write("CcsdsLength", len(packet.buffer) - 7)
 
+        for name in ("POWER", "HANDSET"):
+            packet = self.tlm_packets[name]
+            packet.write("CcsdsSeqFlags", "NOGROUP")
+            packet.write("CcsdsLength", len(packet.buffer) - 7)
+
         packet = self.tlm_packets["MEMDUMP"]
         packet.write("CcsdsSeqFlags", "NOGROUP")
 
@@ -165,6 +189,8 @@ class SimInst(SimulatedTarget):
         self.set_rate("XMLTLM", 500)
         self.set_rate("HTMLTLM", 500)
         self.set_rate("HYBRIDTLM", 500)
+        self.set_rate("POWER", 100)
+        self.set_rate("HANDSET", 10)
 
     def tick_period_seconds(self):
         return 0.1  # Override this method to optimize
@@ -481,6 +507,40 @@ class SimInst(SimulatedTarget):
                         ],
                     )
                     packet.write("CcsdsLength", len(packet.buffer) - 7)
+
+                case "POWER":
+                    packet.write("timesec", int(time - self.time_offset))
+                    packet.write("timeus", int((time % 1) * 1000000))
+                    packet.write("ccsdsseqcnt", packet.read("ccsdsseqcnt") + 1)
+                    # Discharges for two minutes and then charges for one,
+                    # a minute ahead of INST
+                    seconds = (count_100hz // 100 + 60) % 180
+                    charging = seconds >= 120
+                    used = (180 - seconds) / 60.0 if charging else seconds / 120.0
+                    # Low enough for its limits, unless quiet
+                    lowest = 40.0 if self.quiet else 15.0
+                    charge = 100.0 - (100.0 - lowest) * used
+                    packet.write("batt_charge", charge)
+                    packet.write("batt_voltage", round(10500 + charge * 21))
+                    packet.write("batt_current", -2500 if charging else 1250)
+                    packet.write("charger", "CONNECTED" if charging else "DISCONNECTED")
+
+                case "HANDSET":
+                    packet.write("timesec", int(time - self.time_offset))
+                    packet.write("timeus", int((time % 1) * 1000000))
+                    packet.write("ccsdsseqcnt", packet.read("ccsdsseqcnt") + 1)
+                    # The other way around from INST
+                    angle = -count_100hz / 100.0
+                    packet.write("lx", round(127.5 + 127.5 * math.cos(angle)))
+                    packet.write("ly", round(127.5 - 127.5 * math.sin(angle)))
+                    packet.write("rx", round(127.5 + 127.5 * math.sin(angle / 2)))
+                    packet.write("ry", round(127.5 - 127.5 * math.sin(angle / 3)))
+                    # One button at a time, with a trigger's travel while it's pressed
+                    pressed = self.HANDSET_BUTTONS[(count_100hz // 100) % len(self.HANDSET_BUTTONS)]
+                    for button in self.HANDSET_BUTTONS:
+                        packet.write(button, 1 if button == pressed else 0)
+                    packet.write("l2", 200 if pressed == "L2_BTN" else 0)
+                    packet.write("r2", 200 if pressed == "R2_BTN" else 0)
 
         # Every 10s throw an unknown packet at the server just to demo that
         if not self.quiet and count_100hz % 1000 == 900:

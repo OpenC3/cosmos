@@ -347,6 +347,109 @@ test('asks for the target of a role and keeps the role on save', async ({
   await deleteDashboard(page, name)
 })
 
+test('shows the gamepad and battery of whichever target is chosen', async ({
+  page,
+  utils,
+}) => {
+  await openDashboard(page, 'INST/ONTOLOGIES')
+  const stick = page.locator('[data-test="gamepad-LEFT_STICK"]')
+  const position = async () => [
+    await stick.getAttribute('data-x'),
+    await stick.getAttribute('data-y'),
+  ]
+  const moves = async () => {
+    const from = await position()
+    await expect.poll(position).not.toEqual(from)
+  }
+  const gamepad = page
+    .locator('[data-test="dashboard-panel"]')
+    .filter({ has: page.locator('[data-test="gamepad"]') })
+  await expect(gamepad).toContainText('INST')
+  await moves()
+  await expect(page.locator('[data-test="battery-level"]')).toContainText(
+    /\d+\s*%/,
+  )
+  // Optional in the ontology, and the demo's gamepad doesn't have it
+  await expect(
+    page.locator('[data-test="gamepad-BUTTON_TOUCHPAD"]'),
+  ).toHaveCount(0)
+
+  // The same dashboard with the Python target
+  await page.locator('[data-test="role-PAD"]').click()
+  await page.locator('[data-test="role-target-INST2"]').click()
+  await expect(page).toHaveURL(/\?PAD=INST2$/)
+  await expect(gamepad).toContainText('INST2')
+  await moves()
+})
+
+test('adds a panel for a target chosen when viewing', async ({
+  page,
+  utils,
+}) => {
+  const name = uniqueName('PW_ONTOLOGY')
+  await createDashboard(page, name)
+
+  await page.locator('[data-test="panel-add"]').click()
+  const dialog = page.locator('[data-test="panel-dialog"]')
+  await dialog.locator('[data-test="panel-type"]').click()
+  await page.locator('[data-test="panel-type-GAMEPAD"]').click()
+  await expect(dialog.locator('[data-test="panel-save"]')).toBeDisabled()
+  await dialog.locator('[data-test="config-ontology-target"]').click()
+  await expect(
+    page.locator('[data-test="config-ontology-target-INST2"]'),
+  ).toBeVisible()
+  await page.locator('[data-test="config-ontology-target-NEW"]').click()
+  await dialog
+    .locator('[data-test="config-ontology-role"] input')
+    .fill('pilot')
+  await dialog.locator('[data-test="panel-save"]').click()
+
+  // Undo takes away the panel and its role
+  const role = page.locator('[data-test="role-PILOT"]')
+  await expect(role).toContainText('Choose when viewing')
+  await page.locator('[data-test="editor-undo"]').click()
+  await expect(role).toHaveCount(0)
+  await page.locator('[data-test="editor-redo"]').click()
+  await expect(role).toBeVisible()
+
+  await save(page)
+  await page.reload()
+  await page
+    .locator('[data-test="roles-prompt"] [data-test="role-PILOT"]')
+    .click()
+  await page.locator('[data-test="role-target-INST"]').click()
+  await expect(page.locator('[data-test="gamepad"]')).toBeVisible()
+
+  await page.locator('[data-test="dashboard-code-btn"]').click()
+  const code = page.locator('[data-test="dashboard-code"] textarea')
+  await expect(code).toHaveValue(/ROLE PILOT GAMEPAD 1\n/)
+  await expect(code).toHaveValue(/PANEL GAMEPAD [\d ]+\n  TARGET \$PILOT\nEND/)
+  await page.locator('[data-test="code-dialog"]').getByLabel('Close').click()
+
+  await deleteDashboard(page, name)
+})
+
+test('has a panel for every ontology', async ({ page, utils }) => {
+  const name = uniqueName('PW_FALLBACK')
+  await createDashboard(page, name)
+  // Not one with a panel of its own, and nothing in the demo implements it
+  await setCode(page, [
+    'DASHBOARD "Fallback"',
+    'PANEL IMU 0 0 4 4',
+    '  TARGET INST',
+    'END',
+  ])
+  await expect(page.locator('[data-test="panel-role-problem"]')).toHaveText(
+    /INST isn't installed or doesn't implement IMU/,
+  )
+  await page.locator('[data-test="dashboard-code-btn"]').click()
+  await expect(
+    page.locator('[data-test="dashboard-code"] textarea'),
+  ).toHaveValue(/PANEL IMU 0 0 4 4\n  TARGET INST\nEND/)
+  await page.locator('[data-test="code-dialog"]').getByLabel('Close').click()
+  await deleteDashboard(page, name)
+})
+
 test('keeps a missing plugin panel as written', async ({ page, utils }) => {
   const name = uniqueName('PW_PLUGIN')
   await createDashboard(page, name)

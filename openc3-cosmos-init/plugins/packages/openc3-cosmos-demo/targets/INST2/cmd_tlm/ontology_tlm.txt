@@ -1,0 +1,73 @@
+# Packets which target.txt maps to the standard BATTERY and GAMEPAD ontologies
+TELEMETRY <%= target_name %> POWER BIG_ENDIAN "Battery of the <%= target_name %> target"
+  <%= render "_ccsds_tlm.txt", locals: {apid: 10} %>
+  APPEND_ITEM BATT_CHARGE  16 UINT "Battery charge remaining"
+    POLY_READ_CONVERSION 0.0 0.01
+    POLY_WRITE_CONVERSION 0.0 100.0
+    UNITS Percent %
+    FORMAT_STRING "%0.1f"
+    LIMITS DEFAULT 1 ENABLED 10.0 25.0 101.0 102.0
+  APPEND_ITEM BATT_VOLTAGE 16 UINT "Battery voltage"
+    UNITS Millivolts mV
+  APPEND_ITEM BATT_CURRENT 16 INT  "Battery current, positive while discharging"
+    UNITS Milliamps mA
+  APPEND_ITEM CHARGER       8 UINT "Battery charger"
+    STATE DISCONNECTED 0
+    STATE CONNECTED 1
+
+TELEMETRY <%= target_name %> HANDSET BIG_ENDIAN "Hand controller of the <%= target_name %> target"
+  <%= render "_ccsds_tlm.txt", locals: {apid: 11} %>
+  APPEND_ITEM LX 8 UINT "Left stick, 0 is left and 255 is right"
+  APPEND_ITEM LY 8 UINT "Left stick, 0 is up and 255 is down"
+  APPEND_ITEM RX 8 UINT "Right stick, 0 is left and 255 is right"
+  APPEND_ITEM RY 8 UINT "Right stick, 0 is up and 255 is down"
+  APPEND_ITEM L2 8 UINT "Left trigger, 255 is fully pressed"
+  APPEND_ITEM R2 8 UINT "Right trigger, 255 is fully pressed"
+  APPEND_ITEM BTN_NORTH 1 UINT "Top face button"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM BTN_WEST 1 UINT "Left face button"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM BTN_SOUTH 1 UINT "Bottom face button"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM BTN_EAST 1 UINT "Right face button"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM L1 1 UINT "Left shoulder button"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM R1 1 UINT "Right shoulder button"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM L2_BTN 1 UINT "Left trigger button"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM R2_BTN 1 UINT "Right trigger button"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM START 1 UINT "Start button"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM SELECT 1 UINT "Select button"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM HAT_UP 1 UINT "Directional pad up"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM HAT_DOWN 1 UINT "Directional pad down"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM HAT_LEFT 1 UINT "Directional pad left"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM HAT_RIGHT 1 UINT "Directional pad right"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM L3 1 UINT "Left stick button"
+    STATE UP 0
+    STATE DOWN 1
+  APPEND_ITEM R3 1 UINT "Right stick button"
+    STATE UP 0
+    STATE DOWN 1
