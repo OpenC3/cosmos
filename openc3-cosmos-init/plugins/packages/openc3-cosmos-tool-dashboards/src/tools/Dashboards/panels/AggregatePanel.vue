@@ -198,6 +198,8 @@ const {
 } = panel
 const version = ref(0)
 const { duration, entries } = useTlmSeries(props, panel, {
+  // The median, percentile, average and count need every value
+  sample: 'ALL',
   aligned: false,
   seriesUpdated: () => version.value++,
 })

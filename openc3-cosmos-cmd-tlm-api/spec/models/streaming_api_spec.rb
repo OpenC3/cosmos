@@ -1546,6 +1546,36 @@ RSpec.describe StreamingApi, type: :model do
     end
   end
 
+  context 'sampling' do
+    let(:data) { { 'items' => ['DECOM__TLM__INST__PARAMS__VALUE1__CONVERTED'], 'scope' => 'DEFAULT', 'start_time' => @file_start_time } }
+    let(:thread) { instance_double(LoggedStreamingThread, start: nil, stop: nil, join: true) }
+
+    # The sampling arguments the thread for the stored data gets
+    def sampling(extra)
+      arguments = nil
+      allow(LoggedStreamingThread).to receive(:new) { |*_args, **kwargs| arguments = kwargs.slice(:sample_interval, :sample_type); thread }
+      @api.add(data.merge(extra))
+      arguments
+    end
+
+    it 'reads every row by default' do
+      expect(sampling({})).to eq({})
+    end
+
+    it 'converts the interval to milliseconds and defaults to RANGE' do
+      expect(sampling({ 'sample_interval' => 1.8 })).to eq({ sample_interval: 1800, sample_type: :RANGE })
+      expect(sampling({ 'sample_interval' => '0.001', 'sample_type' => 'last' })).to eq({ sample_interval: 1, sample_type: :LAST })
+    end
+
+    it 'rejects what it can not do' do
+      expect { sampling({ 'sample_interval' => 0.0009 }) }.to raise_error(ArgumentError, /at least 0.001/)
+      expect { sampling({ 'sample_interval' => 'fast' }) }.to raise_error(ArgumentError)
+      expect { sampling({ 'sample_interval' => 1, 'sample_type' => 'AVG' }) }.to raise_error(ArgumentError, /Unknown sample_type: AVG/)
+      expect { sampling({ 'sample_type' => 'LAST' }) }.to raise_error(ArgumentError, /requires a sample_interval/)
+      expect { sampling({ 'sample_interval' => 1, 'time_type' => 'RECEIVED' }) }.to raise_error(ArgumentError, /not supported with time_type RECEIVED/)
+    end
+  end
+
   context 'time_type' do
     let(:item_key) { 'DECOM__TLM__INST__PARAMS__VALUE1__CONVERTED' }
 

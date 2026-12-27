@@ -607,6 +607,8 @@ class StreamingWebSocketApi(CmdTlmWebSocketApi):
         scope: str | None = None,
         time_type: str | None = None,
         include_times: bool = False,
+        sample_interval: float | None = None,
+        sample_type: str | None = None,
     ) -> None:
         """Request to add data to the stream.
 
@@ -634,6 +636,11 @@ class StreamingWebSocketApi(CmdTlmWebSocketApi):
                 returned as __time. The server defaults to "PACKET".
             include_times: True to also return __packet_time and
                 __received_time (nanoseconds) in each result.
+            sample_interval: Seconds (at least 0.001) of the slices stored item
+                values are sampled in. Every value is returned when not given.
+                Realtime values aren't sampled.
+            sample_type: "RANGE" for the lowest and highest value of each slice,
+                or "LAST" for its last row. The server defaults to "RANGE".
         """
         times = {}
         if start_time is not None:
@@ -644,6 +651,10 @@ class StreamingWebSocketApi(CmdTlmWebSocketApi):
             times["time_type"] = time_type.upper()
         if include_times:
             times["include_times"] = True
+        if sample_interval is not None:
+            times["sample_interval"] = sample_interval
+        if sample_type is not None:
+            times["sample_type"] = sample_type.upper()
         self._stream_action("add", items=items, packets=packets, scope=scope, extra=times)
 
     def remove(
@@ -706,6 +717,8 @@ class StreamingWebSocketApi(CmdTlmWebSocketApi):
         timeout: float | None = None,
         time_type: str | None = None,
         include_times: bool = False,
+        sample_interval: float | None = None,
+        sample_type: str | None = None,
     ) -> list[Any]:
         """Read all data until the end marker is received.
 
@@ -729,6 +742,8 @@ class StreamingWebSocketApi(CmdTlmWebSocketApi):
                 hard deadline. None waits for the end marker.
             time_type: "PACKET" or "RECEIVED", see `add`.
             include_times: True to also return both times, see `add`.
+            sample_interval: Seconds of the slices to sample values in, see `add`.
+            sample_type: "RANGE" or "LAST", see `add`.
 
         Returns:
             The data entries from every batch received.
@@ -749,6 +764,8 @@ class StreamingWebSocketApi(CmdTlmWebSocketApi):
                 scope=scope,
                 time_type=time_type,
                 include_times=include_times,
+                sample_interval=sample_interval,
+                sample_type=sample_type,
             )
             while True:
                 batch = api.read()

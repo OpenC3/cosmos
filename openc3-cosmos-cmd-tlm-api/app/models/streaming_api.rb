@@ -32,6 +32,9 @@ class StreamingApi
 
   KILL_TIMEOUT_SECONDS = 1.1
 
+  SAMPLE_TYPES = [:RANGE, :LAST].freeze
+  MIN_SAMPLE_INTERVAL = 0.001 # seconds
+
   def initialize(subscription_key, scope: nil)
     @subscription_key = subscription_key
     @scope = scope
@@ -188,6 +191,11 @@ class StreamingApi
   #   RECEIVED is not supported for historical RAW packets.
   # include_times: true to also return __packet_time and __received_time (nanoseconds) in each
   #   result, regardless of time_type. Not added to REDUCED results, which only have a bucket time.
+  # sample_interval: Seconds (at least 0.001) of the slices the stored values of DECOM items are
+  #   sampled in, instead of sending every one of them. Realtime values aren't sampled. Only
+  #   used with start_time, and not supported with time_type RECEIVED.
+  # sample_type: RANGE (default) to send the lowest and highest value of each slice, or LAST
+  #   to send its last row. Items which aren't numbers are always sent in full.
   # notices: true to also receive notice Hashes, e.g. { "__type" => "NOTICE", "notice" => "SKIPPED",
   #   "message" => "...", "skipped_seconds" => 12.3 } when realtime streaming falls behind and skips ahead
   # items: [ [ MODE__CMDORTLM__TARGET__PACKET__ITEM__VALUETYPE__REDUCEDTYPE, item_key] ]
@@ -218,6 +226,7 @@ class StreamingApi
       scope = data["scope"]
       token = data["token"]
       time_type = StreamingObject.parse_time_type(data["time_type"])
+      sampling = parse_sampling(data, time_type)
       # Clients opt in to out-of-band notices (a Hash rather than the usual
       # Array of results) so older clients never see a message they can't parse
       @notices = true if data["notices"]
@@ -246,7 +255,7 @@ class StreamingApi
 
       if start_time
         # Create a thread that will first try to stream from log files for each topic (packet)
-        thread = LoggedStreamingThread.new(self, collection, scope: scope, token: token)
+        thread = LoggedStreamingThread.new(self, collection, scope: scope, token: token, **sampling)
         thread.start
         @logged_threads << thread
       elsif end_time.nil? or end_time > Time.now.to_nsec_from_epoch
@@ -395,6 +404,23 @@ class StreamingApi
   end
 
   private
+
+  # Returns the sampling arguments for LoggedStreamingThread
+  def parse_sampling(data, time_type)
+    unless data["sample_interval"]
+      raise ArgumentError, "sample_type requires a sample_interval" if data["sample_type"]
+
+      return {}
+    end
+    interval = Float(data["sample_interval"])
+    raise ArgumentError, "sample_interval must be at least #{MIN_SAMPLE_INTERVAL} seconds" unless interval >= MIN_SAMPLE_INTERVAL and interval.finite?
+
+    sample_type = (data["sample_type"] || :RANGE).to_s.upcase.to_sym
+    raise ArgumentError, "Unknown sample_type: #{data["sample_type"]}. Must be one of #{SAMPLE_TYPES.join(', ')}" unless SAMPLE_TYPES.include?(sample_type)
+    raise ArgumentError, "sample_interval is not supported with time_type RECEIVED" if time_type == :RECEIVED
+
+    { sample_interval: (interval * 1000).round, sample_type: sample_type }
+  end
 
   # Fetch all packet names for a target, returning nil if the target/type doesn't exist.
   # Only the names are needed for expansion and parsing every packet definition is

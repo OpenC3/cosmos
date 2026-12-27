@@ -131,6 +131,8 @@ const degrees = ({ text }) => text.replace(/^-/, '')
 // The series change in place, so take a copy for the map each time
 const positions = ref([])
 const { series } = sdk.useTlmSeries(props, base, {
+  // A latitude and longitude from the same packet
+  sample: 'LAST',
   seriesItems: () => [latitude.value.item, longitude.value.item],
   seriesUpdated: () => {
     positions.value = trackPositions(series)

@@ -122,6 +122,7 @@ const valueText = computed(() =>
     : first.value.text,
 )
 const { hover, now, duration, series, setHover } = useTlmSeries(props, panel, {
+  sample: 'RANGE',
   // Only streamed while the graph is shown
   seriesItems: () => (showGraph.value ? props.panel.items.slice(0, 1) : []),
   // The series are the store's arrays, changed in place: bump the version

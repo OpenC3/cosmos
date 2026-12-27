@@ -37,9 +37,15 @@ class LoggedStreamingThread < StreamingThread
   # wide rows and large values from using too much memory.
   TSDB_MAX_PAGE_ROWS = 10_000
   TSDB_MAX_PAGE_BYTES = 20_000_000
+  # Rough size of one value of a TSDB result
+  TSDB_VALUE_BYTES = 40
 
-  def initialize(streaming_api, collection, max_batch_size = 600, scope:, token:)
+  # sample_interval is the width in milliseconds of the slices the stored items are sampled
+  # in (nil to read every row), and sample_type is what to send of each: :RANGE or :LAST
+  def initialize(streaming_api, collection, max_batch_size = 600, scope:, token:, sample_interval: nil, sample_type: :RANGE)
     super(streaming_api, collection, max_batch_size, scope: scope)
+    @sample_interval = sample_interval
+    @sample_type = sample_type
     @thread_mode = :SETUP
     @token = token
     @local_api = OpenC3::LocalApi.new
@@ -86,6 +92,13 @@ class LoggedStreamingThread < StreamingThread
       OpenC3::Logger.debug "Finishing stream start_time too far in future"
       finish(objects)
       @cancel_thread = true
+      return
+    end
+
+    # Messages in Redis have to be decoded one by one, so sampling in the TSDB is faster
+    # however short the range is
+    if @sample_interval
+      @thread_mode = :TSDB
       return
     end
 
@@ -153,7 +166,14 @@ class LoggedStreamingThread < StreamingThread
 
       # Stream regular items
       unless regular_objects_by_topic.empty?
-        done = stream_items(regular_objects_by_topic, topics, offsets)
+        begin
+          done = stream_items(regular_objects_by_topic, topics, offsets)
+        rescue OpenC3::QuestDBClient::QuestDBError => e
+          raise unless @sample_interval
+
+          # Setup would have used Redis for a short range, which doesn't need the TSDB
+          OpenC3::Logger.error("Can't sample items in the TSDB, continuing with realtime data: #{e.message}")
+        end
       end
 
       # Stream reduced items using SAMPLE BY
@@ -185,8 +205,6 @@ class LoggedStreamingThread < StreamingThread
   TSDB_STREAM_OVERLAP_NSEC = 2 * 1_000_000_000
 
   def bridge_tsdb_to_stream
-    return if @last_tsdb_times.empty?
-
     # Calculate Valkey stream offset per topic
     offset_by_topic = {}
     # Build topic-to-db_shard map from objects
@@ -362,6 +380,7 @@ class LoggedStreamingThread < StreamingThread
           calculated_positions: {},  # local_index => { source:, format: }
           timestamp_source_columns: {},
           array_indices: {},  # item_key => integer index for array element extraction
+          samples: {}, # item_key => [column name, column type] of the items to sample
           topics: Set.new,
           db_shard: OpenC3::QuestDBClient.db_shard_for_target(object.target_name, scope: @scope)
         }
@@ -401,6 +420,17 @@ class LoggedStreamingThread < StreamingThread
           next
         end
 
+        safe_item_name = OpenC3::QuestDBClient.sanitize_column_name(orig_item_name)
+        column = "#{safe_item_name}#{OpenC3::QuestDBClient.column_suffix_for_value_type(value_type)}"
+        if @sample_interval
+          column_type = tsdb_column_type(table_name, column, meta)
+          if OpenC3::QuestDBClient.numeric_column_type?(column_type)
+            meta[:samples][object.item_key] = [column, column_type]
+            item_index += 1
+            next
+          end
+        end
+
         meta[:item_keys] << object.item_key
         # Record array index so apply_array_indices can extract the element after decode
         meta[:array_indices][object.item_key] = array_indices[item_index] if array_indices[item_index]
@@ -415,9 +445,7 @@ class LoggedStreamingThread < StreamingThread
         packet_def = packet_cache[cache_key]
         item_def = OpenC3::QuestDBClient.find_item_def(packet_def, orig_item_name)
 
-        safe_item_name = OpenC3::QuestDBClient.sanitize_column_name(orig_item_name)
-        suffix = OpenC3::QuestDBClient.column_suffix_for_value_type(value_type)
-        meta[:names] << "\"#{safe_item_name}#{suffix}\""
+        meta[:names] << "\"#{column}\""
         meta[:item_types] << OpenC3::QuestDBClient.resolve_item_type(item_def, value_type)
         item_index += 1
       end
@@ -425,6 +453,7 @@ class LoggedStreamingThread < StreamingThread
 
     # Filter to tables that exist and have data in the queried range
     per_table.select! { |table_name, meta| tsdb_table_exists?(table_name, meta[:db_shard]) }
+    stream_sampled_items(per_table, start_time, end_time) if @sample_interval
     if @time_type == :RECEIVED
       # The packet time bounds lookup also finds the tables without data
       per_table.select! do |table_name, meta|
@@ -454,7 +483,7 @@ class LoggedStreamingThread < StreamingThread
         sql_to_local << i unless name.nil?
       end
 
-      query = OpenC3::QuestDBClient.build_item_columns_query(table_name, query_names, start_time, end_time, include_received_ts: needs_received_ts, time_type: @time_type, include_times: @streaming_api.include_times, packet_bounds: meta[:packet_bounds])
+      query = OpenC3::QuestDBClient.build_item_columns_query(table_name, query_names, start_time, meta[:end_time] || end_time, include_received_ts: needs_received_ts, time_type: @time_type, include_times: @streaming_api.include_times, packet_bounds: meta[:packet_bounds])
       OpenC3::Logger.debug("QuestDB per-table query: #{query}")
 
       cursors << {
@@ -531,6 +560,66 @@ class LoggedStreamingThread < StreamingThread
     # Transmit remaining results
     @streaming_api.transmit_results(results) unless results.empty?
     past_end_time?(end_time) ? true : false
+  end
+
+  # The type of a table's column, or nil if there's no such column
+  def tsdb_column_type(table_name, column, meta)
+    return nil unless tsdb_table_exists?(table_name, meta[:db_shard])
+
+    meta[:columns] ||= OpenC3::QuestDBClient.table_columns(table_name, db_shard: meta[:db_shard]) || {}
+    meta[:columns][column]
+  end
+
+  # Sends the items to sample and leaves only the others in per_table
+  def stream_sampled_items(per_table, start_time, end_time)
+    per_table.select { |_table_name, meta| meta[:samples].any? }.each do |table_name, meta|
+      break if @cancel_thread
+
+      newest_time = stream_samples(table_name, meta, start_time, end_time)
+      if newest_time and meta[:item_keys].any?
+        # A topic continues in Valkey from one time for all its items, so don't read rows
+        # which arrived after sampling
+        meta[:end_time] = newest_time + 1
+      else
+        per_table.delete(table_name)
+      end
+    end
+  end
+
+  # Sends the items to sample of one table. Returns the time of the newest row, or nil if
+  # there are no rows in the time range.
+  def stream_samples(table_name, meta, start_time, end_time)
+    item_keys = meta[:samples].keys
+    query = OpenC3::QuestDBClient.build_sampled_query(table_name, meta[:samples].values, start_time, end_time, @sample_interval, sample_type: @sample_type)
+    # Every page samples the whole range again, so read all of it in one page if possible
+    values = 3 + (item_keys.length * (@sample_type == :RANGE ? 5 : 1))
+    cursor = {
+      query: query,
+      offset: 0,
+      page_size: (TSDB_MAX_PAGE_BYTES / (values * TSDB_VALUE_BYTES)).clamp(@max_batch_size, TSDB_MAX_PAGE_ROWS),
+      max_page_bytes: TSDB_MAX_PAGE_BYTES,
+      last_page: false,
+      db_shard: meta[:db_shard]
+    }
+    results = []
+    previous = nil
+    until @cancel_thread or cursor[:last_page]
+      page = tsdb_fetch_page(cursor)
+      break unless page
+
+      page.each do |row|
+        results.concat(OpenC3::QuestDBClient.decode_sampled_row(previous, item_keys, sample_type: @sample_type)) if previous
+        previous = row
+        @streaming_api.transmit_results(results.shift(@max_batch_size)) if results.length >= @max_batch_size
+      end
+    end
+    return nil unless previous
+
+    results.concat(OpenC3::QuestDBClient.decode_sampled_row(previous, item_keys, sample_type: @sample_type, newest: true))
+    results.each_slice(@max_batch_size) { |batch| @streaming_api.transmit_results(batch) }
+    newest_time = previous['last_time'].to_i
+    meta[:topics].each { |topic| track_tsdb_time(topic, newest_time) }
+    newest_time
   end
 
   # Reads the current row of a cursor and the timestamp the rows are ordered by

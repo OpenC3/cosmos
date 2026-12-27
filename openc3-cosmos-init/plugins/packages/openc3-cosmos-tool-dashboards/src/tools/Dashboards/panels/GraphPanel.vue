@@ -112,7 +112,9 @@ const { hover, now, duration, series, latest, setHover } = useTlmSeries(
   props,
   panel,
   {
-    // A new plot when the series start over, new data about once a second
+    sample: 'RANGE',
+    seriesPeriod: () => option(props.panel, 'REDRAW_PERIOD'),
+    // A new plot when the series start over, else just new data
     seriesReset: () => {
       lastValues.value = [...latest]
       createPlot()

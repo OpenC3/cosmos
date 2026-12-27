@@ -989,6 +989,16 @@ class TestStreamingWebSocketApiActions(unittest.TestCase):
         api.add(items=["ITEM"], include_times=True)
         self.assertIs(self._action_data(api)[0]["include_times"], True)
 
+    def test_add_sends_the_sampling_only_when_given(self):
+        api = self._make_api()
+        api.add(items=["ITEM"], start_time=1)
+        api.add(items=["ITEM"], start_time=1, sample_interval=0.5, sample_type="last")
+        without, sampled = self._action_data(api)
+        self.assertNotIn("sample_interval", without)
+        self.assertNotIn("sample_type", without)
+        self.assertEqual(sampled["sample_interval"], 0.5)
+        self.assertEqual(sampled["sample_type"], "LAST")
+
     def test_remove_omits_the_time_type_when_not_given(self):
         api = self._make_api()
         api.remove(items=["ITEM"])
@@ -1058,6 +1068,14 @@ class TestStreamingWebSocketApiReadAll(unittest.TestCase):
         )
         self.assertEqual(action_data(self.stream)[0]["time_type"], "RECEIVED")
         self.assertIs(action_data(self.stream)[0]["include_times"], True)
+
+    def test_passes_the_sampling_to_add(self):
+        self.stream.queue_read('{"type":"confirm_subscription"}', '{"message":[]}')
+        StreamingWebSocketApi.read_all(
+            items=["ITEM"], start_time=1, end_time=2, sample_interval=60, sample_type="RANGE"
+        )
+        self.assertEqual(action_data(self.stream)[0]["sample_interval"], 60)
+        self.assertEqual(action_data(self.stream)[0]["sample_type"], "RANGE")
 
     # Guards against blocking forever on a stream whose end marker never comes
     def test_returns_the_data_collected_so_far_once_the_timeout_elapses(self):

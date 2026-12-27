@@ -11,9 +11,18 @@
 # if purchased from OpenC3, Inc.
 */
 
-import { computed, inject, onMounted, onUnmounted, reactive, watch } from 'vue'
+import {
+  computed,
+  inject,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  watch,
+} from 'vue'
 import { itemKey } from '../composables/tlmPoller'
 import { SeriesStore, alignSeries } from '../composables/seriesStore'
+import { SAMPLES } from '../composables/seriesSamples'
 import { pollType } from './tlmPanel'
 
 // The value nearest `time` in a series that has gaps (rows from other
@@ -64,11 +73,13 @@ export function hoverReach(seconds) {
 // clock across every panel. `base` is what usePanel or useTlmPanel returned.
 //
 // Options are getters / callbacks read once the panel mounts:
-// `seriesItems` (default: the panel's items), `seriesUpdated()` called about
-// once a second with points older than the range dropped, and
-// `seriesReset()` called when the panel's items change (default:
-// seriesUpdated), and `aligned` (default true; false skips building
-// `series`, for panels that only need `entries`). Returns `series` ([times
+// `seriesItems` (default: the panel's items), `seriesUpdated()` called every
+// `seriesPeriod()` seconds (default 1), `seriesReset()` called when the
+// panel's items change (default: seriesUpdated), `aligned` (default true;
+// false skips building `series`, for panels that only need `entries`) and
+// `sample`, how much of the history the panel needs: 'ALL' (the default) for every value, 'RANGE'
+// for the lowest and highest of each thousandth of the time range, which is
+// all a line needs, or 'LAST' for the newest of each. Returns `series` ([times
 // in seconds, then one array of values per item], oldest first), `entries`
 // (each item's own { times, values }, or null, without merging their times)
 // and `latest` (each item's newest value);
@@ -89,8 +100,10 @@ export function useTlmSeries(props, base, options = {}) {
   const shared = inject('seriesStore', null)
   const store =
     shared ?? new SeriesStore({ poller, cable, timeRange, timeline })
+  const sample = SAMPLES[options.sample] ?? SAMPLES.ALL
 
-  const now = computed(() => store.state.now)
+  // The end of the window as of the last seriesUpdated
+  const now = ref(store.state.now)
   // Seconds of history shown
   const duration = computed(() => timeRange.seconds)
   const seriesItems = computed(
@@ -126,7 +139,7 @@ export function useTlmSeries(props, base, options = {}) {
 
   // Point series and latest at the store's arrays for the current keys
   function refresh() {
-    const found = keys.map((key) => store.get(key))
+    const found = keys.map((key) => store.get(key, sample))
     entries.splice(0, entries.length, ...found)
     // Merging the items' times is the costly part; skipped when unused
     if (options.aligned !== false) {
@@ -140,19 +153,28 @@ export function useTlmSeries(props, base, options = {}) {
   }
 
   function setKeys(next) {
-    store.release(keys)
+    store.release(keys, sample)
     keys = next
-    store.acquire(keys)
+    store.acquire(keys, sample)
     refresh()
     seriesReset()
   }
 
   onMounted(() => {
     setKeys(streamKeys.value)
-    stopTicks = store.onTick(() => {
+    const update = () => {
+      now.value = store.state.now
       refresh()
       seriesUpdated()
-    })
+    }
+    watch(
+      () => options.seriesPeriod?.(),
+      (period) => {
+        stopTicks?.()
+        stopTicks = store.onTick(update, period)
+      },
+      { immediate: true },
+    )
     // The store is outside Vue: keep the keys it streams in step with the
     // panel's items, which change with a new panel config (no event)
     watch(streamKeys, (next, previous) => {
@@ -161,7 +183,7 @@ export function useTlmSeries(props, base, options = {}) {
   })
   onUnmounted(() => {
     stopTicks?.()
-    store.release(keys)
+    store.release(keys, sample)
     if (!shared) store.dispose()
   })
 

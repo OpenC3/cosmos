@@ -227,7 +227,15 @@ Options: `extraPollKeys: () => keys` to poll more than the items and `panelLevel
 | `worstOf(keys)`              | Worst status across polled keys.                                                                                                    |
 | `openDetails`                | The details sheet opener, or `null` where details aren't offered.                                                                   |
 
-**`sdk.useTlmSeries(props, base, options?)`** adds history over the dashboard's time range (the header's time picker), backfilled when the dashboard opens and streamed live, like the Graph and Stat panels. Pass what `usePanel` or `useTlmPanel` returned as `base`. It returns `series` (`[times in seconds, then one array of values per item]`, oldest first, updated in place), `latest`, `now`, `duration`, `hover` and `setHover(time)` for the hover shared across the dashboard's graphs. Options: `seriesItems: () => items` (default: the panel's items), `seriesUpdated()` (about once a second) and `seriesReset()` (when the series start over).
+**`sdk.useTlmSeries(props, base, options?)`** adds history over the dashboard's time range (the header's time picker), backfilled when the dashboard opens and streamed live, like the Graph and Stat panels. Pass what `usePanel` or `useTlmPanel` returned as `base`. It returns `series` (`[times in seconds, then one array of values per item]`, oldest first, updated in place), `latest`, `now`, `duration`, `hover` and `setHover(time)` for the hover shared across the dashboard's graphs. Options: `seriesItems: () => items` (default: the panel's items), `seriesUpdated()` (called with new values), `seriesPeriod: () => seconds` (how often that is, from 0.02 to 1; default 1), `seriesReset()` (when the series start over) and `sample`, which says how much of the history the panel needs:
+
+| `sample`          | Values in `series`                                                                                                                              |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `'ALL'` (default) | Every value. Use it to calculate something from the values, such as an average.                                                                 |
+| `'RANGE'`         | The lowest and highest value of each thousandth of the time range. Use it to draw a line: it looks the same, spikes included, and loads faster. |
+| `'LAST'`          | The newest value of each thousandth of the time range. Use it for items which belong together, such as a latitude and a longitude.              |
+
+Items which aren't received that often keep every value whatever you choose.
 
 Panels update as often as [the dashboard](../tools/dashboards.md#update-rate), once a second by default. If yours shows something that moves, such as a gamepad's sticks, add `sdk.POLLING_PERIOD_OPTION` to the `options` of its type. It then updates every 0.1 seconds, and people can change that in the panel dialog. For another default, use `{ ...sdk.POLLING_PERIOD_OPTION, default: 0.5 }`. The values are sent over a web socket when they change, but every open dashboard makes COSMOS check for them that often, so only add it where it's needed.
 

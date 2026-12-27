@@ -981,6 +981,13 @@ module OpenC3
         expect(action_data.first['include_times']).to be true
       end
 
+      it "sends the sampling only when given" do
+        api.add(items: ['ITEM'], start_time: 1)
+        api.add(items: ['ITEM'], start_time: 1, sample_interval: 0.5, sample_type: :last)
+        expect(action_data[0].keys).not_to include('sample_interval', 'sample_type')
+        expect(action_data[1]).to include('sample_interval' => 0.5, 'sample_type' => 'LAST')
+      end
+
       it "subscribes before sending the action" do
         api.add(items: ['ITEM'])
         expect(stream.frames.map { |f| f['command'] }).to eq(['subscribe', 'message'])
@@ -1043,6 +1050,14 @@ module OpenC3
         end
         expect(action_data.first['time_type']).to eq('RECEIVED')
         expect(action_data.first['include_times']).to be true
+      end
+
+      it "passes the sampling to add" do
+        stream.queue_read('{"type":"confirm_subscription"}', '{"message":[]}')
+        OpenC3.spec_with_password_auth do
+          StreamingWebSocketApi.read_all(items: ['ITEM'], start_time: 1, end_time: 2, sample_interval: 60, sample_type: 'RANGE')
+        end
+        expect(action_data.first).to include('sample_interval' => 60, 'sample_type' => 'RANGE')
       end
 
       # Guards against blocking forever on a stream whose end marker never comes
