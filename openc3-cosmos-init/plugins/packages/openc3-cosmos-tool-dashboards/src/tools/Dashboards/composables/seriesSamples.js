@@ -104,23 +104,20 @@ function insertRange({ times, values }, width, time, value) {
     }
     return
   }
-  const low = Math.min(values[start], values[start + 1])
-  const high = Math.max(values[start], values[start + 1])
-  const [earlier, later] =
-    value < low
-      ? [high, value]
-      : value > high
-        ? [low, value]
-        : [values[start], values[start + 1]]
+  let extremes = values.slice(start, start + 2)
+  const low = Math.min(...extremes)
+  const high = Math.max(...extremes)
+  if (value < low) extremes = [high, value]
+  else if (value > high) extremes = [low, value]
   const first = Math.min(times[start], time)
   const last = Math.max(times[end - 1], time)
   if (newest) {
     const current = time >= times[end - 1] ? value : values[end - 1]
     times.splice(start, count, first, (first + last) / 2, last)
-    values.splice(start, count, earlier, later, current)
+    values.splice(start, count, ...extremes, current)
   } else {
     times.splice(start, count, first, last)
-    values.splice(start, count, earlier, later)
+    values.splice(start, count, ...extremes)
   }
 }
 
