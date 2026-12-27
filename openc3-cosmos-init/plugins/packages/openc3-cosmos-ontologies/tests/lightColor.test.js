@@ -14,6 +14,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  START_COLOR,
   fromHex,
   kelvinToRgb,
   reportedColor,
@@ -24,6 +25,11 @@ test('converts colors both ways', () => {
   assert.equal(toHex([16, 160, 255]), '#10a0ff')
   assert.equal(toHex([-1, 300, 7.6]), '#00ff08')
   assert.deepEqual(fromHex('#10A0ff'), { RED: 16, GREEN: 160, BLUE: 255 })
+})
+
+test('starts the chooser with a color whose hue can be changed', () => {
+  const { RED, GREEN, BLUE } = fromHex(START_COLOR)
+  assert.notEqual(Math.max(RED, GREEN, BLUE), Math.min(RED, GREEN, BLUE))
 })
 
 test('goes from orange to blue with the color temperature', () => {

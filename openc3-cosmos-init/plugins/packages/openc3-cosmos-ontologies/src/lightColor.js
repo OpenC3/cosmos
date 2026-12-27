@@ -11,6 +11,10 @@
 # if purchased from OpenC3, Inc.
 */
 
+// Where the color chooser starts for a light which doesn't report a color. On white
+// or gray the chooser's hue slider does nothing.
+export const START_COLOR = '#ff0000'
+
 const HEX = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i
 const byte = (value) => Math.round(Math.min(255, Math.max(0, value)))
 
