@@ -36,6 +36,9 @@ class FakeDevice:
         self.reading = threading.Event()
         self.closed = False
         self.closed_while_reading = False
+        self.using = threading.Event()
+        self.use_time = 0.0
+        self.closed_while_using = False
         self.written = []
         self.write_result = None
 
@@ -61,10 +64,17 @@ class FakeDevice:
             raise OSError("read error")
         return list(self.current)
 
+    def use(self):
+        self.using.set()
+        time.sleep(self.use_time)
+        self.using.clear()
+
     def get_feature_report(self, report_id, max_length):
+        self.use()
         return [report_id, *range(1, max_length)]
 
     def write(self, data):
+        self.use()
         self.written.append(data)
         return len(data) if self.write_result is None else self.write_result
 
@@ -74,6 +84,7 @@ class FakeDevice:
     def close(self):
         self.closed = True
         self.closed_while_reading = self.reading.is_set()
+        self.closed_while_using = self.using.is_set()
 
 
 class TestHidStream(unittest.TestCase):
@@ -104,8 +115,9 @@ class TestHidStream(unittest.TestCase):
         self.assertEqual(device.path, b"two")
 
     def test_does_not_open_another_device(self):
+        device = FakeDevice()
         with self.assertRaisesRegex(RuntimeError, "^HID device 045E:0B13 333 not found$"):
-            self.connect(FakeDevice(), "333")
+            self.connect(device, "333")
 
     def test_subclasses_can_recognize_a_device_in_other_ways(self):
         class LastStream(HidStream):
@@ -125,11 +137,12 @@ class TestHidStream(unittest.TestCase):
             self.connect(device)
 
     def test_says_that_hidapi_is_missing(self):
+        stream = HidStream(1, 2)
         with (
             patch.object(hid_stream, "hid", None),
             self.assertRaisesRegex(RuntimeError, "hidapi Python package is not installed"),
         ):
-            HidStream(1, 2).connect()
+            stream.connect()
 
     def test_reads_one_report_at_a_time(self):
         stream = self.connect(FakeDevice([STATE, PRESSED, BATTERY]))
@@ -147,8 +160,9 @@ class TestHidStream(unittest.TestCase):
             stream.read()
 
     def test_passes_on_that_the_device_is_gone(self):
+        stream = self.connect(FakeDevice([OSError("read error")]))
         with self.assertRaises(OSError):
-            self.connect(FakeDevice([OSError("read error")])).read()
+            stream.read()
 
     def test_reads_without_waiting(self):
         stream = self.connect(FakeDevice([STATE]))
@@ -235,8 +249,34 @@ class TestHidStream(unittest.TestCase):
     def test_reports_a_failed_write(self):
         device = FakeDevice()
         device.write_result = -1
+        stream = self.connect(device)
         with self.assertRaisesRegex(RuntimeError, "^HID write failed: the reason$"):
-            self.connect(device).write(b"\x03\x01")
+            stream.write(b"\x03\x01")
+
+    def test_does_not_close_the_device_while_it_is_in_use(self):
+        for use in (lambda stream: stream.write(b"\x03\x01"), lambda stream: stream.get_feature_report(9, 4)):
+            device = FakeDevice()
+            device.use_time = 0.1
+            stream = self.connect(device)
+            user = threading.Thread(target=use, args=[stream], daemon=True)
+            user.start()
+            self.assertTrue(device.using.wait(1))
+            stream.disconnect()
+            user.join(1)
+            self.assertTrue(device.closed)
+            self.assertFalse(device.closed_while_using)
+
+    def test_does_not_wait_for_a_read_to_write(self):
+        device = FakeDevice()
+        stream = self.connect(device)
+        with patch.object(HidStream, "POLL_INTERVAL", 0.5):
+            reader = threading.Thread(target=stream.read, daemon=True)
+            reader.start()
+            self.assertTrue(device.reading.wait(1))
+            stream.write(b"\x03\x01")
+            self.assertTrue(device.reading.is_set())
+            stream.disconnect()
+            reader.join(1)
 
     def test_gets_a_feature_report(self):
         stream = self.connect(FakeDevice())

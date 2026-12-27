@@ -67,9 +67,11 @@ class HidStream(Stream):
         self.handle = None
         self._last_report = b""
         self._last_time = 0.0
-        # hidapi doesn't support closing a device during a read, and the read
-        # thread of a silent device is in a read nearly all the time
+        # hidapi doesn't support closing a device while it's in use. Reads have their
+        # own lock because the read thread of a silent device is in a read nearly all
+        # the time, and writes shouldn't wait for it.
         self._read_lock = threading.Lock()
+        self._write_lock = threading.Lock()
 
     def connect(self) -> None:
         """Opens the device.
@@ -121,7 +123,7 @@ class HidStream(Stream):
         """Closes the device. Streams can't be reconnected and must be recreated."""
         handle, self.handle = self.handle, None
         if handle is not None:
-            with self._read_lock:
+            with self._read_lock, self._write_lock:
                 handle.close()
 
     def read(self) -> bytes:
@@ -163,10 +165,11 @@ class HidStream(Stream):
         Raises:
             RuntimeError: The device isn't open or didn't accept the report.
         """
-        handle = self._open_handle()
-        # Windows pads the data to the device's longest report, so a successful write can return more than len(data)
-        if handle.write(data) < 0:
-            raise RuntimeError(f"HID write failed: {handle.error()}")
+        with self._write_lock:
+            handle = self._open_handle()
+            # Windows pads the data to the device's longest report, so a successful write can return more than len(data)
+            if handle.write(data) < 0:
+                raise RuntimeError(f"HID write failed: {handle.error()}")
 
     def get_feature_report(self, report_id: int, size: int = MAX_REPORT_SIZE) -> bytes:
         """Requests a feature report from the device.
@@ -182,7 +185,8 @@ class HidStream(Stream):
             RuntimeError: The device isn't open.
             OSError: The device didn't return the report.
         """
-        return bytes(self._open_handle().get_feature_report(report_id, size))
+        with self._write_lock:
+            return bytes(self._open_handle().get_feature_report(report_id, size))
 
     def _open_handle(self) -> Any:
         handle = self.handle

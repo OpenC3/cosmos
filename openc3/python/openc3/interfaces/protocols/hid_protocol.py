@@ -101,11 +101,16 @@ class HidProtocol(Protocol):
         if reports is None:
             return {}
         if isinstance(reports, dict):
-            return reports
-        try:
-            return {
-                int(report_id, 0): int(size, 0)
-                for report_id, size in (report.split(":") for report in reports.split(","))
-            }
-        except ValueError as error:
-            raise ValueError(f"HID reports must be given as ID:SIZE,ID:SIZE but were '{reports}'") from error
+            sizes = reports
+        else:
+            try:
+                sizes = {
+                    int(report_id, 0): int(size, 0)
+                    for report_id, size in (report.split(":") for report in reports.split(","))
+                }
+            except ValueError as error:
+                raise ValueError(f"HID reports must be given as ID:SIZE,ID:SIZE but were '{reports}'") from error
+        # write_data would never get to the end of the data
+        if any(size < 1 for size in sizes.values()):
+            raise ValueError(f"HID reports must have a size of at least 1 but were '{reports}'")
+        return sizes

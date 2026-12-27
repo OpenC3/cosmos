@@ -90,3 +90,10 @@ class TestHidProtocol(unittest.TestCase):
         for reports in ("0x01", "0x01=17", "0x01:", "0x01:17,"):
             with self.assertRaisesRegex(ValueError, "ID:SIZE,ID:SIZE but were"):
                 HidProtocol(reports)
+
+    def test_refuses_sizes_which_would_never_end(self):
+        for reports in ("0x03:9,0x05:0", "0x03:-1", {3: 0}):
+            with self.assertRaisesRegex(ValueError, "at least 1"):
+                HidProtocol(None, reports)
+            with self.assertRaisesRegex(ValueError, "at least 1"):
+                HidProtocol(reports)
