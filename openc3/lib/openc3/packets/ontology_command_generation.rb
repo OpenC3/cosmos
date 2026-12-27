@@ -66,6 +66,8 @@ module OpenC3
         "it's a number" unless Numeric === value
       when :BOOL
         "it's TRUE or FALSE" unless value == true or value == false
+      else # Text and ANY accept any value
+        nil
       end
     end
 

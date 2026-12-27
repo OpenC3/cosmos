@@ -100,7 +100,6 @@ class TestCommandTopic(unittest.TestCase):
         self.assertNotIn("extra", self.captured["msg_hash"])
 
 
-# INST is installed on db_shard 1 while SYSTEM stays on db_shard 0
 class TestCriticalCmdError(unittest.TestCase):
     def test_shows_the_command_an_ontology_command_will_be_sent_as(self) -> None:
         display = 'cmd("INST LAMP_ON") sent as cmd("INST POWER")'
@@ -114,12 +113,14 @@ class TestCriticalCmdError(unittest.TestCase):
                 "cmd_params": "{}",
                 "cmd_string": 'cmd("INST LAMP_ON")',
             }
+            msg_hash = {b"result": result.encode()}
             with self.assertRaises(CriticalCmdError) as raised:
-                CommandTopic.raise_critical_cmd_error({b"result": result.encode()}, command)
+                CommandTopic.raise_critical_cmd_error(msg_hash, command)
             self.assertEqual(raised.exception.uuid, "abc-123")
             self.assertEqual(raised.exception.command["cmd_string"], cmd_string)
 
 
+# INST is installed on db_shard 1 while SYSTEM stays on db_shard 0
 class TestCommandTopicMultipleDbShards(unittest.TestCase):
     def setUp(self):
         mock_redis(self)
