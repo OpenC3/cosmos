@@ -13,8 +13,12 @@
 
 import { effectScope, reactive, watch } from 'vue'
 import { Cable } from '@openc3/js-common/services'
+import { SAMPLES, insertPoint, sliceWidth } from './seriesSamples'
 
 const TICK_MS = 1000
+
+// The same key with other samples is a series of its own
+const entryName = (key, sample) => `${sample} ${key}`
 
 // 'DECOM__TLM__TGT__PKT__ITEM__TYPE' -> { target, packet, pollKey }
 function parseKey(key) {
@@ -28,7 +32,8 @@ function parseKey(key) {
 // one clock, however many panels show the same item.
 //
 // Each key keeps its own times (seconds) and values, oldest first, trimmed
-// to the dashboard's time range. They're plain arrays updated in place;
+// to the dashboard's time range, and thinned out when the panel only draws
+// them (SAMPLES in seriesSamples.js). They're plain arrays updated in place;
 // `state.version` is bumped once a second (and on changes) so panels know
 // to redraw, and `state.now` is the end of the window (the playback time
 // during playback). Listeners added with onTick run after each bump.
@@ -40,8 +45,11 @@ export class SeriesStore {
     this.ownSocket = !cable
     this.timeRange = timeRange
     this.timeline = timeline
-    // key => { refs, times, values, latest }
+    // entryName() => { id, key, sample, refs, times, values, latest }, and the
+    // same by the id which the streamed rows have instead of the key
     this.entries = new Map()
+    this.entriesById = new Map()
+    this.lastId = 0
     this.state = reactive({ now: Date.now() / 1000, version: 0 })
     this.listeners = new Set()
     this.subscription = null
@@ -80,36 +88,41 @@ export class SeriesStore {
   }
 
   // The arrays for a key ({ times, values, latest }), or null
-  get(key) {
-    return this.entries.get(key) ?? null
+  get(key, sample = SAMPLES.ALL) {
+    return this.entries.get(entryName(key, sample)) ?? null
   }
 
   // Call when the panel draws these keys; release them when it stops
-  acquire(keys) {
+  acquire(keys, sample = SAMPLES.ALL) {
     for (const key of keys) {
-      const entry = this.entries.get(key)
-      if (entry) {
-        entry.refs++
+      const acquired = this.get(key, sample)
+      if (acquired) {
+        acquired.refs++
         continue
       }
-      this.entries.set(key, { refs: 1, times: [], values: [], latest: null })
-      this.pending.add(key)
+      const id = `${++this.lastId}`
+      const entry = { id, key, sample, refs: 1 }
+      Object.assign(entry, { times: [], values: [], latest: null })
+      this.entries.set(entryName(key, sample), entry)
+      this.entriesById.set(id, entry)
+      this.pending.add(entry)
     }
     this.queueFlush()
   }
 
-  release(keys) {
+  release(keys, sample = SAMPLES.ALL) {
     // Panels release as the dashboard unmounts, after dispose: nothing to
     // tell a stream that's gone
     if (this.disposed) return
     const removed = []
     for (const key of keys) {
-      const entry = this.entries.get(key)
+      const entry = this.get(key, sample)
       if (!entry) continue
       if (--entry.refs > 0) continue
-      this.entries.delete(key)
-      this.pending.delete(key)
-      removed.push(key)
+      this.entries.delete(entryName(key, sample))
+      this.entriesById.delete(entry.id)
+      this.pending.delete(entry)
+      removed.push([key, entry.id])
     }
     if (removed.length && !this.timeline.on) {
       this.perform('remove', { items: removed })
@@ -145,11 +158,11 @@ export class SeriesStore {
 
   flush() {
     if (!this.pending.size) return
-    const keys = [...this.pending]
+    const entries = [...this.pending]
     if (this.timeline.on) {
       this.pending.clear()
       const end = this.playbackTime
-      if (end) void this.loadRange(keys, this.windowStart(end), end)
+      if (end) void this.loadRange(entries, this.windowStart(end), end)
       return
     }
     if (!this.subscription) {
@@ -159,7 +172,7 @@ export class SeriesStore {
     }
     if (!this.connected) return
     this.pending.clear()
-    this.addToStream(keys, this.windowStart(new Date()))
+    this.addToStream(entries)
   }
 
   windowStart(end) {
@@ -173,11 +186,11 @@ export class SeriesStore {
     this.subscribing = false
     this.connected = false
     this.needsResume = false
-    for (const [key, entry] of this.entries) {
+    for (const entry of this.entries.values()) {
       entry.times.length = 0
       entry.values.length = 0
       entry.latest = null
-      this.pending.add(key)
+      this.pending.add(entry)
     }
     this.tick()
     this.queueFlush()
@@ -188,7 +201,7 @@ export class SeriesStore {
     if (!time) return
     const step = previous ? time - previous : 0
     if (step > 0 && step <= this.duration * 1000) {
-      void this.loadRange([...this.entries.keys()], previous, time)
+      void this.loadRange([...this.entries.values()], previous, time)
     } else {
       this.restart()
     }
@@ -231,27 +244,27 @@ export class SeriesStore {
     if (!this.subscription || !this.connected || !this.needsResume) return
     this.needsResume = false
     this.pending.clear()
-    this.resume()
+    this.addToStream([...this.entries.values()])
   }
 
-  resume() {
-    const keys = [...this.entries.keys()]
-    if (!keys.length || !this.subscription) return
-    const start = this.windowStart(new Date())
-    let from = Infinity
-    for (const key of keys) {
-      const last = this.entries.get(key).times.at(-1)
-      from = Math.min(from, last ? last * 1000 : start.getTime())
+  // From the start of the window, or the newest points held. A request has one
+  // kind of samples.
+  addToStream(entries) {
+    const start = this.windowStart(new Date()).getTime()
+    for (const sample of Object.values(SAMPLES)) {
+      const group = entries.filter((entry) => entry.sample === sample)
+      if (!group.length) continue
+      const newest = group.map((entry) => (entry.times.at(-1) ?? 0) * 1000)
+      const from = Math.max(start, Math.min(...newest))
+      this.perform('add', {
+        items: group.map((entry) => [entry.key, entry.id]),
+        start_time: Math.floor(from) * 1_000_000,
+        ...(sample !== SAMPLES.ALL && {
+          sample_interval: sliceWidth(this.duration) / 1000,
+          sample_type: sample,
+        }),
+      })
     }
-    this.addToStream(keys, new Date(Math.max(from, start.getTime())))
-  }
-
-  addToStream(keys, start) {
-    if (!keys.length) return
-    this.perform('add', {
-      items: keys,
-      start_time: start.getTime() * 1_000_000,
-    })
   }
 
   // perform() waits for the subscription and rejects if it closed in the
@@ -269,22 +282,22 @@ export class SeriesStore {
 
   // Historical values for playback, per packet so each item is timed by
   // its own packet
-  async loadRange(keys, start, end) {
+  async loadRange(entries, start, end) {
     const generation = this.generation
     const packets = new Map()
-    for (const key of keys) {
+    for (const { id, key } of entries) {
       const { target, packet, pollKey } = parseKey(key)
-      const id = `${target}__${packet}`
-      if (!packets.has(id)) packets.set(id, [])
-      packets.get(id).push({ key, pollKey })
+      const name = `${target}__${packet}`
+      if (!packets.has(name)) packets.set(name, [])
+      packets.get(name).push({ id, pollKey })
     }
     const poller = this.poller
     poller.clock.loading++
     try {
       await Promise.all(
-        [...packets].map(async ([id, items]) => {
+        [...packets].map(async ([name, items]) => {
           const pollKeys = [
-            `${id}__PACKET_TIMESECONDS__RAW`,
+            `${name}__PACKET_TIMESECONDS__RAW`,
             ...items.map((item) => item.pollKey),
           ]
           await poller.resolve(pollKeys)
@@ -311,7 +324,7 @@ export class SeriesStore {
               .map((row) =>
                 Object.fromEntries([
                   ['__time', row[0][0] * 1e9],
-                  ...items.map((item, i) => [item.key, row[i + 1]?.[0]]),
+                  ...items.map((item, i) => [item.id, row[i + 1]?.[0]]),
                 ]),
               ),
           )
@@ -325,18 +338,20 @@ export class SeriesStore {
     }
   }
 
-  // Rows as the stream delivers them: { __time (ns), key: value, ... }
+  // Rows as the stream delivers them: { __time (ns), id: value, ... }
   append(rows) {
+    const width = sliceWidth(this.duration)
     for (const row of rows) {
       if (!row.__time) continue
       const t = row.__time / 1e9
-      for (const key in row) {
-        if (key === '__time') continue
-        const entry = this.entries.get(key)
+      for (const id in row) {
+        const entry = this.entriesById.get(id)
         if (!entry) continue
         // NaN and ±Infinity can't be drawn: gaps, like missing values
-        const value = Number.isFinite(row[key]) ? row[key] : null
-        insert(entry, t, value)
+        const value = Number.isFinite(row[id]) ? row[id] : null
+        const newest = t >= (entry.times.at(-1) ?? 0)
+        insertPoint(entry, entry.sample, width, t, value)
+        if (newest && value !== null) entry.latest = value
       }
     }
   }
@@ -362,20 +377,6 @@ export class SeriesStore {
 // is the state we want anyway
 function close(subscription) {
   subscription?.unsubscribe()?.catch?.(() => {})
-}
-
-// Points mostly arrive in order; the same time again replaces the value
-function insert(entry, t, value) {
-  const { times, values } = entry
-  let index = times.length
-  while (index > 0 && times[index - 1] > t) index--
-  if (index > 0 && times[index - 1] === t) {
-    values[index - 1] = value
-  } else {
-    times.splice(index, 0, t)
-    values.splice(index, 0, value)
-  }
-  if (value !== null && index >= times.length - 1) entry.latest = value
 }
 
 // The keys' series on one time axis, the shape uPlot draws:

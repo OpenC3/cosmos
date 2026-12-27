@@ -56,6 +56,8 @@ Graphs and sparklines show the last few minutes of history, backfilled when the 
 
 Hover over any graph or sparkline to see the values at that time. The time is shared, so every graph and sparkline on the dashboard marks the same moment.
 
+Graphs and sparklines draw the lowest and highest value of each thousandth of the time range, which is 0.3 seconds for 5 minutes. That keeps them fast and still shows every spike. For telemetry received more often than that, hovering shows one of those two values. Aggregate panels calculate their statistics from every value.
+
 ### Choosing Targets
 
 Some panels work with any target that implements an [ontology](../configuration/ontology.md), such as any gamepad. The target's name is next to the panel's title.

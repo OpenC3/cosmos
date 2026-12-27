@@ -33,6 +33,34 @@ function makeStore() {
   return { store, cable, subscription }
 }
 
+// Adds rows of { __time, key: value } like the stream, which has the entries' ids
+function append(store, rows, sample) {
+  store.append(
+    rows.map(({ __time, ...values }) => ({
+      __time,
+      ...Object.fromEntries(
+        Object.entries(values).map(([key, value]) => [
+          store.get(key, sample)?.id ?? key,
+          value,
+        ]),
+      ),
+    })),
+  )
+}
+
+function performed(subscription, action) {
+  return subscription.perform.mock.calls
+    .filter(([name]) => name === action)
+    .map(([, data]) => data)
+}
+
+async function connect(cable) {
+  await Promise.resolve()
+  await Promise.resolve()
+  cable.createSubscription.mock.calls.at(-1)[2].connected()
+  await Promise.resolve()
+}
+
 let stores = []
 beforeEach(() => {
   // The store reads the scope and token the COSMOS page sets
@@ -79,7 +107,7 @@ describe('SeriesStore', () => {
     const { store } = makeStore()
     stores.push(store)
     store.acquire([A, B])
-    store.append([
+    append(store, [
       { __time: 2e9, [A]: 2 },
       { __time: 1e9, [A]: 1, [B]: 100 },
       { __time: 2e9, [A]: 22 },
@@ -97,7 +125,7 @@ describe('SeriesStore', () => {
     const { store } = makeStore()
     stores.push(store)
     store.acquire([A])
-    store.append([
+    append(store, [
       { __time: 1e9, [A]: 1 },
       { __time: 2e9, [A]: Number.NaN },
       { __time: 3e9, [A]: Number.POSITIVE_INFINITY },
@@ -110,7 +138,12 @@ describe('SeriesStore', () => {
     const { store } = makeStore()
     stores.push(store)
     store.acquire([A])
-    store.append([{ __time: 1e9, [B]: 5 }])
+    const { id } = store.get(A)
+    store.release([A])
+    store.acquire([A])
+    // Still on its way when the panel released it
+    store.append([{ __time: 1e9, [id]: 5 }])
+    expect(store.get(A).values).toEqual([])
     expect(store.get(B)).toBeNull()
   })
 
@@ -131,7 +164,7 @@ describe('SeriesStore', () => {
     const { store } = makeStore()
     stores.push(store)
     store.acquire([A])
-    store.append([
+    append(store, [
       { __time: 800 * 1e9, [A]: 1 },
       { __time: 950 * 1e9, [A]: 2 },
     ])
@@ -150,16 +183,73 @@ describe('SeriesStore', () => {
     stores.push(store)
     store.acquire([A])
     store.acquire([B])
-    await Promise.resolve()
-    await Promise.resolve()
+    await connect(cable)
     expect(cable.createSubscription).toHaveBeenCalledOnce()
-    // Connected fires on the channel's callbacks
-    cable.createSubscription.mock.calls[0][2].connected()
-    await Promise.resolve()
-    const adds = subscription.perform.mock.calls.filter(
-      ([action]) => action === 'add',
-    )
+    const adds = performed(subscription, 'add')
     expect(adds).toHaveLength(1)
-    expect(adds[0][1].items.sort()).toEqual([A, B].sort())
+    expect(adds[0].items).toEqual([
+      [A, store.get(A).id],
+      [B, store.get(B).id],
+    ])
+    expect(adds[0]).not.toHaveProperty('sample_interval')
+  })
+
+  it('asks for the samples each panel needs, as a series of its own', async () => {
+    const { store, cable, subscription } = makeStore()
+    stores.push(store)
+    store.acquire([A])
+    store.acquire([A, B], 'RANGE')
+    store.acquire([B], 'LAST')
+    await connect(cable)
+    const [all, range, last] = performed(subscription, 'add')
+    expect(all.items).toEqual([[A, store.get(A).id]])
+    expect(range.items).toEqual([
+      [A, store.get(A, 'RANGE').id],
+      [B, store.get(B, 'RANGE').id],
+    ])
+    // A thousandth of 120 seconds
+    expect(range).toMatchObject({ sample_interval: 0.12, sample_type: 'RANGE' })
+    expect(last).toMatchObject({ sample_interval: 0.12, sample_type: 'LAST' })
+    // Releasing one leaves the other
+    const { id } = store.get(A, 'RANGE')
+    store.release([A], 'RANGE')
+    expect(performed(subscription, 'remove')[0].items).toEqual([[A, id]])
+    expect(store.get(A)).not.toBeNull()
+  })
+
+  it('continues each kind of samples from its newest point on a reconnect', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(1000 * 1000))
+    const { store, cable, subscription } = makeStore()
+    stores.push(store)
+    store.acquire([A])
+    store.acquire([A, B], 'RANGE')
+    await connect(cable)
+    append(store, [{ __time: 990e9, [A]: 1 }])
+    append(store, [{ __time: 995e9, [A]: 1, [B]: 2 }], 'RANGE')
+    subscription.perform.mockClear()
+    cable.createSubscription.mock.calls[0][2].connected()
+    const starts = performed(subscription, 'add').map((add) => add.start_time)
+    expect(starts).toEqual([990e9, 995e9])
+  })
+
+  it('keeps the same number of points however fast the items are', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(1120 * 1000))
+    const { store } = makeStore()
+    stores.push(store)
+    store.acquire([A], 'RANGE')
+    store.acquire([A], 'LAST')
+    // 250 a second for the whole 120 seconds
+    const rows = Array.from({ length: 30000 }, (_, i) => ({
+      __time: 1000e9 + i * 4e6,
+      [A]: Math.sin(i),
+    }))
+    append(store, rows, 'RANGE')
+    append(store, rows, 'LAST')
+    // The first and last slice can be cut off
+    expect(store.get(A, 'RANGE').times.length).toBeLessThanOrEqual(2003)
+    expect(store.get(A, 'LAST').times.length).toBeLessThanOrEqual(1001)
+    expect(store.get(A, 'RANGE').latest).toBe(Math.sin(29999))
   })
 })

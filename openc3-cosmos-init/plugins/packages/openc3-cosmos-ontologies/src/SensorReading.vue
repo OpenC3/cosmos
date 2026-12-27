@@ -68,6 +68,7 @@ const showGraph = computed(() => sdk.option(props.panel, 'GRAPH'))
 // The series change in place, and the version says when
 const version = ref(0)
 const { hover, now, duration, series } = sdk.useTlmSeries(props, base, {
+  sample: 'RANGE',
   seriesItems: () => (showGraph.value ? [state.value.item] : []),
   seriesUpdated: () => version.value++,
 })
