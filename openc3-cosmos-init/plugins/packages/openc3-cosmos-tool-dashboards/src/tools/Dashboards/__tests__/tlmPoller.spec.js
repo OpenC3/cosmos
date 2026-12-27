@@ -170,6 +170,16 @@ describe('TlmPoller', () => {
       expect(polled('RARE')).toBe(2)
     })
 
+    it('polls up to 50 times a second', async () => {
+      poller.register(['FAST'], { period: 0.02 })
+      poller.register(['FASTER'], { period: 0.001 })
+      await settle(1000)
+      poller.api.get_tlm_values.mockClear()
+      await settle(1000)
+      expect(polled('FAST')).toBe(50)
+      expect(polled('FASTER')).toBe(50)
+    })
+
     it('polls a shared key as often as the panel which needs it most', async () => {
       poller.register(['STICK'], { period: 5 })
       poller.register(['SLOW'], { period: 5 })

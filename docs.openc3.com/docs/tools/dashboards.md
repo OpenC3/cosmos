@@ -188,7 +188,7 @@ Settings are only written when they differ from their defaults.
 
 ### Update Rate
 
-Dashboards get new values once a second. To change that, add a `POLLING_PERIOD` setting after `DASHBOARD`, in seconds from 0.1 to 3600:
+Dashboards get new values once a second. To change that, add a `POLLING_PERIOD` setting after `DASHBOARD`, in seconds from 0.02 to 3600:
 
 ```text
 DASHBOARD "Fast"
@@ -198,6 +198,18 @@ DASHBOARD "Fast"
 `GAMEPAD` and `IMU` panels have their own rate, because they show things that move. They update every 0.1 seconds unless you change **Update every** in the panel dialog, whatever the dashboard's setting is. Graph lines are streamed and don't use either setting.
 
 Every open copy of a dashboard asks COSMOS for its values this often, so only use short periods where you need them.
+
+#### Faster than 0.1 Seconds
+
+COSMOS itself only refreshes the current values of a target every 0.1 seconds, however often its packets arrive. For a panel that updates more often than that, shorten both intervals in the target's `plugin.txt` as well: the interface's [UPDATE_INTERVAL](../configuration/interfaces.md#update_interval) and the target's [DECOM_UPDATE_INTERVAL](../configuration/plugins.md#decom_update_interval). This takes more processor time.
+
+```cosmos
+TARGET ROVER ROVER
+  DECOM_UPDATE_INTERVAL 0.02
+INTERFACE ROVER_INT tcpip_client_interface.rb host.docker.internal 8080 8080 10.0 10.0
+  MAP_TARGET ROVER
+  OPTION UPDATE_INTERVAL 0.02
+```
 
 ### Roles
 
@@ -275,7 +287,7 @@ The panels have a few options, which are `SETTING` lines in the dashboard file:
 | Panel                                   | Setting          | Values                                                                                                 |
 | --------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------ |
 | `EARTH_POSITION`                        | `VIEW`           | `WORLD` (default) shows the whole world, and `TRACK` zooms to the track                                |
-| `GAMEPAD`, `IMU`                        | `POLLING_PERIOD` | Seconds between updates, from 0.1 (default) to 3600                                                    |
+| `GAMEPAD`, `IMU`                        | `POLLING_PERIOD` | [Seconds between updates](#update-rate), 0.1 by default                                                    |
 | `HUMIDITY_SENSOR`, `TEMPERATURE_SENSOR` | `GRAPH`          | `TRUE` (default) or `FALSE` to leave out the trend                                                     |
 | `MOBILE_BASE`, `POWER_SUPPLY`, `SWITCH` | `CONFIRM`        | `HOLD` (default) sends when a button is held, and `CLICK` with one click. Stop always takes one click. |
 

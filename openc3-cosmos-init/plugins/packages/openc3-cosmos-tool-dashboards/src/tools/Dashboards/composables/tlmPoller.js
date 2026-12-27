@@ -15,7 +15,7 @@ import { reactive } from 'vue'
 import { OpenC3Api } from '@openc3/js-common/services'
 import { equal } from './equal'
 
-export const MIN_PERIOD = 0.1 // seconds
+export const MIN_PERIOD = 0.02 // seconds, about as fast as a screen shows
 export const MAX_PERIOD = 3600
 // Values this old will do, unless they're polled even more often
 const CACHE_TIMEOUT = 0.1 // seconds

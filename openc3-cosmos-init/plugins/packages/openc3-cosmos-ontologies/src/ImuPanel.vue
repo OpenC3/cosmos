@@ -14,7 +14,7 @@
 <template>
   <div
     :class="['imu flex-grow-1', { stale }]"
-    :style="{ '--lines': 4 * groups.length }"
+    :style="{ '--lines': 4 * groups.length, '--glide': glide }"
   >
     <svg
       class="axes"
@@ -75,6 +75,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import PanelValue from './PanelValue.vue'
+import { glideTime } from './glide'
 import { sdk } from './panelSdk'
 import { AXES, STANDARD_GRAVITY, barScale, centeredBar, project } from './imu'
 
@@ -84,6 +85,7 @@ const props = defineProps({
 
 const base = sdk.useOntologyPanel(props)
 const { item, has, target } = base
+const glide = computed(() => glideTime(props.panel))
 
 const GROUPS = [
   { prefix: 'GYRO', label: 'Rotation', smallest: 10 },
@@ -222,8 +224,8 @@ const arrow = computed(() => project(acceleration.value, 34, 40))
   inset-block: 0;
   background: var(--status, rgb(var(--v-theme-secondary)));
   transition:
-    left 0.08s linear,
-    width 0.08s linear;
+    left var(--glide) linear,
+    width var(--glide) linear;
 }
 .value {
   min-width: 4.2em;

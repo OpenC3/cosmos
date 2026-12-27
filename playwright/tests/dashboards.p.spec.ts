@@ -489,7 +489,7 @@ test('adds panels which each have their own target', async ({
   const period = dialog.locator('[data-test="option-POLLING_PERIOD"] input')
   await expect(period).toHaveValue('0.1')
   await period.fill('0')
-  await expect(dialog).toContainText('Update every must be at least 0.1')
+  await expect(dialog).toContainText('Update every must be at least 0.02')
   await expect(dialog.locator('[data-test="panel-save"]')).toBeDisabled()
   await period.fill('0.5')
   await dialog.locator('[data-test="panel-save"]').click()

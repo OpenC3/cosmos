@@ -124,7 +124,8 @@ export const POLLING_PERIOD_OPTION = {
   default: 0.1,
   min: MIN_PERIOD,
   max: MAX_PERIOD,
-  step: 0.1,
+  step: 0.02,
+  help: "Below 0.1, the target's own update intervals have to be shorter too",
 }
 
 // A gauge's own limits, used with SETTING LIMITS CUSTOM
