@@ -33,4 +33,7 @@ export class OpenC3Api {
   get_tlm_values() {
     return Promise.resolve([])
   }
+  get_ontologies() {
+    return Promise.resolve({})
+  }
 }

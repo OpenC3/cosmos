@@ -30,6 +30,12 @@
 //                               type needs other than the usual 2 x 2
 //   keywords                    keywords allowed inside PANEL ... END
 //   maxItems                    limit on ITEM lines (null = unlimited)
+//   maxTargets                  limit on TARGET lines (default: unlimited)
+//   ontology                    { ontology, version } for a panel which shows
+//                               any target implementing it. The panel has a
+//                               TARGET, and gets that target's ontology items
+//                               as its items (panelRoles.js). Plugins write
+//                               'GAMEPAD 1'.
 //   itemOptions                 ITEM_SETTINGs each item understands, same
 //                               format as options (e.g. a graph line COLOR)
 //   options                     SETTINGs the panel understands, see options.js.
@@ -70,6 +76,7 @@ import TextPanel from './TextPanel.vue'
 import UnknownPanel from './UnknownPanel.vue'
 import ItemsConfig from './config/ItemsConfig.vue'
 import LimitsConfig from './config/LimitsConfig.vue'
+import OntologyConfig from './config/OntologyConfig.vue'
 import CommandConfig from './config/CommandConfig.vue'
 import ScreenConfig from './config/ScreenConfig.vue'
 import TextConfig from './config/TextConfig.vue'
@@ -480,6 +487,22 @@ export const CONTENT_EDITORS = {
   screen: ScreenConfig,
 }
 
+// Shared by the types which show an ontology
+const ONTOLOGY_PANEL = {
+  category: 'Ontologies',
+  title: (panel) => PANEL_TYPES[panel.type].label,
+  subtitle: (panel) => panel.targets.join(' '),
+  keywords: ['TARGET', 'SETTING'],
+  maxItems: 0,
+  maxTargets: 1,
+}
+const ONTOLOGY_VERSION = /^([A-Z](?:_?[A-Z0-9])*) (\d+(?:\.\d+){0,2})$/
+
+function parseOntologyVersion(text) {
+  const match = ONTOLOGY_VERSION.exec(text)
+  return match && { ontology: match[1], version: match[2] }
+}
+
 // The panel's own title, else its type's, else its single item's name, else
 // the type's label
 export function panelTitle(panel) {
@@ -503,6 +526,12 @@ export function registerPanelType(type, definition) {
   if (!/^[A-Z][A-Z0-9_]*$/.test(name)) return `Invalid panel type '${type}'`
   if (PANEL_TYPES[name]) return `Panel type ${name} already exists`
   if (!definition?.component) return `Panel type ${name} has no component`
+  const ontology = definition.ontology
+    ? parseOntologyVersion(definition.ontology)
+    : null
+  if (definition.ontology && !ontology) {
+    return `Panel type ${name} has an invalid ontology '${definition.ontology}'. Use a name and version, such as GAMEPAD 1`
+  }
   const content =
     typeof definition.content === 'string'
       ? CONTENT_EDITORS[definition.content]
@@ -516,9 +545,11 @@ export function registerPanelType(type, definition) {
     maxItems: null,
     options: [],
     itemOptions: [],
+    ...(ontology && ONTOLOGY_PANEL),
     ...definition,
+    ontology,
     label: definition.label || name,
-    content: content ?? CONTENT_EDITORS.items,
+    content: content ?? (ontology ? OntologyConfig : CONTENT_EDITORS.items),
   }
   return null
 }
@@ -530,5 +561,6 @@ export function panelProblem(panel) {
   if (type.keywords.includes('ITEM') && !panel.items.length) {
     return 'Add at least one item'
   }
+  if (type.ontology && !panel.targets.length) return 'Choose a target'
   return type.validate?.(panel) ?? null
 }

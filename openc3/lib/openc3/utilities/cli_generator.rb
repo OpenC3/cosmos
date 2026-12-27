@@ -63,7 +63,7 @@ module OpenC3
         puts "  cli generate plugin MyPlugin --ruby     # Plugin defaults future generators to Ruby"
         puts "  cli generate target EXAMPLE --python    # Or inherit from plugin's stored default"
         puts "  cli generate widget SuperdataWidget     # No language flag needed"
-        puts "  cli generate panel BatteryPanel         # Dashboards panel type BATTERY"
+        puts "  cli generate panel ThermalPanel         # Dashboards panel type THERMAL"
         puts "  cli generate conversion EXAMPLE STATUS  # Language read from targets/EXAMPLE/target.txt"
         puts ""
         puts "Documentation:"
@@ -691,22 +691,22 @@ module OpenC3
             'NAME              Name of the panel (required)',
             "                  Must be CapitalCase ending with 'Panel'",
             '                  The panel type is NAME without Panel, uppercased',
-            '                  Example: BatteryPanel (panel type BATTERY)',
+            '                  Example: ThermalPanel (panel type THERMAL)',
           ],
           notes: 'Note: Panels are JavaScript only. --ruby/--python flags are ignored.',
           example: [
-            'cli generate panel BatteryPanel',
-            'Creates: src/BatteryPanel.js, src/BatteryPanel.vue, vite-BatteryPanel.config.js',
+            'cli generate panel ThermalPanel',
+            'Creates: src/ThermalPanel.js, src/ThermalPanel.vue, vite-ThermalPanel.config.js',
           ],
           docs: 'https://docs.openc3.com/docs/guides/custom-panels',
           exit_code: (args[1].nil? ? 1 : 0),
         )
       end
       if args.length != 2
-        abort("Usage: cli generate #{args[0]} <BatteryPanel>")
+        abort("Usage: cli generate #{args[0]} <ThermalPanel>")
       end
       if !args[1].end_with?('Panel') or args[1].length <= 5 or args[1][0...-5] != args[1][0...-5].capitalize
-        abort("Panel name should be Uppercase followed by Panel, e.g. BatteryPanel. Found '#{args[1]}'.")
+        abort("Panel name should be Uppercase followed by Panel, e.g. ThermalPanel. Found '#{args[1]}'.")
       end
 
       # Create the local variables, used in binding for the templates

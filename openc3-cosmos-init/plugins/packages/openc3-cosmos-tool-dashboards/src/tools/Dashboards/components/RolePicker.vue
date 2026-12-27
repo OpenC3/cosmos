@@ -68,6 +68,18 @@
           No installed target implements it
         </v-list-item>
       </v-list>
+      <template v-if="editing && !role.used">
+        <v-divider />
+        <v-list density="compact" class="py-1">
+          <v-list-item
+            prepend-icon="mdi-delete"
+            title="Remove role"
+            subtitle="No panel uses it"
+            data-test="role-remove"
+            @click="$emit('remove')"
+          />
+        </v-list>
+      </template>
       <template v-if="canSave && role.instance && selected !== role.target">
         <v-divider />
         <v-list density="compact" class="py-1">
@@ -97,7 +109,7 @@ const props = defineProps({
   canSave: { type: Boolean, default: false },
 })
 // choose carries a target name, or null for "Choose when viewing"
-defineEmits(['choose', 'save-default'])
+defineEmits(['choose', 'remove', 'save-default'])
 
 const selected = computed(() =>
   props.editing

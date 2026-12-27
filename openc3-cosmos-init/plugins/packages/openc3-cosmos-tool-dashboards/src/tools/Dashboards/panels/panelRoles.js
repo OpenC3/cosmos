@@ -15,12 +15,14 @@ import { toRaw } from 'vue'
 import {
   RoleError,
   isRole,
+  resolveInstance,
   resolvePacketName,
   resolveTargetName,
   roleName,
   roleNativeItems,
 } from '@openc3/js-common/utils'
 import { itemSettingNames } from './options'
+import { PANEL_TYPES } from './registry'
 import { equal } from '../composables/equal'
 
 // Every name in a panel which can be a role ($PAD), without repeats
@@ -35,6 +37,13 @@ export function panelRoleNames(panel) {
   return [
     ...new Set(names.filter(isRole).map((name) => String(name).toUpperCase())),
   ]
+}
+
+// Whether showing the dashboard takes knowing what each target implements
+export function needsInstances({ roles, panels }) {
+  return (
+    roles.length > 0 || panels.some(({ type }) => PANEL_TYPES[type].ontology)
+  )
 }
 
 function resolveItem(item, roles) {
@@ -77,10 +86,27 @@ function roleTargets(targets, roles) {
   return result
 }
 
-// Returns resolve(panel, roles) => { panel, problem }, where panel is a copy
-// with real names in place of roles. `problem` is the RoleError when that isn't
-// possible yet, and then panel is the one passed in. Panels without roles are
-// passed through as the same object.
+// The items a target has of an ontology, as if the panel had an ITEM line for
+// each. Panels for an ontology then poll, show limits and scroll out of view the
+// same way as the ones with items.
+function instanceItems({ target_name, telemetry }) {
+  return Object.values(telemetry).flatMap((packet) =>
+    Object.keys(packet.items).map((itemName) => ({
+      targetName: target_name,
+      packetName: packet.packet_name,
+      itemName,
+      valueType: 'CONVERTED',
+      settings: {},
+    })),
+  )
+}
+
+// Returns resolve(panel, roles, instances) => { panel, problem }, where panel is
+// a copy with real names in place of roles. `problem` is the RoleError when that
+// isn't possible yet, and then panel is the one passed in. Panels without roles
+// or an ontology are passed through as the same object. A panel for an ontology
+// also gets its items, and its `instance`: the target's entry in instances, which
+// are what get_ontology_instances returns (null until they're loaded).
 //
 // A part of a copy which comes out the same as last time is the same object,
 // since panels start over when theirs is replaced: CommandPanel would clear a
@@ -95,16 +121,24 @@ export function createPanelResolver() {
     return value
   }
 
-  function copy(panel, roles) {
+  function copy(panel, roles, instances) {
     const { items, targets, command, screen, settings } = panel
+    const { ontology } = PANEL_TYPES[panel.type]
     const result = { ...panel }
-    if (items?.length) {
+    if (ontology) {
+      const [target] = targets
+      if (!target) throw new RoleError('Choose a target for this panel')
+      const instance = resolveInstance(target, ontology, roles, instances)
+      result.instance = instance
+      result.targets = stable(targets, [instance.target_name])
+      result.items = stable(items, instanceItems(instance))
+    } else if (items?.length) {
       result.items = stable(
         items,
         items.map((item) => resolveItem(item, roles)),
       )
     }
-    if (targets?.length) {
+    if (targets?.length && !ontology) {
       result.targets = stable(targets, [
         ...new Set(targets.map((name) => resolveTargetName(name, roles))),
       ])
@@ -129,10 +163,13 @@ export function createPanelResolver() {
     return stable(panel, result)
   }
 
-  return function resolve(panel, roles) {
-    if (!panelRoleNames(panel).length) return { panel, problem: null }
+  return function resolve(panel, roles, instances = null) {
+    const { ontology } = PANEL_TYPES[panel.type]
+    if (!ontology && !panelRoleNames(panel).length) {
+      return { panel, problem: null }
+    }
     try {
-      return { panel: copy(panel, roles), problem: null }
+      return { panel: copy(panel, roles, instances), problem: null }
     } catch (error) {
       if (!(error instanceof RoleError)) throw error
       return { panel, problem: error }

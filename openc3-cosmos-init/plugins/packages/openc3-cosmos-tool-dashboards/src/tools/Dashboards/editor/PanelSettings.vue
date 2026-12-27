@@ -186,6 +186,7 @@ import { computed, inject, unref } from 'vue'
 import OptionsEditor from './OptionsEditor.vue'
 import { PANEL_TYPES } from '../panels/registry'
 import { settingsForType, visibleOptionDefs } from '../panels/options'
+import { equal } from '../composables/equal'
 import { MAX_H, minSize } from '../layout'
 import { clearedFieldsFor } from '../dashboardParser'
 
@@ -267,7 +268,11 @@ function changeType(type) {
   if (!type || type === props.panel.type || !PANEL_TYPES[type]) return
   // Clear fields the new type doesn't use, then keep what still applies
   const cleared = clearedFieldsFor(type)
-  const max = PANEL_TYPES[type].maxItems
+  const { ontology, maxItems: max } = PANEL_TYPES[type]
+  // Its target has to implement something else now
+  if (ontology && !equal(ontology, PANEL_TYPES[props.panel.type].ontology)) {
+    cleared.targets = []
+  }
   const items = cleared.items ?? props.panel.items.slice(0, max || undefined)
   emit('update', {
     ...cleared,

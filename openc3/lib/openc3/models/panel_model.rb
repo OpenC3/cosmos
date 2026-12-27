@@ -14,6 +14,7 @@
 require 'openc3/models/model'
 require 'openc3/utilities/bucket'
 require 'openc3/utilities/bucket_utilities'
+require 'openc3/utilities/default_plugins'
 require 'openc3/utilities/frontend_runtime'
 require 'openc3/models/tool_model'
 
@@ -90,13 +91,29 @@ module OpenC3
       raise ConfigParser::Error.new(parser, "Unknown keyword and parameters for Panel: #{keyword} #{parameters.join(" ")}")
     end
 
+    # A panel which ships with COSMOS gives way to one from a user's plugin.
+    # Raising would stop COSMOS from starting after an upgrade adds a panel with
+    # a name the plugin already used.
+    def create(update: false, force: false, queued: false)
+      existing = self.class.get(name: @name, scope: @scope) unless update or force
+      if existing
+        message = "PANEL #{@name} is already installed by plugin #{existing['plugin']}"
+        raise message unless @plugin and DefaultPlugins.default?(@plugin)
+
+        @skipped = true
+        Logger.warn("#{message}, so the one in #{@plugin} isn't used", scope: @scope)
+        return
+      end
+      super
+    end
+
     def deploy(gem_path, _variables, validate_only: false)
       filename = File.join(gem_path, 'tools', 'panels', @name, @filename)
       # Bundled JavaScript isn't run through ERB; it can legitimately contain '<%'
       data = File.read(filename, mode: "rb")
       @runtime = FrontendRuntime.read_manifest(File.dirname(filename))
       FrontendRuntime.verify_served(@runtime, "Panel #{@name}", ToolModel.all)
-      return if validate_only
+      return if validate_only or @skipped
 
       update if @runtime
 

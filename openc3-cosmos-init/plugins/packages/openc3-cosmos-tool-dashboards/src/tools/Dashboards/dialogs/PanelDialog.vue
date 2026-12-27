@@ -86,17 +86,20 @@ import DialogToolbar from '../components/DialogToolbar.vue'
 import PanelSettings from '../editor/PanelSettings.vue'
 import CodePane from '../editor/CodePane.vue'
 import { PANEL_TYPES, panelProblem } from '../panels/registry'
+import { panelRoleNames } from '../panels/panelRoles'
 import { clampRect } from '../layout'
 import { cloneData } from '../composables/clone'
 import { equal } from '../composables/equal'
 import {
   parsePanel as parsePanelText,
+  roleNameProblem,
   serializePanel,
 } from '../dashboardParser'
 
 // Edits a copy of a panel, as settings or as its PANEL ... END code; the
 // dashboard only changes on Add / Apply. The parent mounts a fresh dialog
-// each time it opens (a new :key), so the copy is made once, here.
+// each time it opens (a new :key), so the copy is made once, here. `save`
+// carries the panel, and the role to add to the dashboard with it or null.
 const props = defineProps({
   panel: { type: Object, default: null },
   isNew: Boolean,
@@ -115,7 +118,20 @@ const saving = ref(false)
 const saveError = ref(null)
 
 const code = computed(() => serializePanel(draft.value))
-const problem = computed(() => (draft.value ? panelProblem(draft.value) : null))
+// The role made for the panel (OntologyConfig), while the panel uses it
+const newRole = computed(() => {
+  const role = draft.value?.newRole
+  return role && panelRoleNames(draft.value).includes(`$${role.name}`)
+    ? role
+    : null
+})
+const problem = computed(() => {
+  if (!draft.value) return null
+  return (
+    panelProblem(draft.value) ??
+    (newRole.value && roleNameProblem(newRole.value.name, unref(roles)))
+  )
+})
 // Types like SCREEN give their content editor the rest of a tall dialog
 const fill = computed(() => !!PANEL_TYPES[draft.value?.type]?.fillDialog)
 
@@ -131,7 +147,11 @@ function update(change) {
   }
 }
 function parsePanel(text) {
-  return parsePanelText(text, columns.value, unref(roles))
+  return parsePanelText(
+    text,
+    columns.value,
+    [...unref(roles), newRole.value].filter(Boolean),
+  )
 }
 // Code edits replace the draft but keep it the same panel
 function applyCode(panel) {
@@ -143,6 +163,7 @@ function applyCode(panel) {
     uid: draft.value.uid,
     screenText: sameScreen ? draft.value.screenText : null,
     screenNew: sameScreen ? draft.value.screenNew : false,
+    newRole: draft.value.newRole,
   }
 }
 function resize({ w, h }) {
@@ -161,8 +182,9 @@ async function save() {
   } finally {
     saving.value = false
   }
-  const { screenText, screenNew, ...panel } = draft.value
-  emit('save', panel)
+  const role = newRole.value
+  const { screenText, screenNew, newRole: _added, ...panel } = draft.value
+  emit('save', panel, role)
   show.value = false
 }
 </script>

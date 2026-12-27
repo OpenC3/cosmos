@@ -639,37 +639,37 @@ module OpenC3
       end
 
       it "generates a panel without a language flag" do
-        result = run_gen(['panel', 'BatteryPanel'])
-        expect(result).to eql('BatteryPanel')
-        expect(File.exist?('src/BatteryPanel.js')).to be true
-        expect(File.exist?('src/BatteryPanel.vue')).to be true
+        result = run_gen(['panel', 'ThermalPanel'])
+        expect(result).to eql('ThermalPanel')
+        expect(File.exist?('src/ThermalPanel.js')).to be true
+        expect(File.exist?('src/ThermalPanel.vue')).to be true
         expect(File.exist?('src/panelSdk.js')).to be true
-        expect(File.exist?('vite-BatteryPanel.config.js')).to be true
-        expect(File.read('vite-BatteryPanel.config.js')).to include("outDir: 'tools/panels/BATTERY'")
+        expect(File.exist?('vite-ThermalPanel.config.js')).to be true
+        expect(File.read('vite-ThermalPanel.config.js')).to include("outDir: 'tools/panels/THERMAL'")
         package = JSON.parse(File.read('package.json'))
-        expect(package['scripts']['build']).to eql('vite build -c vite-BatteryPanel.config.js')
+        expect(package['scripts']['build']).to eql('vite build -c vite-ThermalPanel.config.js')
 
         plugin_txt = File.read('plugin.txt')
-        expect(plugin_txt).to include('PANEL BATTERY')
+        expect(plugin_txt).to include('PANEL THERMAL')
       end
 
       it "adds a second panel to the existing build" do
-        run_gen(['panel', 'BatteryPanel'])
+        run_gen(['panel', 'ThermalPanel'])
         sdk = File.read('src/panelSdk.js')
         run_gen(['panel', 'SolarPanel'])
         expect(File.read('src/panelSdk.js')).to eql(sdk)
         package = JSON.parse(File.read('package.json'))
-        expect(package['scripts']['build']).to eql('vite build -c vite-BatteryPanel.config.js && vite build -c vite-SolarPanel.config.js')
+        expect(package['scripts']['build']).to eql('vite build -c vite-ThermalPanel.config.js && vite build -c vite-SolarPanel.config.js')
         expect(package['devDependencies']).to include('vite', 'vue', '@vitejs/plugin-vue')
 
         plugin_txt = File.read('plugin.txt')
-        expect(plugin_txt).to include('PANEL BATTERY')
+        expect(plugin_txt).to include('PANEL THERMAL')
         expect(plugin_txt).to include('PANEL SOLAR')
       end
 
       it "adds the panel template's devDependencies to an existing package.json" do
         File.write('package.json', JSON.pretty_generate({ 'scripts' => { 'build' => 'vite build' }, 'devDependencies' => { 'vite' => '^7.2.1' } }))
-        run_gen(['panel', 'BatteryPanel'])
+        run_gen(['panel', 'ThermalPanel'])
         package = JSON.parse(File.read('package.json'))
         template = JSON.parse(File.read(File.join(OpenC3::CliGenerator::TEMPLATES_DIR, 'panel', 'package.json')))
         # The manifest plugin comes from js-common, which a widget-only plugin may not have
@@ -680,31 +680,31 @@ module OpenC3
       end
 
       include_examples 'ignores language flag with warning',
-                       ['panel', 'BatteryPanel', '--python'],
+                       ['panel', 'ThermalPanel', '--python'],
                        %r{--ruby/--python is ignored for the panel generator}
 
       it "rejects panel names without Panel suffix" do
-        expect { run_gen(['panel', 'Battery']) }
+        expect { run_gen(['panel', 'Thermal']) }
           .to raise_error(SystemExit)
       end
 
       it "rejects panel names that don't start with uppercase" do
-        expect { run_gen(['panel', 'batteryPanel']) }
+        expect { run_gen(['panel', 'thermalPanel']) }
           .to raise_error(SystemExit)
       end
 
       it "prevents duplicate panel generation" do
-        run_gen(['panel', 'BatteryPanel'])
-        expect { run_gen(['panel', 'BatteryPanel']) }
+        run_gen(['panel', 'ThermalPanel'])
+        expect { run_gen(['panel', 'ThermalPanel']) }
           .to raise_error(SystemExit)
       end
 
       it "rejects regeneration when plugin.txt already lists the panel" do
-        run_gen(['panel', 'BatteryPanel'])
-        FileUtils.rm_f(['src/BatteryPanel.js', 'src/BatteryPanel.vue', 'vite-BatteryPanel.config.js'])
-        expect { run_gen(['panel', 'BatteryPanel']) }
+        run_gen(['panel', 'ThermalPanel'])
+        FileUtils.rm_f(['src/ThermalPanel.js', 'src/ThermalPanel.vue', 'vite-ThermalPanel.config.js'])
+        expect { run_gen(['panel', 'ThermalPanel']) }
           .to raise_error(SystemExit)
-        expect(File.read('plugin.txt').scan(/^PANEL\s+BATTERY\b/).size).to eq(1)
+        expect(File.read('plugin.txt').scan(/^PANEL\s+THERMAL\b/).size).to eq(1)
       end
 
       include_examples 'standard help/arg behavior', 'panel'

@@ -20,6 +20,7 @@ import {
   conformingInstances,
   isRole,
   ontologyVersionCompatible,
+  resolveInstance,
   resolvePacketName,
   resolveTargetName,
   roleName,
@@ -188,5 +189,43 @@ describe('resolving names', () => {
       ['JOYSTICK', 'AXIS_1'],
       ['JOYSTICK_BT', 'AXIS_1'],
     ])
+  })
+})
+
+describe('resolveInstance', () => {
+  const needed = { ontology: 'GAMEPAD', version: '1' }
+  const roles = (instance, ontology = 'GAMEPAD') => ({
+    PAD: { ontology, instance },
+  })
+
+  test('finds a real target or the one in a role', () => {
+    const instances = [XBOX1, XBOX2, gamepad('NEW', '2.0')]
+    assert.equal(resolveInstance('XBOX2', needed, {}, instances), XBOX2)
+    assert.equal(resolveInstance('$PAD', needed, roles(XBOX1), null), XBOX1)
+  })
+
+  test('explains why there is none', () => {
+    const fails = (parameters, message) =>
+      assert.throws(
+        () => resolveInstance(...parameters),
+        (error) => error instanceof RoleError && error.message === message,
+      )
+    fails(
+      ['NEW', needed, {}, [gamepad('NEW', '2.0')]],
+      "NEW isn't installed or doesn't implement GAMEPAD 1",
+    )
+    fails(
+      ['XBOX1', needed, {}, null],
+      'Waiting to find out which targets implement GAMEPAD 1',
+    )
+    fails(
+      ['$PAD', needed, roles(XBOX1, 'BATTERY'), null],
+      '$PAD is BATTERY 1.0, not GAMEPAD 1',
+    )
+    fails(
+      ['$PAD', { ...needed, version: '1.1' }, roles(XBOX1), null],
+      '$PAD is GAMEPAD 1.0, not GAMEPAD 1.1',
+    )
+    fails(['$PAD', needed, roles(null), null], 'No target is chosen for $PAD')
   })
 })

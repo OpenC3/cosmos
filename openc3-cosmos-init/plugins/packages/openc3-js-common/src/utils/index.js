@@ -19,6 +19,7 @@ export {
   conformingInstances,
   isRole,
   ontologyVersionCompatible,
+  resolveInstance,
   resolvePacketName,
   resolveTargetName,
   roleName,

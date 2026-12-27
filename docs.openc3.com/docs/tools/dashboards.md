@@ -174,7 +174,7 @@ END
 | `PANEL`        | `PANEL <Type> <Column> <Row> <Width> <Height> [Title]`: starts a panel. Column and row start at 0; width is in columns and height in rows.                      |
 | `ITEM`         | `ITEM <Target> <Packet> <Item> [Value Type]`: a telemetry item                                                                                                  |
 | `ITEM_SETTING` | `ITEM_SETTING <Name> [Values...]`: an option for the `ITEM` above it, such as `COLOR`                                                                           |
-| `TARGET`       | `TARGET <Target>`: a target for a Limits panel                                                                                                                  |
+| `TARGET`       | `TARGET <Target>`: a target for a Limits panel, or the one shown by a [panel for an ontology](#panels-for-ontologies)                                           |
 | `COMMAND`      | `COMMAND <Target> <Command>`: the command a Command panel sends                                                                                                 |
 | `PARAMETER`    | `PARAMETER <Parameter> <Value>`: a preset command parameter                                                                                                     |
 | `SCRIPT`       | `SCRIPT <Script>`: the script a Command panel runs, e.g. `INST/procedures/collect.rb`                                                                           |
@@ -215,6 +215,33 @@ Command panels accept roles, but targets can't map commands to an ontology yet, 
 In [Telemetry Viewer](tlm-viewer.md), **File > Convert to Dashboard** saves the open screens as a new dashboard, one Screen panel per screen, ready to rearrange and add to.
 :::
 
+## Panels for Ontologies
+
+COSMOS has standard panels for targets which implement one of the standard [ontologies](../configuration/ontology.md):
+
+| Panel     | Shows                                                                     |
+| --------- | ------------------------------------------------------------------------- |
+| `BATTERY` | Charge remaining, and the voltage, current and charging state if there are any |
+| `GAMEPAD` | Sticks, triggers and buttons of a gamepad, updated about 10 times a second     |
+
+Every other installed ontology gets a panel too, made from its definition and named after it, such as `IMU`. They are all under **Ontologies** in the panel type picker. Ontologies with commands that every target needs aren't listed yet, because targets can't map commands.
+
+These panels take a target instead of items. In the panel dialog, **Target** lists the targets that implement the ontology and the dashboard's roles for it. **Choose when viewing** adds a [role](#roles) to the dashboard along with the panel, so each person can choose. In the dashboard file it is one `TARGET` line:
+
+```
+PANEL GAMEPAD 0 0 6 8
+  TARGET $PAD
+END
+
+PANEL BATTERY 6 0 3 3
+  TARGET ROVER1
+END
+```
+
+The colors of a Battery panel come from the limits of the target's own item, so set limits there to get a warning when the charge is low.
+
+The demo plugin's INST and INST2 targets implement both. Open the **INST Gamepad and Battery** dashboard to try them without any hardware.
+
 ## Custom Panels
 
 Plugins can add their own panel types, such as the map and 3D orbit panels below. They appear under **Plugins** in the panel type picker and work like the built-in panels: they get the panel dialog, settings, polling, limits status, playback and the health banner.
@@ -224,7 +251,7 @@ Plugins can add their own panel types, such as the map and 3D orbit panels below
 A plugin declares each panel type in its `plugin.txt` and ships it as one JavaScript file, built with Vue.js:
 
 ```cosmos
-PANEL BATTERY
+PANEL THERMAL
 ```
 
-The [Panel Generator](/docs/getting-started/generators#panel-generator) creates the scaffolding (`cli generate panel BatteryPanel`), and the [Custom Panels](../guides/custom-panels.md) guide covers the panel definition, settings and the panel SDK. If a dashboard uses a panel type whose plugin isn't installed, the panel says so and is kept as written, so the dashboard can be saved without losing it.
+The [Panel Generator](/docs/getting-started/generators#panel-generator) creates the scaffolding (`cli generate panel ThermalPanel`), and the [Custom Panels](../guides/custom-panels.md) guide covers the panel definition, settings and the panel SDK. If a dashboard uses a panel type whose plugin isn't installed, the panel says so and is kept as written, so the dashboard can be saved without losing it.

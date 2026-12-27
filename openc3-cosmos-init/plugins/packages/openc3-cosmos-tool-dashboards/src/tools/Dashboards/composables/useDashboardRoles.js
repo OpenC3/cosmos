@@ -16,6 +16,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { chooseInstance, conformingInstances } from '@openc3/js-common/utils'
 import { readJson, writeJson } from './storage'
 import { routeKey } from './useDashboardFile'
+import { needsInstances, panelRoleNames } from '../panels/panelRoles'
 
 const LAST_KEY = 'dashboards__role_targets'
 
@@ -69,17 +70,19 @@ export function useDashboardRoles({
     },
     { immediate: true },
   )
-  // Typed in the Code dialog: opening a dashboard with roles loads them first
+  // Typed in the Code dialog: opening a dashboard which needs them loads them first
   watch(
-    () => model.value.roles.length > 0,
-    (hasRoles) => {
-      if (hasRoles && !instances.value) void load()
+    () => needsInstances(model.value),
+    (needed) => {
+      if (needed && !instances.value) void load()
     },
   )
 
   // Each role with the names of the targets which can fill it, the instance
-  // chosen (or null), and the name of a chosen target which can't be used
+  // chosen (or null), the name of a chosen target which can't be used, and
+  // whether any panel uses the role
   const roles = computed(() => {
+    const names = new Set(model.value.panels.flatMap(panelRoleNames))
     const lastChosen = last.value[currentKey.value] ?? {}
     return model.value.roles.map((role) => {
       const conforming = conformingInstances(instances.value ?? [], role)
@@ -94,6 +97,7 @@ export function useDashboardRoles({
         targets: conforming
           .map((instance) => instance.target_name)
           .sort((a, b) => a.localeCompare(b)),
+        used: names.has(`$${role.name}`),
       }
     })
   })
@@ -138,6 +142,12 @@ export function useDashboardRoles({
     last.value = { ...stored, [key]: { ...stored[key], [name]: target } }
     writeJson(LAST_KEY, last.value)
   }
+  // While editing, for a role no panel uses
+  function remove(name) {
+    model.value.roles = model.value.roles.filter((role) => role.name !== name)
+    history.commit()
+    setVisit(name, null)
+  }
   // Saves the target a role has now in the dashboard, while viewing it
   async function saveAsDefault(name) {
     const role = roles.value.find((each) => each.name === name)
@@ -148,5 +158,5 @@ export function useDashboardRoles({
     else setVisit(name, null)
   }
 
-  return { roles, unassigned, assignments, choose, saveAsDefault }
+  return { roles, unassigned, assignments, choose, remove, saveAsDefault }
 }

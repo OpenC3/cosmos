@@ -275,3 +275,22 @@ it('loads the targets when a role is typed in', async () => {
   await nextTick()
   expect(page.load).toHaveBeenCalledOnce()
 })
+
+describe('removing a role', () => {
+  it('knows which roles panels use, and takes the choice along', async () => {
+    const page = open({ query: { PAD: 'XBOX2' } })
+    page.editing.value = true
+    expect(page.roles.value[0].used).toBe(false)
+    page.model.value.panels = parseDashboard(
+      'DASHBOARD "A"\n  ROLE PAD GAMEPAD 1\nPANEL STAT 0 0 3 3\n  ITEM $PAD STATE LEFT_X\nEND',
+    ).model.panels
+    expect(page.roles.value[0].used).toBe(true)
+    page.model.value.panels = []
+    page.remove('PAD')
+    await nextTick()
+    expect(page.model.value.roles).toEqual([])
+    expect(route.query.PAD).toBeUndefined()
+    page.history.undo()
+    expect(page.model.value.roles).toHaveLength(1)
+  })
+})

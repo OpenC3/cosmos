@@ -111,7 +111,7 @@ export function formatValueBase(value, formatString) {
   if (isObject(value)) {
     return JSON.stringify(value).replace(/\\n/g, '')
   }
-  if (formatString && value) {
+  if (formatString && (value || value === 0 || value === 0n)) {
     if (typeof value === 'bigint') {
       return formatBigInt(value, formatString)
     }

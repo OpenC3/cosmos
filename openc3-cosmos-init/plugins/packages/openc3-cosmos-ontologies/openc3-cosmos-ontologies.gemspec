@@ -15,7 +15,7 @@
 Gem::Specification.new do |s|
   s.name = 'openc3-cosmos-ontologies'
   s.summary = 'OpenC3 COSMOS Ontologies'
-  s.description = 'This plugin defines the standard COSMOS ontologies which targets can implement'
+  s.description = 'This plugin defines the standard COSMOS ontologies which targets can implement, and their Dashboards panels'
   s.authors = ['OpenC3, Inc.']
   s.email = ['plugins@openc3.com']
   s.homepage = 'https://github.com/OpenC3/cosmos'
@@ -26,5 +26,5 @@ Gem::Specification.new do |s|
   s.version = ENV['VERSION'] || "0.0.0.#{Time.now.strftime('%Y%m%d%H%M%S')}"
   s.license = "OpenC3"
 
-  s.files = Dir.glob("ontologies/**/*") + %w(Rakefile LICENSE.md README.md plugin.txt)
+  s.files = Dir.glob("{ontologies,tools}/**/*") + %w(Rakefile LICENSE.md README.md plugin.txt)
 end

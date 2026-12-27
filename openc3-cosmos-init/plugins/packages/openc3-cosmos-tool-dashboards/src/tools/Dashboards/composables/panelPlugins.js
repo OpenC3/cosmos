@@ -28,11 +28,16 @@
 //     options: [...],
 //   })
 //
+// With `ontology: 'GAMEPAD 1'` the panel shows any target which implements it,
+// and its component calls sdk.useOntologyPanel(props).
+//
 // `cli generate panel MapPanel` scaffolds one; see
 // https://docs.openc3.com/docs/guides/custom-panels
 
-import { Api } from '@openc3/js-common/services'
+import { Api, OpenC3Api } from '@openc3/js-common/services'
 import { registerPanelType } from '../panels/registry'
+import { registerOntologyPanels } from '../panels/ontologyPanels'
+import { useOntologyPanel } from '../panels/ontologyPanel'
 import { panelProps, usePanel } from '../panels/panelBase'
 import { itemLabel, pollType, useTlmPanel } from '../panels/tlmPanel'
 import { useTlmSeries } from '../panels/tlmSeries'
@@ -57,11 +62,13 @@ import StatusSymbol from '../components/StatusSymbol.vue'
 export const PANEL_SDK = Object.freeze({
   version: 1,
   // Composables: usePanel (polling and status plumbing), useTlmPanel (adds
-  // itemStates for the panel's ITEMs), useTlmSeries (history over the
-  // dashboard's time range). Panels take panelProps.
+  // itemStates for the panel's ITEMs), useOntologyPanel (the same for any
+  // target which implements the type's ontology), useTlmSeries (history over
+  // the dashboard's time range). Panels take panelProps.
   panelProps,
   usePanel,
   useTlmPanel,
+  useOntologyPanel,
   useTlmSeries,
   // Options and items
   option,
@@ -99,6 +106,18 @@ export function loadPanelPlugins() {
 }
 
 async function load() {
+  // The panels of plugins come first: ontologies get one made from their
+  // definition when there is none by their name, or when it doesn't load
+  const problems = await loadInstalledPanels()
+  try {
+    registerOntologyPanels(await new OpenC3Api().get_ontologies())
+  } catch (error) {
+    problems.push(`Could not list ontologies: ${error.message}`)
+  }
+  return problems
+}
+
+async function loadInstalledPanels() {
   let names = []
   try {
     names = (await Api.get('/openc3-api/panels')).data

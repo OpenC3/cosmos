@@ -160,6 +160,8 @@ const props = defineProps({
   columns: { type: Number, default: 12 },
   // The target each role stands for (useDashboardRoles)
   roles: { type: Object, default: () => ({}) },
+  // What each target implements (useOntologyInstances)
+  instances: { type: Array, default: null },
 })
 const emit = defineEmits(['configure', 'duplicate', 'delete', 'layout'])
 
@@ -234,7 +236,10 @@ const nextRow = computed(() => bottomRow(Object.values(layout.value)))
 const resolvePanel = createPanelResolver()
 const shown = computed(() =>
   Object.fromEntries(
-    props.panels.map((panel) => [panel.uid, resolvePanel(panel, props.roles)]),
+    props.panels.map((panel) => [
+      panel.uid,
+      resolvePanel(panel, props.roles, props.instances),
+    ]),
   ),
 )
 // uid => poll keys for each virtualized (unmounted) panel with items

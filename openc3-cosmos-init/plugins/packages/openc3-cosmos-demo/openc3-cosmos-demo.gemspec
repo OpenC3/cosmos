@@ -44,6 +44,6 @@ spec = Gem::Specification.new do |s|
     "openc3_store_title" => "Demo",
     "openc3_store_description" => "The demo plugin that comes with a fresh COSMOS install",
     "openc3_store_keywords" => "demo, training, testing",
-    "openc3_cosmos_minimum_version" => "6.10.4"
+    "openc3_cosmos_minimum_version" => "8.0.0"
   }
 end
