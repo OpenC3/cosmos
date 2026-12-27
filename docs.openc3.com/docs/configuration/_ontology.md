@@ -129,9 +129,58 @@ COSMOS checks the command against the ontology, and then builds and sends the ta
 - **Raw**: [cmd_raw](/docs/guides/scripting-api#cmd_raw) only skips the conversions of the ontology command. The target's own command always gets converted values.
 - **Logs**: Decommutated data and command counts include both commands. Raw logs only contain the command which was sent to the target.
 
+### Several Instances
+
+A target can implement an ontology more than once, such as a power supply with several channels or a board with several switches. Name each instance with `AS`, and optionally give it a label for users:
+
+```cosmos
+IMPLEMENTS POWER_SUPPLY 0.1 AS CH1 "Channel 1"
+  MAP_TLM STATUS MEASUREMENTS
+    MAP_ITEM OUTPUT OUTPUT_1
+    MAP_ITEM MEAS_VOLTAGE VOLTAGE_1
+  MAP_CMD SET_VOLTAGE VOLTAGE
+    MAP_PARAM VOLTAGE VOLTAGE
+    SET_PARAM CHANNEL 1
+
+IMPLEMENTS POWER_SUPPLY 0.1 AS CH2 "Channel 2"
+  MAP_TLM STATUS MEASUREMENTS
+    MAP_ITEM OUTPUT OUTPUT_2
+    MAP_ITEM MEAS_VOLTAGE VOLTAGE_2
+  MAP_CMD SET_VOLTAGE VOLTAGE
+    MAP_PARAM VOLTAGE VOLTAGE
+    SET_PARAM CHANNEL 2
+```
+
+This example leaves out the rest of what POWER_SUPPLY requires. The name of the instance goes between the names of the ontology and its command or packet:
+
+```python
+cmd("SUPPLY POWER_SUPPLY_CH2_SET_VOLTAGE with VOLTAGE 5")
+wait_check("SUPPLY POWER_SUPPLY_CH2_STATUS MEAS_VOLTAGE > 4.9", 5)
+```
+
+- **Names**: An instance name must start with a letter and only contain letters, numbers, and single underscores. One instance of each ontology can be without a name.
+- **Changing names**: A new instance name gives its packets new names, so their history starts over. If a similar device can have more channels, name the instance of a device with one channel too.
+- **Load**: Each instance adds a packet to decommutate and store whenever the target sends the packet it's mapped from. Only map the instances you use from a packet which arrives often.
+
+target.txt and plugin.txt are [ERB](/docs/configuration/format#erb) templates, so a loop can map every channel. This one uses a `num_channels` [variable](/docs/configuration/plugins#variable) of the plugin:
+
+```cosmos
+<% (1..num_channels.to_i).each do |channel| %>
+IMPLEMENTS POWER_SUPPLY 0.1 AS CH<%= channel %> "Channel <%= channel %>"
+  MAP_TLM STATUS MEASUREMENTS
+    MAP_ITEM OUTPUT OUTPUT_<%= channel %>
+    MAP_ITEM MEAS_VOLTAGE VOLTAGE_<%= channel %>
+  MAP_CMD SET_VOLTAGE VOLTAGE
+    MAP_PARAM VOLTAGE VOLTAGE
+    SET_PARAM CHANNEL <%= channel %>
+<% end %>
+```
+
+If a mapping in a loop has a problem, the error names the instance, such as `(POWER_SUPPLY CH2)`. Its line number is counted after ERB repeated the lines.
+
 ### Matching Packets and Versions
 
-If a target's own packet or command already has the ontology's name, items or parameters, and states, it only needs the `IMPLEMENTS` line. For a command, this includes the optional parameters.
+If a target's own packet or command already has the name COSMOS would give it, such as `GAMEPAD_STATE` or `POWER_SUPPLY_CH1_STATUS`, and the ontology's items or parameters, and states, it only needs the `IMPLEMENTS` line. For a command, this includes the optional parameters.
 
 A target keeps the version of the ontology it was installed with. Install its plugin again to use a newer one.
 

@@ -929,11 +929,11 @@ module OpenC3
         @current_packet.ignore_overlap = true
 
       when 'ONTOLOGY'
-        usage = "ONTOLOGY <Name> <Version> <Ontology Packet Name>"
-        parser.verify_num_parameters(3, 3, usage)
+        usage = "ONTOLOGY <Name> <Version> <Ontology Packet Name> <Instance Name (optional)> <Label (optional)>"
+        parser.verify_num_parameters(3, 5, usage)
         @current_packet.ontology = {
           'name' => params[0].upcase, 'version' => params[1], 'packet' => params[2].upcase,
-          'instance' => nil, 'label' => nil,
+          'instance' => params[3]&.upcase, 'label' => params[4],
         }
 
       when 'MAP_TLM'

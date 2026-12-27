@@ -40,11 +40,11 @@ TELEMETRY INST PAD_STATE BIG_ENDIAN "Pad"
 """
 
 
-def load_pad():
+def load_pad(text: str = PAD) -> None:
     with tempfile.TemporaryDirectory() as folder:
         filename = os.path.join(folder, "ontology.txt")
         with open(filename, "w") as file:
-            file.write(PAD)
+            file.write(text)
         System.telemetry.config.process_file(filename, "INST")
 
 
@@ -100,6 +100,23 @@ class TestPublishOntologyPackets(unittest.TestCase):
         self.assertAlmostEqual(pad["X"], health.read("TEMP1"), places=3)
         self.assertAlmostEqual(pad["OTHER"], 1.5, places=3)
         self.assertAlmostEqual(pad["RECEIVED_TIMESECONDS"], self.source.received_time.timestamp(), places=3)
+
+    def test_fills_in_several_instances_from_the_same_native_packet(self):
+        load_pad(PAD.replace("PAD_STATE", "PAD_CH2_STATE").replace("STATE\n", "STATE CH2\n").replace("TEMP1", "TEMP2"))
+        second = System.telemetry.ontology_mappings("INST", "HEALTH_STATUS")[1]
+        self.source.write("TEMP2", 60_000, "RAW")
+        self.assertEqual(self.publish(), 2)
+        for packet_name, item_name in (("PAD_STATE", "TEMP1"), ("PAD_CH2_STATE", "TEMP2")):
+            pad = CvtModel.get("INST", packet_name, scope="DEFAULT")
+            self.assertAlmostEqual(pad["X"], self.source.read(item_name), places=3)
+            _, message = self.redis.xrange(f"DEFAULT__DECOM__{{INST}}__{packet_name}")[-1]
+            self.assertEqual(json.loads(message[b"json_data"])["X"], pad["X"])
+        # One which can't be mapped doesn't stop the others
+        conversion = Mock()
+        conversion.call.return_value = "bad"
+        second.add_item(second.packet.get_item("X"), "TEMP2").read_conversion = conversion
+        self.assertEqual(self.publish(), 1)
+        self.assertEqual(len(self.errors), 1)
 
     def test_publishes_nothing_for_a_packet_which_isnt_mapped(self):
         self.source = System.telemetry.packet("INST", "ADCS")

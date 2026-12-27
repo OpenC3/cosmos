@@ -47,6 +47,7 @@ module OpenC3
       @config = ''
       @instances = []
       @errors = []
+      @claimed_names = {}
     end
 
     # @param implementations [Array<ImplementsParser::Implementation>]
@@ -55,8 +56,10 @@ module OpenC3
     # @raise [RuntimeError] Lists every problem found
     def generate(implementations, definitions)
       implementations.each_with_index do |implementation, index|
-        if implementations.first(index).any? { |other| other.ontology_name == implementation.ontology_name }
-          add_error(implementation, "#{implementation.ontology_name} is already implemented by this target")
+        # Mappings can be in both target.txt and plugin.txt
+        problem = implementation.duplicate_problem(implementations.first(index))
+        if problem
+          add_error(implementation, problem)
           next
         end
         implementation.packet_maps.each { |packet_map| check_source(packet_map) }
@@ -99,7 +102,8 @@ module OpenC3
       end
 
       @instances << {
-        'ontology' => name, 'version' => definition['version'], 'instance' => nil, 'label' => nil,
+        'ontology' => name, 'version' => definition['version'],
+        'instance' => implementation.instance, 'label' => implementation.label,
         'commands' => implement_commands(implementation, definition),
         'telemetry' => implement_telemetry(implementation, definition),
       }
@@ -116,7 +120,7 @@ module OpenC3
 
       telemetry = {}
       definition['telemetry'].each do |packet_name, packet|
-        native_name = "#{name}_#{packet_name}"
+        native_name = implementation.target_packet_name(packet_name)
         packet_maps = implementation.packet_maps.select { |packet_map| packet_map.packet_name == packet_name }
         if !packet_maps.empty?
           items = map_packet(implementation, definition, packet, native_name, packet_maps)
@@ -128,6 +132,7 @@ module OpenC3
           add_error(implementation, "#{name} requires telemetry packet #{packet_name}. Map it with MAP_TLM #{packet_name} <Native Packet Name>")
           next
         end
+        claim_name('Telemetry packet', native_name, implementation)
         telemetry[packet_name] = { 'packet_name' => native_name, 'items' => items }
       end
       telemetry
@@ -144,7 +149,7 @@ module OpenC3
 
       commands = {}
       definition['commands'].each do |command_name, packet|
-        generated_name = "#{name}_#{command_name}"
+        generated_name = implementation.target_packet_name(command_name)
         command_map = implementation.command_maps.find { |map| map.command_name == command_name }
         if command_map
           parameters = map_command(implementation, definition, packet, generated_name, command_map)
@@ -156,9 +161,20 @@ module OpenC3
           add_error(implementation, "#{name} requires command #{command_name}. Map it with MAP_CMD #{command_name} <Native Command Name>")
           next
         end
+        claim_name('Command', generated_name, implementation)
         commands[command_name] = { 'packet_name' => generated_name, 'parameters' => parameters }
       end
       commands
+    end
+
+    # Names are joined with underscores, which they can also contain, so different
+    # ontologies and instances can end up with the same one
+    def claim_name(type, name, implementation)
+      other = (@claimed_names[[type, name]] ||= implementation)
+      return if other.equal?(implementation)
+
+      add_error(implementation, "#{type} #{@target_name} #{name} is already used for IMPLEMENTS #{other.ontology_name} at #{other.location}. " \
+                                "Give one of them another instance name with AS.")
     end
 
     # Define an ontology packet which is filled in from one or more native packets
@@ -288,7 +304,10 @@ module OpenC3
     end
 
     def ontology_line(implementation, definition, packet)
-      "  ONTOLOGY #{implementation.ontology_name} #{definition['version']} #{packet['packet_name'].quote_if_necessary}\n"
+      line = "  ONTOLOGY #{implementation.ontology_name} #{definition['version']} #{packet['packet_name'].quote_if_necessary}"
+      line << " #{implementation.instance}" if implementation.instance
+      line << " \"#{implementation.label}\"" if implementation.label
+      "#{line}\n"
     end
 
     # @param map [ItemMap, ParamMap]

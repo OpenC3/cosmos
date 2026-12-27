@@ -1000,14 +1000,14 @@ class PacketConfig:
                 self.current_packet.ignore_overlap = True
 
             case "ONTOLOGY":
-                usage = "ONTOLOGY <Name> <Version> <Ontology Packet Name>"
-                parser.verify_num_parameters(3, 3, usage)
+                usage = "ONTOLOGY <Name> <Version> <Ontology Packet Name> <Instance Name (optional)> <Label (optional)>"
+                parser.verify_num_parameters(3, 5, usage)
                 self.current_packet.ontology = {
                     "name": params[0].upper(),
                     "version": params[1],
                     "packet": params[2].upper(),
-                    "instance": None,
-                    "label": None,
+                    "instance": params[3].upper() if len(params) > 3 else None,
+                    "label": params[4] if len(params) > 4 else None,
                 }
 
             case "MAP_TLM":

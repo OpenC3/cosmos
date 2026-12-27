@@ -102,6 +102,19 @@ class TestTargetOntologies(unittest.TestCase):
         self.assertEqual(get_ontology_instances("BATTERY", "2", scope="DEFAULT"), [])
         self.assertEqual(get_ontology_instances(scope="OTHER"), [])
 
+    def test_gets_each_instance_in_the_order_the_target_lists_them(self):
+        channels = [
+            {**self.battery, "instance": instance, "label": label}
+            for instance, label in (("CH2", "Channel 2"), ("CH1", None))
+        ]
+        Store.hset("DEFAULT__openc3_targets", "BANK", json.dumps({"name": "BANK", "ontologies": channels}))
+        instances = get_ontology_instances("BATTERY", "1", scope="DEFAULT")
+        self.assertEqual(
+            [(instance["target_name"], instance["instance"], instance["label"]) for instance in instances],
+            [("BANK", "CH2", "Channel 2"), ("BANK", "CH1", None), ("CAR", None, None), ("ROVER", None, None)],
+        )
+        self.assertTrue(target_implements("BANK", "BATTERY", scope="DEFAULT"))
+
     def test_checks_one_target(self):
         self.assertTrue(target_implements("rover", "gamepad", scope="DEFAULT"))
         self.assertFalse(target_implements("CAR", "GAMEPAD", scope="DEFAULT"))

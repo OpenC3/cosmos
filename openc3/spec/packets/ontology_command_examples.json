@@ -3,12 +3,15 @@
   "ontology": [
     "ONTOLOGY RIG 1.0 \"Test rig\"",
     "COMMAND RIG ON BIG_ENDIAN \"Turn on\"",
+    "  OPTIONAL",
     "COMMAND RIG LEVEL BIG_ENDIAN \"Set the level\"",
+    "  OPTIONAL",
     "  APPEND_PARAMETER LEVEL 32 FLOAT 0.0 1.0 0.5 \"Level\"",
     "    SEMANTIC \"1 is full\"",
     "  APPEND_PARAMETER TRIM 32 FLOAT -1.0 1.0 0.0 \"Trim\"",
     "    OPTIONAL",
     "COMMAND RIG MOVE BIG_ENDIAN \"Move\"",
+    "  OPTIONAL",
     "  APPEND_PARAMETER SPEED 32 FLOAT -10.0 10.0 0.0 \"Speed\"",
     "  APPEND_PARAMETER MODE 8 UINT 0 1 0 \"Mode\"",
     "    STATE SLOW 0",
@@ -18,9 +21,11 @@
     "    UNITS Volts V",
     "    REQUIRED",
     "COMMAND RIG LIMIT BIG_ENDIAN \"Set the limit\"",
+    "  OPTIONAL",
     "  APPEND_PARAMETER LIMIT 32 FLOAT nil nil nil \"Limit\"",
     "    REQUIRED",
     "COMMAND RIG LABEL BIG_ENDIAN \"Set the label\"",
+    "  OPTIONAL",
     "  APPEND_PARAMETER TEXT 64 STRING \"NONE\" \"Text\""
   ],
   "native": [
@@ -83,7 +88,12 @@
     "  MAP_CMD LIMIT LIM",
     "    MAP_PARAM LIMIT AMPS",
     "  MAP_CMD LABEL NAME",
-    "    MAP_PARAM TEXT TEXT"
+    "    MAP_PARAM TEXT TEXT",
+    "IMPLEMENTS RIG 1 AS CH3 \"Channel 3\"",
+    "  MAP_CMD VOLTAGE VOLT",
+    "    MAP_PARAM VOLTAGE VOLTAGE",
+    "      RANGE 0 12",
+    "    SET_PARAM CHANNEL 3"
   ],
   "generated": [
     "COMMAND TGT RIG_ON BIG_ENDIAN \"Turn on\"",
@@ -140,6 +150,15 @@
     "  ONTOLOGY RIG 1.0 LABEL",
     "  MAP_CMD NAME",
     "    MAP_PARAM TEXT TEXT",
+    "",
+    "COMMAND TGT RIG_CH3_VOLTAGE BIG_ENDIAN \"Set the voltage\"",
+    "  PARAMETER VOLTAGE 0 32 FLOAT 0 12 nil \"Voltage\"",
+    "    REQUIRED",
+    "    UNITS Volts V",
+    "  ONTOLOGY RIG 1.0 VOLTAGE CH3 \"Channel 3\"",
+    "  MAP_CMD VOLT",
+    "    MAP_PARAM VOLTAGE VOLTAGE",
+    "    SET_PARAM CHANNEL 3",
     ""
   ],
   "examples": [
@@ -159,6 +178,8 @@
     { "name": "rejects an unknown state", "command": "RIG_MOVE", "params": { "MODE": "WARP" }, "error": "Command parameter 'TGT RIG_MOVE MODE' = WARP not one of SLOW, FAST" },
     { "name": "sends a number as it was given in a text command", "command": "RIG_VOLTAGE", "params": { "VOLTAGE": 5.1 }, "native_command": "VOLT", "native_params": { "VOLTAGE": 5.1, "CHANNEL": 2 }, "text": "VOLT 5.1, (@2)" },
     { "name": "accepts a maximum which isn't exact in 32 bits", "command": "RIG_VOLTAGE", "params": { "VOLTAGE": 30.1 }, "native_command": "VOLT", "native_params": { "VOLTAGE": 30.1, "CHANNEL": 2 }, "text": "VOLT 30.1, (@2)" },
+    { "name": "sends another instance's command as the same native command", "command": "RIG_CH3_VOLTAGE", "params": { "VOLTAGE": 5.1 }, "native_command": "VOLT", "native_params": { "VOLTAGE": 5.1, "CHANNEL": 3 }, "text": "VOLT 5.1, (@3)" },
+    { "name": "checks the range of the instance", "command": "RIG_CH3_VOLTAGE", "params": { "VOLTAGE": 12.5 }, "error": "Command parameter 'TGT RIG_CH3_VOLTAGE VOLTAGE' = 12.5 not in valid range of 0 to 12" },
     { "name": "doesn't lose precision in a 64 bit parameter", "command": "RIG_LIMIT", "params": { "LIMIT": 1.023 }, "native_command": "LIM", "native_params": { "AMPS": 1.023 }, "buffer": "053ff05e353f7ced91" },
     { "name": "needs the required parameters", "command": "RIG_LIMIT", "params": {}, "error": "Required command parameter 'TGT RIG_LIMIT LIMIT' not given" },
     { "name": "copies text", "command": "RIG_LABEL", "params": { "TEXT": "BUS A" }, "native_command": "NAME", "native_params": { "TEXT": "BUS A" }, "buffer": "064255532041000000" }

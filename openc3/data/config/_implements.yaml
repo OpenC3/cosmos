@@ -3,8 +3,9 @@ IMPLEMENTS:
   summary: Declares that the target implements an ontology
   description: Everything the ontology requires must be mapped, and COSMOS checks the mappings
     when the plugin is installed. See [Implementing an Ontology](/docs/configuration/ontology#implementing-an-ontology)
-    for more information. The keywords below it can be in target.txt or under TARGET in plugin.txt, but
-    a target can only implement each ontology once.
+    for more information. The keywords below it can be in target.txt or under TARGET in plugin.txt.
+    A target which implements an ontology more than once, such as a power supply with several channels,
+    names each instance with AS. See [Several Instances](/docs/configuration/ontology#several-instances).
   since: _Coming Soon_
   parameters:
     - name: Ontology Name
@@ -16,6 +17,19 @@ IMPLEMENTS:
       description: Version of the ontology the mappings were written for, e.g. 1 or 1.2.
         A later minor version also works. Before version 1.0, the minor version must be the same.
       values: \d+(\.\d+){0,2}
+    - name: AS
+      required: false
+      description: The word AS, followed by the name of this instance. Only one instance of each ontology can be without a name.
+      values: ["AS"]
+    - name: Instance Name
+      required: false
+      description: Name of this instance, such as CH1. It becomes part of the names of its commands and packets,
+        e.g. POWER_SUPPLY_CH1_STATUS. It must start with a letter and only contain letters, numbers, and single underscores.
+      values: '[A-Za-z](_?[A-Za-z0-9])*'
+    - name: Label
+      required: false
+      description: Name shown to users, such as "Channel 1". It must be in quotes if it has spaces.
+      values: .+
   example: |
     IMPLEMENTS GAMEPAD 1
       MAP_TLM STATE JOYSTICK
