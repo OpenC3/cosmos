@@ -39,6 +39,47 @@ export function panelRoleNames(panel) {
   ]
 }
 
+// GAMEPAD, then GAMEPAD_2
+export function unusedRoleName(ontology, roles) {
+  const names = new Set(roles.map((role) => role.name))
+  if (!names.has(ontology)) return ontology
+  let number = 2
+  while (names.has(`${ontology}_${number}`)) number++
+  return `${ontology}_${number}`
+}
+
+// The role of a panel for an ontology which no other panel uses, or null.
+// `roles` are from useDashboardRoles.
+export function ownRole(panel, roles) {
+  const role = roles.find(({ name }) => panel.targets[0] === `$${name}`)
+  return role?.users.every((uid) => uid === panel.uid) ? role : null
+}
+
+// A copy of a panel for an ontology gets a role of its own too, or choosing a
+// target in one would change both. Changes the copy, and returns the role to add
+// or null.
+export function separateRole(copy, roles) {
+  if (!PANEL_TYPES[copy.type].ontology) return null
+  const role = roles.find(({ name }) => copy.targets[0] === `$${name}`)
+  if (!role) return null
+  const name = unusedRoleName(role.ontology, roles)
+  copy.targets = [`$${name}`]
+  const { ontology, version, target } = role
+  return { name, ontology, version, target }
+}
+
+// Roles without the ones whose last panel is gone. Only panels show them, so
+// nobody could remove one. A role no panel used before stays, as it was written
+// that way in the Code dialog.
+export function rolesStillUsed(roles, panelsBefore, panelsAfter) {
+  const [before, after] = [panelsBefore, panelsAfter].map(
+    (panels) => new Set(panels.flatMap(panelRoleNames)),
+  )
+  return roles.filter(
+    ({ name }) => after.has(`$${name}`) || !before.has(`$${name}`),
+  )
+}
+
 // Whether showing the dashboard takes knowing what each target implements
 export function needsInstances({ roles, panels }) {
   return (

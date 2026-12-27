@@ -231,24 +231,27 @@ END
 saves its target. `[<Instance>]` can be added after the target once named
 instances exist.
 
-**Creating a role.** An ontology panel's Target dropdown lists conforming
-targets, the dashboard's existing roles, and "Choose when viewing", which writes
-the `ROLE` line.
+**Creating a role.** Each ontology panel gets a role of its own, written by the
+panel dialog, so choosing a target changes only that panel. The dialog can also
+fix the target, or use the role of other panels so they always match. A copy of
+a panel gets its own role, and a role goes away with the last panel using it.
 
-**Choosing a target.** Each role has a picker in the header. The target comes
-from the first of these that names one:
+**Choosing a target.** A panel that uses a role has a menu next to its title,
+which says how many other panels it changes. Nothing is in the dashboard's
+header, since a dashboard can have many ontologies. The target comes from the
+first of these that names one:
 
 1. The URL, e.g. `?PAD=XBOX1`
 2. The target saved in the dashboard
 3. The last choice in this browser
 4. The only conforming target
 
-If that target can't fill the role, the user is asked. This includes a target
+If that target can't fill the role, the panel asks for one. This includes a target
 named by the URL or the last choice. The dashboard never switches to another
 target by itself, since a `STOP` button could end up controlling the
 wrong robot.
 
-**Saving.** While editing, the picker changes the saved target. While viewing, a
+**Saving.** While editing, the menu changes the saved target. While viewing, a
 change updates the URL and is remembered in the browser, with "Save as default"
 for users who can edit. Dashboards shipped with an ontology leave the target blank.
 

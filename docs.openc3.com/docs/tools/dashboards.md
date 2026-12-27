@@ -62,18 +62,20 @@ Hover over any graph or sparkline to see the values at that time. The time is sh
 
 ### Choosing Targets
 
-Some dashboards work with any target that implements an [ontology](../configuration/ontology.md), such as any gamepad. They use a **role**, a name like `$PAD` that stands for a target, in place of the target's name. The header has a menu for each role, listing the targets that implement its ontology.
+Some panels work with any target that implements an [ontology](../configuration/ontology.md), such as any gamepad. They have a menu next to their title with the target's name. Click it to choose another target that implements the ontology.
+
+Each panel has its own choice, unless the dashboard makes several follow the same one, such as a gamepad and a graph of its sticks. The menu then says how many other panels it changes.
 
 Your choice is added to the URL, such as `?PAD=XBOX1`, so you can share a link to the dashboard with that target. **Save as default** in the same menu saves the target in the dashboard for everyone.
 
-When a dashboard opens, each role gets its target from the first of these that names one:
+When a dashboard opens, the target comes from the first of these that names one:
 
 1. The URL
 2. The target saved in the dashboard
 3. The target you last chose for this dashboard in this browser
 4. The only target that implements the ontology
 
-If that target isn't installed or doesn't implement the ontology, Dashboards asks you to choose. It never switches to a different target by itself, because a command could then go to the wrong one. Panels which use a role without a target stay empty until you choose, and the health banner counts them as not shown.
+If that target isn't installed or doesn't implement the ontology, the panel asks you to choose. It never switches to a different target by itself, because a command could then go to the wrong one. The health banner counts panels without a target as not shown.
 
 ### Playback
 
@@ -89,7 +91,8 @@ Click **Edit** to change the open dashboard. While editing, telemetry keeps upda
 - With a panel focused, the **arrow keys** move it and **Shift+arrows** resize it
 - **Undo** and **Redo** (**Ctrl+Z**, **Ctrl+Shift+Z**) step through your changes
 - Click the dashboard's icon to pick its icon and color, and edit its title next to it
-- If the dashboard has [roles](#roles), choosing a target in the header changes the target saved in the dashboard. **Choose when viewing** saves none.
+- Choosing a target in the menu next to a panel's title changes the target saved in the dashboard. **Choose when viewing** saves none.
+- A copy of a panel for an ontology has its own choice of target
 - **Save** writes the dashboard; **Cancel** goes back to the saved version
 
 ### The Panel Dialog
@@ -185,7 +188,7 @@ Settings are only written when they differ from their defaults.
 
 ### Roles
 
-A role lets a dashboard work with any target that implements an [ontology](../configuration/ontology.md). Add a `ROLE` line in the **Code** dialog, then use the role's name with a `$` anywhere a panel takes a target:
+A role is a name like `$PAD` that stands for whichever target is [chosen](#choosing-targets), out of the ones that implement an [ontology](../configuration/ontology.md). Panels which use the same role always show the same target. The panel dialog makes a role for each panel for an ontology. To use one in other panels, or to add one yourself, open the **Code** dialog. Add a `ROLE` line, then use the role's name with a `$` anywhere a panel takes a target:
 
 ```text
 DASHBOARD "Gamepad"
@@ -234,7 +237,13 @@ COSMOS has standard panels for targets which implement one of the standard [onto
 
 They are under **Ontologies** in the panel type picker, together with a panel for every other installed ontology, made from its definition and named after it. `LIGHT`, `MOBILE_BASE`, `POWER_SUPPLY` and `SWITCH` aren't listed yet. Every target needs commands for these, and targets can't map commands to an ontology yet.
 
-These panels take a target instead of items. In the panel dialog, **Target** lists the targets that implement the ontology and the dashboard's roles for it. **Choose when viewing** adds a [role](#roles) to the dashboard along with the panel, so each person can choose. In the dashboard file it is one `TARGET` line:
+These panels take a target instead of items. In the panel dialog, **Target** is one of:
+
+- **Choose when viewing**: the panel asks for a target, unless only one implements the ontology.
+- A target that implements the ontology. Clear **Can be changed while viewing** to always show that one.
+- **Same as other panels**: a [role](#roles) the dashboard already has. Choosing a target in one of the panels changes all of them.
+
+A panel whose target can be changed has a role of its own, which the dialog adds to the dashboard. In the dashboard file the target is one `TARGET` line:
 
 ```
 PANEL GAMEPAD 0 0 6 8

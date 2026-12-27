@@ -77,6 +77,25 @@ async function save(page) {
   )
 }
 
+function panelByTitle(page, title: string) {
+  return page.locator('[data-test="dashboard-panel"]').filter({
+    has: page.locator('[data-test="panel-title"]').getByText(title, {
+      exact: true,
+    }),
+  })
+}
+
+// Chooses the target of a panel in the menu next to its title
+async function chooseTarget(page, panel, target: string) {
+  // An empty panel has the same menu again in its middle
+  await panel.locator('[data-test="role-picker"]').first().click()
+  // Menus which were closed are still in the page
+  await page
+    .locator('[data-test="role-menu"]:visible')
+    .locator(`[data-test="role-target-${target}"]`)
+    .click()
+}
+
 // Deletes the open dashboard and checks the navigator no longer lists it
 async function deleteDashboard(page, name: string) {
   await fileMenu(page, 'Delete Dashboard')
@@ -342,19 +361,17 @@ test('asks for the target of a role and keeps the role on save', async ({
     '  ITEM INST HEALTH_STATUS TEMP1',
     'END',
   ])
-  await expect(page.locator('[data-test="role-PAD"]')).toContainText(
-    'Choose when viewing',
-  )
-  await expect(page.locator('[data-test="panel-role-problem"]')).toHaveText(
-    'No target is chosen for $PAD',
+  const problem = page.locator('[data-test="panel-role-problem"]')
+  await expect(problem).toHaveText('No installed target implements GAMEPAD 99.')
+  // Only the panel which uses the role has a menu for it
+  await expect(page.locator('[data-test="role-picker"]')).toHaveText(
+    /^\s*Choose when viewing\s*$/,
   )
   await expect(page.locator('[data-test="stat-value"]')).not.toHaveText('--')
 
   await save(page)
   await page.reload()
-  await expect(page.locator('[data-test="roles-prompt"]')).toContainText(
-    'No installed target implements GAMEPAD 99, which PAD needs.',
-  )
+  await expect(problem).toHaveText('No installed target implements GAMEPAD 99.')
   await page.locator('[data-test="dashboard-code-btn"]').click()
   const code = page.locator('[data-test="dashboard-code"] textarea')
   await expect(code).toHaveValue(/ROLE PAD GAMEPAD 99\n/)
@@ -392,11 +409,15 @@ test('shows the gamepad and battery of whichever target is chosen', async ({
   ).toHaveCount(0)
 
   // The same dashboard with the Python target
-  await page.locator('[data-test="role-PAD"]').click()
-  await page.locator('[data-test="role-target-INST2"]').click()
+  await chooseTarget(page, gamepad, 'INST2')
   await expect(page).toHaveURL(/\?PAD=INST2$/)
   await expect(gamepad).toContainText('INST2')
   await moves()
+  // The stick values use the same role, and the battery has its own
+  const target = (title: string) =>
+    panelByTitle(page, title).locator('[data-test="role-picker"]')
+  await expect(target('Left stick')).toContainText('INST2')
+  await expect(target('Battery')).toHaveText(/^\s*INST\s*$/)
 })
 
 test('shows the position and sensors of whichever target is chosen', async ({
@@ -418,8 +439,7 @@ test('shows the position and sensors of whichever target is chosen', async ({
   await expect.poll(() => arrow.getAttribute('data-x')).not.toBe(from)
 
   // INST2 stays around Denver
-  await page.locator('[data-test="role-VEHICLE"]').click()
-  await page.locator('[data-test="role-target-INST2"]').click()
+  await chooseTarget(page, panelByTitle(page, 'Track'), 'INST2')
   await expect(
     page.locator('[data-test="position-latitude"]').first(),
   ).toContainText(/^\s*39\.\d{6}\s*°N/)
@@ -428,7 +448,7 @@ test('shows the position and sensors of whichever target is chosen', async ({
   ).toContainText(/^\s*10[45]\.\d{6}\s*°W/)
 })
 
-test('adds a panel for a target chosen when viewing', async ({
+test('adds panels which each have their own target', async ({
   page,
   utils,
 }) => {
@@ -439,34 +459,38 @@ test('adds a panel for a target chosen when viewing', async ({
   const dialog = page.locator('[data-test="panel-dialog"]')
   await dialog.locator('[data-test="panel-type"]').click()
   await page.locator('[data-test="panel-type-GAMEPAD"]').click()
-  await expect(dialog.locator('[data-test="panel-save"]')).toBeDisabled()
-  await dialog.locator('[data-test="config-ontology-target"]').click()
-  await expect(
-    page.locator('[data-test="config-ontology-target-INST2"]'),
-  ).toBeVisible()
-  await page.locator('[data-test="config-ontology-target-NEW"]').click()
+  const target = dialog.locator('[data-test="config-ontology-target"]')
+  await expect(target).toContainText('Choose when viewing')
   await dialog.locator('[data-test="config-ontology-role"] input').fill('pilot')
   await dialog.locator('[data-test="panel-save"]').click()
 
-  // Undo takes away the panel and its role
-  const role = page.locator('[data-test="role-PILOT"]')
-  await expect(role).toContainText('Choose when viewing')
+  // A copy gets a role of its own. Undo takes away both.
+  const panels = page.locator('[data-test="dashboard-panel"]')
+  await panels.locator('[data-test="panel-menu"]').click()
+  await page.locator('[data-test="panel-duplicate"]').click()
+  await expect(panels).toHaveCount(2)
   await page.locator('[data-test="editor-undo"]').click()
-  await expect(role).toHaveCount(0)
+  await expect(panels).toHaveCount(1)
   await page.locator('[data-test="editor-redo"]').click()
-  await expect(role).toBeVisible()
+  await expect(panels).toHaveCount(2)
+  await chooseTarget(page, panels.nth(1), 'INST2')
 
   await save(page)
   await page.reload()
-  await page
-    .locator('[data-test="roles-prompt"] [data-test="role-PILOT"]')
-    .click()
-  await page.locator('[data-test="role-target-INST"]').click()
-  await expect(page.locator('[data-test="gamepad"]')).toBeVisible()
+  const gamepads = page.locator('[data-test="gamepad"]')
+  await expect(gamepads).toHaveCount(1)
+  await expect(panels.nth(0)).toContainText(
+    'This panel shows any target with GAMEPAD 1.',
+  )
+  await chooseTarget(page, panels.nth(0), 'INST')
+  await expect(gamepads).toHaveCount(2)
+  await expect(panels.nth(1)).toContainText('INST2')
 
   await page.locator('[data-test="dashboard-code-btn"]').click()
   const code = page.locator('[data-test="dashboard-code"] textarea')
-  await expect(code).toHaveValue(/ROLE PILOT GAMEPAD 1\n/)
+  await expect(code).toHaveValue(
+    /ROLE PILOT GAMEPAD 1\n  ROLE GAMEPAD GAMEPAD 1 INST2\n/,
+  )
   await expect(code).toHaveValue(/PANEL GAMEPAD [\d ]+\n  TARGET \$PILOT\nEND/)
   await page.locator('[data-test="code-dialog"]').getByLabel('Close').click()
 

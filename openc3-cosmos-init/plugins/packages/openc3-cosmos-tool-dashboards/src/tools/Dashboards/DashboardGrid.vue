@@ -77,12 +77,32 @@
           @nudge="(change) => nudge(panel, change)"
           @fullscreen="toggleFullscreen(panel.uid)"
         >
+          <template
+            v-if="panelRoles[panel.uid].length"
+            #target="{ subtitle, compact }"
+          >
+            <role-picker
+              :roles="panelRoles[panel.uid]"
+              :label="subtitle"
+              :editing="editing"
+              :can-save="rolePicker.canSave.value"
+              :compact="compact"
+              @choose="rolePicker.choose"
+              @save-default="rolePicker.saveAsDefault"
+            />
+          </template>
           <div
             v-if="shown[panel.uid].problem"
-            class="d-flex align-center justify-center flex-grow-1 pa-4 text-center text-body-2 text-medium-emphasis"
-            data-test="panel-role-problem"
+            class="d-flex flex-column align-center justify-center flex-grow-1 ga-3 pa-4 overflow-auto text-center text-body-2 text-medium-emphasis"
           >
-            {{ shown[panel.uid].problem.message }}
+            <span data-test="panel-role-problem">{{ problemText(panel) }}</span>
+            <role-picker
+              v-if="unassignedRoles(panel).some((role) => role.targets.length)"
+              :roles="unassignedRoles(panel)"
+              :editing="editing"
+              prominent
+              @choose="rolePicker.choose"
+            />
           </div>
           <component
             :is="types[panel.type].component"
@@ -128,6 +148,7 @@ import {
   watch,
 } from 'vue'
 import PanelFrame from './components/PanelFrame.vue'
+import RolePicker from './components/RolePicker.vue'
 import { PANEL_TYPES as types, panelTitle } from './panels/registry'
 import { LEVEL_LABELS, stateToLevel, worstLevel } from './status'
 import { itemKey } from './composables/tlmPoller'
@@ -166,6 +187,9 @@ const props = defineProps({
 const emit = defineEmits(['configure', 'duplicate', 'delete', 'layout'])
 
 const poller = inject('poller', null)
+// The dashboard's roles, and changing their targets: useDashboardRoles's
+// { roles, choose, saveAsDefault }, with canSave
+const rolePicker = inject('rolePicker', null)
 const wrapEl = useTemplateRef('wrap')
 const gridRef = useTemplateRef('grid')
 
@@ -239,6 +263,17 @@ const shown = computed(() =>
     props.panels.map((panel) => [
       panel.uid,
       resolvePanel(panel, props.roles, props.instances),
+    ]),
+  ),
+)
+// uid => the roles the panel uses, for the menu in its header
+const panelRoles = computed(() =>
+  Object.fromEntries(
+    props.panels.map(({ uid }) => [
+      uid,
+      (rolePicker?.roles.value ?? []).filter(({ users }) =>
+        users.includes(uid),
+      ),
     ]),
   ),
 )
@@ -489,6 +524,23 @@ function rendered(panel) {
   // Not reported yet: render what's within about two screens of the top
   const rect = layout.value[panel.uid]
   return rect.y * (ROW_HEIGHT + GRID_GAP) < window.innerHeight * 2
+}
+// The roles the user has to choose a target for before the panel can be shown.
+// None until it's known what the targets implement.
+function unassignedRoles({ uid }) {
+  if (!props.instances) return []
+  return panelRoles.value[uid].filter((role) => !role.instance)
+}
+function problemText(panel) {
+  const [role] = unassignedRoles(panel)
+  if (!role) return shown.value[panel.uid].problem.message
+  const needed = `${role.ontology} ${role.version}`
+  if (role.missing) {
+    return `${role.missing} isn't installed or doesn't implement ${needed}.`
+  }
+  return role.targets.length
+    ? `This panel shows any target with ${needed}.`
+    : `No installed target implements ${needed}.`
 }
 // The panel's status: its own report while mounted, else from polling its
 // items (a virtualized SCREEN keeps its last report)

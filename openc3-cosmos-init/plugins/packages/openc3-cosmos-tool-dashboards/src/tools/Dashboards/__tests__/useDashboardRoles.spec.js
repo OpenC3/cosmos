@@ -130,7 +130,7 @@ describe('choosing the target', () => {
     ]) {
       const page = open({ ...options, targets: ['XBOX2'] })
       expect(page.target()).toBeNull()
-      expect(page.unassigned.value).toMatchObject([
+      expect(page.roles.value).toMatchObject([
         { name: 'PAD', missing: 'GONE', targets: ['XBOX2'] },
       ])
       expect(page.assignments.value).toEqual({
@@ -149,12 +149,6 @@ describe('choosing the target', () => {
       ],
     })
     expect(page.roles.value[0].targets).toEqual(['XBOX1', 'XBOX2'])
-  })
-
-  it("doesn't ask before the targets are known", () => {
-    const page = open({ instances: null, saved: 'XBOX1' })
-    expect(page.target()).toBeNull()
-    expect(page.unassigned.value).toEqual([])
   })
 
   it('ignores storage it did not write', () => {
@@ -276,21 +270,39 @@ it('loads the targets when a role is typed in', async () => {
   expect(page.load).toHaveBeenCalledOnce()
 })
 
-describe('removing a role', () => {
-  it('knows which roles panels use, and takes the choice along', async () => {
-    const page = open({ query: { PAD: 'XBOX2' } })
-    page.editing.value = true
-    expect(page.roles.value[0].used).toBe(false)
-    page.model.value.panels = parseDashboard(
-      'DASHBOARD "A"\n  ROLE PAD GAMEPAD 1\nPANEL STAT 0 0 3 3\n  ITEM $PAD STATE LEFT_X\nEND',
-    ).model.panels
-    expect(page.roles.value[0].used).toBe(true)
-    page.model.value.panels = []
-    page.remove('PAD')
-    await nextTick()
-    expect(page.model.value.roles).toEqual([])
-    expect(route.query.PAD).toBeUndefined()
-    page.history.undo()
-    expect(page.model.value.roles).toHaveLength(1)
-  })
+it('knows which panels use a role', () => {
+  const page = open()
+  expect(page.roles.value[0].users).toEqual([])
+  const { panels } = parseDashboard(
+    `DASHBOARD "A"
+  ROLE PAD GAMEPAD 1
+PANEL STAT 0 0 3 3
+  ITEM $PAD STATE LEFT_X
+END
+PANEL STAT 3 0 3 3
+  ITEM INST HEALTH_STATUS TEMP1
+END
+PANEL LIMITS 6 0 3 3
+  TARGET $PAD
+END`,
+  ).model
+  page.model.value.panels = panels
+  expect(page.roles.value[0].users).toEqual([panels[0].uid, panels[2].uid])
+})
+
+it('adds or replaces a role along with its panel', async () => {
+  const page = open({ saved: 'XBOX1', query: { PAD: 'XBOX2' } })
+  const pad = { name: 'PAD', ontology: 'GAMEPAD', version: '1' }
+  page.editing.value = true
+  page.put({ ...pad, name: 'PAD_2', target: null })
+  page.put({ ...pad, target: 'XBOX1' })
+  expect(page.model.value.roles).toEqual([
+    { ...pad, target: 'XBOX1' },
+    { ...pad, name: 'PAD_2', target: null },
+  ])
+  // The URL doesn't bring the old choice back
+  await nextTick()
+  page.editing.value = false
+  expect(route.query).toEqual({})
+  expect(page.target()).toBe('XBOX1')
 })

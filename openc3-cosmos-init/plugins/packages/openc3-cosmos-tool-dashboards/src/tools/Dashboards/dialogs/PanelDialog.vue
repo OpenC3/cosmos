@@ -99,7 +99,8 @@ import {
 // Edits a copy of a panel, as settings or as its PANEL ... END code; the
 // dashboard only changes on Add / Apply. The parent mounts a fresh dialog
 // each time it opens (a new :key), so the copy is made once, here. `save`
-// carries the panel, and the role to add to the dashboard with it or null.
+// carries the panel, and the role to add or change in the dashboard with it or
+// null.
 const props = defineProps({
   panel: { type: Object, default: null },
   isNew: Boolean,
@@ -111,6 +112,13 @@ const injectedColumns = inject('columns', 12)
 const columns = computed(() => unref(injectedColumns))
 // The dashboard's roles, which its panels can use as targets
 const roles = inject('roles', [])
+// Without the ones only this panel uses, which its new role can replace
+const otherRoles = computed(() =>
+  unref(roles).filter(
+    ({ users }) =>
+      !users.length || users.some((uid) => uid !== draft.value.uid),
+  ),
+)
 
 const draft = ref(props.panel ? cloneData(props.panel) : null)
 const tab = ref('settings')
@@ -118,7 +126,7 @@ const saving = ref(false)
 const saveError = ref(null)
 
 const code = computed(() => serializePanel(draft.value))
-// The role made for the panel (OntologyConfig), while the panel uses it
+// The role made or changed for the panel (OntologyConfig), while the panel uses it
 const newRole = computed(() => {
   const role = draft.value?.newRole
   return role && panelRoleNames(draft.value).includes(`$${role.name}`)
@@ -129,7 +137,7 @@ const problem = computed(() => {
   if (!draft.value) return null
   return (
     panelProblem(draft.value) ??
-    (newRole.value && roleNameProblem(newRole.value.name, unref(roles)))
+    (newRole.value && roleNameProblem(newRole.value.name, otherRoles.value))
   )
 })
 // Types like SCREEN give their content editor the rest of a tall dialog

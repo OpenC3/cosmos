@@ -1,8 +1,10 @@
 # Dashboards is a beta feature: this file format can change in any release
 DASHBOARD "<%= target_name %> Position and Sensors"
-  # Works with any target which implements these. Choose others in the header.
+  # Works with any target which implements these. Choose another next to a panel's title.
   ROLE VEHICLE EARTH_POSITION 0.1 <%= target_name %>
   ROLE IMU IMU 0.1 <%= target_name %>
+  ROLE TEMPERATURE TEMPERATURE_SENSOR 0.1 <%= target_name %>
+  ROLE HUMIDITY HUMIDITY_SENSOR 0.1 <%= target_name %>
   SETTING ICON mdi-map-marker-path
   SETTING COLOR "#4dacff"
 
@@ -16,11 +18,11 @@ PANEL EARTH_POSITION 7 0 5 5 "Track"
 END
 
 PANEL TEMPERATURE_SENSOR 7 5 3 3
-  TARGET <%= target_name %>
+  TARGET $TEMPERATURE
 END
 
 PANEL HUMIDITY_SENSOR 10 5 2 3
-  TARGET <%= target_name %>
+  TARGET $HUMIDITY
 END
 
 PANEL IMU 0 8 6 7

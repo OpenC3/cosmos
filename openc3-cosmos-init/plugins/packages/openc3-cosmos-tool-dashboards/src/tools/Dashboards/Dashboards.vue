@@ -155,18 +155,6 @@
       >
         Code
       </v-btn>
-      <!-- A role without a target is in the prompt below instead -->
-      <template v-for="role in roles" :key="role.name">
-        <role-picker
-          v-if="editing || role.instance"
-          :role="role"
-          :editing="editing"
-          :can-save="canSaveRoles"
-          @choose="(target) => chooseRole(role.name, target)"
-          @remove="removeRole(role.name)"
-          @save-default="saveRole(role.name)"
-        />
-      </template>
       <template v-if="!editing">
         <v-btn
           v-if="!isPhone"
@@ -272,27 +260,6 @@
           Retry
         </v-btn>
       </template>
-    </v-alert>
-    <v-alert
-      v-if="current && !editing && unassigned.length"
-      type="info"
-      variant="tonal"
-      density="compact"
-      class="rounded-0"
-      data-test="roles-prompt"
-    >
-      <div
-        v-for="role in unassigned"
-        :key="role.name"
-        class="d-flex flex-wrap align-center ga-3 py-1"
-      >
-        <span>{{ rolePrompt(role) }}</span>
-        <role-picker
-          v-if="role.targets.length"
-          :role="role"
-          @choose="(target) => chooseRole(role.name, target)"
-        />
-      </div>
     </v-alert>
 
     <!-- Overall health across the top: the worst status of any panel, in
@@ -556,7 +523,6 @@ import DashboardAvatar from './components/DashboardAvatar.vue'
 import DashboardStylePicker from './components/DashboardStylePicker.vue'
 import { dashboardStyle } from './dashboardStyle'
 import ItemDetails from './components/ItemDetails.vue'
-import RolePicker from './components/RolePicker.vue'
 import TimeRangePicker from './components/TimeRangePicker.vue'
 import StatusSymbol from './components/StatusSymbol.vue'
 import { loadTimeRange, saveTimeRange } from './composables/timeRange'
@@ -580,7 +546,11 @@ import { usePlayback } from './composables/usePlayback'
 import { cloneData } from './composables/clone'
 import { loadPanelPlugins } from './composables/panelPlugins'
 import { PANEL_TYPES, defaultPanelType } from './panels/registry'
-import { needsInstances } from './panels/panelRoles'
+import {
+  needsInstances,
+  rolesStillUsed,
+  separateRole,
+} from './panels/panelRoles'
 import { TlmPoller } from './composables/tlmPoller'
 import { ItemInfo } from './composables/itemInfo'
 import {
@@ -720,10 +690,9 @@ const {
 })
 const {
   roles,
-  unassigned,
   assignments,
   choose: chooseRole,
-  remove: removeRole,
+  put: putRole,
   saveAsDefault: saveRole,
 } = useDashboardRoles({
   model,
@@ -922,11 +891,15 @@ provide(
 // The grid's COLUMNS, 12 or 24, for the panel dialog
 provide('columns', columns)
 // The dashboard's ROLEs, and the target each stands for, for the panel dialog
-provide(
-  'roles',
-  computed(() => model.value.roles),
-)
+provide('roles', roles)
 provide('roleAssignments', assignments)
+// For the menus in the panels' headers
+provide('rolePicker', {
+  roles,
+  choose: chooseRole,
+  saveAsDefault: saveRole,
+  canSave: computed(() => canSaveRoles.value && !editing.value),
+})
 // Which targets implement which ontologies, for choosing a panel's target
 provide('ontologyInstances', {
   instances,
@@ -1064,14 +1037,6 @@ function confirmDiscard() {
     okClass: 'error',
   })
 }
-function rolePrompt({ name, ontology, version, missing, targets }) {
-  if (missing) {
-    return `${missing} isn't installed or doesn't implement ${ontology} ${version}, so it can't be used for ${name}.`
-  }
-  return targets.length
-    ? `Choose a target for ${name}. It needs ${ontology} ${version}.`
-    : `No installed target implements ${ontology} ${version}, which ${name} needs.`
-}
 function openHelp(topic) {
   helpTopic.value = topic
   helpOpen.value = true
@@ -1175,10 +1140,11 @@ function configurePanel(panel) {
   panelDialogOpens.value++
   panelDialog.value = true
 }
-// role is one to add with the panel, or null. Undo takes away both.
+// role is one to add or change with the panel, or null. Undo covers both.
 function savePanel(draft, role) {
-  if (role) model.value.roles = [...model.value.roles, role]
+  if (role) putRole(role)
   const panels = model.value.panels
+  const before = [...panels]
   const index = panels.findIndex((p) => p.uid === draft.uid)
   if (index === -1) {
     // New panels go in the first open spot that fits
@@ -1190,12 +1156,19 @@ function savePanel(draft, role) {
   } else {
     panels.splice(index, 1, draft)
   }
+  dropUnusedRoles(before)
   reflow(draft.uid)
   history.commit()
+}
+function dropUnusedRoles(panelsBefore) {
+  const { roles: all, panels } = model.value
+  model.value.roles = rolesStillUsed(all, panelsBefore, panels)
 }
 function duplicatePanel(panel) {
   const copy = cloneData(panel)
   copy.uid = panelUid()
+  const role = separateRole(copy, model.value.roles)
+  if (role) putRole(role)
   Object.assign(
     copy,
     firstFit(model.value.panels, copy.type, copy.w, copy.h, columns.value),
@@ -1204,7 +1177,9 @@ function duplicatePanel(panel) {
   history.commit()
 }
 function deletePanel(panel) {
-  model.value.panels = model.value.panels.filter((p) => p.uid !== panel.uid)
+  const before = model.value.panels
+  model.value.panels = before.filter((p) => p.uid !== panel.uid)
+  dropUnusedRoles(before)
   reflow()
   history.commit()
 }
