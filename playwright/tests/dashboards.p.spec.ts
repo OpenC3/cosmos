@@ -302,6 +302,9 @@ test('sends commands with hold and click confirmation', async ({
     '  COMMAND INST CLEAR',
     '  SETTING CONFIRM CLICK',
     'END',
+    'PANEL COMMAND 8 0 4 8 "Wide enough"',
+    '  COMMAND INST COLLECT',
+    'END',
   ])
   // Commands only send outside the editor
   await save(page)
@@ -311,6 +314,15 @@ test('sends commands with hold and click confirmation', async ({
   const panels = page.locator('[data-test="dashboard-panel"]')
   const hold = panels.filter({ hasText: 'Hold abort' })
   const click = panels.filter({ hasText: 'Click clear' })
+
+  // The names of the parameters aren't cut off
+  const label = panels
+    .filter({ hasText: 'Wide enough' })
+    .locator('label', { hasText: 'DURATION' })
+  await expect(label).toBeVisible()
+  expect(
+    await label.evaluate((el) => el.scrollWidth - el.clientWidth),
+  ).toBeLessThanOrEqual(0)
 
   // Releasing early doesn't send
   const holdButton = hold.locator('[data-test="command-send"]')

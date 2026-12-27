@@ -506,11 +506,14 @@ async function sendCommand(confirmedHazardous) {
   align-items: center;
   gap: 12px;
 }
-/* As wide as the longest name (labels are monospace, so ch fits), leaving
-   the field at least 100px; longer names truncate with the full name as a
-   tooltip */
+/* As wide as the longest name (labels are monospace, so ch fits, but it leaves
+   out the letter spacing of text-caption), leaving the field at least 100px;
+   longer names truncate with the full name as a tooltip */
 .param-label {
-  width: min(calc(var(--label-chars) * 1ch + 2px), calc(100% - 112px));
+  width: min(
+    calc(var(--label-chars) * (1ch + 0.0334em) + 2px),
+    calc(100% - 112px)
+  );
 }
 @container (max-width: 300px) {
   .command-panel :deep(.v-field__input) {
