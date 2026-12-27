@@ -14,7 +14,6 @@
 import { toRaw } from 'vue'
 import {
   RoleError,
-  instanceId,
   isRole,
   resolveInstance,
   resolvePacketName,

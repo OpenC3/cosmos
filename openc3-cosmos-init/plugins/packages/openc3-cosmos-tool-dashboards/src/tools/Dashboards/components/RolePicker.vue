@@ -111,14 +111,13 @@ const props = defineProps({
 // "Choose when viewing"
 defineEmits(['choose'])
 
+function inUse({ instance, missing }) {
+  return instance ? instanceId(instance) : missing
+}
 const choices = computed(() =>
   props.roles.map((role) => ({
     ...role,
-    selected: props.editing
-      ? role.target
-      : role.instance
-        ? instanceId(role.instance)
-        : role.missing,
+    selected: props.editing ? role.target : inUse(role),
   })),
 )
 const unusable = computed(() =>
