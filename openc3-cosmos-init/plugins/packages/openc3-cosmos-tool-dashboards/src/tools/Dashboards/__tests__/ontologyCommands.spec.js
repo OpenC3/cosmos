@@ -104,6 +104,26 @@ describe('commands of an ontology', () => {
     expect(api.cmd_no_hazardous_check.mock.calls[0][0]).toBe('PS1')
   })
 
+  it.each(['isEditing', 'isPlayback'])(
+    "aren't sent if %s starts while the question is open",
+    async (state) => {
+      api.cmd.mockRejectedValue(hazardous)
+      ask.mockImplementation(() => {
+        base[state].value = true
+        return Promise.resolve()
+      })
+      expect(await commands.send('ON')).toBe('HAZARDOUS')
+      expect(api.cmd_no_hazardous_check).not.toHaveBeenCalled()
+      expect(commands.status.value).toBe('Hazardous command not sent')
+    },
+  )
+
+  it("say so when the target doesn't have one", async () => {
+    expect(await commands.send('OFF')).toBe('ERROR')
+    expect(api.cmd).not.toHaveBeenCalled()
+    expect(commands.status.value).toBe('Error: PS1 has no OFF command')
+  })
+
   it('wait for approval when critical', async () => {
     const error = new Error('CriticalCmdError')
     error.object = {

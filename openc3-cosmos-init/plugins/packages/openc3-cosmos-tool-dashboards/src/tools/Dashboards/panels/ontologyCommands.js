@@ -61,16 +61,26 @@ export function createOntologyCommands({ panel, base, api, ask }) {
     // The role can get another target while the question is open. The one
     // named in the question is the one to send to.
     const targetName = panel().instance.target_name
-    const commandName = command(name).packet_name
+    const commandName = command(name)?.packet_name
+    if (!commandName) {
+      sender.status.value = `Error: ${targetName} has no ${name} command`
+      return 'ERROR'
+    }
     const result = await sender.send(targetName, commandName, params)
     if (result !== 'HAZARDOUS') return result
     try {
       await ask(`${targetName} ${commandName} is hazardous. Send it?`)
     } catch {
-      sender.status.value = 'Hazardous command not sent'
-      return 'HAZARDOUS'
+      return hazardousNotSent()
     }
+    // Editing or playback can start while the question is open
+    if (!canSend.value) return hazardousNotSent()
     return sender.send(targetName, commandName, params, true)
+  }
+
+  function hazardousNotSent() {
+    sender.status.value = 'Hazardous command not sent'
+    return 'HAZARDOUS'
   }
 
   return {
