@@ -117,7 +117,7 @@ Single value panels adapt to their size too. For example, a Stat panel only two 
 | Stat      | One value, big, with a limits bar and a sparkline over the time range                                                          | Show packet time, graph, limits on the graph and limits bar; line color                          |
 | Gauge     | One value on a dial with its limits as colored zones                                                                           | Show packet time; item limits or custom red / yellow limits; scale minimum and maximum           |
 | State     | The current state of an item, such as `CONNECTED`, with its status color                                                       | Show packet time                                                                                 |
-| Graph     | Up to 6 items over the time range, with limits drawn as bands and dashed lines                                                 | Which item's limits to draw; line colors                                                         |
+| Graph     | Up to 6 items over the time range, with limits drawn as bands and dashed lines                                                 | Which item's limits to draw; how often to redraw; line colors                                    |
 | Values    | A table of items with their status, limits bars and units                                                                      | Show limits bars                                                                                 |
 | Aggregate | Statistics of each item over the time range: min, max, average, median, percentile, std dev, range, first, last, sum and count | Which statistics; percentile; limits bar                                                         |
 | Limits    | The items currently out of limits for the chosen targets, worst first, and how long they've been out                           |                                                                                                  |
@@ -192,7 +192,9 @@ DASHBOARD "Fast"
   SETTING POLLING_PERIOD 0.5
 ```
 
-`GAMEPAD` and `IMU` panels have their own rate, because they show things that move. They update every 0.1 seconds unless you change **Update every** in the panel dialog, whatever the dashboard's setting is. Graph lines are streamed and don't use either setting.
+`GAMEPAD` and `IMU` panels have their own rate, because they show things that move. They update every 0.1 seconds unless you change **Update every** in the panel dialog, whatever the dashboard's setting is.
+
+Graph panels are streamed and don't use either setting. They redraw every 0.1 seconds. To save processor time in the browser, set **Redraw every** in the panel dialog to a longer time, up to 1 second. Sparklines and Aggregate panels update once a second.
 
 Every open copy of a dashboard asks COSMOS for its values as often as the dashboard's setting says, so be careful with short periods there. Panels with their own rate don't ask: COSMOS checks for new values that often, and sends the ones that changed over a web socket. If that connection is lost, those panels update with the rest of the dashboard until it's back.
 

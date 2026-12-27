@@ -25,7 +25,7 @@ const CACHE_TIMEOUT = 0.1 // seconds
 const MIN_GAP_MS = 250
 
 // Longer than setInterval's 24.8 day limit would fire right away
-function clampPeriod(seconds) {
+export function clampPeriod(seconds) {
   return Math.min(MAX_PERIOD, Math.max(MIN_PERIOD, seconds))
 }
 

@@ -14,8 +14,10 @@
 import { effectScope, reactive, watch } from 'vue'
 import { Cable } from '@openc3/js-common/services'
 import { SAMPLES, insertPoint, sliceWidth } from './seriesSamples'
+import { clampPeriod } from './tlmPoller'
 
-const TICK_MS = 1000
+// Seconds between dropping old points, and for listeners which don't say
+const TICK_PERIOD = 1
 
 // The same key with other samples is a series of its own
 const entryName = (key, sample) => `${sample} ${key}`
@@ -36,7 +38,7 @@ function parseKey(key) {
 // them (SAMPLES in seriesSamples.js). They're plain arrays updated in place;
 // `state.version` is bumped once a second (and on changes) so panels know
 // to redraw, and `state.now` is the end of the window (the playback time
-// during playback). Listeners added with onTick run after each bump.
+// during playback). Listeners added with onTick run as often as they ask.
 export class SeriesStore {
   // timeRange: { seconds }, timeline: { on, time } (both reactive)
   constructor({ poller, cable = null, timeRange, timeline }) {
@@ -51,7 +53,9 @@ export class SeriesStore {
     this.entriesById = new Map()
     this.lastId = 0
     this.state = reactive({ now: Date.now() / 1000, version: 0 })
-    this.listeners = new Set()
+    // fn => { period, ranAt }
+    this.listeners = new Map()
+    this.trimmed = { period: TICK_PERIOD, ranAt: 0 }
     this.subscription = null
     this.subscribing = false
     this.connected = false
@@ -67,7 +71,9 @@ export class SeriesStore {
     this.loads = []
     this.loading = false
     this.flushQueued = false
-    this.timer = setInterval(() => this.tick(), TICK_MS)
+    this.timer = null
+    this.timerPeriod = null
+    this.setTimer()
     // The stream lives outside Vue: start over when the window or playback
     // changes, and step forward through playback without reloading
     this.scope = effectScope(true)
@@ -137,10 +143,27 @@ export class SeriesStore {
     }
   }
 
-  // Runs fn() after every redraw tick; returns a function that removes it
-  onTick(fn) {
-    this.listeners.add(fn)
-    return () => this.listeners.delete(fn)
+  // Runs fn() every `seconds` (1 at most), and when the history starts
+  // over or playback moves; returns a function that removes it
+  onTick(fn, seconds = TICK_PERIOD) {
+    const period = Math.min(TICK_PERIOD, clampPeriod(seconds))
+    this.listeners.set(fn, { period, ranAt: 0 })
+    this.setTimer()
+    return () => {
+      this.listeners.delete(fn)
+      this.setTimer()
+    }
+  }
+
+  // One timer, as fast as the fastest panel, so graphs scroll together
+  setTimer() {
+    if (this.disposed) return
+    const periods = [...this.listeners.values()].map(({ period }) => period)
+    const period = Math.min(TICK_PERIOD, ...periods)
+    if (period === this.timerPeriod) return
+    this.timerPeriod = period
+    clearInterval(this.timer)
+    this.timer = setInterval(() => this.runDue(), period * 1000)
   }
 
   dispose() {
@@ -419,9 +442,33 @@ export class SeriesStore {
     }
   }
 
+  runDue() {
+    const now = performance.now()
+    // Timers are a little early or late
+    const due = ({ ranAt, period }) =>
+      now - ranAt >= (period - this.timerPeriod / 2) * 1000
+    // Playback stands still between its steps, which run every listener
+    if (this.timeline.on && !due(this.trimmed)) return
+    this.run(due)
+  }
+
   tick() {
+    this.run(() => true)
+  }
+
+  run(isDue) {
     this.state.now = (this.playbackTime?.getTime() ?? Date.now()) / 1000
-    // Drop points that scrolled off the left edge
+    if (isDue(this.trimmed)) this.trim()
+    for (const [fn, listener] of this.listeners) {
+      if (!isDue(listener)) continue
+      listener.ranAt = performance.now()
+      fn()
+    }
+  }
+
+  // Drop points that scrolled off the left edge
+  trim() {
+    this.trimmed.ranAt = performance.now()
     const cutoff = this.state.now - this.duration
     for (const entry of this.entries.values()) {
       let drop = 0
@@ -432,7 +479,6 @@ export class SeriesStore {
       }
     }
     this.state.version++
-    for (const fn of this.listeners) fn()
   }
 }
 

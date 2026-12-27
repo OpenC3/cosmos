@@ -188,6 +188,57 @@ describe('SeriesStore', () => {
     expect(listener).toHaveBeenCalledOnce()
   })
 
+  it('runs each listener as often as it asks', () => {
+    vi.useFakeTimers()
+    const { store, timeline } = makeStore()
+    stores.push(store)
+    const graph = vi.fn()
+    const statistics = vi.fn()
+    const removeGraph = store.onTick(graph, 0.1)
+    store.onTick(statistics)
+    vi.advanceTimersByTime(3000)
+    expect(graph).toHaveBeenCalledTimes(30)
+    expect(statistics).toHaveBeenCalledTimes(3)
+
+    // A change can't wait for the next time
+    store.tick()
+    expect(graph).toHaveBeenCalledTimes(31)
+    expect(statistics).toHaveBeenCalledTimes(4)
+
+    // Nothing moves between the steps of playback
+    timeline.on = true
+    graph.mockClear()
+    vi.advanceTimersByTime(3000)
+    expect(graph).toHaveBeenCalledTimes(3)
+    timeline.on = false
+
+    removeGraph()
+    graph.mockClear()
+    statistics.mockClear()
+    vi.advanceTimersByTime(3000)
+    expect(graph).not.toHaveBeenCalled()
+    expect(statistics).toHaveBeenCalledTimes(3)
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
+  it('drops old points and counts versions once a second, however fast the panels are', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(1000 * 1000))
+    const { store } = makeStore()
+    stores.push(store)
+    store.onTick(() => {}, 0.02)
+    vi.advanceTimersByTime(1000)
+    const { version } = store.state
+    store.acquire([A])
+    append(store, [{ __time: 881.05 * 1e9, [A]: 1 }])
+    vi.advanceTimersByTime(500)
+    expect(store.state.now).toBe(1001.5)
+    expect(store.get(A).times).toEqual([881.05])
+    vi.advanceTimersByTime(500)
+    expect(store.get(A).times).toEqual([])
+    expect(store.state.version).toBe(version + 1)
+  })
+
   it('shares one subscription across panels and adds every key once connected', async () => {
     const { store, cable, subscription } = makeStore()
     stores.push(store)

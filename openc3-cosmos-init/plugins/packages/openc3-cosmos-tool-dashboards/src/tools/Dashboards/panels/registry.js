@@ -114,17 +114,21 @@ export const CONFIRM_OPTION = {
   help: 'Hold takes 0.8 s, or 2 s when hazardous. Click asks for confirmation when hazardous.',
 }
 
-// For types which show something that moves. Without it, a panel is polled with
-// the rest of the dashboard.
-export const POLLING_PERIOD_OPTION = {
-  name: 'POLLING_PERIOD',
+const PERIOD_OPTION = {
   type: 'number',
-  label: 'Update every',
   unit: 'seconds',
   default: 0.1,
   min: MIN_PERIOD,
   max: MAX_PERIOD,
   step: 0.02,
+}
+
+// For types which show something that moves. Without it, a panel is polled with
+// the rest of the dashboard.
+export const POLLING_PERIOD_OPTION = {
+  ...PERIOD_OPTION,
+  name: 'POLLING_PERIOD',
+  label: 'Update every',
   help: "Below 0.1, the target's own update intervals have to be shorter too",
 }
 
@@ -294,6 +298,12 @@ export const PANEL_TYPES = {
         label: 'Limits bands from',
         default: null,
         help: 'Defaults to the first item with limits',
+      },
+      {
+        ...PERIOD_OPTION,
+        name: 'REDRAW_PERIOD',
+        label: 'Redraw every',
+        max: 1,
       },
     ],
   },
