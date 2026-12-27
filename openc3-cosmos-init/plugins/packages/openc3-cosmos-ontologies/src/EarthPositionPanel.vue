@@ -143,11 +143,10 @@ const here = computed(() =>
     : [latitude.value.number, longitude.value.number],
 )
 const followsTrack = computed(() => sdk.option(props.panel, 'VIEW') === 'TRACK')
-const view = computed(() =>
-  followsTrack.value
-    ? trackView(here.value ? [...positions.value, here.value] : positions.value)
-    : WORLD,
-)
+const view = computed(() => {
+  if (!followsTrack.value) return WORLD
+  return trackView([...positions.value, here.value].filter(Boolean))
+})
 const track = computed(() => trackPath(view.value, positions.value))
 const marker = computed(() => here.value && toMap(view.value, ...here.value))
 
