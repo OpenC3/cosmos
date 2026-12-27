@@ -48,6 +48,9 @@ test('displays the packet count', async ({ page, utils }) => {
 
 test('displays raw packets', async ({ page, utils }) => {
   await expect(page.locator('text=INSTHEALTH_STATUS')).toBeVisible()
+  // Filter the table since neither packet is necessarily on the first page
+  const search = page.getByRole('textbox', { name: 'Search' }).first()
+  await search.fill('MECH')
   await viewRawPacket(
     page,
     utils,
@@ -56,8 +59,7 @@ test('displays raw packets', async ({ page, utils }) => {
   )
 
   // Open another raw packet to show we can display more than one
-  // Filter the table since INST PARAMS isn't necessarily on the first page
-  await page.getByRole('textbox', { name: 'Search' }).first().fill('PARAMS')
+  await search.fill('PARAMS')
   await page
     .getByRole('row', { name: 'INST PARAMS' })
     .getByRole('button', { name: 'View Raw' })

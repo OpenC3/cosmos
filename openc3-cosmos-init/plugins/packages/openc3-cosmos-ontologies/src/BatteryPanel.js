@@ -15,7 +15,7 @@ import { setSdk } from './panelSdk'
 import BatteryPanel from './BatteryPanel.vue'
 
 // PANEL BATTERY: the battery of any target which implements BATTERY
-export default (sdk) => {
+export default function batteryPanel(sdk) {
   setSdk(sdk)
   return {
     label: 'Battery',

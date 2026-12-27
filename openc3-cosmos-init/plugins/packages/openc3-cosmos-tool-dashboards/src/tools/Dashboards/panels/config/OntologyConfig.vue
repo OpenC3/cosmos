@@ -162,9 +162,10 @@ function rename(text) {
 function unusedName() {
   const names = new Set(unref(roles).map((role) => role.name))
   const base = ontology.value.ontology
-  let name = base
-  for (let i = 2; names.has(name); i++) name = `${base}_${i}`
-  return name
+  if (!names.has(base)) return base
+  let number = 2
+  while (names.has(`${base}_${number}`)) number++
+  return `${base}_${number}`
 }
 </script>
 

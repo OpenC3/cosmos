@@ -15,7 +15,7 @@ import { setSdk } from './panelSdk'
 import GamepadPanel from './GamepadPanel.vue'
 
 // PANEL GAMEPAD: the controls of any target which implements GAMEPAD
-export default (sdk) => {
+export default function gamepadPanel(sdk) {
   setSdk(sdk)
   return {
     label: 'Gamepad',

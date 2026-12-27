@@ -72,6 +72,9 @@ function removeCounts(counts, keys) {
 // Keys registered as live have a faster poll of their own, which takes them
 // over from the regular one once they have a value.
 export class TlmPoller {
+  liveTimer = null
+  liveBusy = false
+
   constructor(periodSeconds = 1) {
     this.api = new OpenC3Api()
     // requested key => { value, state, changedAt }. An entry is only replaced
@@ -85,8 +88,6 @@ export class TlmPoller {
     this.counts = new Map()
     // The live keys, which are in counts too
     this.liveCounts = new Map()
-    this.liveTimer = null
-    this.liveBusy = false
     // requested key => key from get_tlm_available (null if the item is unknown)
     this.available = {}
     this.period = periodSeconds
