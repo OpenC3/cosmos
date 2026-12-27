@@ -25,9 +25,9 @@ Numbering continues from phase 1.
 | 10 | Real devices: SCPI supply, Govee, DualSense and DualShock 4 (their repos) | 8 |
 | 11 | Script roles | 8 |
 | 12 | Generated target dashboards | 9 |
-| 13 | Xbox controller plugin (new repo) | phase 1, and 7 for rumble |
+| 13 | Shared HID code, and the Xbox controller plugin (new repo) | 7 |
 
-9, 10 and 11 can be built in parallel. 13 can start as soon as phase 1 is merged.
+9, 10 and 11 can be built in parallel. 13 is built before 9.
 
 Draft the PR 10 mappings while building PR 7, so real devices test the syntax early.
 
@@ -242,19 +242,24 @@ A new plugin, `openc3-cosmos-xbox`, which implements `GAMEPAD`. It also finishes
 goal of switching one dashboard between two real controllers, since there's no DualShock 4
 to test with.
 
-- **Bluetooth first.** These controllers should be ordinary HID devices over Bluetooth, but
-  use Microsoft's own protocol over USB, which the DualSense plugin's HID code can't read.
-- **First step: record what the real controller sends.** The report layout and product ID
-  differ by model and firmware, so the packet definitions come from that recording. The
-  controller to test with is a Series X|S one.
-- **Shared code.** Discovering HID devices is already part of COSMOS. The HID interface and
-  stream are in the DualSense plugin, so copy them at first. Move them into COSMOS if a
-  third plugin needs them.
+- **Bluetooth only.** Over Bluetooth it's an ordinary HID device. Over USB it uses
+  Microsoft's own protocol. macOS presents that as a HID device too, but without a rumble
+  or battery report.
+- **Packets from a recording.** The report layout and product ID differ by model and
+  firmware, so the packet definitions come from a recording of a real Series X|S controller
+  with firmware 5.9.2709.0. Other models aren't supported until somebody records one.
+- **Shared code goes into COSMOS** as `HidInterface`, `HidStream` and `HidProtocol`, so
+  plugins don't carry copies. The driver (`hidapi`) doesn't: each plugin lists it in its own
+  requirements. The DualSense plugin keeps only what's specific to Sony, and the Xbox plugin
+  needs no code.
+- **A silent controller isn't stale.** This controller only sends changes, so the
+  interface's `REPEAT_REPORT` option returns its last report again every second.
 - **Mapping.** The triggers only report a position, so `BUTTON_LEFT_TRIGGER` and
   `BUTTON_RIGHT_TRIGGER` need a segmented conversion. Share maps to `BUTTON_CAPTURE`.
   Series X|S controllers have no paddles, so those stay unmapped.
-- **`BATTERY`** only if the controller reports a level, which that ontology requires.
-- **`RUMBLE`** once PR 7 is done.
+- **No `BATTERY`**, because the controller's reports have no battery level.
+- **`RUMBLE`** sets the left and right motors. The ones in the triggers need the plugin's own
+  `SET_RUMBLE` command.
 
 ## Decided
 
