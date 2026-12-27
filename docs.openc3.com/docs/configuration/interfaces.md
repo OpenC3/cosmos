@@ -65,7 +65,7 @@ The enabled state can be changed at runtime from a script using [interface_targe
 
 ## Provided Interfaces
 
-COSMOS provides the following interfaces: TCP/IP Client, TCP/IP Server, UDP, HTTP Client, HTTP Server, MQTT and Serial. The interface to use is defined by the [INTERFACE](plugins.md#interface) and [ROUTER](plugins.md#router) keywords.
+COSMOS provides the following interfaces: TCP/IP Client, TCP/IP Server, UDP, HTTP Client, HTTP Server, MQTT, Serial and HID. The interface to use is defined by the [INTERFACE](plugins.md#interface) and [ROUTER](plugins.md#router) keywords.
 
 :::note[Interface Keywords]
 See [Interface Modifiers](plugins.md#interface-modifiers) for a description of the keywords which can follow the INTERFACE keyword.
@@ -628,6 +628,46 @@ INTERFACE INTERFACE_NAME serial_interface.rb COM4 COM4 115200 NONE 1 10.0 10.0 #
 
 </TabItem>
 </Tabs>
+
+### HID Interface
+
+<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+
+The HID interface connects to a Human Interface Device, such as a game controller, a joystick or a keypad, over USB or Bluetooth. It's only available in Python. It normally runs on the computer the device is connected to, through a [BRIDGE](plugins.md#bridge).
+
+COSMOS doesn't include the driver. Add the [hidapi](https://pypi.org/project/hidapi/) package to the `requirements.txt` or `pyproject.toml` of your plugin.
+
+| Parameter          | Description                                                                                                      | Required |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- | -------- |
+| Vendor ID          | USB vendor ID of the device, decimal or `0x` hex                                                                 | Yes      |
+| Product ID         | USB product ID of the device, decimal or `0x` hex. It can differ between USB and Bluetooth.                      | Yes      |
+| Serial Number      | Serial number of the device. Pass None to use the first device found, which is the default.                      | No       |
+| Read Timeout       | Number of seconds to wait before aborting the read. Pass None to wait for as long as it takes, which is the default. | No       |
+| Protocol Type      | See Protocols.                                                                                                   | No       |
+| Protocol Arguments | See Protocols for the arguments each stream protocol takes.                                                      | No       |
+
+Every read returns one input report, and every write sends one output report. Both start with the report ID if the device uses them. A command for a device without report IDs has to start with a 0.
+
+Through a bridge, use the [HID Protocol](protocols.md#hid-protocol) to keep the reports apart.
+
+Options are added directly beneath the interface definition as shown in the example. Through a bridge, set them with [BRIDGE_OPTION](plugins.md#bridge_option) instead of OPTION.
+
+#### REPEAT_REPORT
+
+Many devices only send a report when something changes, so COSMOS would show their telemetry as stale while nobody touches them. This option returns the last report again when the device hasn't sent it for a while, and also asks for the current report when connecting. A device which is turned off or out of range still disconnects the interface. Takes 2 parameters: the report ID (0 if the device doesn't use report IDs) and the number of seconds without the report. Default: 1 second.
+
+```cosmos
+INTERFACE INTERFACE_NAME openc3/interfaces/hid_interface.py 0x045E 0x0B13 <%= serial_number %>
+  # Repeat input report 1 every second while nothing changes
+  BRIDGE_OPTION REPEAT_REPORT 0x01 1.0
+  # Input report 1 has 17 bytes, and output report 3 has 9 bytes
+  BRIDGE_PROTOCOL READ_WRITE openc3/interfaces/protocols/hid_protocol.py 0x01:17 0x03:9
+  # Identify the packets by their first byte
+  PROTOCOL READ_WRITE openc3/interfaces/protocols/fixed_protocol.py 1
+  BRIDGE <%= bridge_name %>
+```
+
+To let users choose their device, see `hid_discovery` in [Hardware Discovery](../guides/hardware-discovery.md#discovery-classes).
 
 ### File Interface
 

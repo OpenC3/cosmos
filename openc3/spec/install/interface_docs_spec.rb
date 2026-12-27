@@ -21,6 +21,8 @@ module OpenC3
     PLUGIN_INTERFACES = %w(snmp_interface snmp_trap_interface grpc_interface)
     # When python serial interface is implemented, remove this from the list
     PYTHON_TODO_INTERFACES = %w(serial_interface)
+    # Uses the hidapi Python package, which has no equivalent in Ruby
+    PYTHON_ONLY_INTERFACES = %w(hid_interface)
     def documented
       documented = []
       File.open(File.join(SPEC_DIR,'../../docs.openc3.com/docs/configuration/interfaces.md')) do |file|
@@ -74,7 +76,7 @@ module OpenC3
     it "should have Ruby / Python parity" do
       ruby_not_python = @ruby_interfaces - @python_interfaces - PYTHON_TODO_INTERFACES
       expect(ruby_not_python).to be_empty, "Interfaces found in Ruby but not Python: #{ruby_not_python}"
-      python_not_ruby = @python_interfaces - @ruby_interfaces - %w(__init__ bridge_interface)
+      python_not_ruby = @python_interfaces - @ruby_interfaces - PYTHON_ONLY_INTERFACES - %w(__init__ bridge_interface)
       expect(python_not_ruby).to be_empty, "Interfaces found in Python but not Ruby: #{python_not_ruby}"
     end
   end

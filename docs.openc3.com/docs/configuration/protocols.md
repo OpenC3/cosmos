@@ -357,7 +357,7 @@ For an example of using Preidentified Protocol see [FileInterface](/docs/configu
 
 ## Helper Protocols
 
-COSMOS provides the following helper protocols: Command Response, Crc and Ignore. These protocols provide helper functionality to Interfaces.
+COSMOS provides the following helper protocols: Command Response, Crc, HID and Ignore. These protocols provide helper functionality to Interfaces.
 
 ### Command Response Protocol
 
@@ -466,6 +466,30 @@ Source code for [crc_protocol.rb](https://github.com/OpenC3/cosmos/blob/main/ope
 
 </TabItem>
 </Tabs>
+
+### HID Protocol
+
+<span class="badge badge--secondary since-heading">Since _Coming Soon_</span>
+
+The HID Protocol keeps the reports of a Human Interface Device apart on their way through a bridge. It's only available in Python, and is used as a [BRIDGE_PROTOCOL](plugins.md#bridge_protocol) of the [HID Interface](interfaces.md#hid-interface).
+
+A bridge passes on a stream of bytes, in which the ends of the reports are lost. This protocol runs next to the device, where every read returns exactly one report. It drops input reports which don't have the size you give, because COSMOS couldn't tell where the next report starts, and splits the bytes from COSMOS back into output reports.
+
+| Parameter      | Description                                                                                                                                                                | Required | Default                 |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------------------- |
+| Input Reports  | ID and size in bytes of each input report, as `ID:SIZE` separated by commas. The size includes the ID. Use `0:SIZE` if the device doesn't use report IDs.                    | No       | None (all are passed on) |
+| Output Reports | ID and size in bytes of each output report, as `ID:SIZE` separated by commas. The size includes the ID, which is 0 if the device doesn't use them. Others are sent unchanged. | No       | None (all are unchanged) |
+
+```cosmos
+INTERFACE INTERFACE_NAME openc3/interfaces/hid_interface.py 0x045E 0x0B13
+  # Pass on input reports 1 and 4, and split output report 3
+  BRIDGE_PROTOCOL READ_WRITE openc3/interfaces/protocols/hid_protocol.py 0x01:17,0x04:2 0x03:9
+  # Identify the packets by their first byte
+  PROTOCOL READ_WRITE openc3/interfaces/protocols/fixed_protocol.py 1
+  BRIDGE <%= bridge_name %>
+```
+
+Source code for [hid_protocol.py](https://github.com/OpenC3/cosmos/blob/main/openc3/python/openc3/interfaces/protocols/hid_protocol.py)
 
 ### Ignore Packet Protocol
 
