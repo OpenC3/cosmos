@@ -57,7 +57,9 @@ async function createDashboard(page, name: string) {
 // Replaces the dashboard with `lines` in the Code dialog (applied as typed)
 async function setCode(page, lines: string[]) {
   await page.locator('[data-test="dashboard-code-btn"]').click()
-  await page.locator('[data-test="dashboard-code"] textarea').fill(lines.join('\n'))
+  await page
+    .locator('[data-test="dashboard-code"] textarea')
+    .fill(lines.join('\n'))
   // Closing blurs the text, which applies it right away
   await page.locator('[data-test="code-dialog"]').getByLabel('Close').click()
   const title = /^DASHBOARD "(.*)"$/.exec(lines[0])?.[1]
@@ -86,9 +88,14 @@ async function deleteDashboard(page, name: string) {
   await page.keyboard.press('Escape')
 }
 
-test('shows the demo dashboard with live values and health', async ({ page, utils }) => {
+test('shows the demo dashboard with live values and health', async ({
+  page,
+  utils,
+}) => {
   await openDashboard(page, 'INST/OVERVIEW')
-  await expect(page.locator('[data-test="dashboards-beta-banner"]')).toBeVisible()
+  await expect(
+    page.locator('[data-test="dashboards-beta-banner"]'),
+  ).toBeVisible()
   await expect(page.locator('[data-test="dashboard-health"]')).toBeVisible()
   const titles = page.locator('[data-test="panel-title"]')
   for (const title of ['Temperatures', 'Health', 'Limits', 'Collect', 'ADCS']) {
@@ -103,10 +110,15 @@ test('shows the demo dashboard with live values and health', async ({ page, util
   await expect(
     page.locator('[data-test="graph-legend-value"]').first(),
   ).not.toHaveText('--')
-  await expect(page.locator('[data-test="graph-plot"] canvas').first()).toBeVisible()
+  await expect(
+    page.locator('[data-test="graph-plot"] canvas').first(),
+  ).toBeVisible()
 })
 
-test('finds and opens dashboards from the navigator', async ({ page, utils }) => {
+test('finds and opens dashboards from the navigator', async ({
+  page,
+  utils,
+}) => {
   await openDashboard(page, 'INST/OVERVIEW')
 
   // Ctrl+O opens it on the dashboard that's open
@@ -177,7 +189,9 @@ test('builds a multi-target panel and saves it', async ({ page, utils }) => {
   await expect(dialog.locator('[data-test="config-items"]')).toContainText(
     'INST2 HEALTH_STATUS TEMP1',
   )
-  await dialog.locator('[data-test="panel-title-input"] input').fill('Both temps')
+  await dialog
+    .locator('[data-test="panel-title-input"] input')
+    .fill('Both temps')
   await dialog.locator('[data-test="panel-save"]').click()
 
   const rows = page.locator('[data-test="values-row"]')
@@ -240,9 +254,9 @@ test('edits the dashboard as code', async ({ page, utils }) => {
     '  ITEM INST2 HEALTH_STATUS TEMP1',
     'END',
   ])
-  await expect(page.locator('[data-test="dashboard-title-input"] input')).toHaveValue(
-    'Code Test',
-  )
+  await expect(
+    page.locator('[data-test="dashboard-title-input"] input'),
+  ).toHaveValue('Code Test')
   await expect(page.locator('[data-test="stat-value"]')).not.toHaveText('--')
   await expect(page.locator('[data-test="state-value"]')).not.toHaveText('--')
   await expect(page.locator('[data-test="gauge-value"]')).not.toHaveText('--')
@@ -255,7 +269,10 @@ test('edits the dashboard as code', async ({ page, utils }) => {
   await deleteDashboard(page, name)
 })
 
-test('sends commands with hold and click confirmation', async ({ page, utils }) => {
+test('sends commands with hold and click confirmation', async ({
+  page,
+  utils,
+}) => {
   const name = uniqueName('PW_CMD')
   await createDashboard(page, name)
   await setCode(page, [
@@ -382,6 +399,35 @@ test('shows the gamepad and battery of whichever target is chosen', async ({
   await moves()
 })
 
+test('shows the position and sensors of whichever target is chosen', async ({
+  page,
+  utils,
+}) => {
+  await openDashboard(page, 'INST/POSITIONANDSENSORS')
+  // One map of the world and one of the track
+  await expect(page.locator('[data-test="position-marker"]')).toHaveCount(2)
+  await expect(page.locator('[data-test="imu-axes"]')).toContainText(
+    /[01]\.\d\d g/,
+  )
+  await expect(page.locator('[data-test="sensor-value"]')).toContainText([
+    /\d+\.\d\s*°C/,
+    /\d+\s*%/,
+  ])
+  const arrow = page.locator('[data-test="imu-arrow"]')
+  const from = await arrow.getAttribute('data-x')
+  await expect.poll(() => arrow.getAttribute('data-x')).not.toBe(from)
+
+  // INST2 stays around Denver
+  await page.locator('[data-test="role-VEHICLE"]').click()
+  await page.locator('[data-test="role-target-INST2"]').click()
+  await expect(
+    page.locator('[data-test="position-latitude"]').first(),
+  ).toContainText(/^\s*39\.\d{6}\s*°N/)
+  await expect(
+    page.locator('[data-test="position-longitude"]').first(),
+  ).toContainText(/^\s*10[45]\.\d{6}\s*°W/)
+})
+
 test('adds a panel for a target chosen when viewing', async ({
   page,
   utils,
@@ -399,9 +445,7 @@ test('adds a panel for a target chosen when viewing', async ({
     page.locator('[data-test="config-ontology-target-INST2"]'),
   ).toBeVisible()
   await page.locator('[data-test="config-ontology-target-NEW"]').click()
-  await dialog
-    .locator('[data-test="config-ontology-role"] input')
-    .fill('pilot')
+  await dialog.locator('[data-test="config-ontology-role"] input').fill('pilot')
   await dialog.locator('[data-test="panel-save"]').click()
 
   // Undo takes away the panel and its role
@@ -429,23 +473,23 @@ test('adds a panel for a target chosen when viewing', async ({
   await deleteDashboard(page, name)
 })
 
-test('has a panel for every ontology', async ({ page, utils }) => {
-  const name = uniqueName('PW_FALLBACK')
+test('says when a target has no such ontology', async ({ page, utils }) => {
+  const name = uniqueName('PW_SWITCH')
   await createDashboard(page, name)
-  // Not one with a panel of its own, and nothing in the demo implements it
+  // Nothing in the demo implements it
   await setCode(page, [
-    'DASHBOARD "Fallback"',
-    'PANEL IMU 0 0 4 4',
+    'DASHBOARD "Switch"',
+    'PANEL SWITCH 0 0 4 4',
     '  TARGET INST',
     'END',
   ])
   await expect(page.locator('[data-test="panel-role-problem"]')).toHaveText(
-    /INST isn't installed or doesn't implement IMU/,
+    /INST isn't installed or doesn't implement SWITCH/,
   )
   await page.locator('[data-test="dashboard-code-btn"]').click()
   await expect(
     page.locator('[data-test="dashboard-code"] textarea'),
-  ).toHaveValue(/PANEL IMU 0 0 4 4\n  TARGET INST\nEND/)
+  ).toHaveValue(/PANEL SWITCH 0 0 4 4\n  TARGET INST\nEND/)
   await page.locator('[data-test="code-dialog"]').getByLabel('Close').click()
   await deleteDashboard(page, name)
 })
