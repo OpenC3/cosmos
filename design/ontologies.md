@@ -282,7 +282,7 @@ Panel SDK additions:
 | Addition | Why |
 | --- | --- |
 | `item('STATE', 'LEFT_X')`, `has('RUMBLE')` | Access by ontology name, and hiding optional features |
-| Command helper | Hazardous confirmation and critical approval exist only inside `CommandPanel` today |
+| `useOntologyCommands`, `CommandButton`, `CommandStatus` | Holding to send, hazardous confirmation and critical approval, shared with `CommandPanel` |
 | Live values | Dashboards poll once a second by default, too slow for sticks |
 
 Panel names are global and a clash skips the second panel. The custom panel guide
@@ -460,9 +460,9 @@ phase. Each needs `scripting-api.md` updates.
 
 | Phase | Deliverables |
 | --- | --- |
-| 1. Telemetry | `GAMEPAD` and `BATTERY` from the DualSense and DualShock 4, telemetry mappings, both panels, the fallback panel, dashboard roles with the header picker, role-limited LIMITS |
-| 2. Simple commands | `SWITCH` and `POWER_SUPPLY` with panels, command mappings, code adapters, `AS` instances, SDK command helper, script roles, generated target dashboards |
-| 3. Motion | `MOBILE_BASE` with its panel, safety rules, then bindings and TELEOP |
+| 1. Telemetry | `GAMEPAD` and `BATTERY` from the DualSense and DualShock 4, telemetry mappings, panels for all ten ontologies (those with required commands stay hidden until phase 2), the fallback panel, dashboard roles with the header picker, role-limited LIMITS |
+| 2. Simple commands | `SWITCH`, `LIGHT` and `POWER_SUPPLY` on real targets, command mappings, code adapters, `AS` instances, script roles, generated target dashboards |
+| 3. Motion | Driving controls in the `MOBILE_BASE` panel, safety rules, then bindings and TELEOP |
 | 4. Screens and ecosystem | Roles in screens, ontology screens, store and discovery, conformance kits |
 
 `SWITCH` and `POWER_SUPPLY` come before `MOBILE_BASE` because they don't need the

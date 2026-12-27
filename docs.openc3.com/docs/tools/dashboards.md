@@ -219,12 +219,20 @@ In [Telemetry Viewer](tlm-viewer.md), **File > Convert to Dashboard** saves the 
 
 COSMOS has standard panels for targets which implement one of the standard [ontologies](../configuration/ontology.md):
 
-| Panel     | Shows                                                                     |
-| --------- | ------------------------------------------------------------------------- |
-| `BATTERY` | Charge remaining, and the voltage, current and charging state if there are any |
-| `GAMEPAD` | Sticks, triggers and buttons of a gamepad, updated about 10 times a second     |
+| Panel                | Shows                                                                                   |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| `BATTERY`            | Charge remaining, and the voltage, current and charging state if there are any          |
+| `EARTH_POSITION`     | Position on a map, with the track over the dashboard's time range                       |
+| `GAMEPAD`            | Sticks, triggers and buttons of a gamepad, updated about 10 times a second              |
+| `HUMIDITY_SENSOR`    | Relative humidity and its trend                                                         |
+| `IMU`                | Rotation, acceleration and magnetic field in each axis, updated about 10 times a second |
+| `TEMPERATURE_SENSOR` | Temperature and its trend                                                               |
+| `LIGHT`              | On, off, brightness and color                                                           |
+| `MOBILE_BASE`        | Stop, arm and disarm. It has no driving controls.                                       |
+| `POWER_SUPPLY`       | Output, measurements, and the voltage and current settings                              |
+| `SWITCH`             | On, off and toggle, with the reported state                                             |
 
-Every other installed ontology gets a panel too, made from its definition and named after it, such as `IMU`. They are all under **Ontologies** in the panel type picker. Ontologies with commands that every target needs aren't listed yet, because targets can't map commands.
+They are under **Ontologies** in the panel type picker, together with a panel for every other installed ontology, made from its definition and named after it. `LIGHT`, `MOBILE_BASE`, `POWER_SUPPLY` and `SWITCH` aren't listed yet. Every target needs commands for these, and targets can't map commands to an ontology yet.
 
 These panels take a target instead of items. In the panel dialog, **Target** lists the targets that implement the ontology and the dashboard's roles for it. **Choose when viewing** adds a [role](#roles) to the dashboard along with the panel, so each person can choose. In the dashboard file it is one `TARGET` line:
 
@@ -238,9 +246,19 @@ PANEL BATTERY 6 0 3 3
 END
 ```
 
-The colors of a Battery panel come from the limits of the target's own item, so set limits there to get a warning when the charge is low.
+The colors of these panels come from the limits of the target's own items, so set limits there to get a warning, for example when a battery's charge is low.
 
-The demo plugin's INST and INST2 targets implement both. Open the **INST Gamepad and Battery** dashboard to try them without any hardware.
+The panels have a few options, which are `SETTING` lines in the dashboard file:
+
+| Panel                                   | Setting   | Values                                                                                                 |
+| --------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------ |
+| `EARTH_POSITION`                        | `VIEW`    | `WORLD` (default) shows the whole world, and `TRACK` zooms to the track                                |
+| `HUMIDITY_SENSOR`, `TEMPERATURE_SENSOR` | `GRAPH`   | `TRUE` (default) or `FALSE` to leave out the trend                                                     |
+| `MOBILE_BASE`, `POWER_SUPPLY`, `SWITCH` | `CONFIRM` | `HOLD` (default) sends when a button is held, and `CLICK` with one click. Stop always takes one click. |
+
+The map is built in, so it also works without an internet connection. It only has coastlines, so at the scale of a city it shows the track on a grid.
+
+The demo plugin's INST and INST2 targets implement all of those without commands. Open the **INST Gamepad and Battery** and **INST Position and Sensors** dashboards to try them without any hardware.
 
 ## Custom Panels
 
