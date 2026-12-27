@@ -62,6 +62,10 @@ export class SeriesStore {
     // earlier one is dropped instead of streaming alongside the new one
     this.generation = 0
     this.pending = new Set()
+    // Requests for the window before the playback time ({ entries, request }),
+    // the first one running
+    this.loads = []
+    this.loading = false
     this.flushQueued = false
     this.timer = setInterval(() => this.tick(), TICK_MS)
     // The stream lives outside Vue: start over when the window or playback
@@ -138,6 +142,7 @@ export class SeriesStore {
   dispose() {
     this.disposed = true
     this.generation++
+    this.stopLoads()
     clearInterval(this.timer)
     this.scope.stop()
     close(this.subscription)
@@ -158,19 +163,15 @@ export class SeriesStore {
 
   flush() {
     if (!this.pending.size) return
-    const entries = [...this.pending]
-    if (this.timeline.on) {
-      this.pending.clear()
-      const end = this.playbackTime
-      if (end) void this.loadRange(entries, this.windowStart(end), end)
-      return
-    }
+    // Picking a time starts over
+    if (this.timeline.on && !this.playbackTime) return
     if (!this.subscription) {
       // Connecting adds every key, these included
       if (!this.subscribing) this.subscribe()
       return
     }
     if (!this.connected) return
+    const entries = [...this.pending]
     this.pending.clear()
     this.addToStream(entries)
   }
@@ -181,6 +182,7 @@ export class SeriesStore {
 
   restart() {
     this.generation++
+    this.stopLoads()
     close(this.subscription)
     this.subscription = null
     this.subscribing = false
@@ -212,10 +214,13 @@ export class SeriesStore {
     this.subscribing = true
     this.socket
       .createSubscription('StreamingChannel', window.openc3Scope, {
-        received: (rows) => {
+        received: (message) => {
           if (generation !== this.generation) return
           this.socket.recordPing()
-          this.append(rows)
+          if (message.error) this.requestFailed(message.error)
+          else if (message.length) this.append(message)
+          // An empty message ends a request which has an end time
+          else this.loadFinished()
         },
         // Fires on every (re)connect: add everything, resuming from the
         // newest point held so reconnects don't refetch the whole window
@@ -243,28 +248,80 @@ export class SeriesStore {
   tryResume() {
     if (!this.subscription || !this.connected || !this.needsResume) return
     this.needsResume = false
+    // Nothing new arrives during playback, so only what isn't loaded yet
+    const entries = this.timeline.on
+      ? new Set([...this.pending, ...this.loads.flatMap((l) => l.entries)])
+      : this.entries.values()
+    this.loads = []
     this.pending.clear()
-    this.addToStream([...this.entries.values()])
+    this.addToStream([...entries])
   }
 
-  // From the start of the window, or the newest points held. A request has one
-  // kind of samples.
+  // Live from the start of the window, or the newest points held, and during
+  // playback the window before its time. A request has one kind of samples.
   addToStream(entries) {
-    const start = this.windowStart(new Date()).getTime()
+    const end = this.playbackTime
+    const start = this.windowStart(end ?? new Date()).getTime()
+    const idle = !this.loads.length
     for (const sample of Object.values(SAMPLES)) {
       const group = entries.filter((entry) => entry.sample === sample)
       if (!group.length) continue
-      const newest = group.map((entry) => (entry.times.at(-1) ?? 0) * 1000)
-      const from = Math.max(start, Math.min(...newest))
-      this.perform('add', {
+      const request = {
         items: group.map((entry) => [entry.key, entry.id]),
-        start_time: Math.floor(from) * 1_000_000,
+        start_time: start * 1_000_000,
         ...(sample !== SAMPLES.ALL && {
           sample_interval: sliceWidth(this.duration) / 1000,
           sample_type: sample,
         }),
-      })
+      }
+      if (end) {
+        request.end_time = end.getTime() * 1_000_000
+        this.loads.push({ entries: group, request })
+      } else {
+        const newest = group.map((entry) => (entry.times.at(-1) ?? 0) * 1000)
+        const from = Math.max(start, Math.min(...newest))
+        request.start_time = Math.floor(from) * 1_000_000
+        this.perform('add', request)
+      }
     }
+    if (idle) this.startLoad()
+  }
+
+  // One at a time, because the message which ends a request doesn't say which.
+  // The playback controls wait while the poller's clock is loading.
+  startLoad() {
+    const [load] = this.loads
+    if (load) this.perform('add', load.request)
+    if (!!load === this.loading) return
+    this.loading = !!load
+    this.poller.clock.loading += load ? 1 : -1
+  }
+
+  loadFinished() {
+    if (!this.loads.length) return
+    this.loads.shift()
+    this.startLoad()
+    this.tick()
+  }
+
+  stopLoads() {
+    this.loads = []
+    this.startLoad()
+  }
+
+  // One item the user may not see fails the whole request. The API used to step
+  // through playback gets the others.
+  requestFailed(error) {
+    console.error('Dashboards history failed:', error)
+    const end = this.playbackTime
+    if (!end) return
+    const entries = this.loads.flatMap((load) => load.entries)
+    this.stopLoads()
+    // The server doesn't answer on this one any more
+    close(this.subscription)
+    this.subscription = null
+    this.connected = false
+    void this.loadRange(entries, this.windowStart(end), end)
   }
 
   // perform() waits for the subscription and rejects if it closed in the
@@ -280,7 +337,7 @@ export class SeriesStore {
       ?.catch?.(() => {})
   }
 
-  // Historical values for playback, per packet so each item is timed by
+  // Values for a step through playback, per packet so each item is timed by
   // its own packet
   async loadRange(entries, start, end) {
     const generation = this.generation
@@ -309,10 +366,8 @@ export class SeriesStore {
             end,
             { 'Ignore-Errors': '403' },
           )
-          // The window moved on while this loaded
-          if (generation !== this.generation || end !== this.playbackTime) {
-            return
-          }
+          // Another window by now. Steps forward keep it, so they're all added.
+          if (generation !== this.generation) return
           // One row comes back unwrapped
           const rows =
             Array.isArray(data?.[0]) && Array.isArray(data[0][0])
