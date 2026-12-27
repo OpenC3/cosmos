@@ -206,6 +206,35 @@ class TestOntologyMappingFromDifferentPackets(unittest.TestCase):
         self.assert_values(self.apply("POWER", "VOLTS", 12), 80, 12)
 
 
+class TestOntologyInstances(unittest.TestCase):
+    def test_fills_in_a_packet_for_each_from_the_same_native_packet(self):
+        generated = "".join(
+            f"TELEMETRY TGT SUPPLY_CH{channel}_STATUS BIG_ENDIAN\n"
+            "  APPEND_ITEM VOLTAGE 32 FLOAT\n  APPEND_ITEM CURRENT 32 FLOAT\n"
+            f"  ONTOLOGY SUPPLY 1.0 STATUS ch{channel} \"Channel '{channel}' #1\"\n"
+            f"  MAP_TLM MEAS\n    MAP_ITEM VOLTAGE VOLTS_{channel}\n"
+            for channel in (1, 2)
+        )
+        config = load(
+            "TELEMETRY TGT MEAS BIG_ENDIAN\n  APPEND_ITEM VOLTS_1 8 UINT\n  APPEND_ITEM VOLTS_2 8 UINT\n" + generated
+        )
+        source = config.telemetry["TGT"]["MEAS"]
+        source.received_time = datetime(2026, 1, 1, tzinfo=UTC)
+        source.write("VOLTS_1", 5)
+        source.write("VOLTS_2", 12)
+        first, second = config.ontology_mappings["TGT"]["MEAS"]
+        self.assertIsNot(first.values, second.values)
+        self.assertEqual([first.apply(source).read("VOLTAGE"), second.apply(source).read("VOLTAGE")], [5.0, 12.0])
+        ontology = {"name": "SUPPLY", "version": "1.0", "packet": "STATUS", "instance": "CH2"}
+        self.assertEqual(second.packet.packet_name, "SUPPLY_CH2_STATUS")
+        self.assertEqual(second.packet.as_json()["ontology"], {**ontology, "label": "Channel '2' #1"})
+
+    def test_the_label_is_optional(self):
+        config = load("COMMAND TGT SUPPLY_CH1_ON BIG_ENDIAN\n  ONTOLOGY SUPPLY 1.0 ON CH1\n")
+        ontology = {"name": "SUPPLY", "version": "1.0", "packet": "ON", "instance": "CH1", "label": None}
+        self.assertEqual(config.commands["TGT"]["SUPPLY_CH1_ON"].ontology, ontology)
+
+
 class TestOntologyKeywords(unittest.TestCase):
     def test_describes_the_ontology_packet(self):
         config = load(PAD)

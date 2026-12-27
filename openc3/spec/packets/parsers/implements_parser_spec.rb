@@ -49,6 +49,28 @@ module OpenC3
       expect(packet_maps[0].item_maps[1].location).to end_with(':5')
     end
 
+    it "parses the name and label of each instance" do
+      implementations = parse(<<~TEXT)
+        IMPLEMENTS SUPPLY 1
+          MAP_TLM STATUS NATIVE
+        IMPLEMENTS SUPPLY 1 AS ch1 "Channel 1"
+          MAP_TLM STATUS NATIVE
+            MAP_ITEM X Y
+        IMPLEMENTS SUPPLY 1 as MAIN_BUS2
+        IMPLEMENTS SUPPLY 1 AS A 'The "A" bus'
+        IMPLEMENTS SUPPLY 1 AS B ""
+        IMPLEMENTS SWITCH 1 AS CH1
+      TEXT
+      expect(implementations.map { |implementation| [implementation.ontology_name, implementation.instance, implementation.label] }).to eql [
+        ['SUPPLY', nil, nil], ['SUPPLY', 'CH1', 'Channel 1'], ['SUPPLY', 'MAIN_BUS2', nil], ['SUPPLY', 'A', "The 'A' bus"], ['SUPPLY', 'B', nil], ['SWITCH', 'CH1', nil]
+      ]
+      expect(implementations.first(2).map { |implementation| implementation.target_packet_name('STATUS') }).to eql ['SUPPLY_STATUS', 'SUPPLY_CH1_STATUS']
+      # Line numbers don't tell them apart when ERB repeats the lines
+      expect(implementations[0].packet_maps[0].location).to end_with(':2')
+      expect(implementations[1].location).to end_with(':3 (SUPPLY CH1)')
+      expect(implementations[1].packet_maps[0].item_maps[0].location).to end_with(':5 (SUPPLY CH1)')
+    end
+
     it "parses commands, their parameters and values" do
       implementations = parse(<<~TEXT)
         IMPLEMENTS LIGHT 1
@@ -98,7 +120,15 @@ module OpenC3
       "IMPLEMENTS PAD" => /Not enough parameters/,
       "IMPLEMENTS PAD latest" => /Invalid version latest/,
       "IMPLEMENTS PAD 1.2.3.4" => /Invalid version/,
-      "IMPLEMENTS PAD 1\nIMPLEMENTS pad 2" => /PAD is already implemented/,
+      "IMPLEMENTS PAD 1\nIMPLEMENTS pad 2" => /PAD is already implemented by this target. Use AS <Instance Name>/,
+      "IMPLEMENTS PAD 1 CH1" => /Unexpected CH1. Use AS <Instance Name>/,
+      "IMPLEMENTS PAD 1 AS" => /AS must be followed by the name of the instance/,
+      "IMPLEMENTS PAD 1 AS 1" => /Invalid instance name 1. Must start with a letter/,
+      "IMPLEMENTS PAD 1 AS 'Channel 1'" => /Invalid instance name Channel 1/,
+      "IMPLEMENTS PAD 1 AS A__B" => /Invalid instance name A__B/,
+      "IMPLEMENTS PAD 1 AS A_" => /Invalid instance name A_/,
+      "IMPLEMENTS PAD 1 AS CH1 Channel 1" => /Too many parameters/,
+      "IMPLEMENTS PAD 1 AS CH1\nIMPLEMENTS PAD 1 AS ch1 Other" => /PAD already has an instance named CH1/,
       "MAP_TLM STATE NATIVE" => /MAP_TLM must be under IMPLEMENTS/,
       "IMPLEMENTS PAD 1\nMAP_ITEM X Y" => /MAP_ITEM must be under MAP_TLM/,
       "IMPLEMENTS PAD 1\nMAP_TLM A B\nIMPLEMENTS B 1\nMAP_ITEM X Y" => /MAP_ITEM must be under MAP_TLM/,

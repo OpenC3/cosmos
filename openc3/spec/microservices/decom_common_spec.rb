@@ -351,8 +351,8 @@ module OpenC3
       end
     end
     describe 'ontology packets' do
-      before(:each) do
-        text = <<~TEXT
+      let(:text) do
+        <<~TEXT
           TELEMETRY INST PAD_STATE BIG_ENDIAN "Pad"
             APPEND_ITEM X 32 FLOAT "X"
               UNITS Volts V
@@ -361,20 +361,28 @@ module OpenC3
             MAP_TLM HEALTH_STATUS
               MAP_ITEM X TEMP1
         TEXT
+      end
+
+      before(:each) do
         # The shared System's packets are kept between examples
         @telemetry = System.telemetry.config.telemetry['INST']
-        Tempfile.create('ontology.txt') do |file|
-          file.write(text)
-          file.close
-          System.telemetry.config.process_file(file.path, 'INST')
-        end
+        load_ontology(text)
         @errors = []
         @logger = Logger.new
       end
 
       after(:each) do
         @telemetry.delete('PAD_STATE')
+        @telemetry.delete('PAD_CH2_STATE')
         System.telemetry.config.ontology_mappings.clear
+      end
+
+      def load_ontology(text)
+        Tempfile.create('ontology.txt') do |file|
+          file.write(text)
+          file.close
+          System.telemetry.config.process_file(file.path, 'INST')
+        end
       end
 
       def publish(packet, **options)
@@ -418,6 +426,24 @@ module OpenC3
         expect(pad['X']).to be_within(0.001).of(health.read('TEMP1'))
         expect(pad['OTHER']).to be_within(0.001).of(1.5)
         expect(pad['RECEIVED_TIMESECONDS']).to be_within(0.001).of(adcs.received_time.to_f)
+      end
+
+      it 'fills in several instances from the same native packet' do
+        load_ontology(text.sub('PAD_STATE', 'PAD_CH2_STATE').sub("STATE\n", "STATE CH2\n").sub('TEMP1', 'TEMP2'))
+        second = System.telemetry.ontology_mappings('INST', 'HEALTH_STATUS')[1]
+        packet = build_packet
+        packet.write('TEMP1', 0, :RAW)
+        packet.write('TEMP2', 60_000, :RAW)
+        expect(publish(packet)).to eql 3
+        { 'PAD_STATE' => 'TEMP1', 'PAD_CH2_STATE' => 'TEMP2' }.each do |packet_name, item_name|
+          pad = CvtModel.get(target_name: 'INST', packet_name: packet_name, scope: 'DEFAULT')
+          expect(pad['X']).to be_within(0.001).of(packet.read(item_name))
+          expect(topic_json(packet_name)[-1][1]['X']).to eql pad['X']
+        end
+        # One which can't be mapped doesn't stop the others
+        second.add_item(second.packet.get_item('X'), 'TEMP2').read_conversion = double('conversion', call: 'bad')
+        expect(publish(packet)).to eql 2
+        expect(@errors.length).to eql 1
       end
 
       it "shows the native item's limits state without another limits change" do

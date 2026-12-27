@@ -17,9 +17,29 @@ module OpenC3
   # OntologyGenerator checks the names against the ontology and the target's packets.
   class ImplementsParser
     VERSION_REGEX = /\A\d+(\.\d+){0,2}\z/
+    INSTANCE_REGEX = /\A[A-Z](?:_?[A-Z0-9])*\z/
 
-    # location is where the line is, for errors found after parsing
-    Implementation = Struct.new(:ontology_name, :version, :location, :packet_maps, :command_maps)
+    # instance and label are nil unless the line has AS.
+    # location is where the line is, for errors found after parsing.
+    Implementation = Struct.new(:ontology_name, :version, :instance, :label, :location, :packet_maps, :command_maps) do
+      # @param ontology_packet_name [String] Name of a command or telemetry packet in the ontology
+      # @return [String] Its name in the target
+      def target_packet_name(ontology_packet_name)
+        [ontology_name, instance, ontology_packet_name].compact.join('_')
+      end
+
+      # @param others [Array<Implementation>] The target's other implementations
+      # @return [String, nil] Why the target can't have this one too
+      def duplicate_problem(others)
+        return nil unless others.any? { |other| other.ontology_name == ontology_name and other.instance == instance }
+
+        if instance
+          "#{ontology_name} already has an instance named #{instance}"
+        else
+          "#{ontology_name} is already implemented by this target. Use AS <Instance Name> to implement it more than once."
+        end
+      end
+    end
     PacketMap = Struct.new(:packet_name, :source_name, :location, :item_maps)
     # conversions is an array of [keyword, parameters]
     ItemMap = Struct.new(:item_name, :source_name, :location, :conversions)
@@ -89,14 +109,33 @@ module OpenC3
     end
 
     def parse_implements(parser, params)
-      usage = 'IMPLEMENTS <Ontology Name> <Version>'
-      parser.verify_num_parameters(2, 2, usage)
-      name = params[0].upcase
+      usage = 'IMPLEMENTS <Ontology Name> <Version> [AS <Instance Name> <Label (optional)>]'
+      parser.verify_num_parameters(2, 5, usage)
       raise parser.error("Invalid version #{params[1]}. Must be a version such as 1 or 1.2", usage) unless params[1].match?(VERSION_REGEX)
-      raise parser.error("#{name} is already implemented by this target", usage) if @implementations.any? { |implementation| implementation.ontology_name == name }
 
-      @implementations << Implementation.new(name, params[1], location(parser), [], [])
+      instance, label = parse_instance(parser, params[2..], usage)
+      implementation = Implementation.new(params[0].upcase, params[1], instance, label, nil, [], [])
+      problem = implementation.duplicate_problem(@implementations)
+      raise parser.error(problem, usage) if problem
+
+      @implementations << implementation
+      implementation.location = location(parser)
       finish_map()
+    end
+
+    # @return [Array(String, String)] Name and label, each nil if there is none
+    def parse_instance(parser, params, usage)
+      as, name, label = params
+      return nil unless as
+      raise parser.error("Unexpected #{as}. Use AS <Instance Name> to name an instance.", usage) unless as.upcase == 'AS'
+      raise parser.error('AS must be followed by the name of the instance', usage) unless name
+      unless name.upcase.match?(INSTANCE_REGEX)
+        raise parser.error("Invalid instance name #{name}. Must start with a letter and only contain letters, numbers, and single underscores", usage)
+      end
+
+      # Like descriptions, because it's written to a definition file in double quotes
+      label = label.to_s.tr('"', "'")
+      [name.upcase, label.empty? ? nil : label]
     end
 
     def parse_map_tlm(parser, params)
@@ -182,11 +221,14 @@ module OpenC3
       @param_map.range = range
     end
 
-    # plugin.txt is parsed from a temporary file, so only target.txt has a useful name
+    # plugin.txt is parsed from a temporary file, so only target.txt has a useful name.
+    # Lines are counted after ERB runs, so in a loop only the instance tells which one it is.
     def location(parser)
       filename = File.basename(parser.filename.to_s)
       filename = 'plugin.txt' if filename.start_with?('plugin.txt')
-      "#{filename}:#{parser.line_number}"
+      implementation = @implementations[-1]
+      instance = " (#{implementation.ontology_name} #{implementation.instance})" if implementation.instance
+      "#{filename}:#{parser.line_number}#{instance}"
     end
   end
 end

@@ -6388,7 +6388,7 @@ end
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since _Coming Soon_</span></span>
 
-Returns the ontologies targets [implement](/docs/configuration/ontology#implementing-an-ontology) as an array / list of hashes / dicts, in target name order. Each has the `target_name`, `ontology`, `version`, `commands` and `telemetry`. `commands` is keyed by the ontology's command names, and gives the `packet_name` to send and its `parameters`, with the `minimum` and `maximum` this target accepts, or None / nil for a parameter without a range. It leaves out commands and parameters the target doesn't support. `telemetry` is keyed by the ontology's packet names, and gives the `packet_name` in the target and its `items`. Each item has the packet and item names of the telemetry it's mapped from. `instance` and `label` are reserved for targets which implement an ontology more than once, and are always None / nil.
+Returns the ontologies targets [implement](/docs/configuration/ontology#implementing-an-ontology) as an array / list of hashes / dicts, in target name order. Each has the `target_name`, `ontology`, `version`, `instance`, `label`, `commands` and `telemetry`. A target which implements an ontology [more than once](/docs/configuration/ontology#several-instances), such as a power supply with several channels, has one for each `instance`. `instance` and `label` are None / nil if the target doesn't give them. `commands` is keyed by the ontology's command names, and gives the `packet_name` to send and its `parameters`, with the `minimum` and `maximum` this target accepts, or None / nil for a parameter without a range. It leaves out commands and parameters the target doesn't support. `telemetry` is keyed by the ontology's packet names, and gives the `packet_name` in the target and its `items`. Each item has the packet and item names of the telemetry it's mapped from.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -6424,8 +6424,9 @@ for instance in get_ontology_instances("GAMEPAD", "1"):
 
 for instance in get_ontology_instances("POWER_SUPPLY"):
     command = instance["commands"]["SET_VOLTAGE"]
-    print(f"{instance['target_name']} {command['packet_name']} {command['parameters']['VOLTAGE']}")
-# SUPPLY POWER_SUPPLY_SET_VOLTAGE {'minimum': 0.0, 'maximum': 20.0}
+    print(f"{instance['label']}: {instance['target_name']} {command['packet_name']} {command['parameters']['VOLTAGE']}")
+# Channel 1: SUPPLY POWER_SUPPLY_CH1_SET_VOLTAGE {'minimum': 0.0, 'maximum': 20.0}
+# Channel 2: SUPPLY POWER_SUPPLY_CH2_SET_VOLTAGE {'minimum': 0.0, 'maximum': 8.0}
 ```
 
 </TabItem>
@@ -6441,9 +6442,10 @@ end
 
 get_ontology_instances("POWER_SUPPLY").each do |instance|
   command = instance['commands']['SET_VOLTAGE']
-  puts "#{instance['target_name']} #{command['packet_name']} #{command['parameters']['VOLTAGE']}"
+  puts "#{instance['label']}: #{instance['target_name']} #{command['packet_name']} #{command['parameters']['VOLTAGE']}"
 end
-# SUPPLY POWER_SUPPLY_SET_VOLTAGE {"minimum" => 0.0, "maximum" => 20.0}
+# Channel 1: SUPPLY POWER_SUPPLY_CH1_SET_VOLTAGE {"minimum" => 0.0, "maximum" => 20.0}
+# Channel 2: SUPPLY POWER_SUPPLY_CH2_SET_VOLTAGE {"minimum" => 0.0, "maximum" => 8.0}
 ```
 
 </TabItem>

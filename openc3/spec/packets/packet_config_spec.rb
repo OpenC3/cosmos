@@ -1889,6 +1889,13 @@ module OpenC3
           expect(@pc.latest_data["TGT1"]).not_to include("LEVEL")
         end
 
+        it "stores the instance and its label" do
+          process("#{native}#{pad}  ONTOLOGY PAD 1.0 STATE left \"Left 'hand' #1\"\n  MAP_TLM RAW\n    MAP_ITEM X X\n")
+          expect(@pc.telemetry["TGT1"]["PAD_STATE"].as_json['ontology']).to include('packet' => 'STATE', 'instance' => 'LEFT', 'label' => "Left 'hand' #1")
+          process("COMMAND TGT1 PAD_STOP BIG_ENDIAN\n  ONTOLOGY PAD 1.0 STOP LEFT\n")
+          expect(@pc.commands["TGT1"]["PAD_STOP"].ontology).to include('packet' => 'STOP', 'instance' => 'LEFT', 'label' => nil)
+        end
+
         it "leaves generated packets out of written config" do
           process("#{native}#{pad}  ONTOLOGY PAD 1.0 STATE\n  MAP_TLM RAW\n    MAP_ITEM X X\n    MAP_ITEM LEVEL X\n")
           Dir.mktmpdir do |dir|

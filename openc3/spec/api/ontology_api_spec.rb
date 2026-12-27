@@ -65,6 +65,18 @@ module OpenC3
         expect(@api.get_ontology_instances(scope: 'OTHER')).to be_empty
       end
 
+      it "gets each instance in the order the target lists them" do
+        channels = [['CH2', 'Channel 2'], ['CH1', nil]].map do |instance, label|
+          { 'ontology' => 'BATTERY', 'version' => '1.2', 'instance' => instance, 'label' => label, 'commands' => {}, 'telemetry' => {} }
+        end
+        TargetModel.new(name: 'BANK', ontologies: channels, scope: 'DEFAULT').create
+        instances = @api.get_ontology_instances('BATTERY', 1, scope: 'DEFAULT')
+        expect(instances.map { |instance| instance.values_at('target_name', 'instance', 'label') }).to eql(
+          [['BANK', 'CH2', 'Channel 2'], ['BANK', 'CH1', nil], ['CAR', nil, nil], ['ROVER', nil, nil]]
+        )
+        expect(@api.target_implements('BANK', 'BATTERY', scope: 'DEFAULT')).to be true
+      end
+
       it "checks one target" do
         expect(@api.target_implements('rover', 'gamepad', scope: 'DEFAULT')).to be true
         expect(@api.target_implements('CAR', 'GAMEPAD', scope: 'DEFAULT')).to be false

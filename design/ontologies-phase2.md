@@ -134,12 +134,30 @@ IMPLEMENTS POWER_SUPPLY 1 AS CH<%= channel %> "Channel <%= channel %>"
 
 - Packets are named `<ONTOLOGY>_<INSTANCE>_<PACKET>`. The `instance` and `label` fields
   already exist and are null today, so nothing has to migrate.
+- Instance names follow the rules for ontology names: they start with a letter and only
+  have letters, numbers and single underscores.
 - One instance of each ontology may be unnamed. The same instance name twice, or a
   generated name which matches another packet, is an install error.
 - `target.txt` is already an ERB template with the plugin's variables, so a plugin can
-  loop over channels as above.
+  loop over channels as above. Line numbers in errors are counted after the loop is
+  expanded, so errors also name the instance: `target.txt:31 (POWER_SUPPLY CH2)`.
 - One native packet now fills in several ontology packets. That already works, but each
   one adds decom, CVT and TSDB work.
+- Until PR 9, dashboards list such a target once per instance and always use the first.
+
+**Measured** with a simulated four-channel supply, a 20 item `STATUS` and a local Redis.
+Ruby and Python cost about the same:
+
+| Per `STATUS` packet | Ontology packets | Decom time (Ruby) | of which CPU | Redis calls | TSDB rows |
+| --- | --- | --- | --- | --- | --- |
+| No ontologies | 0 | 0.5 ms | 0.12 ms | 2 | 1 |
+| One channel | 1 | 1.0 ms | 0.23 ms | 4 | 2 |
+| Four channels | 4 | 2.3 ms | 0.52 ms | 10 | 5 |
+| Four channels, also as `SWITCH` | 8 | 4.0 ms | 0.86 ms | 18 | 9 |
+
+That is about 2% of one decom process at 10 packets a second, so nothing needs to be
+optimized for supplies. Mapping many instances from a packet which arrives hundreds of
+times a second would matter, and the docs say so.
 
 Tests: naming, clashes, two instances from one packet, and the instance in every place
 that has the field.
@@ -169,9 +187,24 @@ that has the field.
 | DualSense | `GAMEPAD RUMBLE`, `LIGHT` for the light bar | Rumble scales 0-1 to 0-255. The light bar has no on or off, so those are set colors | Yes |
 | DualShock 4 | Same as the DualSense | Same | No |
 
-- Each of the N6700B's four slots takes its own module, so channels can have different
-  maximum voltages and currents. The supply plugin has one maximum for all of them, so it
-  needs a setting per channel for `RANGE`.
+- **Any module.** Each of the N6700B's four slots takes its own module, but the supply
+  plugin has the same fixed limits for every channel. It gets four settings instead:
+  minimum and maximum voltage, and minimum and maximum current. Some modules also output
+  negative values, so the minimums can't always be 0.
+  - Each setting is one value for every channel, or a list with one per channel, such as
+    `20,20,50,8`. A list works for any number of channels. A list of another length is an
+    install error.
+  - `target.txt` is a template, so each channel's `RANGE` comes from the settings:
+    `RANGE <%= min_voltage[channel - 1] %> <%= max_voltage[channel - 1] %>`.
+  - The supply's own `VOLTAGE` and `CURRENT` commands take every channel, so they accept the
+    widest range of any of them. Only the `POWER_SUPPLY` commands check each channel's own
+    limits. The supply itself rejects the rest.
+  - Changing a module means changing the settings in Admin, not the plugin.
+  - The test supply has four N6733B modules: 0.03 to 20.4 V and 0.01 to 2.55 A each. The
+    maximums match the plugin's current limits. Try sending 0 to it, because the manual
+    doesn't say whether it's rejected or becomes the module's minimum.
+  - With four equal modules, different limits per channel need a test with settings lower
+    than the module's, such as `20,5,5,5`.
 - `SWITCH`, `LIGHT` and `POWER_SUPPLY` move to 1.0 once a real device works with their
   panel.
 - Name single-channel supplies `CH1` too, so adding a channel doesn't rename packets and
@@ -259,21 +292,16 @@ notes. Also:
 | PR 7 changes the code every command goes through, in two languages | Only add a step before the existing code. The current specs have to pass unchanged |
 | A wrong mapping sends a wrong command to hardware | Install checks, both commands in the prompt and log, and PR 10 on real devices before 1.0 |
 | Python and Ruby translate differently | One shared list of examples, run by both test suites |
-| Many instances multiply decom and TSDB work | Measure a simulated four-channel supply in PR 8 |
+| Many instances multiply decom and TSDB work | Measured in PR 8: about 0.5 ms and one row per instance for each native packet |
 | `MOBILE_BASE` can be implemented before its safety rules exist | It stays at 0.1 and out of the type picker, and its documentation says why |
 
 ## Done when
 
 1. The Keysight supply and a Govee light can be controlled from the standard panels.
-2. Each supply channel can't be set above its own maximum from a panel, a script or
-   Command Sender.
+2. Each supply channel can't be set outside its own limits with a `POWER_SUPPLY` command,
+   from a panel, a script or Command Sender.
 3. A hazardous native command still asks, and a critical one still needs approval, when
    sent through an ontology.
 4. One script turns a supply channel and a light off and on again.
 5. One dashboard switches between the DualSense and the Xbox controller.
 6. Native commands behave exactly as before.
-
-## Open question
-
-Which modules are in the N6700B's slots? Their voltage and current limits become each
-channel's range.

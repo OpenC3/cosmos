@@ -266,6 +266,7 @@ class TestTarget(unittest.TestCase):
             "  MAP_CMD RUMBLE MOTORS\n    SET_PARAM MODE ON\n    MAP_PARAM STRONG LEFT\n      RANGE 0 1\n"
             "      POLY_WRITE_CONVERSION 0 255\n      SEG_POLY_WRITE_CONVERSION 0 255\n"
             "      WRITE_CONVERSION my_conversion.py\n"
+            'IMPLEMENTS PAD 1 AS LEFT "Left hand"\n  MAP_TLM STATE RAW\n    MAP_ITEM X LEFT_X\n'
         )
         Target(self.target_name, Path(self.temp_dir))
 

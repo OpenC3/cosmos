@@ -1379,6 +1379,27 @@ module OpenC3
         )
       end
 
+      it "implements an ontology once for each channel" do
+        target_txt(<<~TEXT)
+          <% (1..num_channels.to_i).each do |channel| %>
+          IMPLEMENTS PAD 1 AS CH<%= channel %> "Channel <%= channel %>"
+            MAP_TLM STATE RAW
+              MAP_ITEM X X
+              MAP_ITEM LEVEL <%= %w(TOP X NOPE)[channel - 1] %>
+          <% end %>
+        TEXT
+        model = build_model(db_shard: 1)
+        model.deploy(@gem_path, { 'num_channels' => '2' })
+        instances = TargetModel.ontology_instances(ontology_name: 'PAD', scope: 'DEFAULT')
+        expect(instances.map { |instance| instance.values_at('target_name', 'instance', 'label') }).to eql [['TGT', 'CH1', 'Channel 1'], ['TGT', 'CH2', 'Channel 2']]
+        expect(instances.map { |instance| instance['telemetry']['STATE']['packet_name'] }).to eql ['PAD_CH1_STATE', 'PAD_CH2_STATE']
+        expect(instances.map { |instance| instance['telemetry']['STATE']['items']['LEVEL'] }).to eql [[['RAW', 'TOP']], [['RAW', 'X']]]
+        packet = JSON.parse(Store.instance(db_shard: 1).hget('DEFAULT__openc3tlm__TGT', 'PAD_CH2_STATE'), allow_nan: true)
+        expect(packet['ontology']).to eql({ 'name' => 'PAD', 'version' => '1.0', 'packet' => 'STATE', 'instance' => 'CH2', 'label' => 'Channel 2' })
+        expect(Store.instance(db_shard: 0).hexists('DEFAULT__openc3tlm__TGT', 'PAD_CH2_STATE')).to be false
+        expect { model.deploy(@gem_path, { 'num_channels' => '3' }) }.to raise_error(/target\.txt:\d+ \(PAD CH3\): Item TGT RAW NOPE does not exist/)
+      end
+
       it "never resolves LATEST to the ontology packets" do
         target_txt(IMPLEMENTS_PAD)
         build_model.deploy(@gem_path, {})
