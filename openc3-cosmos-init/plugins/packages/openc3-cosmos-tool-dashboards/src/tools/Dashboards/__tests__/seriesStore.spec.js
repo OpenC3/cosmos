@@ -243,6 +243,33 @@ describe('SeriesStore', () => {
     expect(starts).toEqual([990e9, 995e9])
   })
 
+  it('loads the whole window after a change, whatever still arrives from the last stream', async () => {
+    const { store, cable, subscription } = makeStore()
+    stores.push(store)
+    store.acquire([A])
+    store.acquire([A], 'RANGE')
+    await connect(cable)
+    const late = {
+      __time: Date.now() * 1e6,
+      [store.get(A).id]: 1,
+      [store.get(A, 'RANGE').id]: 1,
+    }
+
+    store.timeRange.seconds = 1800
+    await nextTick()
+    await Promise.resolve()
+    // The server names both streams alike, so this one gets the last one's rows
+    cable.createSubscription.mock.calls.at(-1)[2].received([late])
+    await connect(cable)
+
+    const adds = performed(subscription, 'add').slice(-2)
+    for (const { start_time } of adds) {
+      expect(Date.now() / 1000 - start_time / 1e9).toBeCloseTo(1800, -1)
+    }
+    expect(store.get(A).times).toEqual([])
+    expect(store.get(A, 'RANGE').times).toEqual([])
+  })
+
   it('keeps the same number of points however fast the items are', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(1120 * 1000))

@@ -104,14 +104,18 @@ export class SeriesStore {
         acquired.refs++
         continue
       }
-      const id = `${++this.lastId}`
-      const entry = { id, key, sample, refs: 1 }
+      const entry = { key, sample, refs: 1 }
       Object.assign(entry, { times: [], values: [], latest: null })
       this.entries.set(entryName(key, sample), entry)
-      this.entriesById.set(id, entry)
+      this.identify(entry)
       this.pending.add(entry)
     }
     this.queueFlush()
+  }
+
+  identify(entry) {
+    entry.id = `${++this.lastId}`
+    this.entriesById.set(entry.id, entry)
   }
 
   release(keys, sample = SAMPLES.ALL) {
@@ -188,7 +192,11 @@ export class SeriesStore {
     this.subscribing = false
     this.connected = false
     this.needsResume = false
+    this.entriesById.clear()
     for (const entry of this.entries.values()) {
+      // Rows of the last stream can still arrive on the new one. With the id
+      // they have, the history would only be loaded from there on.
+      this.identify(entry)
       entry.times.length = 0
       entry.values.length = 0
       entry.latest = null
