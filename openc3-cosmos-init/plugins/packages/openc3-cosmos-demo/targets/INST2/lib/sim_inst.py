@@ -179,9 +179,10 @@ class SimInst(SimulatedTarget):
         self.memdump_response = None
         self.crc = Crc32()
 
-        # In volts, amps and ohms. Everything starts in another state than on INST.
+        # In volts, amps and ohms. The current limits allow the maximum voltage. Everything
+        # starts in another state than on INST.
         self.supply: list[dict[str, Any]] = [
-            {"on": True, "voltage": 5.0, "current": 1.0, "max_voltage": 20.0, "max_current": 3.0, "load": 8.0},
+            {"on": True, "voltage": 5.0, "current": 2.5, "max_voltage": 20.0, "max_current": 3.0, "load": 8.0},
             {"on": True, "voltage": 3.3, "current": 0.5, "max_voltage": 8.0, "max_current": 1.0, "load": 20.0},
         ]
         self.lamp: dict[str, Any] = {"lit": "YES", "level": 128, "color": (16, 160, 255), "kelvin": 0}

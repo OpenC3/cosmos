@@ -523,6 +523,24 @@ test('controls one channel of a power supply', async ({ page, utils }) => {
   }
   await expect(measured(bus)).not.toContainText('6.500')
 
+  // The demo's load takes 20 ohms, so 0.1 A holds it at 2 V
+  const limited = payload.locator('[data-test="supply-cc"]')
+  await expect(limited).toHaveCount(0)
+  for (const [limit, volts, count] of [
+    ['0.1', '2.000', 1],
+    ['0.5', '6.500', 0],
+  ] as const) {
+    await payload.locator('[data-test="supply-SET_CURRENT-input"]').fill(limit)
+    await holdCommand(
+      page,
+      payload,
+      'SET_CURRENT',
+      'POWER_SUPPLY_CH2_SET_CURRENT',
+    )
+    await expect(measured(payload)).toContainText(volts)
+    await expect(limited).toHaveCount(count)
+  }
+
   const relay = panelByTitle(page, 'Relay')
   const state = relay.locator('[data-test="switch-state"]')
   await holdCommand(page, relay, 'ON', 'SWITCH_ON')
@@ -539,6 +557,56 @@ test('controls one channel of a power supply', async ({ page, utils }) => {
   await openDashboard(page, 'INST/POWERANDSWITCHING?BUS=INST2+CH2')
   await expect(bus).toContainText('INST2 CH2')
   await expect(input(bus)).toHaveAttribute('title', '0 to 8')
+})
+
+test('turns a knob of a power supply', async ({ page, utils }) => {
+  await openDashboard(page, 'INST/POWERANDSWITCHING')
+  const payload = panelByTitle(page, 'Payload')
+  const input = payload.locator('[data-test="supply-SET_VOLTAGE-input"]')
+  const set = payload.locator('[data-test="command-SET_VOLTAGE"]')
+  const knob = payload.locator('[data-test="supply-SET_VOLTAGE-dial"]')
+  await expect(input).toHaveValue(/^\d+\.\d{3}$/)
+  const reported = await input.inputValue()
+
+  const box = (await knob.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  // Far enough for the ends, which are the ones of this channel
+  await page.mouse.move(x, y + 400, { steps: 4 })
+  await expect(input).toHaveValue('0')
+  await page.mouse.move(x, y - 400, { steps: 4 })
+  await expect(input).toHaveValue('8')
+  await page.mouse.up()
+  // It's up to Set to send it
+  await expect(set).toBeEnabled()
+
+  await knob.press('ArrowDown')
+  await expect(input).toHaveValue('7.99')
+  await knob.press('Escape')
+  await expect(input).toHaveValue(reported)
+  await expect(set).toBeDisabled()
+})
+
+test('keeps the colors of a panel when others load after it', async ({
+  page,
+  utils,
+}) => {
+  // Every panel's file has the styles they share
+  await page.route(/\/panels\/(?!POWER_SUPPLY)\w+\/\w+\.js/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await route.continue()
+  })
+  const last = page.waitForResponse(/\/panels\/IMU\/IMU\.js/)
+  await openDashboard(page, 'INST/POWERANDSWITCHING')
+  await last
+  const color = (name) =>
+    panelByTitle(page, 'Main bus')
+      .locator(`[data-test="supply-${name}"]`)
+      .evaluate((element) => getComputedStyle(element).color)
+  await expect(page.locator('[data-test="switch-state"]')).toBeVisible()
+  expect(await color('MEAS_VOLTAGE')).not.toBe(await color('output'))
 })
 
 test('chooses a channel by its label', async ({ page, utils }) => {

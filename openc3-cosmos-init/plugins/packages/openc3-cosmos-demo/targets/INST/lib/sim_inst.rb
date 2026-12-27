@@ -169,9 +169,10 @@ module OpenC3
       @memdump_response = nil
       @crc = Crc32.new
 
-      # In volts, amps and ohms. Channel 2 is off to start with.
+      # In volts, amps and ohms. The current limits allow the maximum voltage. Channel 2
+      # is off to start with.
       @supply = [
-        { on: true, voltage: 12.0, current: 2.0, max_voltage: 20.0, max_current: 3.0, load: 8.0 },
+        { on: true, voltage: 12.0, current: 3.0, max_voltage: 20.0, max_current: 3.0, load: 8.0 },
         { on: false, voltage: 5.0, current: 0.5, max_voltage: 8.0, max_current: 1.0, load: 20.0 },
       ]
       @lamp = { lit: 'YES', level: 204, color: [255, 180, 107], kelvin: 2700 }
