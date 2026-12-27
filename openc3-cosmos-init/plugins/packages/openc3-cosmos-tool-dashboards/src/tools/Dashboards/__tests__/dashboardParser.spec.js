@@ -73,6 +73,12 @@ describe('parseDashboard', () => {
     expect(serializeDashboard(second.model)).toBe(text)
   })
 
+  it('saves files without a comment at the top', () => {
+    const { model, errors } = parseDashboard('# A comment\nDASHBOARD "Old"\n')
+    expect(errors).toEqual([])
+    expect(serializeDashboard(model)).toMatch(/^DASHBOARD "Old"\n/)
+  })
+
   it('leaves the 12 column default out of the file', () => {
     const { model } = parseDashboard('DASHBOARD "Plain"\n')
     expect(model.columns).toBe(12)

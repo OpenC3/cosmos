@@ -111,9 +111,6 @@ test('shows the demo dashboard with live values and health', async ({
   utils,
 }) => {
   await openDashboard(page, 'INST/OVERVIEW')
-  await expect(
-    page.locator('[data-test="dashboards-beta-banner"]'),
-  ).toBeVisible()
   await expect(page.locator('[data-test="dashboard-health"]')).toBeVisible()
   const titles = page.locator('[data-test="panel-title"]')
   for (const title of ['Temperatures', 'Health', 'Limits', 'Collect', 'ADCS']) {

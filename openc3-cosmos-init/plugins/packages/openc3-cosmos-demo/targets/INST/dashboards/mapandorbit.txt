@@ -1,4 +1,3 @@
-# Dashboards is a beta feature: this file format can change in any release
 DASHBOARD "<%= target_name %> Map and Orbit"
   SETTING ICON mdi-rocket-launch-outline
   SETTING COLOR "#00c7cb"

@@ -9,10 +9,7 @@ A dashboard is a plain text file that lays out **panels** on a 12 column grid
 (or 24, for big monitors).
 Each panel shows telemetry items (from any targets), out of limits items, a
 command or script button, or a Telemetry Viewer screen. The Dashboards tool
-(beta) opens, edits and saves these files; you can also write them by hand.
-
-Dashboards is a beta feature: the format can change in any release. Every
-saved file starts with a comment saying so; keep it.
+opens, edits and saves these files; you can also write them by hand.
 
 ## Where the file goes
 
@@ -33,7 +30,6 @@ target.
 ## File format
 
 ```
-# Dashboards is a beta feature: this file format can change in any release
 DASHBOARD "Power Overview"
   COLUMNS 12
   SETTING ICON mdi-battery-outline
@@ -305,7 +301,6 @@ See each plugin's README for its full list of settings.
 ## Example
 
 ```
-# Dashboards is a beta feature: this file format can change in any release
 DASHBOARD "INST Overview"
   SETTING ICON mdi-satellite-variant
 

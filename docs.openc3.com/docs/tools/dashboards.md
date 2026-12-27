@@ -5,10 +5,6 @@ sidebar_custom_props:
   myEmoji: 📊
 ---
 
-:::warning[Beta feature]
-Dashboards is in beta. Panels, the editor and the dashboard file format can change in any release without notice, and dashboards made now may need updating. Every saved dashboard file starts with a comment saying so, and the tool shows the same notice at the top of the page.
-:::
-
 ## Introduction
 
 Dashboards puts the telemetry, limits and commands you care about on one page. A dashboard is a grid of panels: big single values with sparklines, gauges, states, graphs, tables of values, the items out of limits, command buttons and even existing Telemetry Viewer screens. The whole dashboard rolls up into one health banner, so you can see at a glance whether everything is nominal.
@@ -132,7 +128,6 @@ Single value panels adapt to their size too. For example, a Stat panel only two 
 Click **Code** to see the dashboard as text. You can edit it there, and problems are reported with their line numbers. The same text is what's saved to `TARGET/dashboards/NAME.txt`, so dashboards can also be written by hand and shipped in a plugin's targets like screens are.
 
 ```text
-# Dashboards is a beta feature: this file format can change in any release
 DASHBOARD "INST Overview"
   COLUMNS 24
   SETTING ICON mdi-satellite-variant

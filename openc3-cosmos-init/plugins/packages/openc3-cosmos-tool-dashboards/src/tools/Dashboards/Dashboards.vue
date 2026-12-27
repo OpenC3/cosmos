@@ -230,23 +230,6 @@
     </header>
 
     <v-alert
-      v-if="showBeta"
-      type="warning"
-      variant="tonal"
-      density="compact"
-      icon="mdi-flask-outline"
-      class="rounded-0"
-      closable
-      close-label="Dismiss beta notice"
-      data-test="dashboards-beta-banner"
-      @click:close="showBeta = false"
-    >
-      <span class="font-weight-bold">Dashboards is in beta.</span>
-      Panels, the editor and the dashboard file format can change in any release
-      without notice, and dashboards made now may need updating.
-    </v-alert>
-
-    <v-alert
       v-if="current && rolesError && needsInstances(model)"
       type="error"
       variant="tonal"
@@ -611,8 +594,6 @@ const codeDialog = ref(false)
 // Item details sheet
 const detailsItem = ref(null)
 const detailsOpen = ref(false)
-// The beta notice, until dismissed. Not remembered: it's back on reload.
-const showBeta = ref(true)
 // The visible page between the COSMOS app bar and footer, and the pinned
 // health banner's height, as CSS variables for everything that sticks to
 // the top or covers the page: the health banner, the grid's attention bars
@@ -634,14 +615,10 @@ watch(healthStripRef, (el) => {
   })
   healthObserver.observe(el)
 })
-// The health banner right under the header (beta notice dismissed): it
-// draws the line between them in its own color, not the header's grey
+// The health banner right under the header: it draws the line between them
+// in its own color, not the header's grey
 const healthUnderHeader = computed(
-  () =>
-    !showBeta.value &&
-    !!current.value &&
-    !editing.value &&
-    !!healthBanner.value,
+  () => !!current.value && !editing.value && !!healthBanner.value,
 )
 // Help menu dialogs: 'shortcuts' or 'migrate'
 const helpOpen = ref(false)
