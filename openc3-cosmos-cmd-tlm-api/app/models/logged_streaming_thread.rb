@@ -15,6 +15,7 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+require 'objspace'
 require_relative 'streaming_thread'
 require_relative 'streaming_object_file_reader'
 OpenC3.require_file 'openc3/api/api'
@@ -29,6 +30,13 @@ end
 
 class LoggedStreamingThread < StreamingThread
   ALLOWABLE_START_TIME_OFFSET_NSEC = 60 * Time::NSEC_PER_SECOND
+
+  # Item rows are read in larger pages than they are sent in, because each TSDB query
+  # takes about 10 ms however few rows it returns (see the worker settings in
+  # openc3-tsdb/Dockerfile). The bytes are shared by all tables of a request and keep
+  # wide rows and large values from using too much memory.
+  TSDB_MAX_PAGE_ROWS = 10_000
+  TSDB_MAX_PAGE_BYTES = 20_000_000
 
   def initialize(streaming_api, collection, max_batch_size = 600, scope:, token:)
     super(streaming_api, collection, max_batch_size, scope: scope)
@@ -183,9 +191,14 @@ class LoggedStreamingThread < StreamingThread
     offset_by_topic = {}
     # Build topic-to-db_shard map from objects
     topic_db_shard_map = {}
-    @collection.objects.each { |obj| topic_db_shard_map[obj.topic] = obj.db_shard }
+    # A topic without rows in the TSDB continues from the start time
+    last_times = {}
+    @collection.objects.each do |obj|
+      topic_db_shard_map[obj.topic] = obj.db_shard
+      last_times[obj.topic] = @last_tsdb_times[obj.topic] || obj.start_time
+    end
 
-    @last_tsdb_times.each do |topic, last_time|
+    last_times.each do |topic, last_time|
       topic_db_shard = topic_db_shard_map[topic] || 0
       oldest_msg_id, oldest_msg_hash = get_oldest_realtime_message(topic, topic_db_shard)
       if oldest_msg_id
@@ -450,7 +463,11 @@ class LoggedStreamingThread < StreamingThread
         sql_to_local: sql_to_local,
         result: nil,      # current PG::Result page
         row_index: 0,      # position within current page
+        row: nil,          # current row
+        time: nil,         # timestamp of the current row
         offset: 0,         # LIMIT offset for next fetch
+        page_size: @max_batch_size, # rows in the next fetch
+        last_page: false,
         exhausted: false,
         table_name: table_name,
         db_shard: meta[:db_shard]
@@ -460,6 +477,8 @@ class LoggedStreamingThread < StreamingThread
     if cursors.empty?
       return past_end_time?(end_time) ? true : false
     end
+
+    cursors.each { |c| c[:max_page_bytes] = TSDB_MAX_PAGE_BYTES / cursors.length }
 
     # Initialize: fetch first page for each cursor
     cursors.each { |c| tsdb_advance_cursor(c) }
@@ -474,7 +493,7 @@ class LoggedStreamingThread < StreamingThread
       min_time = nil
       cursors.each do |c|
         next if c[:exhausted]
-        row_time = tsdb_cursor_time(c)
+        row_time = c[:time]
         if row_time && (min_time.nil? || row_time < min_time)
           min_time = row_time
           min_cursor = c
@@ -488,7 +507,9 @@ class LoggedStreamingThread < StreamingThread
       if entry
         # For array-indexed items (e.g. ARY[0]), replace the full array with the requested element
         apply_array_indices(entry, min_cursor[:meta])
-        objects_by_topic.each_key { |t| track_tsdb_time(t, entry['__time']) }
+        # Only this table's topics: the others can still be missing rows before this time,
+        # which would then be skipped in Valkey as already delivered
+        min_cursor[:meta][:topics].each { |t| track_tsdb_time(t, entry['__time']) }
         results << entry
       end
 
@@ -496,6 +517,8 @@ class LoggedStreamingThread < StreamingThread
       min_cursor[:row_index] += 1
       if min_cursor[:result].nil? || min_cursor[:row_index] >= min_cursor[:result].ntuples
         tsdb_advance_cursor(min_cursor)
+      else
+        tsdb_read_row(min_cursor)
       end
 
       # Transmit batch when full
@@ -510,44 +533,57 @@ class LoggedStreamingThread < StreamingThread
     past_end_time?(end_time) ? true : false
   end
 
-  # Returns the timestamp the rows are ordered by (PACKET_TIMESECONDS or the
-  # received time) for the current row of a cursor
-  def tsdb_cursor_time(cursor)
-    return nil if cursor[:exhausted] || cursor[:result].nil?
-    row = cursor[:result][cursor[:row_index]]
-    return nil unless row
+  # Reads the current row of a cursor and the timestamp the rows are ordered by
+  # (PACKET_TIMESECONDS or the received time). Kept in the cursor because PG::Result
+  # builds a new Hash each time a row is read.
+  def tsdb_read_row(cursor)
+    cursor[:row] = cursor[:result][cursor[:row_index]]
     time_column = (@time_type == :RECEIVED) ? '__rx_time_ns' : 'PACKET_TIMESECONDS'
     # Row may be a Hash (real PG::Result) or array of [col, val] pairs (mock).
     # Iterate to find the time column reliably in both cases.
-    row.each do |tuple|
-      return tuple[1].to_i if tuple[0] == time_column
-    end
-    nil
+    time = cursor[:row]&.find { |tuple| tuple[0] == time_column }
+    cursor[:time] = time ? time[1].to_i : nil
   end
 
   # Fetches the next page for a cursor, or marks it as exhausted
   def tsdb_advance_cursor(cursor)
     return if cursor[:exhausted]
-    query_offset = "#{cursor[:query]} LIMIT #{cursor[:offset]}, #{cursor[:offset] + @max_batch_size}"
-    OpenC3::Logger.debug("QuestDB cursor fetch: #{query_offset}")
-    result = OpenC3::QuestDBClient.query_with_retry(query_offset, label: "cursor fetch", db_shard: cursor[:db_shard])
-    cursor[:offset] += @max_batch_size
+    result = tsdb_fetch_page(cursor) unless cursor[:last_page]
     if result.nil? || result.ntuples == 0
-      cursor[:result] = nil
-      cursor[:exhausted] = true
+      cursor.merge!(result: nil, row: nil, time: nil, exhausted: true)
     else
       cursor[:result] = result
       cursor[:row_index] = 0
+      tsdb_read_row(cursor)
     end
+  end
+
+  def tsdb_fetch_page(cursor)
+    page_size = cursor[:page_size]
+    query_offset = "#{cursor[:query]} LIMIT #{cursor[:offset]}, #{cursor[:offset] + page_size}"
+    OpenC3::Logger.debug("QuestDB cursor fetch: #{query_offset}")
+    result = OpenC3::QuestDBClient.query_with_retry(query_offset, label: "cursor fetch", db_shard: cursor[:db_shard])
+    return nil if result.nil? || result.ntuples == 0
+
+    cursor[:offset] += page_size
+    # Rows stored since then would be missing from the start of another page. They come from
+    # Valkey instead.
+    cursor[:last_page] = result.ntuples < page_size
+    cursor[:page_size] = next_page_size(cursor, result)
+    result
+  end
+
+  # As many rows as fit in the cursor's bytes, going by the size of the rows just read
+  def next_page_size(cursor, result)
+    row_bytes = ObjectSpace.memsize_of(result) / result.ntuples
+    (cursor[:max_page_bytes] / [row_bytes, 1].max).clamp(@max_batch_size, [TSDB_MAX_PAGE_ROWS, @max_batch_size].max)
   end
 
   # Decode the current row of a cursor using QuestDBClient
   def decode_cursor_row(cursor)
-    result = cursor[:result]
-    return nil unless result
-    row_index = cursor[:row_index]
-    return nil if row_index >= result.ntuples
-    OpenC3::QuestDBClient.decode_item_row(result[row_index], cursor[:sql_to_local], cursor[:meta], time_type: @time_type, include_times: @streaming_api.include_times)
+    return nil unless cursor[:row]
+
+    OpenC3::QuestDBClient.decode_item_row(cursor[:row], cursor[:sql_to_local], cursor[:meta], time_type: @time_type, include_times: @streaming_api.include_times)
   end
 
   # Stream reduced (aggregated) items using QuestDB SAMPLE BY
