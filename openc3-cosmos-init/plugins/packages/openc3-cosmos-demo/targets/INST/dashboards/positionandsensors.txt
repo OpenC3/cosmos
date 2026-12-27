@@ -1,6 +1,6 @@
 # Dashboards is a beta feature: this file format can change in any release
 DASHBOARD "<%= target_name %> Position and Sensors"
-  # Works with any target which implements these. Choose another next to a panel's title.
+  # Works with any target which implements these. Edit the dashboard to choose others.
   ROLE VEHICLE EARTH_POSITION 0.1 <%= target_name %>
   ROLE IMU IMU 0.1 <%= target_name %>
   ROLE TEMPERATURE TEMPERATURE_SENSOR 0.1 <%= target_name %>

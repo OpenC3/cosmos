@@ -233,13 +233,15 @@ instances exist.
 
 **Creating a role.** Each ontology panel gets a role of its own, written by the
 panel dialog, so choosing a target changes only that panel. The dialog can also
-fix the target, or use the role of other panels so they always match. A copy of
-a panel gets its own role, and a role goes away with the last panel using it.
+use the role of other panels so they always match. A copy of a panel gets its
+own role, and a role goes away with the last panel using it.
 
-**Choosing a target.** A panel that uses a role has a menu next to its title,
-which says how many other panels it changes. Nothing is in the dashboard's
-header, since a dashboard can have many ontologies. The target comes from the
-first of these that names one:
+**Choosing a target.** While editing, a panel that uses a role has a menu next to
+its title, which says how many other panels it changes. Nothing is in the
+dashboard's header, since a dashboard can have many ontologies. While viewing,
+the target is only shown, so nobody switches it by accident. The exception is a
+role without a saved target ("Choose when viewing"), where the viewer uses the
+same menu. The target comes from the first of these that names one:
 
 1. The URL, e.g. `?PAD=XBOX1`
 2. The target saved in the dashboard
@@ -251,9 +253,9 @@ named by the URL or the last choice. The dashboard never switches to another
 target by itself, since a `STOP` button could end up controlling the
 wrong robot.
 
-**Saving.** While editing, the menu changes the saved target. While viewing, a
-change updates the URL and is remembered in the browser, with "Save as default"
-for users who can edit. Dashboards shipped with an ontology leave the target blank.
+**Saving.** While editing, the menu changes the saved target. A viewer's choice
+updates the URL and is remembered in the browser. Dashboards shipped with an
+ontology leave the target blank.
 
 **Implementation notes**
 

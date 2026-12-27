@@ -78,17 +78,15 @@
           @fullscreen="toggleFullscreen(panel.uid)"
         >
           <template
-            v-if="panelRoles[panel.uid].length"
+            v-if="changeableRoles(panel).length"
             #target="{ subtitle, compact }"
           >
             <role-picker
-              :roles="panelRoles[panel.uid]"
+              :roles="changeableRoles(panel)"
               :label="subtitle"
               :editing="editing"
-              :can-save="rolePicker.canSave.value"
               :compact="compact"
               @choose="rolePicker.choose"
-              @save-default="rolePicker.saveAsDefault"
             />
           </template>
           <div
@@ -97,8 +95,8 @@
           >
             <span data-test="panel-role-problem">{{ problemText(panel) }}</span>
             <role-picker
-              v-if="unassignedRoles(panel).some((role) => role.targets.length)"
-              :roles="unassignedRoles(panel)"
+              v-if="choosableRoles(panel).length"
+              :roles="choosableRoles(panel)"
               :editing="editing"
               prominent
               @choose="rolePicker.choose"
@@ -188,7 +186,7 @@ const emit = defineEmits(['configure', 'duplicate', 'delete', 'layout'])
 
 const poller = inject('poller', null)
 // The dashboard's roles, and changing their targets: useDashboardRoles's
-// { roles, choose, saveAsDefault }, with canSave
+// { roles, choose }
 const rolePicker = inject('rolePicker', null)
 const wrapEl = useTemplateRef('wrap')
 const gridRef = useTemplateRef('grid')
@@ -525,18 +523,33 @@ function rendered(panel) {
   const rect = layout.value[panel.uid]
   return rect.y * (ROW_HEIGHT + GRID_GAP) < window.innerHeight * 2
 }
-// The roles the user has to choose a target for before the panel can be shown.
-// None until it's known what the targets implement.
+// The roles whose target the panel has a menu for. A saved target only changes
+// while editing, so nobody switches what a dashboard shows or commands by
+// accident. Without one, whoever views the dashboard chooses.
+function changeableRoles({ uid }) {
+  return panelRoles.value[uid].filter((role) => props.editing || !role.target)
+}
+// The roles which need another target before the panel can be shown. None until
+// it's known what the targets implement.
 function unassignedRoles({ uid }) {
   if (!props.instances) return []
   return panelRoles.value[uid].filter((role) => !role.instance)
+}
+function choosableRoles(panel) {
+  const roles = changeableRoles(panel)
+  return unassignedRoles(panel).filter(
+    (role) => role.targets.length && roles.includes(role),
+  )
 }
 function problemText(panel) {
   const [role] = unassignedRoles(panel)
   if (!role) return shown.value[panel.uid].problem.message
   const needed = `${role.ontology} ${role.version}`
   if (role.missing) {
-    return `${role.missing} isn't installed or doesn't implement ${needed}.`
+    const missing = `${role.missing} isn't installed or doesn't implement ${needed}.`
+    return changeableRoles(panel).includes(role)
+      ? missing
+      : `${missing} Edit the dashboard to choose another target.`
   }
   return role.targets.length
     ? `This panel shows any target with ${needed}.`

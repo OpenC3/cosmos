@@ -65,7 +65,6 @@ function open({
   query = {},
   targets = ['XBOX2', 'XBOX1'],
   instances = targets.map((name) => instance(name)),
-  saveWorks = true,
 } = {}) {
   goTo('INST', 'TELEOP', query)
   const model = ref(
@@ -80,17 +79,12 @@ function open({
   const editing = ref(false)
   const current = ref('INST/TELEOP')
   const loaded = shallowRef(instances)
-  const save = vi.fn(() => {
-    if (saveWorks) history.markSaved()
-    return Promise.resolve()
-  })
   const load = vi.fn()
   const page = useDashboardRoles({
     model,
     editing,
     currentKey: computed(() => current.value),
     history,
-    save,
     instances: loaded,
     load,
   })
@@ -102,7 +96,6 @@ function open({
     editing,
     current,
     loaded,
-    save,
     load,
     target,
   }
@@ -213,49 +206,26 @@ describe('changing the target while viewing', () => {
   })
 })
 
-describe('saving the target', () => {
-  it('saves the one in use as the default', async () => {
-    const page = open({ saved: 'XBOX1' })
-    page.choose('PAD', 'XBOX2')
-    await page.saveAsDefault('PAD')
-    expect(page.save).toHaveBeenCalledOnce()
-    expect(page.model.value.roles[0].target).toBe('XBOX2')
-    expect(page.history.changed.value).toBe(false)
-    expect(page.target()).toBe('XBOX2')
-    expect(route.query).toEqual({})
-  })
-
-  it('goes back to the saved dashboard when that fails', async () => {
-    const page = open({ saved: 'XBOX1', saveWorks: false })
-    page.choose('PAD', 'XBOX2')
-    await page.saveAsDefault('PAD')
-    expect(page.model.value.roles[0].target).toBe('XBOX1')
-    expect(page.history.changed.value).toBe(false)
-    // Still what the user chose for this visit
-    expect(page.target()).toBe('XBOX2')
-  })
-
-  it('is part of the dashboard while editing', async () => {
-    const page = open({ saved: 'XBOX1', query: { PAD: 'XBOX2' } })
-    page.history.reset()
-    page.editing.value = true
-    // Panels show what would be saved
-    expect(page.target()).toBe('XBOX1')
-    page.choose('PAD', null)
-    expect(page.model.value.roles[0].target).toBeNull()
-    expect(page.history.changed.value).toBe(true)
-    page.history.undo()
-    expect(page.model.value.roles[0].target).toBe('XBOX1')
-    page.choose('PAD', 'XBOX2')
-    expect(page.target()).toBe('XBOX2')
-    // The URL doesn't bring the old choice back once editing is done
-    await nextTick()
-    page.editing.value = false
-    expect(route.query).toEqual({})
-    expect(page.target()).toBe('XBOX2')
-    // Choices made while editing aren't this browser's
-    expect(storage).toEqual({})
-  })
+it('is part of the dashboard while editing', async () => {
+  const page = open({ saved: 'XBOX1', query: { PAD: 'XBOX2' } })
+  page.history.reset()
+  page.editing.value = true
+  // Panels show what would be saved
+  expect(page.target()).toBe('XBOX1')
+  page.choose('PAD', null)
+  expect(page.model.value.roles[0].target).toBeNull()
+  expect(page.history.changed.value).toBe(true)
+  page.history.undo()
+  expect(page.model.value.roles[0].target).toBe('XBOX1')
+  page.choose('PAD', 'XBOX2')
+  expect(page.target()).toBe('XBOX2')
+  // The URL doesn't bring the old choice back once editing is done
+  await nextTick()
+  page.editing.value = false
+  expect(route.query).toEqual({})
+  expect(page.target()).toBe('XBOX2')
+  // Choices made while editing aren't this browser's
+  expect(storage).toEqual({})
 })
 
 it('loads the targets when a role is typed in', async () => {

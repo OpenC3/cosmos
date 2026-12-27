@@ -90,10 +90,9 @@ async function chooseTarget(page, panel, target: string) {
   // An empty panel has the same menu again in its middle
   await panel.locator('[data-test="role-picker"]').first().click()
   // Menus which were closed are still in the page
-  await page
-    .locator('[data-test="role-menu"]:visible')
-    .locator(`[data-test="role-target-${target}"]`)
-    .click()
+  const menu = page.locator('[data-test="role-menu"]:visible')
+  await menu.locator(`[data-test="role-target-${target}"]`).click()
+  await expect(menu).toHaveCount(0)
 }
 
 // Deletes the open dashboard and checks the navigator no longer lists it
@@ -408,9 +407,13 @@ test('shows the gamepad and battery of whichever target is chosen', async ({
     page.locator('[data-test="gamepad-BUTTON_TOUCHPAD"]'),
   ).toHaveCount(0)
 
-  // The same dashboard with the Python target
+  // The same dashboard with the Python target,
+  // chosen in each panel, but only while editing
+  const menus = page.locator('[data-test="role-picker"]')
+  await expect(menus).toHaveCount(0)
+  await page.locator('[data-test="dashboard-edit"]').click()
+  await expect(menus).toHaveCount(4)
   await chooseTarget(page, gamepad, 'INST2')
-  await expect(page).toHaveURL(/\?PAD=INST2$/)
   await expect(gamepad).toContainText('INST2')
   await moves()
   // The stick values use the same role, and the battery has its own
@@ -418,6 +421,13 @@ test('shows the gamepad and battery of whichever target is chosen', async ({
     panelByTitle(page, title).locator('[data-test="role-picker"]')
   await expect(target('Left stick')).toContainText('INST2')
   await expect(target('Battery')).toHaveText(/^\s*INST\s*$/)
+
+  // Or in a link, without changing the dashboard
+  await page.locator('[data-test="dashboard-cancel"]').click()
+  await page.getByRole('button', { name: 'Discard' }).click()
+  await openDashboard(page, 'INST/ONTOLOGIES?PAD=INST2')
+  await expect(gamepad).toContainText('INST2')
+  await expect(menus).toHaveCount(0)
 })
 
 test('shows the position and sensors of whichever target is chosen', async ({
@@ -439,7 +449,7 @@ test('shows the position and sensors of whichever target is chosen', async ({
   await expect.poll(() => arrow.getAttribute('data-x')).not.toBe(from)
 
   // INST2 stays around Denver
-  await chooseTarget(page, panelByTitle(page, 'Track'), 'INST2')
+  await openDashboard(page, 'INST/POSITIONANDSENSORS?VEHICLE=INST2')
   await expect(
     page.locator('[data-test="position-latitude"]').first(),
   ).toContainText(/^\s*39\.\d{6}\s*°N/)
@@ -460,7 +470,9 @@ test('adds panels which each have their own target', async ({
   await dialog.locator('[data-test="panel-type"]').click()
   await page.locator('[data-test="panel-type-GAMEPAD"]').click()
   const target = dialog.locator('[data-test="config-ontology-target"]')
-  await expect(target).toContainText('Choose when viewing')
+  await expect(dialog.locator('[data-test="panel-save"]')).toBeDisabled()
+  await target.click()
+  await page.locator('[data-test="config-ontology-target-ANY"]').click()
   await dialog.locator('[data-test="config-ontology-role"] input').fill('pilot')
   await dialog.locator('[data-test="panel-save"]').click()
 
@@ -484,7 +496,12 @@ test('adds panels which each have their own target', async ({
   )
   await chooseTarget(page, panels.nth(0), 'INST')
   await expect(gamepads).toHaveCount(2)
+  await expect(page).toHaveURL(/\?PILOT=INST$/)
+  // This one's target is saved, so it's only shown
   await expect(panels.nth(1)).toContainText('INST2')
+  await expect(panels.nth(1).locator('[data-test="role-picker"]')).toHaveCount(
+    0,
+  )
 
   await page.locator('[data-test="dashboard-code-btn"]').click()
   const code = page.locator('[data-test="dashboard-code"] textarea')

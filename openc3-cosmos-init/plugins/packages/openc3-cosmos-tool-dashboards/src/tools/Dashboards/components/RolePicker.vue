@@ -78,30 +78,10 @@
           @click="$emit('choose', role.name, target)"
         >
           <v-list-item-title class="mono">{{ target }}</v-list-item-title>
-          <template #append>
-            <span
-              v-if="target === role.target && !editing"
-              class="text-caption text-medium-emphasis ml-4"
-            >
-              Default
-            </span>
-          </template>
         </v-list-item>
         <v-list-item v-if="!role.targets.length" disabled>
           No installed target implements it
         </v-list-item>
-        <template
-          v-if="canSave && role.instance && role.selected !== role.target"
-        >
-          <v-divider class="my-1" />
-          <v-list-item
-            prepend-icon="mdi-content-save-outline"
-            title="Save as default"
-            :subtitle="`Everyone's dashboard opens with ${role.selected}`"
-            data-test="role-save-default"
-            @click="$emit('save-default', role.name)"
-          />
-        </template>
       </v-list>
     </v-card>
   </v-menu>
@@ -118,8 +98,6 @@ const props = defineProps({
   // Shown on the button once every role has a target, instead of their names
   label: { type: String, default: '' },
   editing: { type: Boolean, default: false },
-  // Offer to save the target in use as the dashboard's default
-  canSave: { type: Boolean, default: false },
   // A regular button, for a panel which is empty until a target is chosen
   prominent: { type: Boolean, default: false },
   // Just the arrow, where there's no room for more
@@ -127,7 +105,7 @@ const props = defineProps({
 })
 // choose carries the role's name, and a target name or null for "Choose when
 // viewing"
-defineEmits(['choose', 'save-default'])
+defineEmits(['choose'])
 
 const choices = computed(() =>
   props.roles.map((role) => ({

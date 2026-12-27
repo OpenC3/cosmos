@@ -16,8 +16,8 @@
     <div class="text-subtitle-2 mb-1">Target</div>
     <div class="text-caption text-medium-emphasis mb-3">
       Any target which implements {{ ontology.ontology }}
-      {{ ontology.version }}. The panel has a menu to choose another one, unless
-      it always shows the same target.
+      {{ ontology.version }}. While editing the dashboard, you can also change
+      it next to the panel's title.
     </div>
     <v-alert
       v-if="loadError"
@@ -67,15 +67,6 @@
         @update:model-value="rename"
       />
     </div>
-    <v-checkbox
-      v-if="isTarget"
-      :model-value="!!own"
-      label="Can be changed while viewing"
-      density="compact"
-      hide-details
-      data-test="config-ontology-changeable"
-      @update:model-value="setChangeable"
-    />
   </div>
 </template>
 
@@ -89,10 +80,11 @@ import {
 import { PANEL_TYPES } from '../registry'
 import { ownRole, unusedRoleName } from '../panelRoles'
 
-// The target of a panel for an ontology. Unless it's fixed, the panel has a
-// role of its own, whose target is chosen in the panel's header, or shares the
-// role of other panels. The panel dialog adds a new or changed role of its own
-// (panel.newRole) to the dashboard along with the panel.
+// The target of a panel for an ontology. The panel has a role of its own, whose
+// target can also be changed in the panel's header, or shares the role of other
+// panels. A target written in the Code dialog instead of a role stays that way.
+// The panel dialog adds a new or changed role of its own (panel.newRole) to the
+// dashboard along with the panel.
 const props = defineProps({
   panel: { type: Object, required: true },
 })
@@ -118,8 +110,8 @@ const own = computed(() => {
 const selected = computed(() =>
   own.value ? (own.value.target ?? ANY) : target.value,
 )
-const isTarget = computed(
-  () => !!selected.value && selected.value !== ANY && !isRole(selected.value),
+const isFixed = computed(
+  () => !own.value && !!target.value && !isRole(target.value),
 )
 
 // Only roles whose every target works with this panel
@@ -138,7 +130,11 @@ const targets = computed(() =>
 )
 const choices = computed(() => {
   const result = [
-    { title: 'Choose when viewing', value: ANY },
+    {
+      title: 'Choose when viewing',
+      value: ANY,
+      subtitle: 'Each person chooses in the panel',
+    },
     { title: 'Targets', value: '__targets', header: true },
     ...targets.value.map((name) => ({ title: name, value: name })),
   ]
@@ -184,15 +180,9 @@ function setOwn(startTarget) {
 }
 function choose(value) {
   if (value === ANY) setOwn(null)
-  else if (isRole(value) || (isTarget.value && !own.value)) setFixed(value)
+  else if (isRole(value) || isFixed.value)
+    emit('update', { targets: [value], newRole: null })
   else setOwn(value)
-}
-function setFixed(value) {
-  emit('update', { targets: [value], newRole: null })
-}
-function setChangeable(changeable) {
-  if (changeable) setOwn(selected.value)
-  else setFixed(selected.value)
 }
 function rename(text) {
   const name = text.toUpperCase()
@@ -202,11 +192,11 @@ function rename(text) {
   })
 }
 
-// A new panel, or one which just became this type
+// For a new panel, or one which just became this type
 watch(
-  target,
-  (name) => {
-    if (!name) setOwn(null)
+  [target, targets],
+  ([name, names]) => {
+    if (!name && names.length === 1) setOwn(names[0])
   },
   { immediate: true },
 )

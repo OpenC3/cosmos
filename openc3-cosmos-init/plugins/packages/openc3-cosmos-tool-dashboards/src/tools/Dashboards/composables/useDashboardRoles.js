@@ -47,7 +47,6 @@ export function useDashboardRoles({
   editing,
   currentKey,
   history,
-  save,
   instances,
   load,
 }) {
@@ -153,15 +152,6 @@ export function useDashboardRoles({
     // Or the URL would bring the old choice back once editing is done
     if (visit.value[role.name]) setVisit(role.name, null)
   }
-  // Saves the target a role has now in the dashboard, while viewing it
-  async function saveAsDefault(name) {
-    const role = roles.value.find((each) => each.name === name)
-    if (!role?.instance) return
-    setSaved(name, role.instance.target_name)
-    await save()
-    if (history.changed.value) history.revert()
-    else setVisit(name, null)
-  }
 
-  return { roles, assignments, choose, put, saveAsDefault }
+  return { roles, assignments, choose, put }
 }

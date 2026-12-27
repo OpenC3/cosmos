@@ -1,6 +1,6 @@
 # Dashboards is a beta feature: this file format can change in any release
 DASHBOARD "<%= target_name %> Gamepad and Battery"
-  # Works with any target which implements these. Choose another next to a panel's title.
+  # Works with any target which implements these. Edit the dashboard to choose others.
   ROLE PAD GAMEPAD 1 <%= target_name %>
   ROLE BATT BATTERY 1 <%= target_name %>
   SETTING ICON mdi-controller

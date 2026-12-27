@@ -693,21 +693,14 @@ const {
   assignments,
   choose: chooseRole,
   put: putRole,
-  saveAsDefault: saveRole,
 } = useDashboardRoles({
   model,
   editing,
   currentKey,
   history,
-  save,
   instances,
   load: loadInstances,
 })
-// Saving writes the dashboard from its panels, which would drop lines with
-// problems. Phones only view dashboards.
-const canSaveRoles = computed(
-  () => !isPhone.value && !saving.value && !errors.value.length,
-)
 
 // On while editing: panels keep showing telemetry but don't send
 // commands (reactive unwraps the computed, so panels read editing.on)
@@ -894,12 +887,7 @@ provide('columns', columns)
 provide('roles', roles)
 provide('roleAssignments', assignments)
 // For the menus in the panels' headers
-provide('rolePicker', {
-  roles,
-  choose: chooseRole,
-  saveAsDefault: saveRole,
-  canSave: computed(() => canSaveRoles.value && !editing.value),
-})
+provide('rolePicker', { roles, choose: chooseRole })
 // Which targets implement which ontologies, for choosing a panel's target
 provide('ontologyInstances', {
   instances,

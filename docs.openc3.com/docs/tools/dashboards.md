@@ -62,11 +62,11 @@ Hover over any graph or sparkline to see the values at that time. The time is sh
 
 ### Choosing Targets
 
-Some panels work with any target that implements an [ontology](../configuration/ontology.md), such as any gamepad. They have a menu next to their title with the target's name. Click it to choose another target that implements the ontology.
+Some panels work with any target that implements an [ontology](../configuration/ontology.md), such as any gamepad. The target's name is next to the panel's title.
 
-Each panel has its own choice, unless the dashboard makes several follow the same one, such as a gamepad and a graph of its sticks. The menu then says how many other panels it changes.
+To change a panel's target, click **Edit** and choose another one in the menu next to its title. Each panel has its own target, unless the dashboard makes several follow the same one, such as a gamepad and a graph of its sticks. The menu then says how many other panels it changes.
 
-Your choice is added to the URL, such as `?PAD=XBOX1`, so you can share a link to the dashboard with that target. **Save as default** in the same menu saves the target in the dashboard for everyone.
+A dashboard can also leave the choice to each person who views it. The panel then asks for a target, and you can change it in the same menu without editing the dashboard. Your choice is added to the URL, such as `?PAD=XBOX1`, so you can share a link to the dashboard with that target.
 
 When a dashboard opens, the target comes from the first of these that names one:
 
@@ -75,7 +75,7 @@ When a dashboard opens, the target comes from the first of these that names one:
 3. The target you last chose for this dashboard in this browser
 4. The only target that implements the ontology
 
-If that target isn't installed or doesn't implement the ontology, the panel asks you to choose. It never switches to a different target by itself, because a command could then go to the wrong one. The health banner counts panels without a target as not shown.
+If that target isn't installed or doesn't implement the ontology, the panel says so and stays empty. It never switches to a different target by itself, because a command could then go to the wrong one. The health banner counts panels without a target as not shown.
 
 ### Playback
 
@@ -91,8 +91,8 @@ Click **Edit** to change the open dashboard. While editing, telemetry keeps upda
 - With a panel focused, the **arrow keys** move it and **Shift+arrows** resize it
 - **Undo** and **Redo** (**Ctrl+Z**, **Ctrl+Shift+Z**) step through your changes
 - Click the dashboard's icon to pick its icon and color, and edit its title next to it
-- Choosing a target in the menu next to a panel's title changes the target saved in the dashboard. **Choose when viewing** saves none.
-- A copy of a panel for an ontology has its own choice of target
+- Choose the target of a panel for an [ontology](#choosing-targets) in the menu next to its title. **Choose when viewing** leaves the choice to each person who views the dashboard.
+- A copy of a panel for an ontology has its own target
 - **Save** writes the dashboard; **Cancel** goes back to the saved version
 
 ### The Panel Dialog
@@ -239,11 +239,11 @@ They are under **Ontologies** in the panel type picker, together with a panel fo
 
 These panels take a target instead of items. In the panel dialog, **Target** is one of:
 
-- **Choose when viewing**: the panel asks for a target, unless only one implements the ontology.
-- A target that implements the ontology. Clear **Can be changed while viewing** to always show that one.
+- A target that implements the ontology.
+- **Choose when viewing**: each person who views the dashboard [chooses](#choosing-targets) the target in the panel.
 - **Same as other panels**: a [role](#roles) the dashboard already has. Choosing a target in one of the panels changes all of them.
 
-A panel whose target can be changed has a role of its own, which the dialog adds to the dashboard. In the dashboard file the target is one `TARGET` line:
+The dialog gives each panel a role of its own, and adds it to the dashboard. In the dashboard file the target is one `TARGET` line:
 
 ```
 PANEL GAMEPAD 0 0 6 8

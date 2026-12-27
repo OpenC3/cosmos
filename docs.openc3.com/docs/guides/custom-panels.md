@@ -239,7 +239,7 @@ PANEL COMPASS 0 0 3 4
 END
 ```
 
-The target can also be a [role](../tools/dashboards.md#roles) such as `$NAV`. The panel then has a menu next to its title to choose the target, which Dashboards adds. Set `ontology` in the panel type instead of `content`, `keywords` and `maxItems`, and the panel dialog lists the targets and roles:
+The target can also be a [role](../tools/dashboards.md#roles) such as `$NAV`. Dashboards then adds a menu next to the panel's title to choose the target. Set `ontology` in the panel type instead of `content`, `keywords` and `maxItems`, and the panel dialog lists the targets and roles:
 
 ```js
 export default (sdk) => {
