@@ -1,7 +1,8 @@
 # Design: COSMOS Ontologies
 
 Status: agreed design. Phase 1 is planned in
-[ontologies-phase1.md](ontologies-phase1.md).
+[ontologies-phase1.md](ontologies-phase1.md) and phase 2 in
+[ontologies-phase2.md](ontologies-phase2.md).
 
 ## Summary
 
@@ -128,10 +129,10 @@ IMPLEMENTS POWER_SUPPLY 1 AS CH2 "Channel 2"
     SET_PARAM CHANNEL 2
 ```
 
-- `MAP_PARAM <Native Parameter> <Ontology Parameter>` passes a value through,
+- `MAP_PARAM <Ontology Parameter> <Native Parameter>` passes a value through,
   with an optional conversion.
 - `SET_PARAM <Native Parameter> <Value>` sends a constant.
-- **Code adapters** (Ruby or Python) cover what a mapping can't: one command
+- **Code adapters** (Ruby or Python, from phase 3) cover what a mapping can't: one command
   that becomes several, or that depends on current state. The Tumbller needs one
   because it only has `FORWARD`, `LEFT`, `STOP` and similar. An ontology can also
   ship a default adapter for a command, used when a target doesn't map it.
@@ -461,9 +462,9 @@ phase. Each needs `scripting-api.md` updates.
 | Phase | Deliverables |
 | --- | --- |
 | 1. Telemetry | `GAMEPAD` and `BATTERY` from the DualSense and DualShock 4, telemetry mappings, panels for all ten ontologies (those with required commands stay hidden until phase 2), the fallback panel, dashboard roles with the header picker, role-limited LIMITS |
-| 2. Simple commands | `SWITCH`, `LIGHT` and `POWER_SUPPLY` on real targets, command mappings, code adapters, `AS` instances, script roles, generated target dashboards |
-| 3. Motion | Driving controls in the `MOBILE_BASE` panel, safety rules, then bindings and TELEOP |
+| 2. Simple commands | `SWITCH`, `LIGHT` and `POWER_SUPPLY` on real targets, command mappings, `AS` instances, script roles, generated target dashboards |
+| 3. Motion | Code adapters, driving controls in the `MOBILE_BASE` panel, safety rules, then bindings and TELEOP |
 | 4. Screens and ecosystem | Roles in screens, ontology screens, store and discovery, conformance kits |
 
 `SWITCH` and `POWER_SUPPLY` come before `MOBILE_BASE` because they don't need the
-motion safety work. `TOGGLE` is a small first use of code adapters.
+motion safety work. `TOGGLE` is a small first use of code adapters in phase 3.
