@@ -20,16 +20,9 @@
 
 import axios from './axios.js'
 import { refreshToken } from './authGuard.js'
-import { parse, stringify, isInteger, isSafeNumber } from 'lossless-json'
+import { stringify } from 'lossless-json'
+import { parseJson } from './json.js'
 
-// parse huge integer values into a bigint, and use a regular number otherwise
-export function customNumberParser(value) {
-  if (isInteger(value) && !isSafeNumber(value)) {
-    return BigInt(value)
-  } else {
-    return Number.parseFloat(value)
-  }
-}
 export default class OpenC3Api {
   id = 1
 
@@ -76,10 +69,8 @@ export default class OpenC3Api {
           ],
           transformResponse: [
             (data) => {
-              // parse the data with lossless-json ensuring that large numbers are parsed as BigInts
-              // but all other numbers are parsed as regular numbers
               try {
-                return parse(data, undefined, customNumberParser)
+                return parseJson(data)
               } catch (e) {
                 const preview =
                   typeof data === 'string'

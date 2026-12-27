@@ -14,10 +14,11 @@
 import { reactive } from 'vue'
 import { OpenC3Api } from '@openc3/js-common/services'
 import { equal } from './equal'
+import { TlmValuesStream } from './tlmValuesStream'
 
 export const MIN_PERIOD = 0.02 // seconds, about as fast as a screen shows
 export const MAX_PERIOD = 3600
-// Values this old will do, unless they're polled even more often
+// Values this old will do
 const CACHE_TIMEOUT = 0.1 // seconds
 // Newly registered keys are polled right away (so a panel doesn't wait a
 // period for its first values), but no more often than this
@@ -75,12 +76,12 @@ function removeCounts(counts, keys) {
 // read results from `values`, so the whole dashboard makes a single
 // get_tlm_values request per period no matter how many panels it has.
 //
-// Panels can have a period of their own. Those with the same one share a poll,
-// which takes their keys over from the regular poll once they have a value. A
-// key belongs to one poll only, or an older value could arrive after a newer
-// one: the most frequent of the panels which show it.
+// Panels can have a period of their own. The server checks their keys that often
+// and streams what changed, because requests would add up at such rates. The
+// regular poll has the keys whenever the stream doesn't: a key belongs to one of
+// them only, or an older value could arrive after a newer one.
 export class TlmPoller {
-  constructor(periodSeconds = 1) {
+  constructor({ period = 1, cable = null } = {}) {
     this.api = new OpenC3Api()
     // requested key => { value, state, changedAt }. An entry is only replaced
     // when its value or state changes, so unchanged items don't re-render.
@@ -91,12 +92,23 @@ export class TlmPoller {
     // In playback, values are looked up as of this Date instead of polled
     this.playbackTime = null
     this.counts = new Map()
-    // period => { period, counts, timer, busy } of panels with their own.
-    // Their keys are in counts too.
-    this.ownPolls = new Map()
+    // period => counts of the panels with their own. Their keys are in counts too.
+    this.ownCounts = new Map()
+    this.stream = new TlmValuesStream({
+      cable,
+      receive: (key, value, state) =>
+        this.receive(
+          key,
+          this.api.decode_openc3_type(value) ?? value,
+          state,
+          Date.now(),
+        ),
+    })
+    this.streamUpdateQueued = false
+    this.updateStream = this.updateStream.bind(this)
     // requested key => key from get_tlm_available (null if the item is unknown)
     this.available = {}
-    this.period = periodSeconds
+    this.period = period
     this.timer = null
     this.busy = false
     this.pending = false
@@ -117,7 +129,7 @@ export class TlmPoller {
   // A panel showing these keys appeared. Keys nobody polled yet bring the
   // next poll forward, so it doesn't wait a period for its first values.
   register(keys, { period = null } = {}) {
-    this.addToOwnPoll(keys, period)
+    this.addOwn(keys, period)
     if (addCounts(this.counts, keys)) this.schedule()
   }
 
@@ -133,38 +145,31 @@ export class TlmPoller {
     ) {
       return
     }
-    this.addToOwnPoll(newKeys, period)
+    this.addOwn(newKeys, period)
     // Playback only polls when its time moves, so new keys can't wait
     if (addCounts(this.counts, newKeys) && this.playbackTime) this.schedule()
     this.unregister(oldKeys, { period })
   }
 
   unregister(keys, { period = null } = {}) {
-    this.removeFromOwnPoll(keys, period)
+    this.removeOwn(keys, period)
     for (const key of removeCounts(this.counts, keys)) delete this.values[key]
   }
 
-  addToOwnPoll(keys, seconds) {
+  addOwn(keys, seconds) {
+    this.queueStreamUpdate()
     if (seconds === null || !keys.length) return
     const period = clampPeriod(seconds)
-    if (!this.ownPolls.has(period)) {
-      this.ownPolls.set(period, {
-        period,
-        counts: new Map(),
-        timer: null,
-        busy: false,
-      })
-    }
-    addCounts(this.ownPolls.get(period).counts, keys)
-    this.startOwnPolls()
+    if (!this.ownCounts.has(period)) this.ownCounts.set(period, new Map())
+    addCounts(this.ownCounts.get(period), keys)
   }
-  removeFromOwnPoll(keys, seconds) {
+  removeOwn(keys, seconds) {
+    this.queueStreamUpdate()
     if (seconds === null || !keys.length) return
-    const own = this.ownPolls.get(clampPeriod(seconds))
-    removeCounts(own.counts, keys)
-    if (own.counts.size) return
-    this.stopOwnPoll(own)
-    this.ownPolls.delete(own.period)
+    const period = clampPeriod(seconds)
+    const counts = this.ownCounts.get(period)
+    removeCounts(counts, keys)
+    if (!counts.size) this.ownCounts.delete(period)
   }
 
   // Panels mount one after another; batch their registrations into one
@@ -185,15 +190,15 @@ export class TlmPoller {
   }
 
   start(periodSeconds = this.period) {
-    this.stop()
+    clearInterval(this.timer)
+    this.timer = null
     this.period = clampPeriod(periodSeconds)
     // Playback fetches when its time changes, not on a timer
     if (this.playbackTime) return
     this.timer = setInterval(() => void this.poll(), this.period * 1000)
-    this.startOwnPolls()
+    document.addEventListener('visibilitychange', this.updateStream)
+    this.updateStream()
     void this.poll()
-    // Their values can be from playback
-    for (const own of this.ownPolls.values()) void this.pollOwn(own)
   }
 
   // Show values as of `time` (a Date); null goes back to live polling
@@ -209,59 +214,52 @@ export class TlmPoller {
   }
 
   stop() {
-    if (this.timer) {
-      clearInterval(this.timer)
-      this.timer = null
-    }
-    for (const own of this.ownPolls.values()) this.stopOwnPoll(own)
+    clearInterval(this.timer)
+    this.timer = null
+    document.removeEventListener('visibilitychange', this.updateStream)
+    this.updateStream()
   }
 
-  // Not in playback, because its values only change when its time does
-  startOwnPolls() {
-    if (!this.timer) return
-    for (const own of this.ownPolls.values()) {
-      own.timer ??= setInterval(() => void this.pollOwn(own), own.period * 1000)
-    }
-  }
-  stopOwnPoll(own) {
-    clearInterval(own.timer)
-    own.timer = null
+  queueStreamUpdate() {
+    if (this.streamUpdateQueued) return
+    this.streamUpdateQueued = true
+    queueMicrotask(() => {
+      this.streamUpdateQueued = false
+      this.updateStream()
+    })
   }
 
-  // The poll which has this key, or null for the regular one
-  ownPollOf(key) {
-    if (!this.values[key]) return null
-    let fastest = null
-    let others = this.counts.get(key)
-    for (const own of this.ownPolls.values()) {
-      const count = own.counts.get(key)
-      if (!count) continue
-      others -= count
-      if (!fastest || own.period < fastest.period) fastest = own
-    }
-    if (!fastest?.timer) return null
-    const regular = others > 0 && this.period <= fastest.period
-    return regular ? null : fastest
+  // Browsers slow down the regular poll of a page nobody sees, but not a stream.
+  // In playback, values only change when its time does.
+  updateStream() {
+    this.stream.set(this.timer && !document.hidden ? this.streamPolls() : [])
   }
 
-  async pollOwn(own) {
-    if (own.busy) return
-    const keys = [...own.counts.keys()].filter(
-      (key) => this.ownPollOf(key) === own,
-    )
-    if (!keys.length) return
-    own.busy = true
-    try {
-      await this.fetchValues(keys, {
-        cacheTimeout: Math.min(CACHE_TIMEOUT, own.period / 2),
-      })
-    } catch (error) {
-      // The regular poll has these keys until it works again
-      this.stopOwnPoll(own)
-      console.error('Dashboards telemetry poll failed:', error)
-    } finally {
-      own.busy = false
+  // The stream only sends a value again when it changes, so one which was dropped
+  // here because its last panel went away has to be polled
+  isStreamed(key) {
+    return this.stream.has(key) && key in this.values
+  }
+
+  // Each key once, as often as the panel which needs it most
+  streamPolls() {
+    const fastest = new Map()
+    const regular = new Map(this.counts)
+    for (const [period, counts] of this.ownCounts) {
+      for (const [key, count] of counts) {
+        fastest.set(key, Math.min(period, fastest.get(key) ?? period))
+        regular.set(key, regular.get(key) - count)
+      }
     }
+    const polls = new Map()
+    for (const [key, period] of fastest) {
+      // Unknown until a regular poll looked it up, or not an item at all
+      if (!this.available[key]) continue
+      if (regular.get(key) > 0 && this.period <= period) continue
+      if (!polls.has(period)) polls.set(period, { period, items: [] })
+      polls.get(period).items.push([key, this.available[key]])
+    }
+    return [...polls.values()]
   }
 
   async resolve(keys) {
@@ -278,14 +276,14 @@ export class TlmPoller {
   }
 
   // Gets the values of these keys now or, in playback, as of its time
-  async fetchValues(requested, { cacheTimeout }) {
+  async fetchValues(requested) {
     const time = this.playbackTime
     const keys = requested.filter((key) => this.available[key])
     if (keys.length === 0) return
     const results = await this.api.get_tlm_values(
       keys.map((key) => this.available[key]),
       30, // stale time
-      time ? null : cacheTimeout,
+      time ? null : CACHE_TIMEOUT,
       time, // playback: values as of this time
       null,
       { 'Ignore-Errors': '403' },
@@ -295,22 +293,25 @@ export class TlmPoller {
     if (time !== this.playbackTime) return
     const now = time ? time.getTime() : Date.now()
     keys.forEach((key, index) => {
-      // Its panel went away while this was loading
-      if (!this.counts.has(key)) return
+      // The stream started while this was loading, and has a newer value
+      if (this.isStreamed(key)) return
       const [value, state] = results[index] || []
-      const previous = this.values[key]
-      if (!previous) {
-        // changedAt stays null until a change is actually seen, so panels
-        // don't report the time the dashboard opened as a state change
-        this.values[key] = { value, state, changedAt: null }
-      } else if (
-        !sameValue(previous.value, value) ||
-        previous.state !== state
-      ) {
-        this.values[key] = { value, state, changedAt: now }
-      }
+      this.receive(key, value, state, now)
     })
     return true
+  }
+
+  receive(key, value, state, now) {
+    // Its panel went away while this was on its way
+    if (!this.counts.has(key)) return
+    const previous = this.values[key]
+    if (!previous) {
+      // changedAt stays null until a change is actually seen, so panels
+      // don't report the time the dashboard opened as a state change
+      this.values[key] = { value, state, changedAt: null }
+    } else if (!sameValue(previous.value, value) || previous.state !== state) {
+      this.values[key] = { value, state, changedAt: now }
+    }
   }
 
   async poll() {
@@ -325,17 +326,15 @@ export class TlmPoller {
     this.clock.loading++
     try {
       const requested = [...this.counts.keys()].filter(
-        (key) => !this.ownPollOf(key),
+        (key) => !this.isStreamed(key),
       )
-      const elsewhere = requested.length < this.counts.size
+      const streamed = requested.length < this.counts.size
       await this.resolve(requested)
-      const fetched = await this.fetchValues(requested, {
-        cacheTimeout: CACHE_TIMEOUT,
-      })
-      // Panels with their own period can leave nothing to get in this one
-      if (fetched || elsewhere) this.clock.tick++
-      // Again, after one failed
-      this.startOwnPolls()
+      const fetched = await this.fetchValues(requested)
+      // The stream can leave nothing to get
+      if (fetched || streamed) this.clock.tick++
+      // With the keys which were just looked up, and again after a failure
+      this.updateStream()
     } catch (error) {
       // Transient errors are retried on the next period
       console.error('Dashboards telemetry poll failed:', error)

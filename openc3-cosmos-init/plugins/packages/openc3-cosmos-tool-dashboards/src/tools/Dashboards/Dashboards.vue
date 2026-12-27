@@ -579,10 +579,10 @@ const healthStripRef = useTemplateRef('healthStrip')
 const title = 'Dashboards'
 // Services: markRaw keeps Vue from proxying their internals; the parts
 // panels watch (poller.values, itemInfo.state) are reactive already
-const poller = markRaw(new TlmPoller())
-const itemInfo = markRaw(new ItemInfo())
 // One streaming connection shared by every panel
 const cable = markRaw(new Cable())
+const poller = markRaw(new TlmPoller({ cable }))
+const itemInfo = markRaw(new ItemInfo())
 // Playback: replay every panel from a past time
 const { playback, setPlaybackTime, goLive } = usePlayback(poller)
 // Picked in the header, shared by every dashboard

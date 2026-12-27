@@ -197,7 +197,7 @@ DASHBOARD "Fast"
 
 `GAMEPAD` and `IMU` panels have their own rate, because they show things that move. They update every 0.1 seconds unless you change **Update every** in the panel dialog, whatever the dashboard's setting is. Graph lines are streamed and don't use either setting.
 
-Every open copy of a dashboard asks COSMOS for its values this often, so only use short periods where you need them.
+Every open copy of a dashboard asks COSMOS for its values as often as the dashboard's setting says, so be careful with short periods there. Panels with their own rate don't ask: COSMOS checks for new values that often, and sends the ones that changed over a web socket. If that connection is lost, those panels update with the rest of the dashboard until it's back.
 
 #### Faster than 0.1 Seconds
 

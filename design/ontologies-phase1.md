@@ -141,10 +141,11 @@ Decided while building it:
 - A panel definition has `ontology: 'GAMEPAD 1'`. The resolver gives the shown copy
   the target's ontology items as its `items`, so polling, limits and off-screen status
   work as they do for other panels.
-- A panel type can declare a `POLLING_PERIOD` option. Its panels are then polled apart
-  from the dashboard, every 0.1 s unless changed, rather than streamed. The cost is
-  bounded, and staleness, limits and playback work the same way. `GAMEPAD` and `IMU`
-  use it.
+- A panel type can declare a `POLLING_PERIOD` option. Its panels are then updated apart
+  from the dashboard, every 0.1 s unless changed. `GAMEPAD` and `IMU` use it. Their
+  values come over a web socket (`TlmValuesChannel`): the server checks the current
+  values that often and sends the ones that changed. `StreamingChannel` would send
+  every packet, without limits states, staleness or overrides.
 - Every installed ontology without a panel by its name gets a generated one, with the
   same type name. It also stands in for a panel which fails to load.
   Ontologies with required commands are left out of the type picker until design phase

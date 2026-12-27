@@ -229,7 +229,7 @@ Options: `extraPollKeys: () => keys` to poll more than the items and `panelLevel
 
 **`sdk.useTlmSeries(props, base, options?)`** adds history over the dashboard's time range (the header's time picker), backfilled when the dashboard opens and streamed live, like the Graph and Stat panels. Pass what `usePanel` or `useTlmPanel` returned as `base`. It returns `series` (`[times in seconds, then one array of values per item]`, oldest first, updated in place), `latest`, `now`, `duration`, `hover` and `setHover(time)` for the hover shared across the dashboard's graphs. Options: `seriesItems: () => items` (default: the panel's items), `seriesUpdated()` (about once a second) and `seriesReset()` (when the series start over).
 
-Panels update as often as [the dashboard](../tools/dashboards.md#update-rate), once a second by default. If yours shows something that moves, such as a gamepad's sticks, add `sdk.POLLING_PERIOD_OPTION` to the `options` of its type. It then updates every 0.1 seconds, and people can change that in the panel dialog. For another default, use `{ ...sdk.POLLING_PERIOD_OPTION, default: 0.5 }`. Each open dashboard sends that many requests, so only add it where it's needed.
+Panels update as often as [the dashboard](../tools/dashboards.md#update-rate), once a second by default. If yours shows something that moves, such as a gamepad's sticks, add `sdk.POLLING_PERIOD_OPTION` to the `options` of its type. It then updates every 0.1 seconds, and people can change that in the panel dialog. For another default, use `{ ...sdk.POLLING_PERIOD_OPTION, default: 0.5 }`. The values are sent over a web socket when they change, but every open dashboard makes COSMOS check for them that often, so only add it where it's needed.
 
 ### Panels for an ontology
 
