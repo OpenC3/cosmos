@@ -582,10 +582,13 @@ module OpenC3
         else
           val_string = "\"#{value}\""
         end
+      elsif [:ARRAY, :OBJECT].include?(@data_type)
+        val_string = "'#{JSON.generate(value, allow_nan: true)}'"
       else
-        first, last = calculate_range()
-        config << "#{first} #{last} "
+        # BOOL and ANY have no range
+        config << "#{calculate_range().join(' ')} " if range
         val_string = value.to_s
+        val_string = val_string.quote_if_necessary if @data_type == :ANY
       end
       config << "#{val_string} \"#{@description.to_s.gsub("\"", "'")}\""
     end

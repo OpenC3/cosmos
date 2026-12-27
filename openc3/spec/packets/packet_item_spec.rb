@@ -18,7 +18,9 @@
 require 'spec_helper'
 require 'openc3'
 require 'openc3/packets/packet_item'
+require 'openc3/packets/packet_config'
 require 'openc3/conversions/generic_conversion'
+require 'tempfile'
 
 module OpenC3
   describe PacketItem do
@@ -229,6 +231,20 @@ module OpenC3
         pi = PacketItem.new("test", 0, 32, :STRING, :BIG_ENDIAN, nil)
         pi.default = "\xDE\xAD\xBE\xEF"
         expect(pi.to_config(:COMMAND, :BIG_ENDIAN)).to match(/PARAMETER TEST 0 32 STRING 0xDEADBEEF/)
+      end
+
+      it "writes defaults without a range which can be parsed back" do
+        { BOOL: false, ARRAY: [1, 'two words'], OBJECT: { 'a' => [1.5, nil] }, ANY: 'two words' }.each do |data_type, default|
+          pi = PacketItem.new("test", 0, 8, data_type, :BIG_ENDIAN)
+          pi.default = default
+          Tempfile.create('cmd.txt') do |file|
+            file.write("COMMAND TGT PKT BIG_ENDIAN\n  ACCESSOR JsonAccessor\n#{pi.to_config(:COMMAND, :BIG_ENDIAN)}")
+            file.close
+            config = PacketConfig.new
+            config.process_file(file.path, 'TGT')
+            expect(config.commands['TGT']['PKT'].get_item('TEST').default).to eql default
+          end
+        end
       end
 
       it "sets the default to nil" do

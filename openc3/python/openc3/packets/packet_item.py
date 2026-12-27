@@ -10,6 +10,7 @@
 # if purchased from OpenC3, Inc.
 
 import copy
+import json
 import re
 import sys
 from typing import Any
@@ -659,11 +660,15 @@ class PacketItem(StructureItem):
                 val_string = "0x" + simple_formatted(value)
             else:
                 val_string = f'"{value}"'
+        elif self.data_type in ("ARRAY", "OBJECT"):
+            val_string = f"'{json.dumps(value)}'"
         else:
             # first, last = self.calculate_range()
             # config += f"{first} {last} "
-            config += f"{self.minimum} {self.maximum} "
-            val_string = value
+            # BOOL and ANY have no range
+            if self.minimum is not None:
+                config += f"{self.minimum} {self.maximum} "
+            val_string = quote_if_necessary(str(value)) if self.data_type == "ANY" else value
         if self.description:
             description = self.description.replace('"', "'")
             config += f'{val_string} "{description}"'
