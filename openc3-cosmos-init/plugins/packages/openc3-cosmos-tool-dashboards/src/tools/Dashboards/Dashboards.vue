@@ -1088,15 +1088,15 @@ function replaceModel(newModel) {
 // Each edit below ends with history.commit(), once the model has changed
 function applyCode(newModel) {
   replaceModel(newModel)
-  history.commit()
+  history.commit('code')
 }
 function setSettings(settings) {
   model.value.settings = settings
-  history.commit()
+  history.commit('settings')
 }
 function setTitle(title) {
   model.value.title = title
-  history.commit()
+  history.commit('title')
 }
 function applyPositions(layout) {
   for (const panel of model.value.panels) {
@@ -1107,7 +1107,7 @@ function applyPositions(layout) {
 // The grid's drags, resizes and keyboard nudges
 function moveOrResize(layout) {
   applyPositions(layout)
-  history.commit()
+  history.commit('layout')
 }
 // Re-flow around `fixed` after a change
 function reflow(fixed = null) {
