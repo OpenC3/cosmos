@@ -17,6 +17,7 @@ import random
 import struct
 import threading
 from io import BytesIO
+from typing import Any
 from openc3.utilities.simulated_target import SimulatedTarget
 from openc3.packets.structure import Structure
 from openc3.packets.packet import Packet
@@ -145,7 +146,7 @@ class SimInst(SimulatedTarget):
         packet.write("CcsdsSeqFlags", "NOGROUP")
         packet.write("CcsdsLength", len(packet.buffer) - 7)
 
-        for name in ("POWER", "HANDSET", "NAV", "MOTION", "WEATHER"):
+        for name in ("POWER", "HANDSET", "NAV", "MOTION", "WEATHER", "PSU", "LAMP", "RELAY"):
             packet = self.tlm_packets[name]
             packet.write("CcsdsSeqFlags", "NOGROUP")
             packet.write("CcsdsLength", len(packet.buffer) - 7)
@@ -178,6 +179,16 @@ class SimInst(SimulatedTarget):
         self.memdump_response = None
         self.crc = Crc32()
 
+        # In volts, amps and ohms. Everything starts in another state than on INST.
+        self.supply: list[dict[str, Any]] = [
+            {"on": True, "voltage": 5.0, "current": 1.0, "max_voltage": 20.0, "max_current": 3.0, "load": 8.0},
+            {"on": True, "voltage": 3.3, "current": 0.5, "max_voltage": 8.0, "max_current": 1.0, "load": 20.0},
+        ]
+        self.lamp: dict[str, Any] = {"lit": "YES", "level": 128, "color": (16, 160, 255), "kelvin": 0}
+        self.relay_closed = True
+        # Packets to send right away because a command changed them
+        self.changed: list[str] = []
+
     def set_rates(self):
         self.set_rate("ADCS", 10)
         self.set_rate("HEALTH_STATUS", 100)
@@ -194,6 +205,9 @@ class SimInst(SimulatedTarget):
         self.set_rate("NAV", 100)
         self.set_rate("MOTION", 10)
         self.set_rate("WEATHER", 100)
+        self.set_rate("PSU", 100)
+        self.set_rate("LAMP", 100)
+        self.set_rate("RELAY", 100)
 
     def tick_period_seconds(self):
         return 0.1  # Override this method to optimize
@@ -302,6 +316,65 @@ class SimInst(SimulatedTarget):
                 # Commands arrive on a different thread than read so only hand off the
                 # values here and let read write them into the MEMDUMP packet
                 self.memdump_response = (offset, bytes(data), crc)
+            case "PSU_OUTPUT" | "PSU_VOLTAGE" | "PSU_CURRENT":
+                self.command_supply(name, packet)
+            case "LAMP_POWER" | "LAMP_LEVEL" | "LAMP_COLOR" | "LAMP_WHITE":
+                hs_packet.write("cmd_acpt_cnt", hs_packet.read("cmd_acpt_cnt") + 1)
+                self.command_lamp(name, packet)
+            case "RELAY_SET":
+                hs_packet.write("cmd_acpt_cnt", hs_packet.read("cmd_acpt_cnt") + 1)
+                self.relay_closed = packet.read("CONTACT") == "CLOSED"
+                self.changed.append("RELAY")
+            case "RELAY_TOGGLE":
+                hs_packet.write("cmd_acpt_cnt", hs_packet.read("cmd_acpt_cnt") + 1)
+                self.relay_closed = not self.relay_closed
+                self.changed.append("RELAY")
+
+    def command_supply(self, name: str, packet: Packet) -> None:
+        """Changes a channel of the power supply.
+
+        Args:
+            name: Name of the command.
+            packet: The command.
+        """
+        number = packet.read("CHANNEL")
+        # cmd_raw and cmd_no_range_check can send any number
+        if not 1 <= number <= len(self.supply):
+            return
+        channel = self.supply[number - 1]
+        if name == "PSU_OUTPUT":
+            channel["on"] = packet.read("STATE") == "ENABLED"
+        elif name == "PSU_VOLTAGE":
+            voltage = packet.read("MILLIVOLTS") / 1000
+            if voltage > channel["max_voltage"]:
+                return
+            channel["voltage"] = voltage
+        else:
+            current = packet.read("MILLIAMPS") / 1000
+            if current > channel["max_current"]:
+                return
+            channel["current"] = current
+        hs_packet = self.tlm_packets["HEALTH_STATUS"]
+        hs_packet.write("cmd_acpt_cnt", hs_packet.read("cmd_acpt_cnt") + 1)
+        self.changed.append("PSU")
+
+    def command_lamp(self, name: str, packet: Packet) -> None:
+        """Changes the lamp.
+
+        Args:
+            name: Name of the command.
+            packet: The command.
+        """
+        if name == "LAMP_POWER":
+            self.lamp["lit"] = packet.read("LIT")
+        elif name == "LAMP_LEVEL":
+            self.lamp["level"] = packet.read("LEVEL")
+        elif name == "LAMP_COLOR":
+            self.lamp["color"] = tuple(packet.read(color) for color in ("RED", "GREEN", "BLUE"))
+            self.lamp["kelvin"] = 0
+        else:
+            self.lamp["kelvin"] = packet.read("KELVIN")
+        self.changed.append("LAMP")
 
     def solar_panel_thread_method(self):
         self.solar_panel_thread_cancel = False
@@ -327,6 +400,11 @@ class SimInst(SimulatedTarget):
 
     def read(self, count_100hz, time):
         pending_packets = self.get_pending_packets(count_100hz)
+        changed, self.changed = self.changed, []
+        for name in dict.fromkeys(changed):
+            packet = self.tlm_packets[name]
+            if not any(packet is pending for pending in pending_packets):
+                pending_packets.append(packet)
 
         for packet in pending_packets:
             match packet.packet_name:
@@ -592,6 +670,37 @@ class SimInst(SimulatedTarget):
                     # Colder and wetter than INST
                     packet.write("air_temp", 8.0 + 4 * math.sin(angle))
                     packet.write("air_humidity", 71.0 - 12 * math.sin(angle))
+
+                case "PSU":
+                    packet.write("timesec", int(time - self.time_offset))
+                    packet.write("timeus", int((time % 1) * 1000000))
+                    packet.write("ccsdsseqcnt", packet.read("ccsdsseqcnt") + 1)
+                    for number, channel in enumerate(self.supply, start=1):
+                        # Above the current limit, the voltage drops until the load only takes that much
+                        current = min(channel["voltage"] / channel["load"], channel["current"]) if channel["on"] else 0
+                        voltage = current * channel["load"]
+                        packet.write(f"OUT_{number}", "ENABLED" if channel["on"] else "DISABLED")
+                        packet.write(f"VSET_{number}", round(channel["voltage"] * 1000))
+                        packet.write(f"ISET_{number}", round(channel["current"] * 1000))
+                        packet.write(f"VOUT_{number}", round(voltage * 1000))
+                        packet.write(f"IOUT_{number}", round(current * 1000))
+                        packet.write(f"POUT_{number}", round(voltage * current * 1000))
+
+                case "LAMP":
+                    packet.write("timesec", int(time - self.time_offset))
+                    packet.write("timeus", int((time % 1) * 1000000))
+                    packet.write("ccsdsseqcnt", packet.read("ccsdsseqcnt") + 1)
+                    packet.write("lit", self.lamp["lit"])
+                    packet.write("level", self.lamp["level"])
+                    for name, value in zip(("red", "green", "blue"), self.lamp["color"], strict=True):
+                        packet.write(name, value)
+                    packet.write("kelvin", self.lamp["kelvin"])
+
+                case "RELAY":
+                    packet.write("timesec", int(time - self.time_offset))
+                    packet.write("timeus", int((time % 1) * 1000000))
+                    packet.write("ccsdsseqcnt", packet.read("ccsdsseqcnt") + 1)
+                    packet.write("contact", "CLOSED" if self.relay_closed else "OPEN")
 
         # Every 10s throw an unknown packet at the server just to demo that
         if not self.quiet and count_100hz % 1000 == 900:

@@ -78,8 +78,8 @@
         :id="`${uid}-temperature`"
         class="kelvin"
         type="range"
-        min="2000"
-        max="6500"
+        :min="whites.min"
+        :max="whites.max"
         step="100"
         :value="kelvin.value.value ?? 4000"
         :disabled="!commands.canSend.value"
@@ -114,7 +114,7 @@
 <script setup>
 import { computed, useId } from 'vue'
 import { sdk } from './panelSdk'
-import { START_COLOR, fromHex, reportedColor } from './lightColor'
+import { START_COLOR, fromHex, reportedColor, whiteRange } from './lightColor'
 import { useDraft } from './useDraft'
 
 const props = defineProps({
@@ -138,16 +138,19 @@ const color = computed(() =>
 )
 // Never so dim that it looks off
 const glow = computed(() => 0.35 + (0.65 * (number('BRIGHTNESS') ?? 100)) / 100)
+const whites = computed(() =>
+  whiteRange(commands.range('SET_COLOR_TEMPERATURE', 'COLOR_TEMPERATURE')),
+)
 const summary = computed(() =>
   number('BRIGHTNESS') === null ? '' : `${Math.round(number('BRIGHTNESS'))}%`,
 )
 
 const brightness = useDraft(
   computed(() => number('BRIGHTNESS')),
-  base.target,
+  base.instanceId,
 )
-const kelvin = useDraft(reportedKelvin, base.target)
-const rgb = useDraft(color, base.target)
+const kelvin = useDraft(reportedKelvin, base.instanceId)
+const rgb = useDraft(color, base.instanceId)
 
 async function set(draft, name, params) {
   if ((await commands.send(name, params)) === 'SENT') draft.sent()

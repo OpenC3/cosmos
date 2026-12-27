@@ -13,14 +13,20 @@
 
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { chooseInstance, conformingInstances } from '@openc3/js-common/utils'
+import {
+  chooseInstance,
+  conformingInstances,
+  instanceChoices,
+  missingInstanceText,
+} from '@openc3/js-common/utils'
 import { readJson, writeJson } from './storage'
 import { routeKey } from './useDashboardFile'
 import { needsInstances, panelRoleNames } from '../panels/panelRoles'
 
 const LAST_KEY = 'dashboards__role_targets'
 
-// { 'TARGET/NAME': { ROLE: 'XBOX1' } }, the targets last chosen in this browser
+// { 'TARGET/NAME': { ROLE: 'XBOX1' } }, the targets last chosen in this browser.
+// A target can be one of its instances everywhere here, such as 'PS CH2'.
 function lastTargets() {
   const stored = readJson(LAST_KEY, {})
   return stored && typeof stored === 'object' ? stored : {}
@@ -77,9 +83,9 @@ export function useDashboardRoles({
     },
   )
 
-  // Each role with the names of the targets which can fill it, the instance
-  // chosen (or null), the name of a chosen target which can't be used, and the
-  // uids of the panels which use the role
+  // Each role with the targets which can fill it (instanceChoices), the instance
+  // chosen (or null), the name of a chosen target which can't be used and why, and
+  // the uids of the panels which use the role
   const roles = computed(() => {
     const panels = model.value.panels.map((panel) => ({
       uid: panel.uid,
@@ -96,9 +102,10 @@ export function useDashboardRoles({
       return {
         ...role,
         ...chosen,
-        targets: conforming
-          .map((instance) => instance.target_name)
-          .sort((a, b) => a.localeCompare(b)),
+        problem:
+          chosen.missing &&
+          missingInstanceText(chosen.missing, conforming, role),
+        targets: instanceChoices(conforming),
         users: panels
           .filter(({ names }) => names.includes(`$${role.name}`))
           .map(({ uid }) => uid),

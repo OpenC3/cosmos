@@ -114,3 +114,39 @@ TELEMETRY <%= target_name %> WEATHER BIG_ENDIAN "Weather station of the <%= targ
     POLY_WRITE_CONVERSION 0.0 100.0
     UNITS Percent %
     FORMAT_STRING "%0.0f"
+
+TELEMETRY <%= target_name %> PSU BIG_ENDIAN "Power supply of the <%= target_name %> target"
+  <%= render "_ccsds_tlm.txt", locals: {apid: 16} %>
+<% (1..2).each do |channel| %>
+  APPEND_ITEM OUT_<%= channel %> 8 UINT "Output of channel <%= channel %>"
+    STATE DISABLED 0
+    STATE ENABLED 1
+  APPEND_ITEM VSET_<%= channel %> 16 UINT "Voltage setting of channel <%= channel %>"
+    UNITS Millivolts mV
+  APPEND_ITEM ISET_<%= channel %> 16 UINT "Current limit of channel <%= channel %>"
+    UNITS Milliamps mA
+  APPEND_ITEM VOUT_<%= channel %> 16 UINT "Measured voltage of channel <%= channel %>"
+    UNITS Millivolts mV
+  APPEND_ITEM IOUT_<%= channel %> 16 UINT "Measured current of channel <%= channel %>"
+    UNITS Milliamps mA
+  APPEND_ITEM POUT_<%= channel %> 32 UINT "Measured power of channel <%= channel %>"
+    UNITS Milliwatts mW
+<% end %>
+
+TELEMETRY <%= target_name %> LAMP BIG_ENDIAN "Lamp of the <%= target_name %> target"
+  <%= render "_ccsds_tlm.txt", locals: {apid: 17} %>
+  APPEND_ITEM LIT 8 UINT "Whether the lamp is lit"
+    STATE NO 0
+    STATE YES 1
+  APPEND_ITEM LEVEL 8 UINT "Brightness, 255 is the brightest"
+  APPEND_ITEM RED 8 UINT "Red"
+  APPEND_ITEM GREEN 8 UINT "Green"
+  APPEND_ITEM BLUE 8 UINT "Blue"
+  APPEND_ITEM KELVIN 16 UINT "Color temperature, 0 while it shows a color"
+    UNITS Kelvin K
+
+TELEMETRY <%= target_name %> RELAY BIG_ENDIAN "Relay of the <%= target_name %> target"
+  <%= render "_ccsds_tlm.txt", locals: {apid: 18} %>
+  APPEND_ITEM CONTACT 8 UINT "Contact"
+    STATE OPEN 0
+    STATE CLOSED 1

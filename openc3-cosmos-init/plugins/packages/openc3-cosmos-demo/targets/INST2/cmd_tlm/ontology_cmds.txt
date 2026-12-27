@@ -1,0 +1,49 @@
+# Commands which target.txt maps to standard ontologies
+COMMAND <%= target_name %> PSU_OUTPUT BIG_ENDIAN "Switch an output of the power supply"
+  <%= render "_ccsds_cmd.txt", locals: {id: 18} %>
+  APPEND_PARAMETER CHANNEL 8 UINT 1 2 1 "Channel"
+  APPEND_PARAMETER STATE 8 UINT 0 1 0 "Output"
+    STATE DISABLED 0
+    STATE ENABLED 1
+
+COMMAND <%= target_name %> PSU_VOLTAGE BIG_ENDIAN "Set the voltage of a power supply channel. Channel 2 ignores more than 8 V."
+  <%= render "_ccsds_cmd.txt", locals: {id: 19} %>
+  APPEND_PARAMETER CHANNEL 8 UINT 1 2 1 "Channel"
+  APPEND_PARAMETER MILLIVOLTS 16 UINT 0 20000 0 "Voltage"
+    UNITS Millivolts mV
+
+COMMAND <%= target_name %> PSU_CURRENT BIG_ENDIAN "Set the current limit of a power supply channel. Channel 2 ignores more than 1 A."
+  <%= render "_ccsds_cmd.txt", locals: {id: 20} %>
+  APPEND_PARAMETER CHANNEL 8 UINT 1 2 1 "Channel"
+  APPEND_PARAMETER MILLIAMPS 16 UINT 0 3000 0 "Current limit"
+    UNITS Milliamps mA
+
+COMMAND <%= target_name %> LAMP_POWER BIG_ENDIAN "Switch the lamp"
+  <%= render "_ccsds_cmd.txt", locals: {id: 21} %>
+  APPEND_PARAMETER LIT 8 UINT 0 1 0 "Whether the lamp is lit"
+    STATE NO 0
+    STATE YES 1
+
+COMMAND <%= target_name %> LAMP_LEVEL BIG_ENDIAN "Set the brightness of the lamp"
+  <%= render "_ccsds_cmd.txt", locals: {id: 22} %>
+  APPEND_PARAMETER LEVEL 8 UINT 0 255 255 "Brightness"
+
+COMMAND <%= target_name %> LAMP_COLOR BIG_ENDIAN "Set the color of the lamp"
+  <%= render "_ccsds_cmd.txt", locals: {id: 23} %>
+  APPEND_PARAMETER RED 8 UINT 0 255 255 "Red"
+  APPEND_PARAMETER GREEN 8 UINT 0 255 255 "Green"
+  APPEND_PARAMETER BLUE 8 UINT 0 255 255 "Blue"
+
+COMMAND <%= target_name %> LAMP_WHITE BIG_ENDIAN "Set the lamp to white"
+  <%= render "_ccsds_cmd.txt", locals: {id: 24} %>
+  APPEND_PARAMETER KELVIN 16 UINT 2200 9000 4000 "Color temperature"
+    UNITS Kelvin K
+
+COMMAND <%= target_name %> RELAY_SET BIG_ENDIAN "Open or close the relay"
+  <%= render "_ccsds_cmd.txt", locals: {id: 25} %>
+  APPEND_PARAMETER CONTACT 8 UINT 0 1 0 "Contact"
+    STATE OPEN 0
+    STATE CLOSED 1
+
+COMMAND <%= target_name %> RELAY_TOGGLE BIG_ENDIAN "Open the relay if it's closed, and close it if it's open"
+  <%= render "_ccsds_cmd.txt", locals: {id: 26} %>

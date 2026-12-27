@@ -94,6 +94,19 @@
         </component>
       </div>
     </section>
+    <section
+      v-if="forms.length"
+      class="commands px-4 pt-3"
+      data-test="ontology-commands"
+    >
+      <ontology-command-form
+        v-for="command in forms"
+        :key="`${base.instanceId.value} ${command.name}`"
+        :command="command"
+        :commands="commands"
+      />
+      <command-status class="w-100" :commands="commands" />
+    </section>
   </div>
 </template>
 
@@ -101,20 +114,31 @@
 import { computed } from 'vue'
 import { panelProps } from './panelBase'
 import { useOntologyPanel } from './ontologyPanel'
-import { ontologySections, rangeFill } from './ontologyPanels'
+import { useOntologyCommands } from './ontologyCommands'
+import {
+  ontologyCommandForms,
+  ontologySections,
+  rangeFill,
+} from './ontologyPanels'
 import { PANEL_TYPES } from './registry'
+import OntologyCommandForm from './OntologyCommandForm.vue'
+import CommandStatus from '../components/CommandStatus.vue'
 import StatusSymbol from '../components/StatusSymbol.vue'
 
 // Draws any ontology from its definition, for the ones without a panel of their
-// own: a bar for an item with a range, a lamp for one which is on or off, and
-// the value for the rest.
+// own: a bar for an item with a range, a lamp for one which is on or off, the
+// value for the rest, and a button for each command.
 const props = defineProps(panelProps)
-const { item, has, showDetails, openDetails } = useOntologyPanel(props)
+const base = useOntologyPanel(props)
+const { item, has, showDetails, openDetails } = base
+const commands = useOntologyCommands(props, base)
 
 const tag = computed(() => (openDetails ? 'button' : 'div'))
 const buttonType = computed(() => (openDetails ? 'button' : undefined))
-const layout = computed(() =>
-  ontologySections(PANEL_TYPES[props.panel.type].definition, has),
+const definition = computed(() => PANEL_TYPES[props.panel.type].definition)
+const layout = computed(() => ontologySections(definition.value, has))
+const forms = computed(() =>
+  ontologyCommandForms(definition.value, props.panel.instance),
 )
 const sections = computed(() =>
   layout.value.map(({ name, rows, indicators }) => ({
@@ -149,6 +173,12 @@ const sections = computed(() =>
 }
 .units {
   width: 36px;
+}
+.commands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .bar {
   position: relative;

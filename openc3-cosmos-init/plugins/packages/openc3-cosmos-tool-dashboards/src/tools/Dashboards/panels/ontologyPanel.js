@@ -12,6 +12,7 @@
 */
 
 import { computed } from 'vue'
+import { instanceId } from '@openc3/js-common/utils'
 import { useTlmPanel } from './tlmPanel'
 import { baseKey } from '../composables/tlmPoller'
 
@@ -30,6 +31,9 @@ export function own(object, key) {
 // Takes useTlmPanel's options and returns what it does, plus:
 //
 //   target  name of the target shown
+//   instanceId  the target with the name of its instance, such as 'PS CH2'. Clear
+//           what someone entered when this changes, or it's sent to another
+//           channel.
 //   item    (packet, item) => its entry in itemStates, or null if the target
 //           doesn't have it
 //   has     (packet, item) => whether the target has the item. With just a name,
@@ -38,6 +42,7 @@ export function useOntologyPanel(props, options = {}) {
   const base = useTlmPanel(props, options)
 
   const target = computed(() => props.panel.instance.target_name)
+  const id = computed(() => instanceId(props.panel.instance))
   const statesByItem = computed(
     () =>
       new Map(
@@ -62,5 +67,5 @@ export function useOntologyPanel(props, options = {}) {
     return !!(own(telemetry, name) || own(commands, name))
   }
 
-  return { ...base, target, item, has }
+  return { ...base, target, instanceId: id, item, has }
 }

@@ -14,6 +14,7 @@
 import { toRaw } from 'vue'
 import {
   RoleError,
+  instanceId,
   isRole,
   resolveInstance,
   resolvePacketName,
@@ -93,7 +94,11 @@ function resolveItem(item, roles) {
     item.packetName,
     roles,
   )
-  return { ...item, targetName, packetName }
+  const instance =
+    isRole(item.targetName) &&
+    roles[roleName(item.targetName)].instance.instance
+  // Named for its label
+  return { ...item, targetName, packetName, ...(instance && { instance }) }
 }
 
 // SETTING values <Target> <Packet> <Item>
@@ -109,25 +114,28 @@ function resolveItemSettings(panel, roles) {
   return settings
 }
 
-// { TARGET: { ontologies, items: ['PACKET__ITEM', ...] } } for targets the
-// panel only names by role: which part of the target the panel is about. A
-// target which is also named directly is left out, as all of it is shown.
+// { TARGET: { parts, items: ['PACKET__ITEM', ...] } } for targets the panel only
+// names by role: which part of the target the panel is about, such as
+// ['CH2 POWER_SUPPLY']. A target which is also named directly is left out, as all
+// of it is shown.
 function roleTargets(targets, roles) {
   const result = {}
   for (const name of targets.filter(isRole)) {
     const target = resolveTargetName(name, roles)
     if (targets.includes(target)) continue
-    const { ontologies = [], items = [] } = result[target] ?? {}
+    const { parts = [], items = [] } = result[target] ?? {}
+    const { ontology, instance } = roles[roleName(name)]
+    const part = [instance.instance, ontology].filter(Boolean).join(' ')
     const native = roleNativeItems(name, roles).map((item) => item.join('__'))
     result[target] = {
-      ontologies: [...new Set([...ontologies, roles[roleName(name)].ontology])],
+      parts: [...new Set([...parts, part])],
       items: [...new Set([...items, ...native])],
     }
   }
   return result
 }
 
-// The items a target has of an ontology, as if the panel had an ITEM line for
+// The items an instance has of its ontology, as if the panel had an ITEM line for
 // each. Panels for an ontology then poll, show limits and scroll out of view the
 // same way as the ones with items.
 function instanceItems({ target_name, telemetry }) {

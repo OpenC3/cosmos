@@ -19,6 +19,7 @@ import {
   kelvinToRgb,
   reportedColor,
   toHex,
+  whiteRange,
 } from '../src/lightColor.js'
 
 test('converts colors both ways', () => {
@@ -47,4 +48,19 @@ test('shows the color temperature unless the light shows a color', () => {
   assert.equal(reportedColor([255, 0, 0], null), '#ff0000')
   assert.notEqual(reportedColor([255, 0, 0], 2700), '#ff0000')
   assert.equal(reportedColor([255, null, 0], null), null)
+})
+
+test('offers the whites the light has', () => {
+  const usual = { min: 2000, max: 6500 }
+  const govee = { min: 2000, max: 9000 }
+  assert.deepEqual(whiteRange(govee), govee)
+  assert.deepEqual(whiteRange(null), usual)
+  assert.deepEqual(whiteRange({ min: 0, max: 65535 }), usual)
+  assert.deepEqual(whiteRange({ min: 2700, max: 65535 }), {
+    min: 2700,
+    max: 6500,
+  })
+  // Unusual, but it's what the light has
+  const cold = { min: 7000, max: 65535 }
+  assert.deepEqual(whiteRange(cold), cold)
 })

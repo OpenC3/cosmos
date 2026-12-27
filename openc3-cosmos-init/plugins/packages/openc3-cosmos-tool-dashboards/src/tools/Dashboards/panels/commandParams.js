@@ -11,6 +11,8 @@
 # if purchased from OpenC3, Inc.
 */
 
+import { convertToValue, removeQuotes } from '@openc3/vue-common/util'
+
 // Same list as CommandEditor in vue-common: items every packet has that
 // aren't real command parameters
 const RESERVED = new Set([
@@ -87,4 +89,45 @@ export function unsetRequired(params, values, names = null) {
         [undefined, null, ''].includes(values[param.name]),
     )
     .map((param) => param.name)
+}
+
+// What the fields of `params` start with: `presets` by name, else the defaults
+export function startValues(params, presets = {}) {
+  return Object.fromEntries(
+    params.map((param) => [
+      param.name,
+      presets[param.name] ?? startValue(param),
+    ]),
+  )
+}
+
+function startValue({ required, states, default: value }) {
+  if (required || value === undefined || value === null) return ''
+  if (!states) return String(value)
+  return Object.keys(states).find((name) => states[name].value === value) || ''
+}
+
+// The parameters to send for what is in the fields. Throws if a required one is
+// empty. The rest are left out, so the server uses their defaults.
+export function sentValues(params, values) {
+  const result = {}
+  for (const param of params) {
+    const value = values[param.name]
+    if (value === '' || value === undefined) {
+      if (param.required) throw new Error(`${param.name} is required`)
+      continue
+    }
+    if (param.states) {
+      // The name of the state
+      result[param.name] = value
+    } else if (param.type === 'STRING' || param.type === 'BLOCK') {
+      result[param.name] = removeQuotes(String(value))
+    } else {
+      result[param.name] = convertToValue({
+        val: String(value),
+        type: param.type,
+      })
+    }
+  }
+  return result
 }

@@ -546,10 +546,9 @@ function problemText(panel) {
   if (!role) return shown.value[panel.uid].problem.message
   const needed = `${role.ontology} ${role.version}`
   if (role.missing) {
-    const missing = `${role.missing} isn't installed or doesn't implement ${needed}.`
     return changeableRoles(panel).includes(role)
-      ? missing
-      : `${missing} Edit the dashboard to choose another target.`
+      ? `${role.problem}.`
+      : `${role.problem}. Edit the dashboard to choose another target.`
   }
   return role.targets.length
     ? `This panel shows any target with ${needed}.`

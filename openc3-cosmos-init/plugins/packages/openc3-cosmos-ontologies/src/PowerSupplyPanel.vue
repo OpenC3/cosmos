@@ -38,7 +38,16 @@
     </div>
     <div class="settings">
       <form
-        v-for="{ name, label, parameter, draft, state, problem } in settings"
+        v-for="{
+          name,
+          label,
+          parameter,
+          draft,
+          state,
+          range,
+          empty,
+          problem,
+        } in settings"
         :key="name"
         class="setting"
         @submit.prevent
@@ -50,7 +59,8 @@
           inputmode="decimal"
           autocomplete="off"
           :value="draft.value.value"
-          :aria-invalid="problem"
+          :title="range"
+          :aria-invalid="empty || !!problem"
           :disabled="!commands.canSend.value"
           :data-test="`supply-${name}-input`"
           @input="draft.edit($event.target.value)"
@@ -63,7 +73,7 @@
           :name="name"
           :params="{ [parameter]: Number(draft.value.value) }"
           label="Set"
-          :unavailable="!draft.changed.value || problem"
+          :unavailable="!draft.changed.value || empty || !!problem"
           @sent="draft.sent()"
         />
       </form>
@@ -72,7 +82,15 @@
       <command-button :commands="commands" name="ON" label="On" />
       <command-button :commands="commands" name="OFF" label="Off" />
     </div>
-    <command-status class="status" :commands="commands" />
+    <div
+      v-if="problems.length"
+      class="status problem"
+      aria-live="polite"
+      data-test="supply-problem"
+    >
+      {{ problems.join(', ') }}
+    </div>
+    <command-status v-else class="status" :commands="commands" />
   </div>
 </template>
 
@@ -113,18 +131,30 @@ const SETTINGS = [
       const { number, text } = base.item('STATUS', setting.name)
       return number === null ? null : text
     }),
-    base.target,
+    base.instanceId,
   ),
 }))
 const settings = computed(() =>
   SETTINGS.map((setting) => {
-    const text = String(setting.draft.value.value ?? '').trim()
+    const { name, parameter, draft } = setting
+    const text = String(draft.value.value ?? '').trim()
+    const range = commands.range(name, parameter)
     return {
       ...setting,
-      state: base.item('STATUS', setting.name),
-      problem: text === '' || !Number.isFinite(Number(text)),
+      state: base.item('STATUS', name),
+      range: range ? `${range.min} to ${range.max}` : undefined,
+      empty: text === '',
+      problem:
+        draft.changed.value && text !== ''
+          ? commands.problem(name, parameter, Number(text))
+          : null,
     }
   }),
+)
+const problems = computed(() =>
+  settings.value
+    .filter(({ problem }) => problem)
+    .map(({ label, problem }) => `${label} ${problem}`),
 )
 </script>
 
@@ -239,6 +269,10 @@ const settings = computed(() =>
   min-height: 16px;
   line-height: 16px;
   text-align: center;
+}
+.problem {
+  color: rgb(var(--v-theme-error));
+  font-size: 12px;
 }
 /* Leaves the labels to screen readers */
 @container (max-width: 220px) {

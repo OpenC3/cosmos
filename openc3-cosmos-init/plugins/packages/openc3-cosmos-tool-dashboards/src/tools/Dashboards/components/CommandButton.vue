@@ -23,8 +23,10 @@
   >
     {{ label }}
   </v-btn>
+  <!-- The key ends a hold when the panel shows another target -->
   <hold-button
     v-else
+    :key="commands.instanceId.value"
     slim
     :disabled="disabled"
     title="Hold to send"

@@ -47,3 +47,12 @@ export function reportedColor(color, colorTemperature) {
   if (colorTemperature) return toHex(kelvinToRgb(colorTemperature))
   return color.includes(null) ? null : toHex(color)
 }
+
+// The ends of the slider for white, in K. `range` is what the light accepts, or null.
+// An end which no lamp has, like the 0 to 65535 of a parameter without real limits,
+// would leave the useful part in a corner of the slider.
+export function whiteRange(range) {
+  const min = range?.min >= 1000 ? range.min : 2000
+  const max = range?.max <= 20000 ? range.max : 6500
+  return min < max ? { min, max } : { min: range.min, max: range.max }
+}

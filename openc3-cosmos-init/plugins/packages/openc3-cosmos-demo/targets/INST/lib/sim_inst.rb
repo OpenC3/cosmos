@@ -133,7 +133,7 @@ module OpenC3
       packet.CcsdsSeqFlags = 'NOGROUP'
       packet.CcsdsLength = packet.buffer.length - 7
 
-      ['POWER', 'HANDSET', 'NAV', 'MOTION', 'WEATHER'].each do |name|
+      ['POWER', 'HANDSET', 'NAV', 'MOTION', 'WEATHER', 'PSU', 'LAMP', 'RELAY'].each do |name|
         packet = @tlm_packets[name]
         packet.enable_method_missing
         packet.CcsdsSeqFlags = 'NOGROUP'
@@ -168,6 +168,16 @@ module OpenC3
       @variable_arrays_updated = false
       @memdump_response = nil
       @crc = Crc32.new
+
+      # In volts, amps and ohms. Channel 2 is off to start with.
+      @supply = [
+        { on: true, voltage: 12.0, current: 2.0, max_voltage: 20.0, max_current: 3.0, load: 8.0 },
+        { on: false, voltage: 5.0, current: 0.5, max_voltage: 8.0, max_current: 1.0, load: 20.0 },
+      ]
+      @lamp = { lit: 'YES', level: 204, color: [255, 180, 107], kelvin: 2700 }
+      @relay_closed = false
+      # Packets to send right away because a command changed them
+      @changed = []
     end
 
     def set_rates
@@ -187,6 +197,9 @@ module OpenC3
       set_rate('NAV', 100)
       set_rate('MOTION', 10)
       set_rate('WEATHER', 100)
+      set_rate('PSU', 100)
+      set_rate('LAMP', 100)
+      set_rate('RELAY', 100)
     end
 
     def tick_period_seconds
@@ -312,7 +325,55 @@ module OpenC3
         # Commands arrive on a different thread than read so only hand off the
         # values here and let read write them into the MEMDUMP packet
         @memdump_response = [offset, data, crc]
+      when 'PSU_OUTPUT', 'PSU_VOLTAGE', 'PSU_CURRENT'
+        command_supply(name, packet)
+      when 'LAMP_POWER', 'LAMP_LEVEL', 'LAMP_COLOR', 'LAMP_WHITE'
+        hs_packet.cmd_acpt_cnt += 1
+        command_lamp(name, packet)
+      when 'RELAY_SET', 'RELAY_TOGGLE'
+        hs_packet.cmd_acpt_cnt += 1
+        @relay_closed = name == 'RELAY_TOGGLE' ? !@relay_closed : packet.read('CONTACT') == 'CLOSED'
+        @changed << 'RELAY'
       end
+    end
+
+    def command_supply(name, packet)
+      number = packet.read('CHANNEL')
+      # cmd_raw and cmd_no_range_check can send any number
+      return unless number.between?(1, @supply.length)
+
+      channel = @supply[number - 1]
+      case name
+      when 'PSU_OUTPUT'
+        channel[:on] = packet.read('STATE') == 'ENABLED'
+      when 'PSU_VOLTAGE'
+        voltage = packet.read('MILLIVOLTS') / 1000.0
+        return if voltage > channel[:max_voltage]
+
+        channel[:voltage] = voltage
+      else
+        current = packet.read('MILLIAMPS') / 1000.0
+        return if current > channel[:max_current]
+
+        channel[:current] = current
+      end
+      @tlm_packets['HEALTH_STATUS'].cmd_acpt_cnt += 1
+      @changed << 'PSU'
+    end
+
+    def command_lamp(name, packet)
+      case name
+      when 'LAMP_POWER'
+        @lamp[:lit] = packet.read('LIT')
+      when 'LAMP_LEVEL'
+        @lamp[:level] = packet.read('LEVEL')
+      when 'LAMP_COLOR'
+        @lamp[:color] = %w(RED GREEN BLUE).map { |color| packet.read(color) }
+        @lamp[:kelvin] = 0
+      else
+        @lamp[:kelvin] = packet.read('KELVIN')
+      end
+      @changed << 'LAMP'
     end
 
     def graceful_kill
@@ -321,6 +382,8 @@ module OpenC3
 
     def read(count_100hz, time)
       pending_packets = get_pending_packets(count_100hz)
+      changed, @changed = @changed, []
+      pending_packets |= changed.map { |name| @tlm_packets[name] }
 
       pending_packets.each do |packet|
         case packet.packet_name
@@ -571,6 +634,37 @@ module OpenC3
           angle = count_100hz / 100.0 / 60
           packet.air_temp = 21.0 + (4 * Math.sin(angle))
           packet.air_humidity = 48.0 - (12 * Math.sin(angle))
+
+        when 'PSU'
+          packet.timesec = time.tv_sec - @time_offset
+          packet.timeus = time.tv_usec
+          packet.ccsdsseqcnt += 1
+          @supply.each.with_index(1) do |channel, number|
+            # Above the current limit, the voltage drops until the load only takes that much
+            current = channel[:on] ? [channel[:voltage] / channel[:load], channel[:current]].min : 0.0
+            voltage = current * channel[:load]
+            packet.write("OUT_#{number}", channel[:on] ? 'ENABLED' : 'DISABLED')
+            packet.write("VSET_#{number}", (channel[:voltage] * 1000).round)
+            packet.write("ISET_#{number}", (channel[:current] * 1000).round)
+            packet.write("VOUT_#{number}", (voltage * 1000).round)
+            packet.write("IOUT_#{number}", (current * 1000).round)
+            packet.write("POUT_#{number}", (voltage * current * 1000).round)
+          end
+
+        when 'LAMP'
+          packet.timesec = time.tv_sec - @time_offset
+          packet.timeus = time.tv_usec
+          packet.ccsdsseqcnt += 1
+          packet.lit = @lamp[:lit]
+          packet.level = @lamp[:level]
+          packet.red, packet.green, packet.blue = @lamp[:color]
+          packet.kelvin = @lamp[:kelvin]
+
+        when 'RELAY'
+          packet.timesec = time.tv_sec - @time_offset
+          packet.timeus = time.tv_usec
+          packet.ccsdsseqcnt += 1
+          packet.contact = @relay_closed ? 'CLOSED' : 'OPEN'
         end
       end
 

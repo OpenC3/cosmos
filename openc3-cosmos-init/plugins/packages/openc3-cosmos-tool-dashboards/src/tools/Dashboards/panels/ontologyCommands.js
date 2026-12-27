@@ -13,6 +13,7 @@
 
 import { computed, inject } from 'vue'
 import { OpenC3Api } from '@openc3/js-common/services'
+import { instanceId } from '@openc3/js-common/utils'
 import { createCommandSender } from './commandSender'
 import { option } from './options'
 import { own } from './ontologyPanel'
@@ -27,6 +28,10 @@ import { own } from './ontologyPanel'
 // The CommandButton and CommandStatus components take what it returns:
 //
 //   has      (command) => whether the target has the command
+//   range    (command, parameter) => { min, max } the target accepts for a number, or
+//            null. It can be different for each target, and each of its instances.
+//   problem  (command, parameter, value) => why that number can't be sent, such as
+//            'must be 0 to 20.4', or null
 //   canSend  false while the dashboard is edited or played back
 //   confirm  'HOLD' or 'CLICK', for types with the CONFIRM option
 //   send     (command, params) => as createCommandSender's, and asks before
@@ -54,7 +59,15 @@ export function createOntologyCommands({ panel, base, api, ask }) {
     () => !base.isEditing.value && !base.isPlayback.value,
   )
   const confirm = computed(() => option(panel(), 'CONFIRM') ?? 'CLICK')
+  const id = computed(() => instanceId(panel().instance))
   const command = (name) => own(panel().instance.commands, name)
+  function range(name, parameter) {
+    const { minimum: min, maximum: max } =
+      own(command(name)?.parameters, parameter) ?? {}
+    return typeof min === 'number' && typeof max === 'number'
+      ? { min, max }
+      : null
+  }
 
   async function send(name, params = {}) {
     if (!canSend.value) return 'ERROR'
@@ -63,7 +76,7 @@ export function createOntologyCommands({ panel, base, api, ask }) {
     const targetName = panel().instance.target_name
     const commandName = command(name)?.packet_name
     if (!commandName) {
-      sender.status.value = `Error: ${targetName} has no ${name} command`
+      sender.status.value = `Error: ${id.value} has no ${name} command`
       return 'ERROR'
     }
     const result = await sender.send(targetName, commandName, params)
@@ -89,9 +102,23 @@ export function createOntologyCommands({ panel, base, api, ask }) {
     canSend,
     confirm,
     has: (name) => !!command(name),
+    range,
+    problem: (name, parameter, value) =>
+      rangeProblem(range(name, parameter), value),
     releasedEarly: (label) => {
       sender.status.value = `Released early, ${label} not sent`
     },
     isPlayback: base.isPlayback,
+    instanceId: id,
   }
+}
+
+function rangeProblem(range, value) {
+  if (!Number.isFinite(value)) return 'must be a number'
+  if (!range || (value >= range.min && value <= range.max)) return null
+  // 20.4 for the 32 bit float 20.399999618530273
+  const [min, max] = [range.min, range.max].map((limit) =>
+    Number(limit.toPrecision(7)),
+  )
+  return `must be ${min} to ${max}`
 }

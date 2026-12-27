@@ -16,4 +16,9 @@
 export const FormatValueBase = { methods: {} }
 export const TimeFilters = { methods: {} }
 export const CmdUtilities = { methods: {} }
+// Not stubs: these need nothing else
+export {
+  convertToValue,
+  removeQuotes,
+} from '../../../openc3-vue-common/src/util/cmdUtilities.js'
 export default {}

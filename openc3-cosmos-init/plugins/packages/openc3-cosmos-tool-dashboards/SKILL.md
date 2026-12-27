@@ -44,12 +44,12 @@ END
 | --- | --- | --- |
 | `DASHBOARD` | first | `DASHBOARD "<Title>"` |
 | `COLUMNS` | before the first `PANEL` | `COLUMNS <12\|24>`, the grid's width (default 12) |
-| `ROLE` | before the first `PANEL` | `ROLE <Name> <Ontology> <Version> [<Target>]`, see [Roles](#roles) |
+| `ROLE` | before the first `PANEL` | `ROLE <Name> <Ontology> <Version> [<Target> [<Instance>]]`, see [Roles](#roles) |
 | `SETTING` (dashboard) | before the first `PANEL` | `ICON <mdi-icon>`, `COLOR "<#rrggbb>"`, `POLLING_PERIOD <seconds>` (default 1) |
 | `PANEL` | | `PANEL <Type> <Column> <Row> <Width> <Height> ["Title"]` |
 | `ITEM` | in a panel | `ITEM <Target> <Packet> <Item> [RAW\|CONVERTED\|FORMATTED\|WITH_UNITS]` |
 | `ITEM_SETTING` | after an `ITEM` | `ITEM_SETTING <Name> <Values...>`, applies to the `ITEM` above it |
-| `TARGET` | LIMITS panels, panels for an ontology | `TARGET <Target>` |
+| `TARGET` | LIMITS panels, panels for an ontology | `TARGET <Target>`, or for an ontology `TARGET <Target> [<Instance>]` |
 | `COMMAND` | COMMAND panels | `COMMAND <Target> <Command>` |
 | `PARAMETER` | COMMAND panels | `PARAMETER <Parameter> <Value>` |
 | `SCRIPT` | COMMAND panels | `SCRIPT <TARGET/procedures/file.rb>` |
@@ -91,6 +91,10 @@ END
   1.x; before 1.0 the minor version must match.
 - Without `<Target>`, the user chooses one when viewing. Give one only when the
   dashboard is for that target.
+- A target can implement an ontology several times, e.g. once per channel of a
+  power supply. Then add the instance after the target: `ROLE BUS POWER_SUPPLY
+  0.1 PS CH2`. `get_ontology_instances` has it as `instance`. The target alone
+  doesn't work, even if it only has one.
 - Roles work in `ITEM`, in `TARGET` of LIMITS panels (which then list only the
   items mapped to the ontology) and in settings that name an item, such as
   `THRESHOLDS`. `SCREEN $PAD <Screen>` shows the chosen target's own screen
@@ -205,9 +209,10 @@ Any number of `ITEM`s. Each row shows a status symbol, the name, a limits bar
   row: 4 items → 4, 7 items → 6, 10 items → 8. Taller lists scroll.
 
 ### BATTERY, IMU and other ontologies: one target
-Panels for targets that implement an ontology, with one `TARGET` (a target or
-a role) and no items. Other installed ontologies have a panel named after them
-that lists their items.
+Panels for targets that implement an ontology, with one `TARGET` (a target,
+a target and an instance such as `PS CH2`, or a role) and no items. Other
+installed ontologies have a panel named after them that lists their items and
+has a button for each command.
 
 | Panel | Shows | Default size | Smallest |
 | --- | --- | --- | --- |
@@ -216,9 +221,11 @@ that lists their items.
 | `GAMEPAD` | Sticks, triggers, buttons, 10 times a second | 5×7 | 2×4 |
 | `HUMIDITY_SENSOR`, `TEMPERATURE_SENSOR` | Value and trend. `SETTING GRAPH FALSE` leaves out the trend | 3×4 | 1×2 |
 | `IMU` | Rotation, acceleration, magnetic field, 10 times a second | 5×7 | 2×5 |
+| `LIGHT` | On, off, brightness, color | 4×6 | 2×5 |
+| `POWER_SUPPLY` | Output, measurements, voltage and current settings of one channel | 5×6 | 2×5 |
+| `SWITCH` | State, on, off, toggle | 3×4 | 2×3 |
 
-`SWITCH`, `LIGHT`, `POWER_SUPPLY` and `MOBILE_BASE` panels exist too, but don't
-use them yet: they don't use the range of the target's own commands.
+There is a `MOBILE_BASE` panel too, but don't use it yet: it can't drive.
 
 - Prefer these over separate STAT and VALUES panels when the target implements
   the ontology. `get_ontology_instances` lists what each target implements.

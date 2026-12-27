@@ -80,6 +80,7 @@ import OntologyConfig from './config/OntologyConfig.vue'
 import CommandConfig from './config/CommandConfig.vue'
 import ScreenConfig from './config/ScreenConfig.vue'
 import TextConfig from './config/TextConfig.vue'
+import { instanceId } from '@openc3/js-common/utils'
 import { MAX_PERIOD, MIN_PERIOD } from '../composables/tlmPoller'
 import { option, optionProblem } from './options'
 import { saveScreen } from './screens'
@@ -379,9 +380,9 @@ export const PANEL_TYPES = {
       panel.targets
         .map((target) =>
           // Only the items of these ontologies (panelRoles.js)
-          [target, ...(panel.roleTargets?.[target]?.ontologies ?? [])].join(
-            ' ',
-          ),
+          [target, panel.roleTargets?.[target]?.parts.join(' + ')]
+            .filter(Boolean)
+            .join(' '),
         )
         .join(', ') || 'All targets',
     defaults: { w: 4, h: 6 },
@@ -519,7 +520,8 @@ export const CONTENT_EDITORS = {
 const ONTOLOGY_PANEL = {
   category: 'Ontologies',
   title: (panel) => PANEL_TYPES[panel.type].label,
-  subtitle: (panel) => panel.targets.join(' '),
+  subtitle: (panel) =>
+    panel.instance ? instanceId(panel.instance) : panel.targets.join(' '),
   keywords: ['TARGET', 'SETTING'],
   maxItems: 0,
   maxTargets: 1,

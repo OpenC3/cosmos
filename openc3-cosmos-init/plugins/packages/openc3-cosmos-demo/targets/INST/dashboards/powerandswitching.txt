@@ -1,0 +1,29 @@
+DASHBOARD "<%= target_name %> Power and Switching"
+  # Works with any target which implements these. Edit the dashboard to choose others.
+  ROLE BUS POWER_SUPPLY 0.1 <%= target_name %> CH1
+  ROLE PAYLOAD POWER_SUPPLY 0.1 <%= target_name %> CH2
+  ROLE LAMP LIGHT 0.1 <%= target_name %>
+  ROLE RELAY SWITCH 0.1 <%= target_name %>
+  SETTING ICON mdi-power-plug-outline
+  SETTING COLOR "#ffb302"
+
+PANEL POWER_SUPPLY 0 0 5 6 "Main bus"
+  TARGET $BUS
+END
+
+PANEL POWER_SUPPLY 5 0 5 6 "Payload"
+  TARGET $PAYLOAD
+END
+
+PANEL SWITCH 10 0 2 6 "Relay"
+  TARGET $RELAY
+END
+
+PANEL LIGHT 0 6 4 6 "Lamp"
+  TARGET $LAMP
+END
+
+PANEL GRAPH 4 6 8 6 "Measured voltage"
+  ITEM $BUS STATUS MEAS_VOLTAGE
+  ITEM $PAYLOAD STATUS MEAS_VOLTAGE
+END
