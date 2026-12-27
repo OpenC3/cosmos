@@ -273,6 +273,20 @@ describe('panels made from a definition', () => {
     expect(PANEL_TYPES.BUZZER.hidden).toBe(false)
   })
 
+  it("hide a plugin's own panel while no target can implement its ontology", () => {
+    registerPanelType('LAMP', { component, ontology: 'LAMP 1' })
+    registerPanelType('PAD', { component, ontology: 'GAMEPAD 1' })
+    registerPanelType('GONE', { component, ontology: 'GONE 1' })
+    registerOntologyPanels({
+      LAMP: definition('LAMP', { commands: { ON: { optional: false } } }),
+      GAMEPAD: definition('GAMEPAD', { commands: { ON: { optional: true } } }),
+    })
+    expect(PANEL_TYPES.LAMP.hidden).toBe(true)
+    expect(PANEL_TYPES.LAMP.component).toBe(component)
+    expect(PANEL_TYPES.PAD.hidden).toBeFalsy()
+    expect(PANEL_TYPES.GONE.hidden).toBeFalsy()
+  })
+
   it('show what the target has', () => {
     const items = ['LEFT_X', 'SPEED', 'HOME', 'MODE']
     const has = (packet, name) =>

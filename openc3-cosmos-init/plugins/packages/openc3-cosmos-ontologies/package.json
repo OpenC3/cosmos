@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "lint": "eslint src",
-    "build": "vite build -c vite-BatteryPanel.config.js && vite build -c vite-GamepadPanel.config.js"
+    "build": "node build.js",
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "@openc3/js-common": "workspace:*"

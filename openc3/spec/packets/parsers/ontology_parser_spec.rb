@@ -199,6 +199,7 @@ module OpenC3
         expect(names).to include('BATTERY', 'GAMEPAD')
         lines = File.readlines(File.join(path, 'plugin.txt'), chomp: true)
         expect(lines.grep(/^ONTOLOGY /)).to match_array(names.map { |name| "ONTOLOGY #{name}" })
+        expect(lines.grep(/^PANEL /)).to match_array(names.map { |name| "PANEL #{name}" })
       end
 
       it "requires a level from every BATTERY" do

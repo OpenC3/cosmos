@@ -44,11 +44,6 @@ import { panelRoleNames } from './panels/panelRoles'
 
 export const VALUE_TYPES = ['RAW', 'CONVERTED', 'FORMATTED', 'WITH_UNITS']
 
-// First line of every saved dashboard. Comments aren't kept by the parser, so
-// writing it on every save keeps exactly one copy at the top.
-const BETA_NOTICE =
-  '# Dashboards is a beta feature: this file format can change in any release'
-
 const USAGE = {
   DASHBOARD: 'DASHBOARD <Title>',
   COLUMNS: `COLUMNS <${COLUMN_CHOICES.join(' or ')}>`,
@@ -545,7 +540,6 @@ function panelLines(panel) {
 
 export function serializeDashboard(model) {
   const lines = [
-    BETA_NOTICE,
     `DASHBOARD ${quote(model.title || 'Dashboard', true)}`,
     // The default isn't written
     ...(model.columns && model.columns !== GRID_COLUMNS

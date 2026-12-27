@@ -11,7 +11,6 @@
 # if purchased from OpenC3, Inc.
 */
 
-import { defineConfig } from 'vite'
 import VitePluginStyleInject from 'vite-plugin-style-inject'
 import vue from '@vitejs/plugin-vue'
 import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'
@@ -19,10 +18,10 @@ import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'
 const DEFAULT_EXTENSIONS = ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json']
 
 // The build config for one of the panels: src/<name>.js builds to
-// tools/panels/<type>/<type>.js, which PANEL <type> in plugin.txt installs.
-// Each vite-<name>.config.js calls this.
+// tools/panels/<type>/<type>.js, which PANEL <type> in plugin.txt installs
 export function panelConfig(name, type) {
-  return defineConfig({
+  return {
+    configFile: false,
     build: {
       outDir: `tools/panels/${type}`,
       emptyOutDir: true,
@@ -55,5 +54,5 @@ export function panelConfig(name, type) {
     resolve: {
       extensions: [...DEFAULT_EXTENSIONS, '.vue'],
     },
-  })
+  }
 }

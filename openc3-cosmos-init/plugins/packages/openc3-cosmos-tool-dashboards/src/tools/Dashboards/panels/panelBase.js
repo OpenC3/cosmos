@@ -12,6 +12,7 @@
 */
 
 import { computed, inject, onMounted, onUnmounted, unref, watch } from 'vue'
+import { option } from './options'
 import { stateToLevel, worstLevel } from '../status'
 
 // The props every panel takes. Panels spread these into defineProps.
@@ -32,8 +33,8 @@ export const panelProps = {
 //   })
 //
 // The getters are first read when the panel mounts, so they can use
-// computeds declared after this call. `live: true` polls about 10 times a
-// second instead of once a period, for controls that follow a hand.
+// computeds declared after this call. Panels of a type which declares a
+// POLLING_PERIOD option are polled that often instead of with the dashboard.
 export function usePanel(props, options = {}) {
   const poller = inject('poller')
   const itemInfo = inject('itemInfo')
@@ -72,7 +73,9 @@ export function usePanel(props, options = {}) {
   // The Date being played back, null until playback starts
   const playbackTime = computed(() => (timeline.on ? timeline.time : null))
   const pollKeys = computed(() => options.pollKeys?.() ?? [])
-  const polling = { live: !!options.live }
+  const pollingPeriod = computed(
+    () => option(props.panel, 'POLLING_PERIOD') ?? null,
+  )
   const panelLevel = computed(() => options.panelLevel?.() ?? null)
 
   // Worst status across polled keys
@@ -82,18 +85,31 @@ export function usePanel(props, options = {}) {
     )
   }
 
+  // What the poller has for this panel. The computeds can already be ahead of it
+  // when the panel goes away.
+  let polled = { keys: [], period: null }
+  function pollWith(keys, period) {
+    const previous = polled
+    polled = { keys, period }
+    if (period === previous.period) {
+      poller.replace(previous.keys, keys, { period })
+    } else {
+      poller.register(keys, { period })
+      poller.unregister(previous.keys, { period: previous.period })
+    }
+  }
+
   onMounted(() => {
-    poller.register(pollKeys.value, polling)
+    polled = { keys: pollKeys.value, period: pollingPeriod.value }
+    poller.register(polled.keys, { period: polled.period })
     // The poller is outside Vue, so keep its registrations in step by hand.
     // A new panel config (items) comes in as a new prop, with no event.
-    watch(pollKeys, (newKeys, oldKeys) =>
-      poller.replace(oldKeys, newKeys, polling),
-    )
+    watch([pollKeys, pollingPeriod], ([keys, period]) => pollWith(keys, period))
     // The grid reads the computed itself, so it stays current
     if (panelLevels) panelLevels[props.panel.uid] = panelLevel
   })
   onUnmounted(() => {
-    poller.unregister(pollKeys.value, polling)
+    poller.unregister(polled.keys, { period: polled.period })
     if (panelLevels) {
       // Virtualized panels keep their last report. Deleting first, or the
       // reactive object would write through to the computed.

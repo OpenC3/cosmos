@@ -1,7 +1,8 @@
 # Design: COSMOS Ontologies
 
 Status: agreed design. Phase 1 is planned in
-[ontologies-phase1.md](ontologies-phase1.md).
+[ontologies-phase1.md](ontologies-phase1.md) and phase 2 in
+[ontologies-phase2.md](ontologies-phase2.md).
 
 ## Summary
 
@@ -128,10 +129,10 @@ IMPLEMENTS POWER_SUPPLY 1 AS CH2 "Channel 2"
     SET_PARAM CHANNEL 2
 ```
 
-- `MAP_PARAM <Native Parameter> <Ontology Parameter>` passes a value through,
+- `MAP_PARAM <Ontology Parameter> <Native Parameter>` passes a value through,
   with an optional conversion.
 - `SET_PARAM <Native Parameter> <Value>` sends a constant.
-- **Code adapters** (Ruby or Python) cover what a mapping can't: one command
+- **Code adapters** (Ruby or Python, from phase 3) cover what a mapping can't: one command
   that becomes several, or that depends on current state. The Tumbller needs one
   because it only has `FORWARD`, `LEFT`, `STOP` and similar. An ontology can also
   ship a default adapter for a command, used when a target doesn't map it.
@@ -230,26 +231,31 @@ END
 saves its target. `[<Instance>]` can be added after the target once named
 instances exist.
 
-**Creating a role.** An ontology panel's Target dropdown lists conforming
-targets, the dashboard's existing roles, and "Choose when viewing", which writes
-the `ROLE` line.
+**Creating a role.** Each ontology panel gets a role of its own, written by the
+panel dialog, so choosing a target changes only that panel. The dialog can also
+use the role of other panels so they always match. A copy of a panel gets its
+own role, and a role goes away with the last panel using it.
 
-**Choosing a target.** Each role has a picker in the header. The target comes
-from the first of these that names one:
+**Choosing a target.** While editing, a panel that uses a role has a menu next to
+its title, which says how many other panels it changes. Nothing is in the
+dashboard's header, since a dashboard can have many ontologies. While viewing,
+the target is only shown, so nobody switches it by accident. The exception is a
+role without a saved target ("Choose when viewing"), where the viewer uses the
+same menu. The target comes from the first of these that names one:
 
 1. The URL, e.g. `?PAD=XBOX1`
 2. The target saved in the dashboard
 3. The last choice in this browser
 4. The only conforming target
 
-If that target can't fill the role, the user is asked. This includes a target
+If that target can't fill the role, the panel asks for one. This includes a target
 named by the URL or the last choice. The dashboard never switches to another
 target by itself, since a `STOP` button could end up controlling the
 wrong robot.
 
-**Saving.** While editing, the picker changes the saved target. While viewing, a
-change updates the URL and is remembered in the browser, with "Save as default"
-for users who can edit. Dashboards shipped with an ontology leave the target blank.
+**Saving.** While editing, the menu changes the saved target. A viewer's choice
+updates the URL and is remembered in the browser. Dashboards shipped with an
+ontology leave the target blank.
 
 **Implementation notes**
 
@@ -282,7 +288,7 @@ Panel SDK additions:
 | Addition | Why |
 | --- | --- |
 | `item('STATE', 'LEFT_X')`, `has('RUMBLE')` | Access by ontology name, and hiding optional features |
-| Command helper | Hazardous confirmation and critical approval exist only inside `CommandPanel` today |
+| `useOntologyCommands`, `CommandButton`, `CommandStatus` | Holding to send, hazardous confirmation and critical approval, shared with `CommandPanel` |
 | Live values | Dashboards poll once a second by default, too slow for sticks |
 
 Panel names are global and a clash skips the second panel. The custom panel guide
@@ -460,10 +466,10 @@ phase. Each needs `scripting-api.md` updates.
 
 | Phase | Deliverables |
 | --- | --- |
-| 1. Telemetry | `GAMEPAD` and `BATTERY` from the DualSense and DualShock 4, telemetry mappings, both panels, the fallback panel, dashboard roles with the header picker, role-limited LIMITS |
-| 2. Simple commands | `SWITCH` and `POWER_SUPPLY` with panels, command mappings, code adapters, `AS` instances, SDK command helper, script roles, generated target dashboards |
-| 3. Motion | `MOBILE_BASE` with its panel, safety rules, then bindings and TELEOP |
+| 1. Telemetry | `GAMEPAD` and `BATTERY` from the DualSense and DualShock 4, telemetry mappings, panels for all ten ontologies (those with required commands stay hidden until phase 2), the fallback panel, dashboard roles with the header picker, role-limited LIMITS |
+| 2. Simple commands | `SWITCH`, `LIGHT` and `POWER_SUPPLY` on real targets, command mappings, `AS` instances, script roles, generated target dashboards |
+| 3. Motion | Code adapters, driving controls in the `MOBILE_BASE` panel, safety rules, then bindings and TELEOP |
 | 4. Screens and ecosystem | Roles in screens, ontology screens, store and discovery, conformance kits |
 
 `SWITCH` and `POWER_SUPPLY` come before `MOBILE_BASE` because they don't need the
-motion safety work. `TOGGLE` is a small first use of code adapters.
+motion safety work. `TOGGLE` is a small first use of code adapters in phase 3.

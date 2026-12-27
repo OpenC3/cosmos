@@ -35,8 +35,13 @@
 // https://docs.openc3.com/docs/guides/custom-panels
 
 import { Api, OpenC3Api } from '@openc3/js-common/services'
-import { registerPanelType } from '../panels/registry'
+import {
+  CONFIRM_OPTION,
+  POLLING_PERIOD_OPTION,
+  registerPanelType,
+} from '../panels/registry'
 import { registerOntologyPanels } from '../panels/ontologyPanels'
+import { useOntologyCommands } from '../panels/ontologyCommands'
 import { useOntologyPanel } from '../panels/ontologyPanel'
 import { panelProps, usePanel } from '../panels/panelBase'
 import { itemLabel, pollType, useTlmPanel } from '../panels/tlmPanel'
@@ -53,6 +58,8 @@ import {
   toSeconds,
 } from './format'
 import { stateToLevel, worstLevel } from '../status'
+import CommandButton from '../components/CommandButton.vue'
+import CommandStatus from '../components/CommandStatus.vue'
 import LimitsBar from '../components/LimitsBar.vue'
 import Sparkline from '../components/Sparkline.vue'
 import StatusSymbol from '../components/StatusSymbol.vue'
@@ -63,14 +70,20 @@ export const PANEL_SDK = Object.freeze({
   version: 1,
   // Composables: usePanel (polling and status plumbing), useTlmPanel (adds
   // itemStates for the panel's ITEMs), useOntologyPanel (the same for any
-  // target which implements the type's ontology), useTlmSeries (history over
-  // the dashboard's time range). Panels take panelProps.
+  // target which implements the type's ontology), useOntologyCommands (sends the
+  // ontology's commands), useTlmSeries (history over the dashboard's time
+  // range). Panels take panelProps.
   panelProps,
   usePanel,
   useTlmPanel,
   useOntologyPanel,
+  useOntologyCommands,
   useTlmSeries,
-  // Options and items
+  // Options and items. CONFIRM_OPTION goes in the options of a type which sends
+  // commands, and POLLING_PERIOD_OPTION in those of one which has to be updated
+  // more often than the rest of the dashboard.
+  CONFIRM_OPTION,
+  POLLING_PERIOD_OPTION,
   option,
   withOption,
   itemOption,
@@ -92,7 +105,13 @@ export const PANEL_SDK = Object.freeze({
   SERIES_COLORS,
   seriesColor,
   // Building blocks that match the built-in panels
-  components: { LimitsBar, Sparkline, StatusSymbol },
+  components: {
+    CommandButton,
+    CommandStatus,
+    LimitsBar,
+    Sparkline,
+    StatusSymbol,
+  },
 })
 
 let loading = null

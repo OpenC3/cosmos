@@ -11,6 +11,13 @@
 # if purchased from OpenC3, Inc.
 */
 
-import { panelConfig } from './vite-panel.config.js'
+import { sdk } from './panelSdk.js'
 
-export default panelConfig('BatteryPanel', 'BATTERY')
+const LONGEST = 0.08 // seconds
+
+// How long a movement takes on the screen. It's a little less than the time
+// between two updates, so things glide instead of jumping but don't fall behind.
+export function glideTime(panel) {
+  const period = sdk.option(panel, 'POLLING_PERIOD')
+  return `${Math.min(LONGEST, period * 0.8).toFixed(3)}s`
+}

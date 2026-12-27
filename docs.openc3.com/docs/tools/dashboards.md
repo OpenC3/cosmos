@@ -5,10 +5,6 @@ sidebar_custom_props:
   myEmoji: 📊
 ---
 
-:::warning[Beta feature]
-Dashboards is in beta. Panels, the editor and the dashboard file format can change in any release without notice, and dashboards made now may need updating. Every saved dashboard file starts with a comment saying so, and the tool shows the same notice at the top of the page.
-:::
-
 ## Introduction
 
 Dashboards puts the telemetry, limits and commands you care about on one page. A dashboard is a grid of panels: big single values with sparklines, gauges, states, graphs, tables of values, the items out of limits, command buttons and even existing Telemetry Viewer screens. The whole dashboard rolls up into one health banner, so you can see at a glance whether everything is nominal.
@@ -62,18 +58,20 @@ Hover over any graph or sparkline to see the values at that time. The time is sh
 
 ### Choosing Targets
 
-Some dashboards work with any target that implements an [ontology](../configuration/ontology.md), such as any gamepad. They use a **role**, a name like `$PAD` that stands for a target, in place of the target's name. The header has a menu for each role, listing the targets that implement its ontology.
+Some panels work with any target that implements an [ontology](../configuration/ontology.md), such as any gamepad. The target's name is next to the panel's title.
 
-Your choice is added to the URL, such as `?PAD=XBOX1`, so you can share a link to the dashboard with that target. **Save as default** in the same menu saves the target in the dashboard for everyone.
+To change a panel's target, click **Edit** and choose another one in the menu next to its title. Each panel has its own target, unless the dashboard makes several follow the same one, such as a gamepad and a graph of its sticks. The menu then says how many other panels it changes.
 
-When a dashboard opens, each role gets its target from the first of these that names one:
+A dashboard can also leave the choice to each person who views it. The panel then asks for a target, and you can change it in the same menu without editing the dashboard. Your choice is added to the URL, such as `?PAD=XBOX1`, so you can share a link to the dashboard with that target.
+
+When a dashboard opens, the target comes from the first of these that names one:
 
 1. The URL
 2. The target saved in the dashboard
 3. The target you last chose for this dashboard in this browser
 4. The only target that implements the ontology
 
-If that target isn't installed or doesn't implement the ontology, Dashboards asks you to choose. It never switches to a different target by itself, because a command could then go to the wrong one. Panels which use a role without a target stay empty until you choose, and the health banner counts them as not shown.
+If that target isn't installed or doesn't implement the ontology, the panel says so and stays empty. It never switches to a different target by itself, because a command could then go to the wrong one. The health banner counts panels without a target as not shown.
 
 ### Playback
 
@@ -89,7 +87,8 @@ Click **Edit** to change the open dashboard. While editing, telemetry keeps upda
 - With a panel focused, the **arrow keys** move it and **Shift+arrows** resize it
 - **Undo** and **Redo** (**Ctrl+Z**, **Ctrl+Shift+Z**) step through your changes
 - Click the dashboard's icon to pick its icon and color, and edit its title next to it
-- If the dashboard has [roles](#roles), choosing a target in the header changes the target saved in the dashboard. **Choose when viewing** saves none.
+- Choose the target of a panel for an [ontology](#choosing-targets) in the menu next to its title. **Choose when viewing** leaves the choice to each person who views the dashboard.
+- A copy of a panel for an ontology has its own target
 - **Save** writes the dashboard; **Cancel** goes back to the saved version
 
 ### The Panel Dialog
@@ -129,7 +128,6 @@ Single value panels adapt to their size too. For example, a Stat panel only two 
 Click **Code** to see the dashboard as text. You can edit it there, and problems are reported with their line numbers. The same text is what's saved to `TARGET/dashboards/NAME.txt`, so dashboards can also be written by hand and shipped in a plugin's targets like screens are.
 
 ```text
-# Dashboards is a beta feature: this file format can change in any release
 DASHBOARD "INST Overview"
   COLUMNS 24
   SETTING ICON mdi-satellite-variant
@@ -183,9 +181,34 @@ END
 
 Settings are only written when they differ from their defaults.
 
+### Update Rate
+
+Dashboards get new values once a second. To change that, add a `POLLING_PERIOD` setting after `DASHBOARD`, in seconds from 0.02 to 3600:
+
+```text
+DASHBOARD "Fast"
+  SETTING POLLING_PERIOD 0.5
+```
+
+`GAMEPAD` and `IMU` panels have their own rate, because they show things that move. They update every 0.1 seconds unless you change **Update every** in the panel dialog, whatever the dashboard's setting is. Graph lines are streamed and don't use either setting.
+
+Every open copy of a dashboard asks COSMOS for its values as often as the dashboard's setting says, so be careful with short periods there. Panels with their own rate don't ask: COSMOS checks for new values that often, and sends the ones that changed over a web socket. If that connection is lost, those panels update with the rest of the dashboard until it's back.
+
+#### Faster than 0.1 Seconds
+
+COSMOS itself only refreshes the current values of a target every 0.1 seconds, however often its packets arrive. For a panel that updates more often than that, shorten both intervals in the target's `plugin.txt` as well: the interface's [UPDATE_INTERVAL](../configuration/interfaces.md#update_interval) and the target's [DECOM_UPDATE_INTERVAL](../configuration/plugins.md#decom_update_interval). This takes more processor time.
+
+```cosmos
+TARGET ROVER ROVER
+  DECOM_UPDATE_INTERVAL 0.02
+INTERFACE ROVER_INT tcpip_client_interface.rb host.docker.internal 8080 8080 10.0 10.0
+  MAP_TARGET ROVER
+  OPTION UPDATE_INTERVAL 0.02
+```
+
 ### Roles
 
-A role lets a dashboard work with any target that implements an [ontology](../configuration/ontology.md). Add a `ROLE` line in the **Code** dialog, then use the role's name with a `$` anywhere a panel takes a target:
+A role is a name like `$PAD` that stands for whichever target is [chosen](#choosing-targets), out of the ones that implement an [ontology](../configuration/ontology.md). Panels which use the same role always show the same target. The panel dialog makes a role for each panel for an ontology. To use one in other panels, or to add one yourself, open the **Code** dialog. Add a `ROLE` line, then use the role's name with a `$` anywhere a panel takes a target:
 
 ```text
 DASHBOARD "Gamepad"
@@ -219,14 +242,28 @@ In [Telemetry Viewer](tlm-viewer.md), **File > Convert to Dashboard** saves the 
 
 COSMOS has standard panels for targets which implement one of the standard [ontologies](../configuration/ontology.md):
 
-| Panel     | Shows                                                                     |
-| --------- | ------------------------------------------------------------------------- |
-| `BATTERY` | Charge remaining, and the voltage, current and charging state if there are any |
-| `GAMEPAD` | Sticks, triggers and buttons of a gamepad, updated about 10 times a second     |
+| Panel                | Shows                                                                                   |
+| -------------------- | --------------------------------------------------------------------------------------- |
+| `BATTERY`            | Charge remaining, and the voltage, current and charging state if there are any          |
+| `EARTH_POSITION`     | Position on a map, with the track over the dashboard's time range                       |
+| `GAMEPAD`            | Sticks, triggers and buttons of a gamepad                                               |
+| `HUMIDITY_SENSOR`    | Relative humidity and its trend                                                         |
+| `IMU`                | Rotation, acceleration and magnetic field in each axis                                  |
+| `TEMPERATURE_SENSOR` | Temperature and its trend                                                               |
+| `LIGHT`              | On, off, brightness and color                                                           |
+| `MOBILE_BASE`        | Stop, arm and disarm. It has no driving controls.                                       |
+| `POWER_SUPPLY`       | Output, measurements, and the voltage and current settings                              |
+| `SWITCH`             | On, off and toggle, with the reported state                                             |
 
-Every other installed ontology gets a panel too, made from its definition and named after it, such as `IMU`. They are all under **Ontologies** in the panel type picker. Ontologies with commands that every target needs aren't listed yet, because targets can't map commands.
+They are under **Ontologies** in the panel type picker, together with a panel for every other installed ontology, made from its definition and named after it. `LIGHT`, `MOBILE_BASE`, `POWER_SUPPLY` and `SWITCH` aren't listed yet. Every target needs commands for these, and targets can't map commands to an ontology yet.
 
-These panels take a target instead of items. In the panel dialog, **Target** lists the targets that implement the ontology and the dashboard's roles for it. **Choose when viewing** adds a [role](#roles) to the dashboard along with the panel, so each person can choose. In the dashboard file it is one `TARGET` line:
+These panels take a target instead of items. In the panel dialog, **Target** is one of:
+
+- A target that implements the ontology.
+- **Choose when viewing**: each person who views the dashboard [chooses](#choosing-targets) the target in the panel.
+- **Same as other panels**: a [role](#roles) the dashboard already has. Choosing a target in one of the panels changes all of them.
+
+The dialog gives each panel a role of its own, and adds it to the dashboard. In the dashboard file the target is one `TARGET` line:
 
 ```
 PANEL GAMEPAD 0 0 6 8
@@ -238,9 +275,20 @@ PANEL BATTERY 6 0 3 3
 END
 ```
 
-The colors of a Battery panel come from the limits of the target's own item, so set limits there to get a warning when the charge is low.
+The colors of these panels come from the limits of the target's own items, so set limits there to get a warning, for example when a battery's charge is low.
 
-The demo plugin's INST and INST2 targets implement both. Open the **INST Gamepad and Battery** dashboard to try them without any hardware.
+The panels have a few options, which are `SETTING` lines in the dashboard file:
+
+| Panel                                   | Setting          | Values                                                                                                 |
+| --------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------ |
+| `EARTH_POSITION`                        | `VIEW`           | `WORLD` (default) shows the whole world, and `TRACK` zooms to the track                                |
+| `GAMEPAD`, `IMU`                        | `POLLING_PERIOD` | [Seconds between updates](#update-rate), 0.1 by default                                                    |
+| `HUMIDITY_SENSOR`, `TEMPERATURE_SENSOR` | `GRAPH`          | `TRUE` (default) or `FALSE` to leave out the trend                                                     |
+| `MOBILE_BASE`, `POWER_SUPPLY`, `SWITCH` | `CONFIRM`        | `HOLD` (default) sends when a button is held, and `CLICK` with one click. Stop always takes one click. |
+
+The map is built in, so it also works without an internet connection. It only has coastlines, so at the scale of a city it shows the track on a grid.
+
+The demo plugin's INST and INST2 targets implement all of those without commands. Open the **INST Gamepad and Battery** and **INST Position and Sensors** dashboards to try them without any hardware.
 
 ## Custom Panels
 

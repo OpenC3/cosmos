@@ -23,6 +23,7 @@ adding it later doesn't change them.
 | 3 | DualSense and DualShock 4 mappings (`openc3-cosmos-dualsense`) | 2 |
 | 4 | Dashboard roles | 2 |
 | 5 | Panels and the panel SDK | 4 |
+| 6 | Panels for the other eight ontologies | 5 |
 
 Draft the PR 3 mappings while building PR 2, so real devices test the syntax early.
 
@@ -140,11 +141,13 @@ Decided while building it:
 - A panel definition has `ontology: 'GAMEPAD 1'`. The resolver gives the shown copy
   the target's ontology items as its `items`, so polling, limits and off-screen status
   work as they do for other panels.
-- "Live" is a second poll of only the live keys, every 0.1 s, rather than streaming.
-  Its cost is bounded, and staleness, limits and playback work the same way. Only
-  `GAMEPAD` uses it.
+- A panel type can declare a `POLLING_PERIOD` option. Its panels are then updated apart
+  from the dashboard, every 0.1 s unless changed. `GAMEPAD` and `IMU` use it. Their
+  values come over a web socket (`TlmValuesChannel`): the server checks the current
+  values that often and sends the ones that changed. `StreamingChannel` would send
+  every packet, without limits states, staleness or overrides.
 - Every installed ontology without a panel by its name gets a generated one, with the
-  same type name (`PANEL IMU`). It also stands in for a panel which fails to load.
+  same type name. It also stands in for a panel which fails to load.
   Ontologies with required commands are left out of the type picker until design phase
   2.
 - `BATTERY` takes its colors from the target's own limits only. It has no thresholds
@@ -153,6 +156,24 @@ Decided while building it:
   a `BATTERY` panel, the example in the 7.x guide, would stop COSMOS from starting.
 - INST and INST2 both implement `BATTERY` and `GAMEPAD`, in Ruby and Python, so one
   dashboard can switch between them.
+
+### PR 6: panels for the other ontologies
+
+- `EARTH_POSITION`, `HUMIDITY_SENSOR`, `IMU` and `TEMPERATURE_SENSOR` need only
+  telemetry. INST and INST2 implement them.
+- `LIGHT`, `MOBILE_BASE`, `POWER_SUPPLY` and `SWITCH` have their controls, tested
+  against a stand-in backend. They stay out of the type picker until design phase 2.
+
+Decided while building it:
+
+- An ontology command is sent as `<target> <ONTOLOGY>_<COMMAND>` with the ontology's
+  parameters, so phase 2 has to accept that.
+- Ontology panels share `CommandPanel`'s sending code. `CONFIRM` is `HOLD` by default,
+  except for `LIGHT`, which sends right away. `STOP` never waits for anything.
+- `MOBILE_BASE` has no controls for `VELOCITY`. Driving from a browser needs the
+  safety rules of design phase 3.
+- A setting that was typed but not sent is dropped when another target is chosen.
+- The map has only coastlines and makes no requests, so it works offline.
 
 ## Checks for every PR
 

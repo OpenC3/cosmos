@@ -23,5 +23,6 @@ export {
   logUnlessAuthRequired,
   refreshToken,
 } from './authGuard'
+export { parseJson } from './json'
 
 export { Api, axios, Cable, ConfigParserError, ConfigParserService, OpenC3Api }

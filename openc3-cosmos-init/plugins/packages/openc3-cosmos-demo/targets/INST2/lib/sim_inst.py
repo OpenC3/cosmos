@@ -145,7 +145,7 @@ class SimInst(SimulatedTarget):
         packet.write("CcsdsSeqFlags", "NOGROUP")
         packet.write("CcsdsLength", len(packet.buffer) - 7)
 
-        for name in ("POWER", "HANDSET"):
+        for name in ("POWER", "HANDSET", "NAV", "MOTION", "WEATHER"):
             packet = self.tlm_packets[name]
             packet.write("CcsdsSeqFlags", "NOGROUP")
             packet.write("CcsdsLength", len(packet.buffer) - 7)
@@ -191,6 +191,9 @@ class SimInst(SimulatedTarget):
         self.set_rate("HYBRIDTLM", 500)
         self.set_rate("POWER", 100)
         self.set_rate("HANDSET", 10)
+        self.set_rate("NAV", 100)
+        self.set_rate("MOTION", 10)
+        self.set_rate("WEATHER", 100)
 
     def tick_period_seconds(self):
         return 0.1  # Override this method to optimize
@@ -541,6 +544,54 @@ class SimInst(SimulatedTarget):
                         packet.write(button, 1 if button == pressed else 0)
                     packet.write("l2", 200 if pressed == "L2_BTN" else 0)
                     packet.write("r2", 200 if pressed == "R2_BTN" else 0)
+
+                case "NAV":
+                    packet.write("timesec", int(time - self.time_offset))
+                    packet.write("timeus", int((time % 1) * 1000000))
+                    packet.write("ccsdsseqcnt", packet.read("ccsdsseqcnt") + 1)
+                    # Flies circles of 20 km around Denver in 10 minutes, where INST is
+                    # in orbit
+                    heading = (time % 600) / 600 * 360
+                    bearing = math.radians(heading - 90)
+                    latitude = 39.7392 + 0.18 * math.cos(bearing)
+                    longitude = -104.9903 + 0.18 * math.sin(bearing) / math.cos(math.radians(39.7392))
+                    packet.write("lat", round(latitude * 1e7))
+                    packet.write("lon", round(longitude * 1e7))
+                    packet.write("alt", 3000.0)
+                    packet.write("vel", 209.4)
+                    packet.write("heading", round(heading * 100))
+                    # Loses its position for ten seconds every three minutes
+                    locked = (count_100hz // 100) % 180 < 170
+                    packet.write("receiver", "LOCKED" if locked else "SEARCHING")
+                    packet.write("sats", 11 if locked else 2)
+
+                case "MOTION":
+                    packet.write("timesec", int(time - self.time_offset))
+                    packet.write("timeus", int((time % 1) * 1000000))
+                    packet.write("ccsdsseqcnt", packet.read("ccsdsseqcnt") + 1)
+                    # Rocks slowly, so gravity moves between the axes. The other way
+                    # around from INST.
+                    seconds = -count_100hz / 100.0
+                    roll = math.radians(30 * math.sin(seconds / 3))
+                    pitch = math.radians(20 * math.sin(seconds / 2))
+                    packet.write("rate_x", round(-1000 * math.cos(seconds / 3)))
+                    packet.write("rate_y", round(-1000 * math.cos(seconds / 2)))
+                    packet.write("rate_z", round(200 * math.sin(seconds / 5)))
+                    packet.write("acc_x", round(-1000 * math.sin(pitch)))
+                    packet.write("acc_y", round(1000 * math.sin(roll) * math.cos(pitch)))
+                    packet.write("acc_z", round(1000 * math.cos(roll) * math.cos(pitch)))
+                    packet.write("field_x", round(200 * math.cos(seconds / 20)))
+                    packet.write("field_y", round(200 * math.sin(seconds / 20)))
+                    packet.write("field_z", -450)
+
+                case "WEATHER":
+                    packet.write("timesec", int(time - self.time_offset))
+                    packet.write("timeus", int((time % 1) * 1000000))
+                    packet.write("ccsdsseqcnt", packet.read("ccsdsseqcnt") + 1)
+                    angle = count_100hz / 100.0 / 60
+                    # Colder and wetter than INST
+                    packet.write("air_temp", 8.0 + 4 * math.sin(angle))
+                    packet.write("air_humidity", 71.0 - 12 * math.sin(angle))
 
         # Every 10s throw an unknown packet at the server just to demo that
         if not self.quiet and count_100hz % 1000 == 900:

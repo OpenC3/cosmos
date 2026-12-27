@@ -133,7 +133,7 @@ module OpenC3
       packet.CcsdsSeqFlags = 'NOGROUP'
       packet.CcsdsLength = packet.buffer.length - 7
 
-      ['POWER', 'HANDSET'].each do |name|
+      ['POWER', 'HANDSET', 'NAV', 'MOTION', 'WEATHER'].each do |name|
         packet = @tlm_packets[name]
         packet.enable_method_missing
         packet.CcsdsSeqFlags = 'NOGROUP'
@@ -184,6 +184,9 @@ module OpenC3
       set_rate('HYBRIDTLM', 500)
       set_rate('POWER', 100)
       set_rate('HANDSET', 10)
+      set_rate('NAV', 100)
+      set_rate('MOTION', 10)
+      set_rate('WEATHER', 100)
     end
 
     def tick_period_seconds
@@ -520,6 +523,54 @@ module OpenC3
           HANDSET_BUTTONS.each { |button| packet.write(button, button == pressed ? 1 : 0) }
           packet.l2 = pressed == 'L2_BTN' ? 200 : 0
           packet.r2 = pressed == 'R2_BTN' ? 200 : 0
+
+        when 'NAV'
+          packet.timesec = time.tv_sec - @time_offset
+          packet.timeus = time.tv_usec
+          packet.ccsdsseqcnt += 1
+          # A circular orbit every 90 minutes over the turning Earth
+          seconds = time.to_f
+          angle = (seconds % 5400) / 5400 * 2 * Math::PI
+          inclination = 51.6 * Math::PI / 180
+          latitude = Math.asin(Math.sin(inclination) * Math.sin(angle))
+          longitude = Math.atan2(Math.cos(inclination) * Math.sin(angle), Math.cos(angle))
+          longitude = (((longitude * 180 / Math::PI) - (seconds % 86400 / 240) + 180) % 360) - 180
+          heading = Math.atan2(Math.cos(inclination), Math.sin(inclination) * Math.cos(angle))
+          packet.lat = (latitude * 180 / Math::PI * 1e7).round
+          packet.lon = (longitude * 1e7).round
+          packet.alt = 420000.0 + (5000 * Math.sin(angle))
+          packet.vel = 7660.0
+          packet.heading = (heading * 180 / Math::PI * 100).round
+          # Loses its position for ten seconds every three minutes
+          locked = (count_100hz / 100) % 180 < 170
+          packet.receiver = locked ? 'LOCKED' : 'SEARCHING'
+          packet.sats = locked ? 11 : 2
+
+        when 'MOTION'
+          packet.timesec = time.tv_sec - @time_offset
+          packet.timeus = time.tv_usec
+          packet.ccsdsseqcnt += 1
+          # Rocks slowly, so gravity moves between the axes
+          seconds = count_100hz / 100.0
+          roll = 30 * Math.sin(seconds / 3) * Math::PI / 180
+          pitch = 20 * Math.sin(seconds / 2) * Math::PI / 180
+          packet.rate_x = (1000 * Math.cos(seconds / 3)).round
+          packet.rate_y = (1000 * Math.cos(seconds / 2)).round
+          packet.rate_z = (200 * Math.sin(seconds / 5)).round
+          packet.acc_x = (-1000 * Math.sin(pitch)).round
+          packet.acc_y = (1000 * Math.sin(roll) * Math.cos(pitch)).round
+          packet.acc_z = (1000 * Math.cos(roll) * Math.cos(pitch)).round
+          packet.field_x = (200 * Math.cos(seconds / 20)).round
+          packet.field_y = (200 * Math.sin(seconds / 20)).round
+          packet.field_z = -450
+
+        when 'WEATHER'
+          packet.timesec = time.tv_sec - @time_offset
+          packet.timeus = time.tv_usec
+          packet.ccsdsseqcnt += 1
+          angle = count_100hz / 100.0 / 60
+          packet.air_temp = 21.0 + (4 * Math.sin(angle))
+          packet.air_humidity = 48.0 - (12 * Math.sin(angle))
         end
       end
 

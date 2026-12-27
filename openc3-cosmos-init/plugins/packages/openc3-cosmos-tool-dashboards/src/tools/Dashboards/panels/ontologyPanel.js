@@ -15,7 +15,7 @@ import { computed } from 'vue'
 import { useTlmPanel } from './tlmPanel'
 import { baseKey } from '../composables/tlmPoller'
 
-function own(object, key) {
+export function own(object, key) {
   return object && Object.hasOwn(object, key) ? object[key] : null
 }
 
@@ -23,7 +23,7 @@ function own(object, key) {
 // the way the ontology does, and it's up to the target which of the optional ones
 // it has:
 //
-//   const { item, has } = useOntologyPanel(props, { live: true })
+//   const { item, has } = useOntologyPanel(props)
 //   item('STATE', 'LEFT_X').number
 //   has('STATE', 'BUTTON_HOME')
 //

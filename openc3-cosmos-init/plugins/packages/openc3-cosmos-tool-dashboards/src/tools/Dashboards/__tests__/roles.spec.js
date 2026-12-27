@@ -11,7 +11,7 @@
 # if purchased from OpenC3, Inc.
 */
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { reactive } from 'vue'
 import {
   parseDashboard,
@@ -24,7 +24,14 @@ import { cloneData } from '../composables/clone'
 import { ontologyFolder } from '../navigator/navigatorStore'
 import { PANEL_TYPES } from '../panels/registry'
 import { shownEntries } from '../panels/limitsEntries'
-import { createPanelResolver, panelRoleNames } from '../panels/panelRoles'
+import {
+  createPanelResolver,
+  ownRole,
+  panelRoleNames,
+  rolesStillUsed,
+  separateRole,
+  unusedRoleName,
+} from '../panels/panelRoles'
 
 const TEXT = `DASHBOARD "Teleop"
   ROLE PAD GAMEPAD 1 XBOX1
@@ -257,6 +264,70 @@ describe('createPanelResolver', () => {
     expect(resolve(native.panels[0], roles()).problem.message).toBe(
       'XBOX1 has no GAMEPAD JOYSTICK packet',
     )
+  })
+})
+
+describe("a panel's own role", () => {
+  const pad = (name, target = null) => ({
+    name,
+    ontology: 'GAMEPAD',
+    version: '1',
+    target,
+  })
+  const panel = (uid, target, type = 'PAD_VIEW') => ({
+    uid,
+    type,
+    items: [],
+    targets: [target],
+    settings: {},
+  })
+  beforeEach(() => {
+    PANEL_TYPES.PAD_VIEW = { ontology: { ontology: 'GAMEPAD', version: '1' } }
+  })
+  afterEach(() => {
+    delete PANEL_TYPES.PAD_VIEW
+  })
+
+  it('gets a name which is free', () => {
+    expect(unusedRoleName('GAMEPAD', [])).toBe('GAMEPAD')
+    const roles = [pad('GAMEPAD'), pad('GAMEPAD_2'), pad('PAD')]
+    expect(unusedRoleName('GAMEPAD', roles)).toBe('GAMEPAD_3')
+  })
+
+  it("isn't one which other panels use", () => {
+    const own = { ...pad('GAMEPAD'), users: [1] }
+    const shared = { ...pad('PAD'), users: [1, 2] }
+    const roles = [own, shared]
+    expect(ownRole(panel(1, '$GAMEPAD'), roles)).toEqual(own)
+    expect(ownRole(panel(1, '$PAD'), roles)).toBeNull()
+    // Set in the panel dialog, before it's applied
+    expect(ownRole(panel(3, '$GAMEPAD'), roles)).toBeNull()
+    expect(ownRole(panel(1, 'XBOX1'), roles)).toBeNull()
+  })
+
+  it('is a new one for a copy of the panel, with the same target', () => {
+    const copy = panel(2, '$PAD')
+    expect(separateRole(copy, [pad('PAD', 'XBOX1')])).toEqual(
+      pad('GAMEPAD', 'XBOX1'),
+    )
+    expect(copy.targets).toEqual(['$GAMEPAD'])
+  })
+
+  it('is only for panels which show an ontology', () => {
+    const roles = [pad('PAD', 'XBOX1')]
+    for (const copy of [panel(2, '$PAD', 'LIMITS'), panel(2, 'XBOX1')]) {
+      const targets = [...copy.targets]
+      expect(separateRole(copy, roles)).toBeNull()
+      expect(copy.targets).toEqual(targets)
+    }
+  })
+
+  it('goes away with the last panel which used it', () => {
+    const roles = [pad('PAD'), pad('WRITTEN_BY_HAND')]
+    const [first, second] = [panel(1, '$PAD'), panel(2, '$PAD', 'LIMITS')]
+    expect(rolesStillUsed(roles, [first, second], [second])).toEqual(roles)
+    expect(rolesStillUsed(roles, [second], [])).toEqual([roles[1]])
+    expect(rolesStillUsed(roles, [], [first])).toEqual(roles)
   })
 })
 

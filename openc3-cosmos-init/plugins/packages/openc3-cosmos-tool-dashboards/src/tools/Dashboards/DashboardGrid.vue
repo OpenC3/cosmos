@@ -77,12 +77,30 @@
           @nudge="(change) => nudge(panel, change)"
           @fullscreen="toggleFullscreen(panel.uid)"
         >
+          <template
+            v-if="changeableRoles(panel).length"
+            #target="{ subtitle, compact }"
+          >
+            <role-picker
+              :roles="changeableRoles(panel)"
+              :label="subtitle"
+              :editing="editing"
+              :compact="compact"
+              @choose="rolePicker.choose"
+            />
+          </template>
           <div
             v-if="shown[panel.uid].problem"
-            class="d-flex align-center justify-center flex-grow-1 pa-4 text-center text-body-2 text-medium-emphasis"
-            data-test="panel-role-problem"
+            class="d-flex flex-column align-center justify-center flex-grow-1 ga-3 pa-4 overflow-auto text-center text-body-2 text-medium-emphasis"
           >
-            {{ shown[panel.uid].problem.message }}
+            <span data-test="panel-role-problem">{{ problemText(panel) }}</span>
+            <role-picker
+              v-if="choosableRoles(panel).length"
+              :roles="choosableRoles(panel)"
+              :editing="editing"
+              prominent
+              @choose="rolePicker.choose"
+            />
           </div>
           <component
             :is="types[panel.type].component"
@@ -128,6 +146,7 @@ import {
   watch,
 } from 'vue'
 import PanelFrame from './components/PanelFrame.vue'
+import RolePicker from './components/RolePicker.vue'
 import { PANEL_TYPES as types, panelTitle } from './panels/registry'
 import { LEVEL_LABELS, stateToLevel, worstLevel } from './status'
 import { itemKey } from './composables/tlmPoller'
@@ -166,6 +185,9 @@ const props = defineProps({
 const emit = defineEmits(['configure', 'duplicate', 'delete', 'layout'])
 
 const poller = inject('poller', null)
+// The dashboard's roles, and changing their targets: useDashboardRoles's
+// { roles, choose }
+const rolePicker = inject('rolePicker', null)
 const wrapEl = useTemplateRef('wrap')
 const gridRef = useTemplateRef('grid')
 
@@ -239,6 +261,17 @@ const shown = computed(() =>
     props.panels.map((panel) => [
       panel.uid,
       resolvePanel(panel, props.roles, props.instances),
+    ]),
+  ),
+)
+// uid => the roles the panel uses, for the menu in its header
+const panelRoles = computed(() =>
+  Object.fromEntries(
+    props.panels.map(({ uid }) => [
+      uid,
+      (rolePicker?.roles.value ?? []).filter(({ users }) =>
+        users.includes(uid),
+      ),
     ]),
   ),
 )
@@ -489,6 +522,38 @@ function rendered(panel) {
   // Not reported yet: render what's within about two screens of the top
   const rect = layout.value[panel.uid]
   return rect.y * (ROW_HEIGHT + GRID_GAP) < window.innerHeight * 2
+}
+// The roles whose target the panel has a menu for. A saved target only changes
+// while editing, so nobody switches what a dashboard shows or commands by
+// accident. Without one, whoever views the dashboard chooses.
+function changeableRoles({ uid }) {
+  return panelRoles.value[uid].filter((role) => props.editing || !role.target)
+}
+// The roles which need another target before the panel can be shown. None until
+// it's known what the targets implement.
+function unassignedRoles({ uid }) {
+  if (!props.instances) return []
+  return panelRoles.value[uid].filter((role) => !role.instance)
+}
+function choosableRoles(panel) {
+  const roles = changeableRoles(panel)
+  return unassignedRoles(panel).filter(
+    (role) => role.targets.length && roles.includes(role),
+  )
+}
+function problemText(panel) {
+  const [role] = unassignedRoles(panel)
+  if (!role) return shown.value[panel.uid].problem.message
+  const needed = `${role.ontology} ${role.version}`
+  if (role.missing) {
+    const missing = `${role.missing} isn't installed or doesn't implement ${needed}.`
+    return changeableRoles(panel).includes(role)
+      ? missing
+      : `${missing} Edit the dashboard to choose another target.`
+  }
+  return role.targets.length
+    ? `This panel shows any target with ${needed}.`
+    : `No installed target implements ${needed}.`
 }
 // The panel's status: its own report while mounted, else from polling its
 // items (a virtualized SCREEN keeps its last report)

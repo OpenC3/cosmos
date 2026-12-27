@@ -16,7 +16,8 @@ import { cloneData } from './clone'
 import { equal } from './equal'
 
 const LIMIT = 100
-// Changes closer together than this (typing a title) undo as one step
+// Changes of the same kind closer together than this (typing a title) undo
+// as one step
 const COALESCE_MS = 600
 
 // Undo / redo and unsaved changes over snapshots of the dashboard model.
@@ -30,6 +31,7 @@ export function useDashboardHistory(model, { apply }) {
   let current = null
   let saved = null
   let lastRecord = 0
+  let lastKind = null
   const changed = ref(false)
 
   const canUndo = computed(() => state.past.length > 0)
@@ -50,16 +52,22 @@ export function useDashboardHistory(model, { apply }) {
     state.future = []
     current = cloneData(model.value)
     lastRecord = 0
+    lastKind = null
   }
-  function commit() {
+  // Edits which come in quick succession pass their kind. Without one, such as
+  // adding a panel, an edit is always a step of its own.
+  function commit(kind = null) {
     const next = cloneData(model.value)
     if (equal(next, current)) return
     const now = Date.now()
-    if (now - lastRecord > COALESCE_MS || !state.past.length) {
+    const continues =
+      kind !== null && kind === lastKind && now - lastRecord <= COALESCE_MS
+    if (!continues || !state.past.length) {
       state.past.push(current)
       if (state.past.length > LIMIT) state.past.shift()
     }
     lastRecord = now
+    lastKind = kind
     current = next
     state.future = []
     updateChanged()
@@ -68,6 +76,7 @@ export function useDashboardHistory(model, { apply }) {
   function restore(snapshot) {
     current = snapshot
     lastRecord = 0
+    lastKind = null
     apply(cloneData(snapshot))
     updateChanged()
   }

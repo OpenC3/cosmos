@@ -29,9 +29,14 @@ function needsCommands({ commands }) {
 
 // Adds a panel type for each installed ontology ({ name: definition } from
 // get_ontologies) which has none by that name, made from its definition. Call it
-// after registering the plugins' own panels, which are better.
+// after registering the plugins' own panels, which are better. Panels no target
+// can be chosen for yet are left out of the type picker.
 export function registerOntologyPanels(definitions) {
   const names = Object.keys(definitions).sort((a, b) => a.localeCompare(b))
+  for (const type of Object.values(PANEL_TYPES)) {
+    const definition = definitions[type.ontology?.ontology]
+    if (definition && needsCommands(definition)) type.hidden = true
+  }
   for (const name of names) {
     // Also an ontology named like a built-in type, which then has no panel
     if (PANEL_TYPES[name]) continue

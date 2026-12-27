@@ -1,4 +1,3 @@
-# Dashboards is a beta feature: this file format can change in any release
 DASHBOARD "<%= target_name %> Overview"
 
 PANEL STAT 0 0 2 3 "Temperature 1"

@@ -50,24 +50,27 @@
       >
         {{ title }}
       </h3>
-      <!-- A link where the type gives one (e.g. a script to Script
-           Runner), not while arranging, when the header is a drag handle -->
-      <a
-        v-if="!titleOnly && subtitleLink && !editing"
-        :href="subtitleLink"
-        target="_blank"
-        rel="noopener"
-        class="panel-subtitle subtitle-link mono text-decoration-underline cursor-pointer text-truncate min-w-0"
-        data-test="panel-subtitle-link"
-      >
-        {{ subtitle }}
-      </a>
-      <span
-        v-else-if="!titleOnly"
-        class="panel-subtitle mono text-medium-emphasis text-truncate min-w-0"
-      >
-        {{ subtitle }}
-      </span>
+      <!-- The grid puts a menu here for panels whose target can be changed -->
+      <slot name="target" :subtitle="subtitle" :compact="titleOnly">
+        <!-- A link where the type gives one (e.g. a script to Script
+             Runner), not while arranging, when the header is a drag handle -->
+        <a
+          v-if="!titleOnly && subtitleLink && !editing"
+          :href="subtitleLink"
+          target="_blank"
+          rel="noopener"
+          class="panel-subtitle subtitle-link mono text-decoration-underline cursor-pointer text-truncate min-w-0"
+          data-test="panel-subtitle-link"
+        >
+          {{ subtitle }}
+        </a>
+        <span
+          v-else-if="!titleOnly"
+          class="panel-subtitle mono text-medium-emphasis text-truncate min-w-0"
+        >
+          {{ subtitle }}
+        </span>
+      </slot>
       <v-spacer />
       <v-btn
         v-if="!editMode.on"

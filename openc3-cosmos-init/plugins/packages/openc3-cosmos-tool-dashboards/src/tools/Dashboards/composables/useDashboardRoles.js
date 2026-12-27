@@ -47,7 +47,6 @@ export function useDashboardRoles({
   editing,
   currentKey,
   history,
-  save,
   instances,
   load,
 }) {
@@ -79,10 +78,13 @@ export function useDashboardRoles({
   )
 
   // Each role with the names of the targets which can fill it, the instance
-  // chosen (or null), the name of a chosen target which can't be used, and
-  // whether any panel uses the role
+  // chosen (or null), the name of a chosen target which can't be used, and the
+  // uids of the panels which use the role
   const roles = computed(() => {
-    const names = new Set(model.value.panels.flatMap(panelRoleNames))
+    const panels = model.value.panels.map((panel) => ({
+      uid: panel.uid,
+      names: panelRoleNames(panel),
+    }))
     const lastChosen = last.value[currentKey.value] ?? {}
     return model.value.roles.map((role) => {
       const conforming = conformingInstances(instances.value ?? [], role)
@@ -97,14 +99,12 @@ export function useDashboardRoles({
         targets: conforming
           .map((instance) => instance.target_name)
           .sort((a, b) => a.localeCompare(b)),
-        used: names.has(`$${role.name}`),
+        users: panels
+          .filter(({ names }) => names.includes(`$${role.name}`))
+          .map(({ uid }) => uid),
       }
     })
   })
-  // The ones the user has to choose a target for
-  const unassigned = computed(() =>
-    instances.value ? roles.value.filter((role) => !role.instance) : [],
-  )
   // As the resolver in js-common takes them
   const assignments = computed(() =>
     Object.fromEntries(
@@ -142,21 +142,16 @@ export function useDashboardRoles({
     last.value = { ...stored, [key]: { ...stored[key], [name]: target } }
     writeJson(LAST_KEY, last.value)
   }
-  // While editing, for a role no panel uses
-  function remove(name) {
-    model.value.roles = model.value.roles.filter((role) => role.name !== name)
-    history.commit()
-    setVisit(name, null)
-  }
-  // Saves the target a role has now in the dashboard, while viewing it
-  async function saveAsDefault(name) {
-    const role = roles.value.find((each) => each.name === name)
-    if (!role?.instance) return
-    setSaved(name, role.instance.target_name)
-    await save()
-    if (history.changed.value) history.revert()
-    else setVisit(name, null)
+  // While editing: adds a role, or replaces the one with its name. The caller
+  // commits it along with the panel it's for.
+  function put(role) {
+    const others = model.value.roles
+    model.value.roles = others.some(({ name }) => name === role.name)
+      ? others.map((each) => (each.name === role.name ? role : each))
+      : [...others, role]
+    // Or the URL would bring the old choice back once editing is done
+    if (visit.value[role.name]) setVisit(role.name, null)
   }
 
-  return { roles, unassigned, assignments, choose, remove, saveAsDefault }
+  return { roles, assignments, choose, put }
 }

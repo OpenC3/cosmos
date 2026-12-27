@@ -26,5 +26,6 @@ export default function gamepadPanel(sdk) {
     virtual: true,
     defaults: { w: 5, h: 7 },
     minSize: { w: 2, h: 4 },
+    options: [sdk.POLLING_PERIOD_OPTION],
   }
 }

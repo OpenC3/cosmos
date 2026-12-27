@@ -47,6 +47,7 @@
         :suffix="def.unit"
         :min="def.min"
         :max="def.max"
+        :step="def.step"
         type="number"
         density="compact"
         variant="outlined"

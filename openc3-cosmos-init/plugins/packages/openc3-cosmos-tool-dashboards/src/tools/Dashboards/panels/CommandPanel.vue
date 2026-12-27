@@ -100,35 +100,22 @@
             Open script {{ scriptId }}
           </a>
         </div>
-        <button
+        <hold-button
           v-if="confirm === 'HOLD'"
-          type="button"
-          :class="[
-            'hold d-flex align-center justify-center position-relative overflow-hidden rounded-lg text-body-2',
-            'w-100',
-            { slim, holding, hz: hazardous },
-          ]"
+          ref="hold"
+          v-slot="{ holding }"
+          :duration="hazardous ? HOLD_HAZARDOUS_MS : HOLD_MS"
           :disabled="!ready || sending"
+          :hazardous="hazardous"
+          :slim="slim"
           :title="buttonTitle"
           data-test="command-send"
-          @pointerdown="startHold"
-          @pointerup="cancelHold"
-          @pointerleave="cancelHold"
-          @keydown.space.prevent="startHold"
-          @keydown.enter.prevent="startHold"
-          @keyup="cancelHold"
+          @held="send(hazardous)"
+          @released="releasedEarly"
         >
-          <span
-            class="hold-fill position-absolute"
-            :style="{ transitionDuration: holding ? `${holdMs}ms` : '0ms' }"
-          />
-          <span
-            class="d-inline-flex align-center ga-2 position-relative font-weight-bold"
-          >
-            <v-icon :icon="icon" :size="slim ? 16 : 18" />
-            {{ holdLabel }}
-          </span>
-        </button>
+          <v-icon :icon="icon" :size="slim ? 16 : 18" />
+          {{ holding ? 'Keep holding…' : holdLabel }}
+        </hold-button>
         <v-btn
           v-else
           block
@@ -155,12 +142,22 @@
 </template>
 
 <script setup>
-import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
+import {
+  computed,
+  inject,
+  onMounted,
+  onUnmounted,
+  ref,
+  useTemplateRef,
+  watch,
+} from 'vue'
 import { Api, OpenC3Api } from '@openc3/js-common/services'
 import { CriticalCmdDialog } from '@openc3/vue-common/components'
 import { convertToValue, removeQuotes } from '@openc3/vue-common/util'
+import HoldButton from '../components/HoldButton.vue'
 import StatusSymbol from '../components/StatusSymbol.vue'
 import CommandParamField from './CommandParamField.vue'
+import { createCommandSender } from './commandSender'
 import { panelProps, usePanel } from './panelBase'
 import { option } from './options'
 import { loadCommandParams, unsetRequired as findUnset } from './commandParams'
@@ -194,20 +191,18 @@ const { timeZone, isEditing, isPlayback, rect } = usePanel(props)
 const dialog = inject('dialog')
 
 const api = new OpenC3Api()
+const sender = createCommandSender(api, timeZone)
+const { sending, status, critical } = sender
+const holdButton = useTemplateRef('hold')
 
 const uid = `cmd${nextUid++}`
 const command = ref(null)
 const params = ref([])
 const values = ref({})
 const loaded = ref(false)
-const sending = ref(false)
-const holding = ref(false)
-const status = ref('')
 const scriptId = ref(null)
 // The server's answer for the current parameters: null while checking
 const serverHazard = ref(null)
-const critical = ref({ show: false, uuid: null, cmdString: null, user: null })
-let holdTimer = null
 let hazardTimer = null
 let hazardRequest = 0
 
@@ -272,12 +267,10 @@ const ready = computed(
     !isPlayback.value &&
     !unsetRequired.value.length,
 )
-const holdMs = computed(() => (hazardous.value ? HOLD_HAZARDOUS_MS : HOLD_MS))
 const holdLabel = computed(() => {
   const verb = isScript.value ? 'run' : 'send'
   if (checking.value) return 'Checking…'
   if (sending.value) return isScript.value ? 'Starting…' : 'Sending…'
-  if (holding.value) return 'Keep holding…'
   return hazardous.value ? `Hold 2 s to ${verb}` : `Hold to ${verb}`
 })
 
@@ -289,15 +282,11 @@ watch([() => props.panel.command, () => props.panel.script], load)
 watch(() => props.panel.parameters, applyDefaults, { deep: true })
 
 onMounted(load)
-onUnmounted(() => {
-  clearTimeout(holdTimer)
-  clearTimeout(hazardTimer)
-})
+onUnmounted(() => clearTimeout(hazardTimer))
 
 async function load() {
   // A hold started for the previous command must not send this one
-  clearTimeout(holdTimer)
-  holding.value = false
+  holdButton.value?.cancel()
   loaded.value = false
   params.value = []
   command.value = null
@@ -407,19 +396,7 @@ function hazardousFromDefinition() {
   )
 }
 
-function startHold(event) {
-  if (event.repeat || holding.value || sending.value || !ready.value) return
-  holding.value = true
-  holdTimer = setTimeout(() => {
-    holding.value = false
-    void send(hazardous.value)
-  }, holdMs.value)
-}
-
-function cancelHold() {
-  if (!holding.value) return
-  clearTimeout(holdTimer)
-  holding.value = false
+function releasedEarly() {
   status.value = `Released early, ${isScript.value ? 'script not started' : 'command not sent'}`
 }
 
@@ -473,40 +450,18 @@ async function sendCommand(confirmedHazardous) {
     status.value = error.message
     return
   }
-  sending.value = true
-  const method = confirmedHazardous ? 'cmd_no_hazardous_check' : 'cmd'
-  try {
-    await api[method](targetName, commandName, list, {
-      'Ignore-Errors': '428 500',
-    })
-    status.value = `Sent ${targetName} ${commandName} at ${clock(Date.now(), timeZone.value)}`
-  } catch (error) {
-    handleError(error)
-  } finally {
-    sending.value = false
-  }
-}
-
-function handleError(error) {
-  const message = error.message || String(error)
-  if (message.includes('CriticalCmdError')) {
-    const vars = error.object?.data?.instance_variables || {}
-    critical.value = {
-      show: true,
-      uuid: vars['@uuid'],
-      cmdString: vars['@command']?.cmd_string,
-      user: vars['@command']?.username,
-    }
-    status.value = 'Critical command queued for approval'
-  } else if (message.includes('is Hazardous')) {
+  const result = await sender.send(
+    targetName,
+    commandName,
+    list,
+    confirmedHazardous,
+  )
+  if (result === 'HAZARDOUS') {
     // The server knows about hazards we didn't (e.g. a hazardous range)
     // serverHazard too, as it wins over the definition until the
     // values change
-    status.value = `Hazardous: ${message}. Confirm and send again.`
     if (command.value) command.value.hazardous = true
     serverHazard.value = true
-  } else {
-    status.value = `Error: ${message}`
   }
 }
 </script>
@@ -551,11 +506,14 @@ function handleError(error) {
   align-items: center;
   gap: 12px;
 }
-/* As wide as the longest name (labels are monospace, so ch fits), leaving
-   the field at least 100px; longer names truncate with the full name as a
-   tooltip */
+/* As wide as the longest name (labels are monospace, so ch fits, but it leaves
+   out the letter spacing of text-caption), leaving the field at least 100px;
+   longer names truncate with the full name as a tooltip */
 .param-label {
-  width: min(calc(var(--label-chars) * 1ch + 2px), calc(100% - 112px));
+  width: min(
+    calc(var(--label-chars) * (1ch + 0.0334em) + 2px),
+    calc(100% - 112px)
+  );
 }
 @container (max-width: 300px) {
   .command-panel :deep(.v-field__input) {
@@ -569,48 +527,5 @@ function handleError(error) {
   .param-label {
     width: auto;
   }
-}
-.hold {
-  user-select: none;
-  touch-action: none;
-  min-height: 44px;
-  cursor: pointer;
-  /* The theme's colors: a primary tint and fill, with the text and outline
-     in secondary, the lighter partner every theme gives primary (primary
-     itself is too dark to read on a dark panel). Warning for hazardous. */
-  --hold-color: var(--v-theme-primary);
-  --hold-ink: var(--v-theme-secondary);
-  color: rgb(var(--hold-ink));
-  background: rgba(var(--hold-color), 0.12);
-  border: thin solid rgba(var(--hold-ink), 0.5);
-}
-.hold.hz {
-  --hold-color: var(--v-theme-warning);
-  --hold-ink: var(--v-theme-warning);
-}
-/* Scripts have little else in the panel, so their button is slim */
-.hold.slim {
-  min-height: 28px;
-  font-size: 12px;
-}
-.hold:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.hold-fill {
-  inset: 0 auto 0 0;
-  width: 0;
-  /* The lighter ink color, so the fill stands out from the primary tint
-     (hazardous is unchanged: its ink is warning too) */
-  background: rgba(var(--hold-ink), 0.35);
-  transition-property: width;
-  transition-timing-function: linear;
-}
-.hold.holding .hold-fill {
-  width: 100%;
-}
-.hold:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-on-surface));
-  outline-offset: 2px;
 }
 </style>

@@ -49,7 +49,6 @@ export function itemLabels(items) {
 // besides the items); `panelLevel` defaults to the worst item level.
 export function useTlmPanel(props, options = {}) {
   const base = usePanel(props, {
-    live: options.live,
     pollKeys: () => pollKeys.value,
     panelLevel: () =>
       options.panelLevel

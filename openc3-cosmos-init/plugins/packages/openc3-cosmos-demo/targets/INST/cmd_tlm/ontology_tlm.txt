@@ -1,4 +1,4 @@
-# Packets which target.txt maps to the standard BATTERY and GAMEPAD ontologies
+# Packets which target.txt maps to standard ontologies
 TELEMETRY <%= target_name %> POWER BIG_ENDIAN "Battery of the <%= target_name %> target"
   <%= render "_ccsds_tlm.txt", locals: {apid: 10} %>
   APPEND_ITEM BATT_CHARGE  16 UINT "Battery charge remaining"
@@ -71,3 +71,46 @@ TELEMETRY <%= target_name %> HANDSET BIG_ENDIAN "Hand controller of the <%= targ
   APPEND_ITEM R3 1 UINT "Right stick button"
     STATE UP 0
     STATE DOWN 1
+
+TELEMETRY <%= target_name %> NAV BIG_ENDIAN "Position of the <%= target_name %> target"
+  <%= render "_ccsds_tlm.txt", locals: {apid: 12} %>
+  APPEND_ITEM LAT 32 INT "Latitude in 1e-7 degrees, positive to the north"
+  APPEND_ITEM LON 32 INT "Longitude in 1e-7 degrees, positive to the east"
+  APPEND_ITEM ALT 32 FLOAT "Altitude"
+    UNITS Meters m
+    FORMAT_STRING "%0.1f"
+  APPEND_ITEM VEL 32 FLOAT "Ground speed"
+    UNITS "Meters per second" m/s
+    FORMAT_STRING "%0.1f"
+  APPEND_ITEM HEADING 16 UINT "Direction of travel in 0.01 degrees, clockwise from north"
+  APPEND_ITEM RECEIVER 8 UINT "Navigation receiver"
+    STATE SEARCHING 0
+    STATE LOCKED 1
+  APPEND_ITEM SATS 8 UINT "Navigation satellites used"
+
+TELEMETRY <%= target_name %> MOTION BIG_ENDIAN "Motion of the <%= target_name %> target"
+  <%= render "_ccsds_tlm.txt", locals: {apid: 13} %>
+<% %w(X Y Z).each do |axis| %>
+  APPEND_ITEM RATE_<%= axis %> 16 INT "Rotation around <%= axis %> in 0.01 degrees per second"
+<% end %>
+<% %w(X Y Z).each do |axis| %>
+  APPEND_ITEM ACC_<%= axis %> 16 INT "Acceleration along <%= axis %> in 0.001 g"
+<% end %>
+<% %w(X Y Z).each do |axis| %>
+  APPEND_ITEM FIELD_<%= axis %> 16 INT "Magnetic field along <%= axis %>"
+    UNITS Milligauss mG
+<% end %>
+
+TELEMETRY <%= target_name %> WEATHER BIG_ENDIAN "Weather station of the <%= target_name %> target"
+  <%= render "_ccsds_tlm.txt", locals: {apid: 15} %>
+  APPEND_ITEM AIR_TEMP 16 INT "Air temperature"
+    POLY_READ_CONVERSION 0.0 0.01
+    POLY_WRITE_CONVERSION 0.0 100.0
+    UNITS Celsius C
+    FORMAT_STRING "%0.1f"
+    LIMITS DEFAULT 1 ENABLED -40.0 -20.0 40.0 50.0
+  APPEND_ITEM AIR_HUMIDITY 16 UINT "Relative humidity"
+    POLY_READ_CONVERSION 0.0 0.01
+    POLY_WRITE_CONVERSION 0.0 100.0
+    UNITS Percent %
+    FORMAT_STRING "%0.0f"

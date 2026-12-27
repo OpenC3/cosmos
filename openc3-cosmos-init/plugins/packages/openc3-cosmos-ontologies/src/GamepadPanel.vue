@@ -12,7 +12,7 @@
 -->
 
 <template>
-  <div class="gamepad flex-grow-1">
+  <div class="gamepad flex-grow-1" :style="{ '--glide': glide }">
     <svg
       :viewBox="`0 0 ${WIDTH} ${HEIGHT}`"
       preserveAspectRatio="xMidYMid meet"
@@ -115,6 +115,7 @@
 <script setup>
 import { computed } from 'vue'
 import { sdk } from './panelSdk'
+import { glideTime } from './glide'
 import {
   BUTTONS,
   HEIGHT,
@@ -133,9 +134,10 @@ const props = defineProps({
 })
 
 const { item, has, itemStates, showDetails, openDetails } =
-  sdk.useOntologyPanel(props, { live: true })
+  sdk.useOntologyPanel(props)
 
 const TRAVEL = STICK_RADIUS - KNOB_RADIUS
+const glide = computed(() => glideTime(props.panel))
 
 const state = (name) => item('STATE', name)
 const pressed = (name) => state(name)?.value === 'PRESSED'
@@ -221,12 +223,11 @@ svg {
 }
 .knob {
   fill: rgba(var(--v-theme-on-surface), 0.75);
-  /* About the time between two polls, so the stick glides instead of jumping */
-  transition: transform 0.08s linear;
+  transition: transform var(--glide) linear;
 }
 .travel {
   fill: rgba(var(--v-theme-secondary), 0.45);
-  transition: width 0.08s linear;
+  transition: width var(--glide) linear;
 }
 .pressed .part {
   stroke: rgb(var(--v-theme-secondary));

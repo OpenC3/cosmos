@@ -16,6 +16,7 @@ import {
   itemOption,
   normalizeColor,
   option,
+  optionProblem,
   settingsForType,
   validateItemOption,
   validateOption,
@@ -94,6 +95,23 @@ describe('validation', () => {
     expect(validateItemOption('STAT', 'COLOR', ['blue'])).toMatch(
       /expects a color/,
     )
+  })
+})
+
+describe('optionProblem', () => {
+  const panel = (value) => ({
+    type: 'AGGREGATE',
+    settings: { PERCENTILE: [value] },
+  })
+
+  it('names the option as the panel dialog does', () => {
+    expect(optionProblem(panel('150'))).toBe('Percentile must be at most 100')
+    expect(optionProblem(panel('-1'))).toBe('Percentile must be at least 0')
+  })
+
+  it('is null for good and unset options', () => {
+    expect(optionProblem(panel('90'))).toBeNull()
+    expect(optionProblem(stat())).toBeNull()
   })
 })
 

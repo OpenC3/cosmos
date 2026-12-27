@@ -11,6 +11,16 @@
 # if purchased from OpenC3, Inc.
 */
 
-import { panelConfig } from './vite-panel.config.js'
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { parseJson } from '../src/services/json.js'
 
-export default panelConfig('GamepadPanel', 'GAMEPAD')
+test('keeps all digits of large integers', () => {
+  assert.deepEqual(parseJson('[18446744073709551615, 5, 0.5, "A", null]'), [
+    18446744073709551615n,
+    5,
+    0.5,
+    'A',
+    null,
+  ])
+})

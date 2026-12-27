@@ -32,6 +32,7 @@
 //               apply; get(NAME) reads another option of the same panel
 //   items       select and list choices, [{ title, value }]
 //   min / max / unit   number limits and suffix
+//   step        what the arrows of a number add (default 1)
 //   multiline   text options edited in a text area
 //   span        width in the panel dialog, of 12 columns (default 4)
 //   newRow      starts a new line in the panel dialog
@@ -222,6 +223,16 @@ export function withOption(panel, name, value) {
 
 export function validateOption(type, name, values) {
   return validate(optionDefs(type), 'SETTING', type, name, values)
+}
+
+// Problem with a value entered in the panel dialog, or null
+export function optionProblem(panel) {
+  for (const def of optionDefs(panel.type)) {
+    const values = panel.settings?.[def.name]
+    const error = values && OPTION_TYPES[def.type].validate(values, def)
+    if (error) return `${def.label} ${error}`
+  }
+  return null
 }
 
 // Options shown for a panel, after each declaration's `when`
