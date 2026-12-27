@@ -101,6 +101,13 @@ By default start_time and end_time select data by packet time (PACKET_TIMESECOND
 
 Pass `include_times: true` to also get both timestamps in every result, whichever `time_type` is used: `__packet_time` and `__received_time`, in nanoseconds since the Unix Epoch. Data Viewer uses this to show both times. Once one request on a connection sets it, every result on that connection includes them. REDUCED results don't include them because they only have the time of their sample bucket.
 
+Pass `sample_interval` with a start_time to get stored values sampled instead of every one of them, which is much faster for a graph of a long time range. It's the width in seconds (at least 0.001) of the slices the time range is cut into. `sample_type` says what is returned for each slice:
+
+- `RANGE` (default): The lowest and highest value of each item, in the order they happened. They're returned in two results with the times of the first and last packets in the slice, so a line drawn through them still shows every spike. The newest slice also returns its last values.
+- `LAST`: The values of the last packet in the slice, for items which belong together such as a latitude and a longitude.
+
+For example, `sample_interval: 0.3` returns about 2,000 results for 5 minutes of an item, however often its packet is received. Only DECOM items with numeric values are sampled. Text, arrays, array elements and formatted times are returned in full, and so are packets and the realtime data after the stored values. Sampled results don't include `__packet_time`, `__received_time` or `COSMOS_EXTRA`, and are in time order for each packet rather than across packets. Sampling isn't supported with `time_type: 'RECEIVED'`.
+
 Data returned by the streaming API is handled by the received callback in Javascript. Data is returned as a JSON Array, with a JSON object in the array for each packet returned. Results are batched, and the current implementation will return up to 100 packets in each batch (the array will have 100 entries). 100 packets per batch is not guaranteed, and batches may take on varying sizes based on the size of the data returned, or other factors. An empty array indicates that all data has been sent for a purely historical query and can be used as an end of data indicator.
 
 For decommutated items, each packet is represented as a JSON object with a 'time' field holding the COSMOS nanosecond timestamp of the packet, and then each of the requested item keys with their corresponding value from the packet.

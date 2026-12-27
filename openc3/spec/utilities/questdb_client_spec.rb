@@ -556,6 +556,74 @@ module OpenC3
       end
     end
 
+    describe "sampled queries" do
+      it "builds a query for the lowest and highest values of each slice" do
+        query = QuestDBClient.build_sampled_query("TBL", [["TEMP1__C", "DOUBLE"], ["COUNT", "INT"]], 1, 2, 300)
+        expect(query).to eq(<<~SQL.split("\n").join(" "))
+          SELECT last(time) as last_time, first(time) as first_time, count() as row_count,
+          last(value0) as last0, min(value0) as min0, arg_min(time, value0) as min_time0, max(value0) as max0, arg_max(time, value0) as max_time0,
+          last(value1) as last1, min(value1) as min1, arg_min(time, value1) as min_time1, max(value1) as max1, arg_max(time, value1) as max_time1
+          FROM (SELECT PACKET_TIMESECONDS as slice, CAST(PACKET_TIMESECONDS AS LONG) as time,
+          CASE WHEN abs("TEMP1__C") < 1.7976931348623153e+308 THEN "TEMP1__C" ELSE NULL END as value0, "COUNT" as value1
+          FROM "TBL" WHERE PACKET_TIMESECONDS >= 1 AND PACKET_TIMESECONDS < 2) timestamp(slice) SAMPLE BY 300T ALIGN TO CALENDAR
+        SQL
+      end
+
+      it "leaves out the values stored for inf, -inf and nan" do
+        expect(QuestDBClient.finite_column("X", "FLOAT")).to eq('CASE WHEN abs("X") < 3.4028230607370965e+38 THEN "X" ELSE NULL END')
+        expect(QuestDBClient.finite_column("X", "LONG")).to eq('"X"')
+      end
+
+      it "builds a query for the last row of each slice" do
+        query = QuestDBClient.build_sampled_query("TBL", [["LATITUDE", "DOUBLE"]], 1, nil, 1000, sample_type: :LAST)
+        expect(query).to eq(<<~SQL.split("\n").join(" "))
+          SELECT last(time) as last_time, last(value0) as last0
+          FROM (SELECT PACKET_TIMESECONDS as slice, CAST(PACKET_TIMESECONDS AS LONG) as time, "LATITUDE" as value0
+          FROM "TBL" WHERE PACKET_TIMESECONDS >= 1) timestamp(slice) SAMPLE BY 1000T ALIGN TO CALENDAR
+        SQL
+      end
+
+      let(:row) do
+        { 'first_time' => 100, 'last_time' => 200, 'row_count' => 5,
+          'min0' => 1.0, 'min_time0' => 180, 'max0' => 9.0, 'max_time0' => 120, 'last0' => 4.0,
+          'min1' => -3, 'min_time1' => 110, 'max1' => 3, 'max_time1' => 190, 'last1' => 0 }
+      end
+
+      it "returns the lowest and highest values in the order they happened" do
+        low_and_high = [
+          { '__type' => 'ITEMS', '__time' => 100, 'A' => 9.0, 'B' => -3 },
+          { '__type' => 'ITEMS', '__time' => 200, 'A' => 1.0, 'B' => 3 }
+        ]
+        expect(QuestDBClient.decode_sampled_row(row, ['A', 'B'])).to eq(low_and_high)
+      end
+
+      it "adds the last values of the newest slice" do
+        entries = QuestDBClient.decode_sampled_row(row, ['A', 'B'], newest: true)
+        expect(entries.map { |entry| entry['__time'] }).to eq([100, 150, 200])
+        expect(entries.map { |entry| entry['A'] }).to eq([9.0, 1.0, 4.0])
+        # Two rows are already the lowest and highest, and the second one is the last
+        expect(QuestDBClient.decode_sampled_row(row.merge('row_count' => 2), ['A'], newest: true).length).to eq(2)
+      end
+
+      it "returns a single row as it is" do
+        single = { 'first_time' => 100, 'last_time' => 100, 'row_count' => 1, 'min0' => 5, 'min_time0' => 100, 'max0' => 5, 'max_time0' => 100, 'last0' => 5 }
+        expect(QuestDBClient.decode_sampled_row(single, ['A'], newest: true)).to eq([{ '__type' => 'ITEMS', '__time' => 100, 'A' => 5 }])
+      end
+
+      it "leaves out items without values, and slices without any" do
+        empty = row.merge('min1' => nil, 'min_time1' => nil, 'max1' => nil, 'max_time1' => nil, 'last1' => nil)
+        expect(QuestDBClient.decode_sampled_row(empty, ['A', 'B'], newest: true).flat_map(&:keys)).to_not include('B')
+        expect(QuestDBClient.decode_sampled_row({ 'last_time' => 200, 'last0' => nil }, ['A'], sample_type: :LAST)).to eq([])
+      end
+
+      it "decodes the last row of a slice" do
+        last = { 'last_time' => 200, 'last0' => 4.0, 'last1' => QuestDBClient::FLOAT64_NAN_SENTINEL }
+        entry, = QuestDBClient.decode_sampled_row(last, ['A', 'B'], sample_type: :LAST)
+        expect(entry).to include('__time' => 200, 'A' => 4.0)
+        expect(entry['B']).to be_nan
+      end
+    end
+
     describe "multiple db_shards" do
       before(:each) do
         mock_redis()

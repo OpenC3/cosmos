@@ -837,6 +837,46 @@ module OpenC3
       query
     end
 
+    # Build a query for one row per slice of a time range, which decode_sampled_row turns
+    # into the lowest and highest value of each column (:RANGE) or the last row (:LAST).
+    # Slices start at multiples of the interval since the epoch.
+    #
+    # @param table_name [String] Sanitized QuestDB table name
+    # @param columns [Array<Array(String, String)>] [column name, QuestDB column type] of numeric columns
+    # @param start_time [Integer] Start timestamp in nanoseconds
+    # @param end_time [Integer, nil] End timestamp in nanoseconds
+    # @param interval_ms [Integer] Width of a slice in milliseconds
+    # @param sample_type [Symbol] :RANGE or :LAST
+    # @return [String] Complete SQL query (without LIMIT clause)
+    def self.build_sampled_query(table_name, columns, start_time, end_time, interval_ms, sample_type: :RANGE)
+      # The aliases in a subquery keep the time column from clashing with the one SAMPLE BY uses
+      values = ['PACKET_TIMESECONDS as slice', 'CAST(PACKET_TIMESECONDS AS LONG) as time']
+      selects = ['last(time) as last_time']
+      selects += ['first(time) as first_time', 'count() as row_count'] if sample_type == :RANGE
+      columns.each_with_index do |(name, type), index|
+        value = "value#{index}"
+        values << "#{sample_type == :RANGE ? finite_column(name, type) : "\"#{name}\""} as #{value}"
+        selects << "last(#{value}) as last#{index}"
+        next unless sample_type == :RANGE
+
+        selects << "min(#{value}) as min#{index}" << "arg_min(time, #{value}) as min_time#{index}"
+        selects << "max(#{value}) as max#{index}" << "arg_max(time, #{value}) as max_time#{index}"
+      end
+      query = "SELECT #{selects.join(', ')} FROM (SELECT #{values.join(', ')} FROM \"#{table_name}\""
+      query += time_where_clause(start_time, end_time)
+      query += ") timestamp(slice) SAMPLE BY #{interval_ms}T ALIGN TO CALENDAR"
+      query
+    end
+
+    # SQL: a column without the values stored in place of inf, -inf and nan, which would
+    # otherwise be the lowest or highest value
+    def self.finite_column(name, type)
+      limit = { 'FLOAT' => FLOAT32_NAN_STORED, 'DOUBLE' => FLOAT64_NAN_SENTINEL }[type.to_s.upcase]
+      return "\"#{name}\"" unless limit
+
+      "CASE WHEN abs(\"#{name}\") < #{limit.abs} THEN \"#{name}\" ELSE NULL END"
+    end
+
     # Decode a single row from a per-table item columns query into an entry hash.
     # Handles stored timestamps, calculated timestamps, and regular value decoding.
     #
@@ -1040,6 +1080,40 @@ module OpenC3
         end
       end
       entry
+    end
+
+    # Decode a single row from build_sampled_query into entry hashes, oldest first.
+    #
+    # A :RANGE slice becomes two entries at the times of its first and last rows, with each
+    # item's lowest and highest value in the order they happened. The newest slice also gets
+    # its last values, so the newest value is always the real one.
+    #
+    # @param row [Hash] Single row
+    # @param item_keys [Array<String>] Item key of each column passed to build_sampled_query
+    # @param newest [Boolean] Whether this is the newest slice
+    # @return [Array<Hash>] Entry hashes with __type, __time and item_key => value
+    def self.decode_sampled_row(row, item_keys, sample_type: :RANGE, newest: false)
+      last_time = row['last_time'].to_i
+      times = [last_time]
+      if sample_type == :RANGE and row['row_count'].to_i > 1
+        first_time = row['first_time'].to_i
+        times = [first_time, last_time]
+        times.insert(1, (first_time + last_time) / 2) if newest and row['row_count'].to_i > 2
+      end
+
+      entries = times.map { |time| { '__type' => 'ITEMS', '__time' => time } }
+      item_keys.each_with_index do |item_key, index|
+        last = decode_float_special_values(row["last#{index}"])
+        if times.length == 1
+          values = [last]
+        else
+          values = [row["min#{index}"], row["max#{index}"]]
+          values.reverse! if row["min_time#{index}"].to_i > row["max_time#{index}"].to_i
+          values << last if times.length == 3
+        end
+        entries.zip(values) { |entry, value| entry[item_key] = value unless value.nil? }
+      end
+      entries.select { |entry| entry.length > 2 }
     end
 
     # Query historical telemetry data from QuestDB for a list of items.
