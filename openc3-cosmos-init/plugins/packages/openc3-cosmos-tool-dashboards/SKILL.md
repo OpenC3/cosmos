@@ -208,17 +208,25 @@ Any number of `ITEM`s. Each row shows a status symbol, the name, a limits bar
 - **Sizes:** rows are 36px. Height `ceil((36 × items + 68) / 56)` fits every
   row: 4 items → 4, 7 items → 6, 10 items → 8. Taller lists scroll.
 
-### BATTERY, GAMEPAD and other ontologies: one target
+### BATTERY, IMU and other ontologies: one target
 Panels for targets that implement an ontology, with one `TARGET` (a target or
-a role) and no items or settings. `BATTERY` shows the charge, voltage, current
-and charging state. `GAMEPAD` shows the sticks, triggers and buttons, about 10
-times a second. Other installed ontologies have a panel named after them that
-lists their items, such as `IMU`.
+a role) and no items. Other installed ontologies have a panel named after them
+that lists their items.
+
+| Panel | Shows | Default size | Smallest |
+| --- | --- | --- | --- |
+| `BATTERY` | Charge, voltage, current, charging | 3×3 | 1×2 |
+| `EARTH_POSITION` | Map with the position and track. `SETTING VIEW TRACK` zooms to the track (default `WORLD`) | 6×8 | 2×2, map from 2×4 |
+| `GAMEPAD` | Sticks, triggers, buttons, 10 times a second | 5×7 | 2×4 |
+| `HUMIDITY_SENSOR`, `TEMPERATURE_SENSOR` | Value and trend. `SETTING GRAPH FALSE` leaves out the trend | 3×4 | 1×2 |
+| `IMU` | Rotation, acceleration, magnetic field, 10 times a second | 5×7 | 2×5 |
+
+`SWITCH`, `LIGHT`, `POWER_SUPPLY` and `MOBILE_BASE` panels exist too, but don't
+use them yet: they need commands, which targets can't map to an ontology.
 
 - Prefer these over separate STAT and VALUES panels when the target implements
   the ontology. `get_ontology_instances` lists what each target implements.
-- **Sizes:** BATTERY is 3×3, down to 1×2. GAMEPAD is 5×7 or larger, down to
-  2×4. Others are 4×4 by default.
+- **Sizes:** panels made from a definition are 4×4 by default.
 
 ```
 PANEL GAMEPAD 0 0 6 8

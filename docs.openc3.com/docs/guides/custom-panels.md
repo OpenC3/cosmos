@@ -231,7 +231,7 @@ Options: `extraPollKeys: () => keys` to poll more than the items, `panelLevel: (
 
 ### Panels for an ontology
 
-An [ontology](../configuration/ontology.md) is a standard set of telemetry that any target can implement. A panel for one works with every target which does, and people choose the target instead of items:
+An [ontology](../configuration/ontology.md) is a standard set of commands and telemetry that any target can implement. A panel for one works with every target which does, and people choose the target instead of items:
 
 ```
 PANEL COMPASS 0 0 3 4
@@ -280,7 +280,48 @@ The component calls `sdk.useOntologyPanel(props)` and uses the ontology's packet
 | `item(packet, item)` | The item's entry in `itemStates`, or `null` if the target doesn't have it. Its `level` is the limits state of the target's own item. Call it inside a `computed`. |
 | `has(packet, item)`  | Whether the target has an optional item. `has(packet)` is whether it has the packet.                                                                              |
 
-An ontology without a panel of its own gets one named after it, such as `PANEL IMU`, with a bar for each item that has a range, a lamp for each one that is on or off, and the value for the rest. To replace it, name your panel after the ontology. The exception is an ontology with the name of a built-in panel type, which gets none.
+If the ontology has commands, `sdk.useOntologyCommands(props, base)` sends them to the target the panel shows. Pass what `useOntologyPanel` returned as `base`. The `CommandButton` and `CommandStatus` components do the rest: holding to send, asking before a hazardous command, and the approval of a critical one.
+
+```html
+<template>
+  <command-button :commands="commands" name="CALIBRATE" label="Calibrate" />
+  <command-button
+    v-if="commands.has('SET_OFFSET')"
+    :commands="commands"
+    name="SET_OFFSET"
+    :params="{ OFFSET: 5 }"
+    label="Set offset"
+  />
+  <command-status :commands="commands" />
+</template>
+
+<script setup>
+  import { sdk } from "./panelSdk";
+
+  const props = defineProps({
+    panel: { type: Object, required: true },
+  });
+
+  const { CommandButton, CommandStatus } = sdk.components;
+  const base = sdk.useOntologyPanel(props);
+  const commands = sdk.useOntologyCommands(props, base);
+</script>
+```
+
+| Name                 | Description                                                                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `has(command)`       | Whether the target has an optional command.                                                                                                                                                       |
+| `send(name, params)` | Send a command without a `CommandButton`, such as when a slider moves. Resolves to `'SENT'`, `'CRITICAL'` (waiting for approval), `'HAZARDOUS'` (the person decided not to send it) or `'ERROR'`. |
+| `canSend`            | `false` while the dashboard is edited or played back.                                                                                                                                             |
+| `sending`, `status`  | Whether a command is on its way, and what happened to the last one.                                                                                                                               |
+
+A `CommandButton` sends on a click. To let people choose between that and holding the button, add `options: [sdk.CONFIRM_OPTION]` to the panel type, which makes holding the default. `CommandButton` also takes an `icon`, `unavailable` to turn it off, and `immediate` for a button that stops something: it always sends on a click, even while another command is on its way. It emits `sent`.
+
+:::note
+Targets can't map commands to an ontology yet, so panels for an ontology with a command that isn't `OPTIONAL` are left out of the panel type picker.
+:::
+
+An ontology without a panel of its own gets one named after it, such as `PANEL THERMOSTAT`, with a bar for each item that has a range, a lamp for each one that is on or off, and the value for the rest. To replace it, name your panel after the ontology. The exception is an ontology with the name of a built-in panel type, which gets none.
 
 ### Other SDK helpers
 
@@ -294,6 +335,7 @@ An ontology without a panel of its own gets one named after it, such as `PANEL I
 | `stateToLevel(state)`, `worstLevel(levels)`                                                                                                                       | Limits states to status levels.                                                                    |
 | `SERIES_COLORS`, `seriesColor(index)`                                                                                                                             | The graph line palette.                                                                            |
 | `components.LimitsBar`, `components.Sparkline`, `components.StatusSymbol`                                                                                         | Building blocks from the built-in panels.                                                          |
+| `components.CommandButton`, `components.CommandStatus`, `CONFIRM_OPTION`                                                                                          | For [commands of an ontology](#panels-for-an-ontology).                                            |
 | `version`                                                                                                                                                         | The SDK version, bumped on breaking changes.                                                       |
 
 Vuetify components (`v-btn`, `v-icon`, ...) work in templates as they do in COSMOS tools. `vue`, `vuetify` and the plugin API of `@openc3/js-common` and `@openc3/vue-common` are provided by the COSMOS runtime (see [Runtimes](custom-tools.md#runtimes)), so they aren't bundled into the panel. The generated config's `runtimeManifestPlugin()` records which runtime the panel is built against ([Which runtime a plugin uses](frontend-architecture.md#which-runtime-a-plugin-uses)).

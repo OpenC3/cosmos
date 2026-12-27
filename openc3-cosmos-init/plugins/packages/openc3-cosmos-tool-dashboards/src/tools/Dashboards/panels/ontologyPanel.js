@@ -15,7 +15,7 @@ import { computed } from 'vue'
 import { useTlmPanel } from './tlmPanel'
 import { baseKey } from '../composables/tlmPoller'
 
-function own(object, key) {
+export function own(object, key) {
   return object && Object.hasOwn(object, key) ? object[key] : null
 }
 

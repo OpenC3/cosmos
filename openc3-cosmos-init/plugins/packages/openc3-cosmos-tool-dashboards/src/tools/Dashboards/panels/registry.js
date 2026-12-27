@@ -100,6 +100,19 @@ const PACKET_TIME_OPTION = {
   default: true,
 }
 
+// Shared by the types which send commands
+export const CONFIRM_OPTION = {
+  name: 'CONFIRM',
+  type: 'select',
+  label: 'Confirmation',
+  default: 'HOLD',
+  items: [
+    { title: 'Hold to send', value: 'HOLD' },
+    { title: 'Click to send', value: 'CLICK' },
+  ],
+  help: 'Hold takes 0.8 s, or 2 s when hazardous. Click asks for confirmation when hazardous.',
+}
+
 // A gauge's own limits, used with SETTING LIMITS CUSTOM
 const GAUGE_LIMITS = [
   ['RED_LOW', 'Red low'],
@@ -387,17 +400,7 @@ export const PANEL_TYPES = {
         multiline: true,
         help: 'Shown in the panel above the button, e.g. what this does and when to use it',
       },
-      {
-        name: 'CONFIRM',
-        type: 'select',
-        label: 'Confirmation',
-        default: 'HOLD',
-        items: [
-          { title: 'Hold to send', value: 'HOLD' },
-          { title: 'Click to send', value: 'CLICK' },
-        ],
-        help: 'Hold takes 0.8 s, or 2 s when hazardous. Click asks for confirmation when hazardous.',
-      },
+      CONFIRM_OPTION,
       // Set from the eye buttons in CommandConfig, not the options form
       {
         name: 'HIDE',
