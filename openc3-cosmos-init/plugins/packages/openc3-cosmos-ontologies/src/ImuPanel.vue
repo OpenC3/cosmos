@@ -82,7 +82,7 @@ const props = defineProps({
   panel: { type: Object, required: true },
 })
 
-const base = sdk.useOntologyPanel(props, { live: true })
+const base = sdk.useOntologyPanel(props)
 const { item, has, target } = base
 
 const GROUPS = [

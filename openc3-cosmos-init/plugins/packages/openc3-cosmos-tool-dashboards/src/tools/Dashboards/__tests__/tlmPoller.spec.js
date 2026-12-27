@@ -96,7 +96,7 @@ describe('TlmPoller', () => {
     expect(calls()).toBe(2)
   })
 
-  describe('live keys', () => {
+  describe('panels with a period of their own', () => {
     const polled = (key) =>
       poller.api.get_tlm_values.mock.calls.filter(([keys]) =>
         keys.includes(key),
@@ -104,7 +104,7 @@ describe('TlmPoller', () => {
 
     beforeEach(async () => {
       poller.register(['SLOW'])
-      poller.register(['STICK'], { live: true })
+      poller.register(['STICK'], { period: 0.1 })
       poller.start(1)
       await settle(1000)
       poller.api.get_tlm_values.mockClear()
@@ -122,14 +122,14 @@ describe('TlmPoller', () => {
 
     it('stops when the panel goes away, but not for others with the key', async () => {
       poller.register(['STICK'])
-      poller.unregister(['STICK'], { live: true })
+      poller.unregister(['STICK'], { period: 0.1 })
       await settle(2000)
       expect(polled('STICK')).toBe(2)
       expect(poller.values.STICK).toBeDefined()
     })
 
     it('moves along with the keys', async () => {
-      poller.replace(['STICK'], ['STICK2'], { live: true })
+      poller.replace(['STICK'], ['STICK2'], { period: 0.1 })
       await settle(2000)
       expect(poller.values.STICK).toBeUndefined()
       expect(polled('STICK')).toBe(0)
@@ -158,7 +158,45 @@ describe('TlmPoller', () => {
       expect(calls()).toBe(0)
     })
 
-    it('still ticks for panels which sample, when every key is live', async () => {
+    it('polls each panel with its own period', async () => {
+      poller.register(['HALF'], { period: 0.5 })
+      poller.register(['RARE'], { period: 5 })
+      await settle(1000)
+      poller.api.get_tlm_values.mockClear()
+      await settle(10000)
+      expect(polled('STICK')).toBe(100)
+      expect(polled('HALF')).toBe(20)
+      expect(polled('SLOW')).toBe(10)
+      expect(polled('RARE')).toBe(2)
+    })
+
+    it('polls a shared key as often as the panel which needs it most', async () => {
+      poller.register(['STICK'], { period: 5 })
+      poller.register(['SLOW'], { period: 5 })
+      await settle(2000)
+      expect(polled('STICK')).toBeGreaterThanOrEqual(19)
+      expect(polled('SLOW')).toBe(2)
+      // Leaves only the panel with 5 seconds
+      poller.unregister(['STICK'], { period: 0.1 })
+      poller.unregister(['SLOW'])
+      poller.api.get_tlm_values.mockClear()
+      await settle(10000)
+      expect(polled('STICK')).toBe(2)
+      expect(polled('SLOW')).toBe(2)
+    })
+
+    it('gets current values right after playback', async () => {
+      poller.register(['RARE'], { period: 3600 })
+      await settle(1000)
+      poller.setPlaybackTime(new Date(0))
+      await settle(1000)
+      poller.api.get_tlm_values.mockClear()
+      poller.setPlaybackTime(null)
+      await settle(100)
+      expect(polled('RARE')).toBe(1)
+    })
+
+    it('still ticks for panels which sample, when they have every key', async () => {
       poller.unregister(['SLOW'])
       const { tick } = poller.clock
       await settle(3000)

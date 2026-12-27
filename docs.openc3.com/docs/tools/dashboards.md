@@ -186,6 +186,19 @@ END
 
 Settings are only written when they differ from their defaults.
 
+### Update Rate
+
+Dashboards get new values once a second. To change that, add a `POLLING_PERIOD` setting after `DASHBOARD`, in seconds from 0.1 to 3600:
+
+```text
+DASHBOARD "Fast"
+  SETTING POLLING_PERIOD 0.5
+```
+
+`GAMEPAD` and `IMU` panels have their own rate, because they show things that move. They update every 0.1 seconds unless you change **Update every** in the panel dialog, whatever the dashboard's setting is. Graph lines are streamed and don't use either setting.
+
+Every open copy of a dashboard asks COSMOS for its values this often, so only use short periods where you need them.
+
 ### Roles
 
 A role is a name like `$PAD` that stands for whichever target is [chosen](#choosing-targets), out of the ones that implement an [ontology](../configuration/ontology.md). Panels which use the same role always show the same target. The panel dialog makes a role for each panel for an ontology. To use one in other panels, or to add one yourself, open the **Code** dialog. Add a `ROLE` line, then use the role's name with a `$` anywhere a panel takes a target:
@@ -226,9 +239,9 @@ COSMOS has standard panels for targets which implement one of the standard [onto
 | -------------------- | --------------------------------------------------------------------------------------- |
 | `BATTERY`            | Charge remaining, and the voltage, current and charging state if there are any          |
 | `EARTH_POSITION`     | Position on a map, with the track over the dashboard's time range                       |
-| `GAMEPAD`            | Sticks, triggers and buttons of a gamepad, updated about 10 times a second              |
+| `GAMEPAD`            | Sticks, triggers and buttons of a gamepad                                               |
 | `HUMIDITY_SENSOR`    | Relative humidity and its trend                                                         |
-| `IMU`                | Rotation, acceleration and magnetic field in each axis, updated about 10 times a second |
+| `IMU`                | Rotation, acceleration and magnetic field in each axis                                  |
 | `TEMPERATURE_SENSOR` | Temperature and its trend                                                               |
 | `LIGHT`              | On, off, brightness and color                                                           |
 | `MOBILE_BASE`        | Stop, arm and disarm. It has no driving controls.                                       |
@@ -259,11 +272,12 @@ The colors of these panels come from the limits of the target's own items, so se
 
 The panels have a few options, which are `SETTING` lines in the dashboard file:
 
-| Panel                                   | Setting   | Values                                                                                                 |
-| --------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------ |
-| `EARTH_POSITION`                        | `VIEW`    | `WORLD` (default) shows the whole world, and `TRACK` zooms to the track                                |
-| `HUMIDITY_SENSOR`, `TEMPERATURE_SENSOR` | `GRAPH`   | `TRUE` (default) or `FALSE` to leave out the trend                                                     |
-| `MOBILE_BASE`, `POWER_SUPPLY`, `SWITCH` | `CONFIRM` | `HOLD` (default) sends when a button is held, and `CLICK` with one click. Stop always takes one click. |
+| Panel                                   | Setting          | Values                                                                                                 |
+| --------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------ |
+| `EARTH_POSITION`                        | `VIEW`           | `WORLD` (default) shows the whole world, and `TRACK` zooms to the track                                |
+| `GAMEPAD`, `IMU`                        | `POLLING_PERIOD` | Seconds between updates, from 0.1 (default) to 3600                                                    |
+| `HUMIDITY_SENSOR`, `TEMPERATURE_SENSOR` | `GRAPH`          | `TRUE` (default) or `FALSE` to leave out the trend                                                     |
+| `MOBILE_BASE`, `POWER_SUPPLY`, `SWITCH` | `CONFIRM`        | `HOLD` (default) sends when a button is held, and `CLICK` with one click. Stop always takes one click. |
 
 The map is built in, so it also works without an internet connection. It only has coastlines, so at the scale of a city it shows the track on a grid.
 

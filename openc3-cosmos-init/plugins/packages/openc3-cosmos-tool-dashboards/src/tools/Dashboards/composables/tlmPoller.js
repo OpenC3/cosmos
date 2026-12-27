@@ -15,12 +15,18 @@ import { reactive } from 'vue'
 import { OpenC3Api } from '@openc3/js-common/services'
 import { equal } from './equal'
 
-const MAX_PERIOD = 3600 // seconds
+export const MIN_PERIOD = 0.1 // seconds
+export const MAX_PERIOD = 3600
+// Values this old will do, unless they're polled even more often
+const CACHE_TIMEOUT = 0.1 // seconds
 // Newly registered keys are polled right away (so a panel doesn't wait a
 // period for its first values), but no more often than this
 const MIN_GAP_MS = 250
-// Live keys: fast enough to follow a hand on a gamepad's sticks
-const LIVE_PERIOD = 0.1 // seconds
+
+// Longer than setInterval's 24.8 day limit would fire right away
+function clampPeriod(seconds) {
+  return Math.min(MAX_PERIOD, Math.max(MIN_PERIOD, seconds))
+}
 
 // TGT__PKT__ITEM, the identity of an item regardless of value type
 export function baseKey(item) {
@@ -69,12 +75,11 @@ function removeCounts(counts, keys) {
 // read results from `values`, so the whole dashboard makes a single
 // get_tlm_values request per period no matter how many panels it has.
 //
-// Keys registered as live have a faster poll of their own, which takes them
-// over from the regular one once they have a value.
+// Panels can have a period of their own. Those with the same one share a poll,
+// which takes their keys over from the regular poll once they have a value. A
+// key belongs to one poll only, or an older value could arrive after a newer
+// one: the most frequent of the panels which show it.
 export class TlmPoller {
-  liveTimer = null
-  liveBusy = false
-
   constructor(periodSeconds = 1) {
     this.api = new OpenC3Api()
     // requested key => { value, state, changedAt }. An entry is only replaced
@@ -86,8 +91,9 @@ export class TlmPoller {
     // In playback, values are looked up as of this Date instead of polled
     this.playbackTime = null
     this.counts = new Map()
-    // The live keys, which are in counts too
-    this.liveCounts = new Map()
+    // period => { period, counts, timer, busy } of panels with their own.
+    // Their keys are in counts too.
+    this.ownPolls = new Map()
     // requested key => key from get_tlm_available (null if the item is unknown)
     this.available = {}
     this.period = periodSeconds
@@ -110,11 +116,8 @@ export class TlmPoller {
 
   // A panel showing these keys appeared. Keys nobody polled yet bring the
   // next poll forward, so it doesn't wait a period for its first values.
-  register(keys, { live = false } = {}) {
-    if (live) {
-      addCounts(this.liveCounts, keys)
-      this.syncLive()
-    }
+  register(keys, { period = null } = {}) {
+    this.addToOwnPoll(keys, period)
     if (addCounts(this.counts, keys)) this.schedule()
   }
 
@@ -123,25 +126,45 @@ export class TlmPoller {
   // regular poll rather than polling early, so changes can't add requests:
   // a Limits panel changes on every limits event. New keys are counted
   // before old ones are released, so keys in both keep their values.
-  replace(oldKeys = [], newKeys = [], { live = false } = {}) {
+  replace(oldKeys = [], newKeys = [], { period = null } = {}) {
     if (
       oldKeys.length === newKeys.length &&
       oldKeys.every((key, index) => key === newKeys[index])
     ) {
       return
     }
-    if (live) addCounts(this.liveCounts, newKeys)
+    this.addToOwnPoll(newKeys, period)
     // Playback only polls when its time moves, so new keys can't wait
     if (addCounts(this.counts, newKeys) && this.playbackTime) this.schedule()
-    this.unregister(oldKeys, { live })
+    this.unregister(oldKeys, { period })
   }
 
-  unregister(keys, { live = false } = {}) {
-    if (live) {
-      removeCounts(this.liveCounts, keys)
-      this.syncLive()
-    }
+  unregister(keys, { period = null } = {}) {
+    this.removeFromOwnPoll(keys, period)
     for (const key of removeCounts(this.counts, keys)) delete this.values[key]
+  }
+
+  addToOwnPoll(keys, seconds) {
+    if (seconds === null || !keys.length) return
+    const period = clampPeriod(seconds)
+    if (!this.ownPolls.has(period)) {
+      this.ownPolls.set(period, {
+        period,
+        counts: new Map(),
+        timer: null,
+        busy: false,
+      })
+    }
+    addCounts(this.ownPolls.get(period).counts, keys)
+    this.startOwnPolls()
+  }
+  removeFromOwnPoll(keys, seconds) {
+    if (seconds === null || !keys.length) return
+    const own = this.ownPolls.get(clampPeriod(seconds))
+    removeCounts(own.counts, keys)
+    if (own.counts.size) return
+    this.stopOwnPoll(own)
+    this.ownPolls.delete(own.period)
   }
 
   // Panels mount one after another; batch their registrations into one
@@ -163,13 +186,14 @@ export class TlmPoller {
 
   start(periodSeconds = this.period) {
     this.stop()
-    // Longer than setInterval's 24.8 day limit would fire right away
-    this.period = Math.min(MAX_PERIOD, Math.max(0.1, periodSeconds))
+    this.period = clampPeriod(periodSeconds)
     // Playback fetches when its time changes, not on a timer
     if (this.playbackTime) return
     this.timer = setInterval(() => void this.poll(), this.period * 1000)
-    this.syncLive()
+    this.startOwnPolls()
     void this.poll()
+    // Their values can be from playback
+    for (const own of this.ownPolls.values()) void this.pollOwn(own)
   }
 
   // Show values as of `time` (a Date); null goes back to live polling
@@ -189,43 +213,54 @@ export class TlmPoller {
       clearInterval(this.timer)
       this.timer = null
     }
-    this.syncLive()
+    for (const own of this.ownPolls.values()) this.stopOwnPoll(own)
   }
 
-  // Runs the live poll while there's a use for it. Playback has none, because
-  // its values only change when its time does.
-  syncLive() {
-    const wanted =
-      !!this.timer && this.liveCounts.size > 0 && this.period > LIVE_PERIOD
-    if (wanted === !!this.liveTimer) return
-    clearInterval(this.liveTimer)
-    this.liveTimer = wanted
-      ? setInterval(() => void this.pollLive(), LIVE_PERIOD * 1000)
-      : null
+  // Not in playback, because its values only change when its time does
+  startOwnPolls() {
+    if (!this.timer) return
+    for (const own of this.ownPolls.values()) {
+      own.timer ??= setInterval(() => void this.pollOwn(own), own.period * 1000)
+    }
+  }
+  stopOwnPoll(own) {
+    clearInterval(own.timer)
+    own.timer = null
   }
 
-  // Each key belongs to one of the two polls. If both had it, an older value
-  // could arrive after a newer one.
-  isPolledLive(key) {
-    return !!this.liveTimer && this.liveCounts.has(key) && !!this.values[key]
+  // The poll which has this key, or null for the regular one
+  ownPollOf(key) {
+    if (!this.values[key]) return null
+    let fastest = null
+    let others = this.counts.get(key)
+    for (const own of this.ownPolls.values()) {
+      const count = own.counts.get(key)
+      if (!count) continue
+      others -= count
+      if (!fastest || own.period < fastest.period) fastest = own
+    }
+    if (!fastest?.timer) return null
+    const regular = others > 0 && this.period <= fastest.period
+    return regular ? null : fastest
   }
 
-  async pollLive() {
-    if (this.liveBusy) return
-    const keys = [...this.liveCounts.keys()].filter((key) =>
-      this.isPolledLive(key),
+  async pollOwn(own) {
+    if (own.busy) return
+    const keys = [...own.counts.keys()].filter(
+      (key) => this.ownPollOf(key) === own,
     )
     if (!keys.length) return
-    this.liveBusy = true
+    own.busy = true
     try {
-      await this.fetchValues(keys, { cacheTimeout: LIVE_PERIOD / 2 })
+      await this.fetchValues(keys, {
+        cacheTimeout: Math.min(CACHE_TIMEOUT, own.period / 2),
+      })
     } catch (error) {
       // The regular poll has these keys until it works again
-      clearInterval(this.liveTimer)
-      this.liveTimer = null
-      console.error('Dashboards live telemetry poll failed:', error)
+      this.stopOwnPoll(own)
+      console.error('Dashboards telemetry poll failed:', error)
     } finally {
-      this.liveBusy = false
+      own.busy = false
     }
   }
 
@@ -290,14 +325,17 @@ export class TlmPoller {
     this.clock.loading++
     try {
       const requested = [...this.counts.keys()].filter(
-        (key) => !this.isPolledLive(key),
+        (key) => !this.ownPollOf(key),
       )
+      const elsewhere = requested.length < this.counts.size
       await this.resolve(requested)
-      const fetched = await this.fetchValues(requested, { cacheTimeout: 0.1 })
-      // With a live poll, there can be nothing left to get in this one
-      if (fetched || this.liveTimer) this.clock.tick++
-      // Again, after it failed
-      this.syncLive()
+      const fetched = await this.fetchValues(requested, {
+        cacheTimeout: CACHE_TIMEOUT,
+      })
+      // Panels with their own period can leave nothing to get in this one
+      if (fetched || elsewhere) this.clock.tick++
+      // Again, after one failed
+      this.startOwnPolls()
     } catch (error) {
       // Transient errors are retried on the next period
       console.error('Dashboards telemetry poll failed:', error)

@@ -35,7 +35,11 @@
 // https://docs.openc3.com/docs/guides/custom-panels
 
 import { Api, OpenC3Api } from '@openc3/js-common/services'
-import { CONFIRM_OPTION, registerPanelType } from '../panels/registry'
+import {
+  CONFIRM_OPTION,
+  POLLING_PERIOD_OPTION,
+  registerPanelType,
+} from '../panels/registry'
 import { registerOntologyPanels } from '../panels/ontologyPanels'
 import { useOntologyCommands } from '../panels/ontologyCommands'
 import { useOntologyPanel } from '../panels/ontologyPanel'
@@ -76,8 +80,10 @@ export const PANEL_SDK = Object.freeze({
   useOntologyCommands,
   useTlmSeries,
   // Options and items. CONFIRM_OPTION goes in the options of a type which sends
-  // commands.
+  // commands, and POLLING_PERIOD_OPTION in those of one which has to be updated
+  // more often than the rest of the dashboard.
   CONFIRM_OPTION,
+  POLLING_PERIOD_OPTION,
   option,
   withOption,
   itemOption,

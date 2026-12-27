@@ -23,7 +23,7 @@ export function own(object, key) {
 // the way the ontology does, and it's up to the target which of the optional ones
 // it has:
 //
-//   const { item, has } = useOntologyPanel(props, { live: true })
+//   const { item, has } = useOntologyPanel(props)
 //   item('STATE', 'LEFT_X').number
 //   has('STATE', 'BUTTON_HOME')
 //

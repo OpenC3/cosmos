@@ -26,5 +26,6 @@ export default function imuPanel(sdk) {
     virtual: true,
     defaults: { w: 5, h: 7 },
     minSize: { w: 2, h: 5 },
+    options: [sdk.POLLING_PERIOD_OPTION],
   }
 }

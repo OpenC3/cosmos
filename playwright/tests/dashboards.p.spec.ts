@@ -486,6 +486,12 @@ test('adds panels which each have their own target', async ({
   await target.click()
   await page.locator('[data-test="config-ontology-target-ANY"]').click()
   await dialog.locator('[data-test="config-ontology-role"] input').fill('pilot')
+  const period = dialog.locator('[data-test="option-POLLING_PERIOD"] input')
+  await expect(period).toHaveValue('0.1')
+  await period.fill('0')
+  await expect(dialog).toContainText('Update every must be at least 0.1')
+  await expect(dialog.locator('[data-test="panel-save"]')).toBeDisabled()
+  await period.fill('0.5')
   await dialog.locator('[data-test="panel-save"]').click()
 
   // A copy gets a role of its own. Undo takes away both.
@@ -520,7 +526,9 @@ test('adds panels which each have their own target', async ({
   await expect(code).toHaveValue(
     /ROLE PILOT GAMEPAD 1\n  ROLE GAMEPAD GAMEPAD 1 INST2\n/,
   )
-  await expect(code).toHaveValue(/PANEL GAMEPAD [\d ]+\n  TARGET \$PILOT\nEND/)
+  await expect(code).toHaveValue(
+    /PANEL GAMEPAD [\d ]+\n  TARGET \$PILOT\n  SETTING POLLING_PERIOD 0\.5\nEND/,
+  )
   await page.locator('[data-test="code-dialog"]').getByLabel('Close').click()
 
   await deleteDashboard(page, name)

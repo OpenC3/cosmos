@@ -80,7 +80,8 @@ import OntologyConfig from './config/OntologyConfig.vue'
 import CommandConfig from './config/CommandConfig.vue'
 import ScreenConfig from './config/ScreenConfig.vue'
 import TextConfig from './config/TextConfig.vue'
-import { option } from './options'
+import { MAX_PERIOD, MIN_PERIOD } from '../composables/tlmPoller'
+import { option, optionProblem } from './options'
 import { saveScreen } from './screens'
 import { DEFAULT_STATISTICS, STATISTICS } from './aggregate'
 
@@ -111,6 +112,19 @@ export const CONFIRM_OPTION = {
     { title: 'Click to send', value: 'CLICK' },
   ],
   help: 'Hold takes 0.8 s, or 2 s when hazardous. Click asks for confirmation when hazardous.',
+}
+
+// For types which show something that moves. Without it, a panel is polled with
+// the rest of the dashboard.
+export const POLLING_PERIOD_OPTION = {
+  name: 'POLLING_PERIOD',
+  type: 'number',
+  label: 'Update every',
+  unit: 'seconds',
+  default: 0.1,
+  min: MIN_PERIOD,
+  max: MAX_PERIOD,
+  step: 0.1,
 }
 
 // A gauge's own limits, used with SETTING LIMITS CUSTOM
@@ -558,12 +572,13 @@ export function registerPanelType(type, definition) {
 }
 
 // Problem that keeps a panel from working, or null. Panels that show items
-// need at least one; types can add their own check with `validate`.
+// need at least one, and options have limits; types can add their own check with
+// `validate`.
 export function panelProblem(panel) {
   const type = PANEL_TYPES[panel.type]
   if (type.keywords.includes('ITEM') && !panel.items.length) {
     return 'Add at least one item'
   }
   if (type.ontology && !panel.targets.length) return 'Choose a target'
-  return type.validate?.(panel) ?? null
+  return type.validate?.(panel) ?? optionProblem(panel)
 }

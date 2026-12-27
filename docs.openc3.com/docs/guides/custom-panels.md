@@ -209,11 +209,11 @@ Call one of these at the top of `<script setup>`. They poll the right items, rep
 | `packetTime`         | Received time of the first item's packet, when the type declares a boolean `PACKET_TIME` option and it's on.                                                                                                                         |
 | `showDetails(item?)` | Opens the item details sheet (default: the first item), where the dashboard offers it.                                                                                                                                               |
 
-Options: `extraPollKeys: () => keys` to poll more than the items, `panelLevel: () => level` to report a status other than the worst item's, and `live: true` (see `usePanel`).
+Options: `extraPollKeys: () => keys` to poll more than the items and `panelLevel: () => level` to report a status other than the worst item's.
 
 **`sdk.useOntologyPanel(props, options?)`** is for [panels for an ontology](#panels-for-an-ontology). It takes the same options as `useTlmPanel` and returns the same things, plus `target`, `item` and `has`.
 
-**`sdk.usePanel(props, options?)`** is the base for every panel. Options: `pollKeys: () => keys` (build keys with `sdk.itemKey(item, sdk.pollType(item))`), `panelLevel: () => level` (e.g. `worstOf(keys)`) and `live: true`, which gets the values about 10 times a second instead of once a polling period. Only use it for something that has to follow a hand, such as a gamepad's sticks, because each open dashboard sends that many requests. The getters are first read when the panel mounts, so they can use computeds declared after the call. It returns:
+**`sdk.usePanel(props, options?)`** is the base for every panel. Options: `pollKeys: () => keys` (build keys with `sdk.itemKey(item, sdk.pollType(item))`) and `panelLevel: () => level` (e.g. `worstOf(keys)`). The getters are first read when the panel mounts, so they can use computeds declared after the call. It returns:
 
 | Name                         | Description                                                                                                                         |
 | ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -228,6 +228,8 @@ Options: `extraPollKeys: () => keys` to poll more than the items, `panelLevel: (
 | `openDetails`                | The details sheet opener, or `null` where details aren't offered.                                                                   |
 
 **`sdk.useTlmSeries(props, base, options?)`** adds history over the dashboard's time range (the header's time picker), backfilled when the dashboard opens and streamed live, like the Graph and Stat panels. Pass what `usePanel` or `useTlmPanel` returned as `base`. It returns `series` (`[times in seconds, then one array of values per item]`, oldest first, updated in place), `latest`, `now`, `duration`, `hover` and `setHover(time)` for the hover shared across the dashboard's graphs. Options: `seriesItems: () => items` (default: the panel's items), `seriesUpdated()` (about once a second) and `seriesReset()` (when the series start over).
+
+Panels update as often as [the dashboard](../tools/dashboards.md#update-rate), once a second by default. If yours shows something that moves, such as a gamepad's sticks, add `sdk.POLLING_PERIOD_OPTION` to the `options` of its type. It then updates every 0.1 seconds, and people can change that in the panel dialog. For another default, use `{ ...sdk.POLLING_PERIOD_OPTION, default: 0.5 }`. Each open dashboard sends that many requests, so only add it where it's needed.
 
 ### Panels for an ontology
 

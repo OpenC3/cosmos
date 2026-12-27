@@ -133,7 +133,7 @@ const props = defineProps({
 })
 
 const { item, has, itemStates, showDetails, openDetails } =
-  sdk.useOntologyPanel(props, { live: true })
+  sdk.useOntologyPanel(props)
 
 const TRAVEL = STICK_RADIUS - KNOB_RADIUS
 
