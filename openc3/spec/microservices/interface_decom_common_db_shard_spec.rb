@@ -42,6 +42,7 @@ module OpenC3
       commands = double('Commands')
       allow(System).to receive(:commands).and_return(commands)
       allow(commands).to receive(:build_cmd).and_return(@packet)
+      allow(commands).to receive(:native_cmd) { |command, _range_check| command }
       allow(TargetModel).to receive(:increment_telemetry_count).and_return(1)
       allow(TelemetryTopic).to receive(:write_packet)
     end
@@ -67,6 +68,15 @@ module OpenC3
       @handler.handle_build_cmd(JSON.generate({ 'target_name' => 'INST2', 'cmd_name' => 'ABORT', 'cmd_params' => {}, 'range_check' => true, 'raw' => false }), '2-0')
       expect(ack(2)).to include('id' => '2-0', 'result' => 'SUCCESS')
       expect(ack(0)).to be_nil
+    end
+
+    it "builds the native command of an ontology command" do
+      native = Packet.new('INST2', 'NATIVE')
+      native.buffer = "\x05"
+      native.received_time = Time.now
+      expect(System.commands).to receive(:native_cmd).with(@packet, false).and_return(native)
+      @handler.handle_build_cmd(JSON.generate({ 'target_name' => 'INST2', 'cmd_name' => 'LAMP_ON', 'cmd_params' => {}, 'range_check' => false, 'raw' => false }), '2-0')
+      expect(ack(2)).to include('result' => 'SUCCESS', 'packet_name' => 'NATIVE', 'buffer' => "\x05")
     end
 
     it "acks get_tlm_buffer on the db_shard of the target" do

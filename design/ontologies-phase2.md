@@ -67,8 +67,10 @@ packets named `<ONTOLOGY>_<COMMAND>`, which is what the panels already send.
 - **Flags** of the native command are copied, so tools show them before sending:
   `HAZARDOUS` (including from a `SET_PARAM` state), `RESTRICTED`, `DISABLE_MESSAGES`, and
   `OBFUSCATE`. Without the last one, a hidden value would show in the log, which the API
-  writes from the ontology command. Mapping to a `DISABLED` command is an error, because
-  only the API checks for it.
+  writes from the ontology command. Mapping to a `DISABLED` command is an error.
+- **A command can become disabled later**, and only the API checks for it, on the command
+  the user names. The ontology command's definition therefore has the native command's name
+  (`ontology.native_command`), and the API checks both.
 
 **Runtime (both languages).** `InterfaceCmdHandlerThread` builds the ontology command,
 which checks its ranges, then builds the native command from it. Everything after that
@@ -78,6 +80,7 @@ native command.
 - A new `OntologyCommand` class does the translation: ontology command in, native command
   name and parameters out. It sends nothing, so both languages can be tested with the
   same examples.
+- `spec/packets/ontology_command_examples.json` has those examples, with the bytes to send.
 - `cmd_no_range_check` skips the range checks of both. `cmd_raw` applies to the ontology
   command's own states. The native command is always built with its conversions.
 
@@ -91,7 +94,8 @@ Two details would otherwise send wrong values:
 **Hazardous and critical commands.** The checks run on the native command, so a mapping
 can't be used to avoid them. The prompt and the approval show both commands. A command held
 for approval is translated again when it's released. A mapping doesn't depend on state, so
-that gives the command which was approved.
+that gives the command which was approved. The approval is stored with both commands in its
+`cmd_string`, so Enterprise shows them without changes.
 
 **Records.** The native command is logged as today, with the ontology command's name in
 `extra`. The ontology command goes to the decom stream and TSDB with the native command in
@@ -102,6 +106,9 @@ restores only the native one.
 **Other callers.** `build_cmd` returns the native command's bytes. Queues, `CONNECT_CMD` and
 `PERIODIC_CMD` send through the API, so they work without changes. Permission is checked for
 the ontology command only, as designed.
+
+`BOOL`, `ARRAY`, `OBJECT` and `ANY` parameters couldn't be written to a definition file
+(`PacketItem#to_config`), which an ontology with one needs. This PR fixes that too.
 
 **API.** `get_ontology_instances` adds `commands`: each one's `packet_name` and its
 parameters with their ranges.

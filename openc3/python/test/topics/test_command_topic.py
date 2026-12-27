@@ -16,6 +16,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from openc3.system.system import System
+from openc3.top_level import CriticalCmdError
 from openc3.topics.command_topic import CommandTopic
 from openc3.utilities.json import JsonDecoder
 from test.test_helper import ack_next_message, mock_redis, setup_system, shard_redis
@@ -100,6 +101,25 @@ class TestCommandTopic(unittest.TestCase):
 
 
 # INST is installed on db_shard 1 while SYSTEM stays on db_shard 0
+class TestCriticalCmdError(unittest.TestCase):
+    def test_shows_the_command_an_ontology_command_will_be_sent_as(self) -> None:
+        display = 'cmd("INST LAMP_ON") sent as cmd("INST POWER")'
+        for result, cmd_string in [
+            ("CriticalCmdError\nabc-123", 'cmd("INST LAMP_ON")'),
+            (f"CriticalCmdError\nabc-123\n{display}", display),
+        ]:
+            command = {
+                "target_name": "INST",
+                "cmd_name": "LAMP_ON",
+                "cmd_params": "{}",
+                "cmd_string": 'cmd("INST LAMP_ON")',
+            }
+            with self.assertRaises(CriticalCmdError) as raised:
+                CommandTopic.raise_critical_cmd_error({b"result": result.encode()}, command)
+            self.assertEqual(raised.exception.uuid, "abc-123")
+            self.assertEqual(raised.exception.command["cmd_string"], cmd_string)
+
+
 class TestCommandTopicMultipleDbShards(unittest.TestCase):
     def setUp(self):
         mock_redis(self)

@@ -24,6 +24,7 @@ from openc3.conversions.polynomial_conversion import PolynomialConversion
 from openc3.conversions.segmented_polynomial_conversion import (
     SegmentedPolynomialConversion,
 )
+from openc3.packets.ontology_command import OntologyCommand
 from openc3.packets.ontology_mapping import OntologyMapping
 from openc3.packets.packet import Packet
 from openc3.packets.parsers.format_string_parser import FormatStringParser
@@ -74,15 +75,25 @@ class PacketConfig:
         "TIME",
     ]
 
-    # Packet and item keywords allowed after MAP_TLM. ONTOLOGY, MAP_TLM and MAP_ITEM are
-    # only for the file the Ruby OntologyGenerator writes, which checks the names they give.
-    ONTOLOGY_MAPPING_KEYWORDS = [
-        "MAP_TLM",
-        "MAP_ITEM",
-        "READ_CONVERSION",
-        "POLY_READ_CONVERSION",
-        "SEG_POLY_READ_CONVERSION",
-    ]
+    # Packet and item keywords allowed after MAP_TLM and MAP_CMD. ONTOLOGY and the mapping
+    # keywords are only for the file the Ruby OntologyGenerator writes, which checks the
+    # names they give.
+    ONTOLOGY_MAPPING_KEYWORDS = {
+        "MAP_TLM": [
+            "MAP_TLM",
+            "MAP_ITEM",
+            "READ_CONVERSION",
+            "POLY_READ_CONVERSION",
+            "SEG_POLY_READ_CONVERSION",
+        ],
+        "MAP_CMD": [
+            "MAP_PARAM",
+            "SET_PARAM",
+            "WRITE_CONVERSION",
+            "POLY_WRITE_CONVERSION",
+            "SEG_POLY_WRITE_CONVERSION",
+        ],
+    }
 
     # descriptions: Whether to keep packet and item descriptions. Pass False in
     #   processes that never display them (e.g. decom and interface microservices)
@@ -109,6 +120,9 @@ class PacketConfig:
         # The ontology packets filled in from each native packet, keyed by target name
         # and then native packet name
         self.ontology_mappings: dict[str, dict[str, list[OntologyMapping]]] = {}
+        # The translation of each generated ontology command, keyed by target name and then
+        # ontology command name
+        self.ontology_commands: dict[str, dict[str, OntologyCommand]] = {}
         self.warnings = []
         self.cmd_id_value_hash = {}
         self.cmd_subpacket_id_value_hash = {}
@@ -353,11 +367,13 @@ class PacketConfig:
                         | "ONTOLOGY"
                         | "MAP_TLM"
                         | "MAP_ITEM"
+                        | "MAP_CMD"
+                        | "MAP_PARAM"
+                        | "SET_PARAM"
                     ):
                         if not self.current_packet:
                             raise parser.error(f"No current packet for {keyword}")
-                        if self._current_ontology_mapping and keyword not in self.ONTOLOGY_MAPPING_KEYWORDS:
-                            raise parser.error(f"{keyword} can't be used after MAP_TLM")
+                        self._check_ontology_mapping_keyword(parser, keyword)
                         self.process_current_packet(parser, keyword, params)
 
                     #######################################################################
@@ -392,8 +408,7 @@ class PacketConfig:
                     ):
                         if not self.current_item:
                             raise parser.error(f"No current item for {keyword}")
-                        if self._current_ontology_mapping and keyword not in self.ONTOLOGY_MAPPING_KEYWORDS:
-                            raise parser.error(f"{keyword} can't be used after MAP_TLM")
+                        self._check_ontology_mapping_keyword(parser, keyword)
                         self.process_current_item(parser, keyword, params)
 
                     case _:
@@ -454,6 +469,8 @@ class PacketConfig:
 
             # Write all command packets for this target
             for _packet_name, packet in packets.items():
+                if packet.ontology_generated:
+                    continue
                 with open(filename, "a") as f:
                     f.write(packet.to_config("COMMAND"))
                     f.write("\n")
@@ -711,7 +728,34 @@ class PacketConfig:
         self.current_item = None
         self.current_limits_group = None
         self.current_state_limits_set = None
-        self._current_ontology_mapping: OntologyMapping | None = None
+        self._current_ontology_mapping: OntologyMapping | OntologyCommand | None = None
+
+    def _check_ontology_mapping_keyword(self, parser: ConfigParser, keyword: str) -> None:
+        """Check that a keyword can be used where the current packet's mappings are.
+
+        Args:
+            parser: Configuration parser.
+            keyword: Keyword to check.
+
+        Raises:
+            ConfigParser.Error: If it can't.
+        """
+        if not self._current_ontology_mapping:
+            return
+        map_keyword = "MAP_CMD" if isinstance(self._current_ontology_mapping, OntologyCommand) else "MAP_TLM"
+        if keyword not in self.ONTOLOGY_MAPPING_KEYWORDS[map_keyword]:
+            raise parser.error(f"{keyword} can't be used after {map_keyword}")
+
+    @staticmethod
+    def _make_ontology_packet_virtual(packet: Packet) -> None:
+        """Never use the packet to identify data, but unlike a VIRTUAL packet keep it visible in the tools.
+
+        Args:
+            packet: The ontology packet.
+        """
+        packet.virtual = True
+        packet.hidden = False
+        packet.disabled = False
 
     def process_current_packet(self, parser, keyword, params):
         if not self.current_packet:
@@ -958,8 +1002,6 @@ class PacketConfig:
             case "ONTOLOGY":
                 usage = "ONTOLOGY <Name> <Version> <Ontology Packet Name>"
                 parser.verify_num_parameters(3, 3, usage)
-                if self.current_cmd_or_tlm == PacketConfig.COMMAND_STRING:
-                    raise parser.error("ONTOLOGY only applies to telemetry packets", usage)
                 self.current_packet.ontology = {
                     "name": params[0].upper(),
                     "version": params[1],
@@ -971,23 +1013,23 @@ class PacketConfig:
             case "MAP_TLM":
                 usage = "MAP_TLM <Native Packet Name>"
                 parser.verify_num_parameters(1, 1, usage)
-                if not self.current_packet.ontology:
+                if not self.current_packet.ontology or self.current_cmd_or_tlm != PacketConfig.TELEMETRY_STRING:
                     raise parser.error("MAP_TLM requires ONTOLOGY", usage)
                 self.finish_item()
-                # Never used to identify data, but unlike a VIRTUAL packet it stays visible in the tools
-                self.current_packet.virtual = True
-                self.current_packet.hidden = False
-                self.current_packet.disabled = False
-                values = self._current_ontology_mapping.values if self._current_ontology_mapping else None
-                self._current_ontology_mapping = OntologyMapping(self.current_packet, values)
+                self._make_ontology_packet_virtual(self.current_packet)
+                previous = self._current_ontology_mapping
+                mapping = OntologyMapping(
+                    self.current_packet, previous.values if isinstance(previous, OntologyMapping) else None
+                )
+                self._current_ontology_mapping = mapping
                 self.ontology_mappings.setdefault(self.current_packet.target_name, {}).setdefault(
                     params[0].upper(), []
-                ).append(self._current_ontology_mapping)
+                ).append(mapping)
 
             case "MAP_ITEM":
                 usage = "MAP_ITEM <Item Name> <Native Item Name (optional)>"
                 parser.verify_num_parameters(1, 2, usage)
-                if not self._current_ontology_mapping:
+                if not isinstance(self._current_ontology_mapping, OntologyMapping):
                     raise parser.error("MAP_ITEM requires MAP_TLM", usage)
                 self.finish_item()
                 item = self.current_packet.items.get(params[0].upper())
@@ -998,6 +1040,45 @@ class PacketConfig:
                     )
                 source_name = params[1].upper() if len(params) > 1 else None
                 self.current_item = self._current_ontology_mapping.add_item(item, source_name)
+
+            case "MAP_CMD":
+                usage = "MAP_CMD <Native Command Name>"
+                parser.verify_num_parameters(1, 1, usage)
+                if not self.current_packet.ontology or self.current_cmd_or_tlm != PacketConfig.COMMAND_STRING:
+                    raise parser.error("MAP_CMD requires ONTOLOGY", usage)
+                self.finish_item()
+                self._make_ontology_packet_virtual(self.current_packet)
+                native_name = params[0].upper()
+                # Included in the packet's JSON so the API can tell when the native command is disabled
+                self.current_packet.ontology["native_command"] = native_name
+                command = OntologyCommand(native_name)
+                self._current_ontology_mapping = command
+                self.ontology_commands.setdefault(self.current_packet.target_name, {})[
+                    self.current_packet.packet_name
+                ] = command
+
+            case "MAP_PARAM":
+                usage = "MAP_PARAM <Parameter Name> <Native Parameter Name>"
+                parser.verify_num_parameters(2, 2, usage)
+                if not isinstance(self._current_ontology_mapping, OntologyCommand):
+                    raise parser.error("MAP_PARAM requires MAP_CMD", usage)
+                self.current_item = self._current_ontology_mapping.map_param(params[0].upper(), params[1].upper())
+
+            case "SET_PARAM":
+                usage = "SET_PARAM <Native Parameter Name> <Value>"
+                parser.verify_num_parameters(2, 2, usage)
+                if not isinstance(self._current_ontology_mapping, OntologyCommand):
+                    raise parser.error("SET_PARAM requires MAP_CMD", usage)
+                native_name = self._current_ontology_mapping.native_name
+                native = self.commands[self.current_packet.target_name].get(native_name)
+                item = native.items.get(params[0].upper()) if native else None
+                if not item:
+                    raise parser.error(
+                        f"{params[0]} not found in command packet {self.current_packet.target_name} {native_name}",
+                        usage,
+                    )
+                self._current_ontology_mapping.set_param(item.name, OntologyCommand.constant(item, params[1]))
+                self.current_item = None
 
     def process_current_item(self, parser: ConfigParser, keyword: str, params: list[str]) -> None:
         """Process a keyword which modifies the current item.

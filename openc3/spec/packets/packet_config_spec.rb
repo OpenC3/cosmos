@@ -1905,7 +1905,14 @@ module OpenC3
           "  ONTOLOGY PAD 1.0 STATE\n  MAP_TLM RAW\n    MAP_ITEM NOPE X\n" => /NOPE not found/,
           "  ONTOLOGY PAD 1.0 STATE\n  MAP_TLM RAW\n  APPEND_ITEM Y 8 UINT\n" => /APPEND_ITEM can't be used after MAP_TLM/,
           "  ONTOLOGY PAD 1.0 STATE\n  MAP_TLM RAW\n    MAP_ITEM X X\n      UNITS Volts V\n" => /UNITS can't be used after MAP_TLM/,
-          "COMMAND TGT1 CMD BIG_ENDIAN\n  ONTOLOGY PAD 1.0 STATE\n" => /ONTOLOGY only applies to telemetry packets/,
+          "  ONTOLOGY PAD 1.0 STATE\n  MAP_CMD RAW\n" => /MAP_CMD requires ONTOLOGY/,
+          "COMMAND TGT1 CMD BIG_ENDIAN\n  MAP_CMD RAW\n" => /MAP_CMD requires ONTOLOGY/,
+          "COMMAND TGT1 CMD BIG_ENDIAN\n  ONTOLOGY PAD 1.0 STOP\n  MAP_TLM RAW\n" => /MAP_TLM requires ONTOLOGY/,
+          "COMMAND TGT1 CMD BIG_ENDIAN\n  ONTOLOGY PAD 1.0 STOP\n  MAP_PARAM X X\n" => /MAP_PARAM requires MAP_CMD/,
+          "COMMAND TGT1 CMD BIG_ENDIAN\n  ONTOLOGY PAD 1.0 STOP\n  SET_PARAM X 1\n" => /SET_PARAM requires MAP_CMD/,
+          "COMMAND TGT1 CMD BIG_ENDIAN\n  ONTOLOGY PAD 1.0 STOP\n  MAP_CMD HALT\n    MAP_ITEM X X\n" => /MAP_ITEM can't be used after MAP_CMD/,
+          "COMMAND TGT1 CMD BIG_ENDIAN\n  ONTOLOGY PAD 1.0 STOP\n  MAP_CMD HALT\n  HAZARDOUS\n" => /HAZARDOUS can't be used after MAP_CMD/,
+          "COMMAND TGT1 CMD BIG_ENDIAN\n  ONTOLOGY PAD 1.0 STOP\n  MAP_CMD HALT\n    SET_PARAM X 1\n" => /X not found in command packet TGT1 HALT/,
         }.each do |text, error|
           it "complains #{error.source}" do
             expect { process(pad + text) }.to raise_error(ConfigParser::Error, error)

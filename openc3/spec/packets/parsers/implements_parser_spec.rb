@@ -49,7 +49,52 @@ module OpenC3
       expect(packet_maps[0].item_maps[1].location).to end_with(':5')
     end
 
+    it "parses commands, their parameters and values" do
+      implementations = parse(<<~TEXT)
+        IMPLEMENTS LIGHT 1
+          MAP_CMD on power
+            SET_PARAM state ON
+            SET_PARAM NAME ''
+          MAP_CMD SET_BRIGHTNESS LEVEL
+            MAP_PARAM brightness level
+              POLY_WRITE_CONVERSION 0 2.55
+              RANGE 0 50.5
+            MAP_PARAM BRIGHTNESS COPY
+              RANGE -16 1e3
+              SEG_POLY_WRITE_CONVERSION 0 1
+              SEG_POLY_WRITE_CONVERSION 1 0
+          MAP_TLM STATE NATIVE
+            MAP_ITEM X Y
+      TEXT
+      on, set_brightness = implementations[0].command_maps
+      expect([on.command_name, on.native_name, on.location[/:\d+$/]]).to eql ['ON', 'POWER', ':2']
+      expect(on.set_params.map { |param| [param.native_name, param.value] }).to eql [['STATE', 'ON'], ['NAME', '']]
+      expect(on.param_maps).to be_empty
+      expect(set_brightness.param_maps.map { |param| [param.param_name, param.native_name, param.range] }).to eql(
+        [['BRIGHTNESS', 'LEVEL', [0, 50.5]], ['BRIGHTNESS', 'COPY', [-16, 1000.0]]]
+      )
+      expect(set_brightness.param_maps[0].conversions).to eql [['POLY_WRITE_CONVERSION', ['0', '2.55']]]
+      expect(set_brightness.param_maps[1].conversions.length).to eql 2
+      expect(implementations[0].packet_maps[0].item_maps.length).to eql 1
+    end
+
     {
+      "MAP_CMD ON POWER" => /MAP_CMD must be under IMPLEMENTS/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON" => /Not enough parameters/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON A\nMAP_CMD ON B" => /ON is already mapped/,
+      "IMPLEMENTS LIGHT 1\nMAP_PARAM X Y" => /MAP_PARAM must be under MAP_CMD/,
+      "IMPLEMENTS LIGHT 1\nMAP_TLM A B\nMAP_PARAM X Y" => /MAP_PARAM must be under MAP_CMD/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON A\nMAP_ITEM X Y" => /MAP_ITEM must be under MAP_TLM/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON A\nMAP_PARAM X Y\nSET_PARAM Y 1" => /Y already has a value/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON A\nSET_PARAM Y 1\nMAP_PARAM X Y" => /Y already has a value/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON A\nSET_PARAM Y" => /Not enough parameters/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON A\nSET_PARAM Y 1\nRANGE 0 1" => /RANGE must be under MAP_PARAM/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON A\nMAP_PARAM X Y\nRANGE 0 1\nRANGE 0 1" => /X already has a RANGE/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON A\nMAP_PARAM X Y\nRANGE 1 1" => /Invalid RANGE 1 1/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON A\nMAP_PARAM X Y\nRANGE MIN MAX" => /Invalid RANGE MIN MAX/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON A\nMAP_PARAM X Y\nREAD_CONVERSION c.rb" => /READ_CONVERSION must be under MAP_ITEM/,
+      "IMPLEMENTS LIGHT 1\nMAP_CMD ON A\nSET_PARAM X 1\nPOLY_WRITE_CONVERSION 0 1" => /POLY_WRITE_CONVERSION must be under MAP_PARAM/,
+      "IMPLEMENTS LIGHT 1\nMAP_TLM A B\nMAP_ITEM X Y\nWRITE_CONVERSION c.rb" => /WRITE_CONVERSION must be under MAP_PARAM/,
       "IMPLEMENTS PAD" => /Not enough parameters/,
       "IMPLEMENTS PAD latest" => /Invalid version latest/,
       "IMPLEMENTS PAD 1.2.3.4" => /Invalid version/,

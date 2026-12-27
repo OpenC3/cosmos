@@ -119,6 +119,7 @@ module OpenC3
       implements = "#{GOOD}  MAP_TLM STATE ALT\n    MAP_ITEM X LEFT_X\n    MAP_ITEM BUTTON TOP\n  MAP_TLM EXTRA RAW\n    MAP_ITEM LEVEL LEFT_X\n"
       expect(generate(implements).instances).to eql [{
         'ontology' => 'PAD', 'version' => '1.2', 'instance' => nil, 'label' => nil,
+        'commands' => {},
         'telemetry' => {
           'STATE' => { 'packet_name' => 'PAD_STATE', 'items' => { 'X' => [['RAW', 'LEFT_X'], ['ALT', 'LEFT_X']], 'BUTTON' => [['RAW', 'TOP'], ['ALT', 'TOP']] } },
           'EXTRA' => { 'packet_name' => 'PAD_EXTRA', 'items' => { 'LEVEL' => [['RAW', 'LEFT_X']] } },
@@ -255,7 +256,7 @@ module OpenC3
     end
 
     it "rejects required commands but not optional ones" do
-      expect { generate(GOOD, ontology: "#{PAD}COMMAND PAD STOP BIG_ENDIAN\n") }.to raise_error(/PAD requires commands \(STOP\)/)
+      expect { generate(GOOD, ontology: "#{PAD}COMMAND PAD STOP BIG_ENDIAN\n") }.to raise_error(/:1: PAD requires command STOP\. Map it with MAP_CMD STOP <Native Command Name>/)
       expect { generate(GOOD, ontology: "#{PAD}COMMAND PAD STOP BIG_ENDIAN\n  OPTIONAL\n") }.not_to raise_error
     end
 

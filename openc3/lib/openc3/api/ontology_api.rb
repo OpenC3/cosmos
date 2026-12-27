@@ -40,10 +40,12 @@ module OpenC3
     #
     # @param ontology_name [String] Only return this ontology. nil returns all of them.
     # @param version [String] Only return ontologies compatible with this version
-    # @return [Array<Hash>] The target_name, ontology, version, instance, label, and
-    #   telemetry of each. telemetry is keyed by ontology packet name and gives its
-    #   packet_name in the target and its items, each with the [packet name, item name]
-    #   of the native items it's read from.
+    # @return [Array<Hash>] The target_name, ontology, version, instance, label, commands, and
+    #   telemetry of each. commands is keyed by ontology command name and gives its
+    #   packet_name in the target and the parameters the target supports, each with its
+    #   minimum and maximum (nil without a range). telemetry is keyed by ontology packet
+    #   name and gives its packet_name in the target and its items, each with the
+    #   [packet name, item name] of the native items it's read from.
     def get_ontology_instances(ontology_name = nil, version = nil, manual: false, scope: $openc3_scope, token: $openc3_token)
       authorize(permission: 'system', manual: manual, scope: scope, token: token)
       TargetModel.ontology_instances(ontology_name: ontology_name&.upcase, version: version&.to_s, scope: scope)

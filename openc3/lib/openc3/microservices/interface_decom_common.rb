@@ -82,7 +82,7 @@ module OpenC3
       raw = build_cmd_hash['raw']
       ack_topic = "{#{@scope}__ACKCMD}TARGET__#{target_name}"
       begin
-        command = System.commands.build_cmd(target_name, cmd_name, cmd_params, range_check, raw)
+        command = System.commands.native_cmd(System.commands.build_cmd(target_name, cmd_name, cmd_params, range_check, raw), range_check)
         msg_hash = {
           id: msg_id,
           result: 'SUCCESS',

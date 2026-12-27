@@ -73,6 +73,21 @@ module OpenC3
         expect(@interface.instance_variable_get(:@server)).to_not be_nil
       end
 
+      it "doesn't create a response hook for ontology commands" do
+        command = System.commands.packet('INST', 'ABORT').clone
+        command.packet_name = 'GEAR_STOP'
+        command.ontology = { 'name' => 'GEAR' }
+        command.virtual = true
+        expect(command).not_to receive(:read)
+        allow(System.commands).to receive(:packets).with('INST').and_return({ 'GEAR_STOP' => command })
+        @interface.target_names = ['INST']
+        server_double = double(start: nil)
+        allow(WEBrick::HTTPServer).to receive(:new).and_return(server_double)
+        expect(server_double).not_to receive(:mount_proc)
+        @interface.connect
+        sleep 0.1
+      end
+
       it "creates a response hook for every command packet" do
         @interface.target_names = ['INST']
         server_double = double

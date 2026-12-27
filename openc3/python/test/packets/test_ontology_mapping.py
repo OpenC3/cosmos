@@ -253,7 +253,6 @@ class TestOntologyKeywords(unittest.TestCase):
                 "  ONTOLOGY PAD 1.0 STATE\n  MAP_TLM RAW\n    MAP_ITEM X X\n      UNITS Volts V\n",
                 "can't be used after MAP_TLM",
             ),
-            ("COMMAND TGT CMD BIG_ENDIAN\n  ONTOLOGY PAD 1.0 STATE\n", "only applies to telemetry"),
         ]:
             with self.subTest(error=error), self.assertRaisesRegex(ConfigParser.Error, error):
                 load(packet + text)

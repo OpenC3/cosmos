@@ -60,6 +60,18 @@ with contextlib.suppress(ModuleNotFoundError):
 
 
 class InterfaceCmdHandlerThread:
+    # What an ontology command's record shares with the one of the native command it was sent as.
+    # The rest belongs to one of them, such as the keys an accessor adds.
+    SHARED_EXTRA_KEYS = (
+        "metadata",
+        "username",
+        "interface_name",
+        "queue_username",
+        "approver",
+        "cmd_success",
+        "cmd_reason",
+    )
+
     def __init__(
         self,
         interface: Interface,
@@ -359,10 +371,17 @@ class InterfaceCmdHandlerThread:
         elif msg_hash.get(b"cmd_buffer") is not None:
             cmd_buffer = msg_hash.get(b"cmd_buffer")
 
+        ontology_command = None
         try:
             try:
                 if cmd_params is not None:
                     command = System.commands.build_cmd(target_name, cmd_name, cmd_params, range_check, raw)
+                    native_command = System.commands.native_cmd(command, range_check)
+                    if native_command is not command:
+                        # Everything below applies to the native command, so an ontology can't be
+                        # used to avoid its checks
+                        ontology_command = command
+                        command = native_command
                 elif cmd_buffer is not None:
                     if target_name:
                         command = System.commands.identify(cmd_buffer, [target_name])
@@ -403,7 +422,19 @@ class InterfaceCmdHandlerThread:
                 # HTTP_METHOD, HTTP_HEADERS, HTTP_QUERIES which HttpClientInterface
                 # uses to build the outgoing request)
                 command.extra["metadata"] = json.loads(msg_hash[b"extra"], cls=JsonDecoder)
-            command.extra["cmd_string"] = msg_hash.get(b"cmd_string", b"").decode()
+            cmd_string = msg_hash.get(b"cmd_string", b"").decode()
+            command.extra["cmd_string"] = cmd_string
+            ontology_cmd_string = ""
+            native_cmd_string = ""
+            if ontology_command is not None:
+                # A command held for approval was stored with both in its cmd_string
+                ontology_cmd_string = msg_hash.get(b"ontology_cmd_string", cmd_string.encode()).decode()
+                native_cmd_string = System.commands.build_cmd_output_string(
+                    command.target_name, command.packet_name, command.given_values, False, command
+                )
+                cmd_string = f"{ontology_cmd_string} sent as {native_cmd_string}"
+                command.extra["cmd_string"] = native_cmd_string
+                command.extra["ontology_cmd"] = ontology_command.packet_name
             command.extra["username"] = msg_hash.get(b"username", b"").decode()
             command.extra["interface_name"] = self.interface.name
             # Record the original queuing user (author) shown as "Queued By" in Command History
@@ -413,11 +444,14 @@ class InterfaceCmdHandlerThread:
             if critical_model is not None:
                 command.extra["approver"] = critical_model.approver
             hazardous, hazardous_description = System.commands.cmd_pkt_hazardous(command)
+            if ontology_command is not None:
+                sent_as = f"Sent as {native_cmd_string}"
+                hazardous_description = f"{hazardous_description} - {sent_as}" if hazardous_description else sent_as
 
             # Return back the error, description, and the formatted command
             # This allows the error handler to simply re-send the command
             if hazardous_check and hazardous and not release_critical:
-                return f"HazardousError\n{hazardous_description}\n{command.extra['cmd_string']}"
+                return f"HazardousError\n{hazardous_description}\n{cmd_string}"
 
             if self.critical_commanding is not None and self.critical_commanding != "OFF" and not release_critical:
                 restricted = command.restricted
@@ -431,6 +465,13 @@ class InterfaceCmdHandlerThread:
                         cmd_type = "HAZARDOUS"
                     elif restricted:
                         cmd_type = "RESTRICTED"
+                    if ontology_command is not None:
+                        # Approvers have to see the command which will be sent
+                        msg_hash = {
+                            **msg_hash,
+                            b"cmd_string": cmd_string.encode(),
+                            b"ontology_cmd_string": ontology_cmd_string.encode(),
+                        }
                     model = CriticalCmdModel(
                         name=str(uuid.uuid1()),
                         cmd_type=cmd_type,
@@ -441,10 +482,12 @@ class InterfaceCmdHandlerThread:
                     )
                     model.create()
                     self.logger.info(
-                        f"Critical Cmd Pending: {msg_hash.get(b'cmd_string', b'').decode()}",
+                        f"Critical Cmd Pending: {cmd_string}",
                         user=msg_hash.get(b"username", b"").decode(),
                         scope=self.scope,
                     )
+                    if ontology_command is not None:
+                        return f"CriticalCmdError\n{model.name}\n{cmd_string}"
                     return f"CriticalCmdError\n{model.name}"
 
             # Count the command only once it's going to the interface. A command
@@ -470,7 +513,7 @@ class InterfaceCmdHandlerThread:
                             reason = str(e)
                         # Explicitly check for False to allow None to represent unknown
                         if result is False:
-                            message = f"pre_check returned false for {command.extra['cmd_string']} due to {reason}"
+                            message = f"pre_check returned false for {cmd_string} due to {reason}"
                             raise WriteRejectError(message)
 
                     self.count += 1
@@ -480,7 +523,7 @@ class InterfaceCmdHandlerThread:
                     log_message = ConfigParser.handle_true_false(msg_hash.get(b"log_message", b"TRUE").decode())
                     if log_message:
                         self.logger.info(
-                            msg_hash.get(b"cmd_string", b"").decode(),
+                            cmd_string,
                             user=msg_hash.get(b"username", b"").decode(),
                             scope=self.scope,
                         )
@@ -501,11 +544,13 @@ class InterfaceCmdHandlerThread:
 
                     CommandDecomTopic.write_packet(command, scope=self.scope)
                     CommandTopic.write_packet(command, scope=self.scope)
+                    if ontology_command is not None:
+                        self._record_ontology_command(ontology_command, command, ontology_cmd_string)
                     InterfaceStatusModel.set(self.interface.as_json(), queued=True, scope=self.scope)
 
                     # Explicitly check for False to allow None to represent unknown
                     if result is False:
-                        message = f"post_check returned false for {command.extra['cmd_string']} due to {reason}"
+                        message = f"post_check returned false for {cmd_string} due to {reason}"
                         raise WriteRejectError(message)
 
                     return "SUCCESS"
@@ -518,6 +563,23 @@ class InterfaceCmdHandlerThread:
             self.logger.error(f"{self.interface.name}: {traceback.format_exc()}")
             # Return only the error message (not full traceback) to match Ruby behavior
             return str(e)
+
+    def _record_ontology_command(self, ontology_command: Packet, command: Packet, cmd_string: str) -> None:
+        """Write an ontology command to the decom topic only, because it wasn't itself sent to the target.
+
+        Args:
+            ontology_command: The ontology command.
+            command: The native command it was sent as.
+            cmd_string: The ontology command as the user sent it.
+        """
+        ontology_command.received_count = TargetModel.increment_command_count(
+            ontology_command.target_name, ontology_command.packet_name, 1, scope=self.scope
+        )
+        ontology_command.received_time = command.received_time
+        shared = {key: value for key, value in (command.extra or {}).items() if key in self.SHARED_EXTRA_KEYS}
+        ontology_command.extra = {**shared, "cmd_string": cmd_string, "native_cmd": command.packet_name}
+        ontology_command.obfuscate()
+        CommandDecomTopic.write_packet(ontology_command, scope=self.scope)
 
 
 class RouterTlmHandlerThread:

@@ -148,7 +148,10 @@ class CommandTopic(Topic):
 
     @classmethod
     def raise_critical_cmd_error(cls, msg_hash, command):
-        _, uuid = msg_hash[b"result"].decode().split("\n")
+        _, uuid, *cmd_strings = msg_hash[b"result"].decode().split("\n")
+        # An ontology command also gives the command it will be sent as
+        if cmd_strings:
+            command["cmd_string"] = cmd_strings[0]
         # Create and populate a new CriticalCmdError and raise it up
         # The _cmd method in script/commands.rb rescues this and calls prompt_for_critical_cmd
         error = CriticalCmdError()

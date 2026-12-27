@@ -100,6 +100,8 @@ class HttpServerInterface(Interface):
         self.lookup = {}
         for target_name in self.target_names:
             for packet_name, packet in System.commands.packets(target_name).items():
+                if packet.ontology_generated:
+                    continue
                 packet.restore_defaults()
                 path = None
                 try:

@@ -19,22 +19,35 @@ module OpenC3
     VERSION_REGEX = /\A\d+(\.\d+){0,2}\z/
 
     # location is where the line is, for errors found after parsing
-    Implementation = Struct.new(:ontology_name, :version, :location, :packet_maps)
+    Implementation = Struct.new(:ontology_name, :version, :location, :packet_maps, :command_maps)
     PacketMap = Struct.new(:packet_name, :source_name, :location, :item_maps)
     # conversions is an array of [keyword, parameters]
     ItemMap = Struct.new(:item_name, :source_name, :location, :conversions)
+    # native_params has a ParamMap or SetParam for each native parameter, in the order they're written
+    CommandMap = Struct.new(:command_name, :native_name, :location, :native_params) do
+      def param_maps
+        native_params.grep(ParamMap)
+      end
+
+      def set_params
+        native_params.grep(SetParam)
+      end
+    end
+    # range is nil or [minimum, maximum]
+    ParamMap = Struct.new(:param_name, :native_name, :location, :conversions, :range)
+    # value is the text from the file, because its type depends on the native parameter
+    SetParam = Struct.new(:native_name, :value, :location)
 
     # @return [Array<Implementation>]
     attr_reader :implementations
 
     def initialize
       @implementations = []
-      @packet_map = nil
-      @item_map = nil
+      finish_map()
     end
 
     # @param parser [ConfigParser] Configuration parser
-    # @param keyword [String] IMPLEMENTS, MAP_TLM, MAP_ITEM, or one of the read conversions
+    # @param keyword [String] One of the keywords Target accepts for ontologies
     # @param params [Array<String>] The keyword's parameters
     def parse(parser, keyword, params)
       case keyword
@@ -44,15 +57,36 @@ module OpenC3
         parse_map_tlm(parser, params)
       when 'MAP_ITEM'
         parse_map_item(parser, params)
-      else # READ_CONVERSION, POLY_READ_CONVERSION, or SEG_POLY_READ_CONVERSION
-        raise parser.error("#{keyword} must be under MAP_ITEM") unless @item_map
-
-        parser.verify_num_parameters(1, nil, "#{keyword} <Conversion Parameters>")
-        @item_map.conversions << [keyword, params.dup]
+      when 'MAP_CMD'
+        parse_map_cmd(parser, params)
+      when 'MAP_PARAM'
+        parse_map_param(parser, params)
+      when 'SET_PARAM'
+        parse_set_param(parser, params)
+      when 'RANGE'
+        parse_range(parser, params)
+      when 'READ_CONVERSION', 'POLY_READ_CONVERSION', 'SEG_POLY_READ_CONVERSION'
+        parse_conversion(parser, keyword, params, @item_map, 'MAP_ITEM')
+      else # A write conversion
+        parse_conversion(parser, keyword, params, @param_map, 'MAP_PARAM')
       end
     end
 
     private
+
+    def finish_map
+      @packet_map = nil
+      @item_map = nil
+      @command_map = nil
+      @param_map = nil
+    end
+
+    def parse_conversion(parser, keyword, params, map, map_keyword)
+      raise parser.error("#{keyword} must be under #{map_keyword}") unless map
+
+      parser.verify_num_parameters(1, nil, "#{keyword} <Conversion Parameters>")
+      map.conversions << [keyword, params.dup]
+    end
 
     def parse_implements(parser, params)
       usage = 'IMPLEMENTS <Ontology Name> <Version>'
@@ -61,9 +95,8 @@ module OpenC3
       raise parser.error("Invalid version #{params[1]}. Must be a version such as 1 or 1.2", usage) unless params[1].match?(VERSION_REGEX)
       raise parser.error("#{name} is already implemented by this target", usage) if @implementations.any? { |implementation| implementation.ontology_name == name }
 
-      @implementations << Implementation.new(name, params[1], location(parser), [])
-      @packet_map = nil
-      @item_map = nil
+      @implementations << Implementation.new(name, params[1], location(parser), [], [])
+      finish_map()
     end
 
     def parse_map_tlm(parser, params)
@@ -77,9 +110,9 @@ module OpenC3
         raise parser.error("#{packet_name} is already mapped from #{source_name}", usage)
       end
 
+      finish_map()
       @packet_map = PacketMap.new(packet_name, source_name, location(parser), [])
       packet_maps << @packet_map
-      @item_map = nil
     end
 
     def parse_map_item(parser, params)
@@ -92,6 +125,61 @@ module OpenC3
 
       @item_map = ItemMap.new(item_name, source_name, location(parser), [])
       @packet_map.item_maps << @item_map
+    end
+
+    def parse_map_cmd(parser, params)
+      usage = 'MAP_CMD <Ontology Command Name> <Native Command Name>'
+      parser.verify_num_parameters(2, 2, usage)
+      raise parser.error('MAP_CMD must be under IMPLEMENTS', usage) if @implementations.empty?
+
+      command_name, native_name = params.map(&:upcase)
+      command_maps = @implementations[-1].command_maps
+      raise parser.error("#{command_name} is already mapped", usage) if command_maps.any? { |map| map.command_name == command_name }
+
+      finish_map()
+      @command_map = CommandMap.new(command_name, native_name, location(parser), [])
+      command_maps << @command_map
+    end
+
+    def parse_map_param(parser, params)
+      usage = 'MAP_PARAM <Ontology Parameter Name> <Native Parameter Name>'
+      parser.verify_num_parameters(2, 2, usage)
+      param_name, native_name = params.map(&:upcase)
+      check_native_param(parser, 'MAP_PARAM', native_name, usage)
+
+      @param_map = ParamMap.new(param_name, native_name, location(parser), [], nil)
+      @command_map.native_params << @param_map
+    end
+
+    def parse_set_param(parser, params)
+      usage = 'SET_PARAM <Native Parameter Name> <Value>'
+      parser.verify_num_parameters(2, 2, usage)
+      native_name = params[0].upcase
+      check_native_param(parser, 'SET_PARAM', native_name, usage)
+
+      @command_map.native_params << SetParam.new(native_name, params[1], location(parser))
+      @param_map = nil
+    end
+
+    def check_native_param(parser, keyword, native_name, usage)
+      raise parser.error("#{keyword} must be under MAP_CMD", usage) unless @command_map
+      return unless @command_map.native_params.any? { |param| param.native_name == native_name }
+
+      raise parser.error("#{native_name} already has a value", usage)
+    end
+
+    def parse_range(parser, params)
+      usage = 'RANGE <Minimum Value> <Maximum Value>'
+      parser.verify_num_parameters(2, 2, usage)
+      raise parser.error('RANGE must be under MAP_PARAM', usage) unless @param_map
+      raise parser.error("#{@param_map.param_name} already has a RANGE", usage) if @param_map.range
+
+      range = params.map(&:convert_to_value)
+      unless range.all? { |value| value.is_a?(Integer) or (value.is_a?(Float) and value.finite?) } and range[0] < range[1]
+        raise parser.error("Invalid RANGE #{params.join(' ')}. The minimum must be a number less than the maximum.", usage)
+      end
+
+      @param_map.range = range
     end
 
     # plugin.txt is parsed from a temporary file, so only target.txt has a useful name

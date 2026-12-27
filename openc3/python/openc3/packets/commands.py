@@ -14,6 +14,7 @@
 
 from datetime import UTC, datetime
 
+from openc3.packets.packet import Packet
 from openc3.utilities.cmd_log import _build_cmd_output_string
 
 
@@ -217,6 +218,32 @@ class Commands:
         self._set_parameters(command, params, range_checking)
 
         return command
+
+    def native_cmd(self, command: Packet, range_checking: bool = True) -> Packet:
+        """Translate a command COSMOS generated for an ontology into the target's own command.
+
+        Args:
+            command: Command returned by build_cmd.
+            range_checking: Whether to range check the target's own command too.
+
+        Returns:
+            The target's own command, which is the same one if it isn't translated.
+
+        Raises:
+            ValueError: If a parameter isn't supported by the target or is out of range.
+        """
+        ontology_command = self.config.ontology_commands.get(command.target_name, {}).get(command.packet_name)
+        if ontology_command is None:
+            return command
+
+        native = self.packet(command.target_name, ontology_command.native_name)
+        # Raw only applies to the ontology command, since the other one gets converted values
+        return self.build_cmd(
+            command.target_name,
+            ontology_command.native_name,
+            ontology_command.translate(command, native),
+            range_checking,
+        )
 
     # Formatted version of a command
     def format(self, packet, ignored_parameters=None):

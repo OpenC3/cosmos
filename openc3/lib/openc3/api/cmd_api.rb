@@ -446,6 +446,21 @@ module OpenC3
       return [target_name, command_name, parameter_name]
     end
 
+    # Also checks the command an ontology command is sent as, so an ontology can't be
+    # used to send a disabled command
+    def _check_cmd_enabled(target_name, packet, scope:)
+      native_cmd_name = packet.dig('ontology', 'native_command')
+      packets = [packet]
+      packets << TargetModel.packet(target_name, native_cmd_name, type: :CMD, scope: scope) if native_cmd_name
+      disabled = packets.find { |checked_packet| checked_packet['disabled'] }
+      return unless disabled
+
+      error = DisabledError.new
+      error.target_name = target_name
+      error.cmd_name = disabled['packet_name']
+      raise error
+    end
+
     # NOTE: When adding new keywords to this method, make sure to update script/commands.rb
     def _cmd_implementation(method_name, *args, range_check:, hazardous_check:, raw:, timeout: nil, log_message: nil, manual: false, validate: true, queue: nil,
                             queue_username: nil, extra: nil, scope: $openc3_scope, token: $openc3_token, **kwargs)
@@ -503,12 +518,7 @@ module OpenC3
       end
 
       packet = TargetModel.packet(target_name, cmd_name, type: :CMD, scope: scope)
-      if packet['disabled']
-        error = DisabledError.new
-        error.target_name = target_name
-        error.cmd_name = cmd_name
-        raise error
-      end
+      _check_cmd_enabled(target_name, packet, scope: scope)
       if log_message.nil? # This means the default was used, no argument was passed
         log_message = true # Default is true
         # If the packet has the DISABLE_MESSAGES keyword then no messages by default

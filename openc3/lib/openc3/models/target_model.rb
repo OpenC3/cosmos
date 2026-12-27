@@ -848,7 +848,7 @@ module OpenC3
           raise parser.error(e.message)
         end
 
-      when 'IMPLEMENTS', 'MAP_TLM', 'MAP_ITEM', 'READ_CONVERSION', 'POLY_READ_CONVERSION', 'SEG_POLY_READ_CONVERSION'
+      when 'IMPLEMENTS', 'MAP_TLM', 'MAP_ITEM', 'READ_CONVERSION', 'POLY_READ_CONVERSION', 'SEG_POLY_READ_CONVERSION', 'MAP_CMD', 'MAP_PARAM', 'SET_PARAM', 'RANGE', 'WRITE_CONVERSION', 'POLY_WRITE_CONVERSION', 'SEG_POLY_WRITE_CONVERSION'
         @implements_parser.parse(parser, keyword, parameters)
 
       else
@@ -973,7 +973,12 @@ module OpenC3
       return if implementations.empty?
 
       definitions = ontology_definitions(implementations.map(&:ontology_name).uniq, validate_only: validate_only)
-      generator = OntologyGenerator.new(@name, system.packet_config.telemetry[@name] || {}, decom_groups: @target_microservices['DECOM'] || [])
+      generator = OntologyGenerator.new(
+        @name,
+        system.packet_config.telemetry[@name] || {},
+        commands: system.packet_config.commands[@name] || {},
+        decom_groups: @target_microservices['DECOM'] || []
+      )
       generator.generate(implementations, definitions)
       @ontologies = generator.instances
       return if generator.config.empty?

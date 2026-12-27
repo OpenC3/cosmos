@@ -176,7 +176,7 @@ module OpenC3
         when 'CMD_UNIQUE_ID_MODE', 'TLM_UNIQUE_ID_MODE'
           # Deprecated - Now autodetected
 
-        when 'IMPLEMENTS', 'MAP_TLM', 'MAP_ITEM', 'READ_CONVERSION', 'POLY_READ_CONVERSION', 'SEG_POLY_READ_CONVERSION'
+        when 'IMPLEMENTS', 'MAP_TLM', 'MAP_ITEM', 'READ_CONVERSION', 'POLY_READ_CONVERSION', 'SEG_POLY_READ_CONVERSION', 'MAP_CMD', 'MAP_PARAM', 'SET_PARAM', 'RANGE', 'WRITE_CONVERSION', 'POLY_WRITE_CONVERSION', 'SEG_POLY_WRITE_CONVERSION'
           implements_parser.parse(parser, keyword, parameters)
 
         else

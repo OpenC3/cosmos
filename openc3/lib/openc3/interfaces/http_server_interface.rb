@@ -49,6 +49,8 @@ module OpenC3
       # Create a response hook for every command packet
       @target_names.each do |target_name|
         System.commands.packets(target_name).each do |packet_name, packet|
+          next if packet.ontology_generated?
+
           packet.restore_defaults
           path = nil
           begin
