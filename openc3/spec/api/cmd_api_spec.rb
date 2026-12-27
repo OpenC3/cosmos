@@ -215,6 +215,15 @@ module OpenC3
           expect { @api.send(method, "INST DISABLED") }.to raise_error(DisabledError, "INST DISABLED is Disabled")
         end
 
+        it "does not send ontology commands which are sent as a disabled command" do
+          ontology = { 'name' => 'GEAR', 'version' => '1.0', 'packet' => 'STOP', 'native_command' => 'DISABLED' }
+          packet = TargetModel.packet('INST', 'ABORT', type: :CMD, scope: 'DEFAULT').merge('packet_name' => 'GEAR_STOP', 'ontology' => ontology)
+          allow(TargetModel).to receive(:packet).and_call_original
+          allow(TargetModel).to receive(:packet).with('INST', 'GEAR_STOP', type: :CMD, scope: 'DEFAULT').and_return(packet)
+          expect(CommandTopic).not_to receive(:send_command)
+          expect { @api.send(method, "INST GEAR_STOP") }.to raise_error(DisabledError, "INST DISABLED is Disabled")
+        end
+
         it "times out if the interface does not process the command" do
           expect { @api.send(method, "INST", "ABORT", timeout: true) }.to raise_error("Invalid timeout parameter: true. Must be numeric.")
           expect { @api.send(method, "INST", "ABORT", timeout: false) }.to raise_error("Invalid timeout parameter: false. Must be numeric.")

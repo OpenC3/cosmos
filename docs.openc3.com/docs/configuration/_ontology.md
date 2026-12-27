@@ -31,7 +31,7 @@ Use [get_ontologies](/docs/guides/scripting-api#get_ontologies) to list the inst
 
 ## Implementing an Ontology
 
-A target implements an ontology by mapping its own telemetry to it with [IMPLEMENTS](/docs/configuration/target#implements) in target.txt:
+A target implements an ontology by mapping its own commands and telemetry to it with [IMPLEMENTS](/docs/configuration/target#implements) in target.txt:
 
 ```cosmos
 IMPLEMENTS GAMEPAD 1
@@ -87,13 +87,53 @@ If the target sends the same information in different packets, such as one for U
 - Each must map every required item, except those a packet which isn't an alternative provides.
 - An optional item which only the other one maps has no value, so a button can't stay pressed after the target switches packets.
 
+### Mapping Commands
+
+Map each command of the ontology to one of the target's own commands with `MAP_CMD`:
+
+```cosmos
+IMPLEMENTS LIGHT 0.1
+  MAP_CMD ON SET_POWER
+    SET_PARAM VALUE ON
+  MAP_CMD OFF SET_POWER
+    SET_PARAM VALUE OFF
+  MAP_CMD SET_BRIGHTNESS SET_LEVEL
+    MAP_PARAM BRIGHTNESS LEVEL
+      POLY_WRITE_CONVERSION 0 2.55
+  MAP_CMD SET_COLOR_TEMPERATURE SET_WHITE
+    MAP_PARAM COLOR_TEMPERATURE KELVIN
+```
+
+COSMOS adds a command to the target for each one, in this case `LIGHT_ON`, `LIGHT_OFF`, `LIGHT_SET_BRIGHTNESS`, and `LIGHT_SET_COLOR_TEMPERATURE`. Send them like any other command:
+
+```python
+cmd("LAMP LIGHT_SET_BRIGHTNESS with BRIGHTNESS 40")
+```
+
+COSMOS checks the command against the ontology, and then builds and sends the target's own command, in this case `SET_LEVEL with LEVEL 102`:
+
+- **Parameters**: Each parameter of the target's command gets the value of an ontology parameter (`MAP_PARAM`), a fixed value (`SET_PARAM`), or its default.
+- **Values**: States are sent by value, so `PRESSED` with a value of 1 becomes `ON` with a value of 1. Integer parameters get the nearest whole number.
+- **Conversions**: Conversions below `MAP_PARAM` apply to the ontology's value. The write conversion of the target's own parameter then applies to the result.
+- **Ranges**: The target must accept every value the ontology allows. If the ontology leaves the range to the target, such as the voltage of a power supply, the parameter gets the range of the target's own parameter. Use `RANGE` to make it smaller. It's required if there is a conversion:
+
+  ```cosmos
+  MAP_CMD SET_COLOR_TEMPERATURE SET_MIRED
+    MAP_PARAM COLOR_TEMPERATURE MIRED
+      WRITE_CONVERSION kelvin_to_mired_conversion.py
+      RANGE 2000 6500
+  ```
+
+- **Optional commands and parameters**: The target only has the commands you mapped. An optional parameter you didn't map only accepts its default.
+- **Hazardous, restricted and disabled commands**: The settings of the target's own command apply, including those of its states. Hazardous command prompts and critical command approvals show the command which will be sent. A disabled command can't be sent through an ontology either.
+- **Raw**: [cmd_raw](/docs/guides/scripting-api#cmd_raw) only skips the conversions of the ontology command. The target's own command always gets converted values.
+- **Logs**: Decommutated data and command counts include both commands. Raw logs only contain the command which was sent to the target.
+
 ### Matching Packets and Versions
 
-If a target's own packet already has the ontology's name, items and states, it only needs the `IMPLEMENTS` line.
+If a target's own packet or command already has the ontology's name, items or parameters, and states, it only needs the `IMPLEMENTS` line. For a command, this includes the optional parameters.
 
 A target keeps the version of the ontology it was installed with. Install its plugin again to use a newer one.
-
-Commands can't be mapped yet, so a target can't implement an ontology which requires commands.
 
 Use [get_ontology_instances](/docs/guides/scripting-api#get_ontology_instances) to find the targets which implement an ontology.
 

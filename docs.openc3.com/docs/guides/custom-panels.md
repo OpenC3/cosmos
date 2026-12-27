@@ -328,7 +328,7 @@ If the ontology has commands, `sdk.useOntologyCommands(props, base)` sends them 
 A `CommandButton` sends on a click. To let people choose between that and holding the button, add `options: [sdk.CONFIRM_OPTION]` to the panel type, which makes holding the default. `CommandButton` also takes an `icon`, `unavailable` to turn it off, and `immediate` for a button that stops something: it always sends on a click, even while another command is on its way. It emits `sent`.
 
 :::note
-Targets can't map commands to an ontology yet, so panels for an ontology with a command that isn't `OPTIONAL` are left out of the panel type picker.
+Panels for an ontology with a command that isn't `OPTIONAL` are left out of the panel type picker for now.
 :::
 
 An ontology without a panel of its own gets one named after it, such as `PANEL THERMOSTAT`, with a bar for each item that has a range, a lamp for each one that is on or off, and the value for the rest. To replace it, name your panel after the ontology. The exception is an ontology with the name of a built-in panel type, which gets none.

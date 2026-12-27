@@ -263,6 +263,9 @@ class TestTarget(unittest.TestCase):
         self.create_target_txt(
             "IMPLEMENTS PAD 1\n  MAP_TLM STATE RAW\n    MAP_ITEM X LEFT_X\n      POLY_READ_CONVERSION 0 1\n"
             "      SEG_POLY_READ_CONVERSION 0 1\n      READ_CONVERSION my_conversion.py\n"
+            "  MAP_CMD RUMBLE MOTORS\n    SET_PARAM MODE ON\n    MAP_PARAM STRONG LEFT\n      RANGE 0 1\n"
+            "      POLY_WRITE_CONVERSION 0 255\n      SEG_POLY_WRITE_CONVERSION 0 255\n"
+            "      WRITE_CONVERSION my_conversion.py\n"
         )
         Target(self.target_name, Path(self.temp_dir))
 

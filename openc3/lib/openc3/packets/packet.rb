@@ -315,7 +315,8 @@ module OpenC3
       @packet_time = time
     end
 
-    # @return [Boolean] Whether COSMOS fills in this packet from the packets it's mapped from
+    # @return [Boolean] Whether COSMOS fills in this packet from the packets it's mapped from,
+    #   or for a command, sends the one it's mapped to instead
     def ontology_generated?
       @virtual && !@ontology.nil?
     end

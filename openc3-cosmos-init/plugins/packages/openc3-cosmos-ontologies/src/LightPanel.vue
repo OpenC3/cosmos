@@ -44,7 +44,7 @@
         />
         <path class="base" d="M9 19.5h6M10 22h4" stroke-linecap="round" />
       </svg>
-      <span>
+      <span v-if="value !== 'UNKNOWN'" data-test="light-value">
         {{ value }}
         <span v-if="value === 'ON' && summary" class="summary num">
           {{ summary }}
@@ -100,9 +100,10 @@
         type="color"
         aria-label="Color"
         title="Color"
-        :value="colorValue"
+        :value="rgb.value.value ?? START_COLOR"
         :disabled="!commands.canSend.value"
         data-test="light-color"
+        @input="editColor"
         @change="setColor"
       />
     </div>
@@ -113,7 +114,7 @@
 <script setup>
 import { computed, useId } from 'vue'
 import { sdk } from './panelSdk'
-import { fromHex, reportedColor } from './lightColor'
+import { START_COLOR, fromHex, reportedColor } from './lightColor'
 import { useDraft } from './useDraft'
 
 const props = defineProps({
@@ -135,7 +136,6 @@ const reportedKelvin = computed(() => number('COLOR_TEMPERATURE') || null)
 const color = computed(() =>
   reportedColor(['RED', 'GREEN', 'BLUE'].map(number), reportedKelvin.value),
 )
-const colorValue = computed(() => color.value ?? '#ffffff')
 // Never so dim that it looks off
 const glow = computed(() => 0.35 + (0.65 * (number('BRIGHTNESS') ?? 100)) / 100)
 const summary = computed(() =>
@@ -147,6 +147,7 @@ const brightness = useDraft(
   base.target,
 )
 const kelvin = useDraft(reportedKelvin, base.target)
+const rgb = useDraft(color, base.target)
 
 async function set(draft, name, params) {
   if ((await commands.send(name, params)) === 'SENT') draft.sent()
@@ -158,8 +159,12 @@ const setColorTemperature = (event) =>
   set(kelvin, 'SET_COLOR_TEMPERATURE', {
     COLOR_TEMPERATURE: Number(event.target.value),
   })
-const setColor = (event) =>
-  commands.send('SET_COLOR', fromHex(event.target.value))
+const setColor = (event) => set(rgb, 'SET_COLOR', fromHex(event.target.value))
+function editColor({ target: { value: hex } }) {
+  // Closing the chooser with Escape only goes back to the color it opened with
+  if (hex === color.value) rgb.clear()
+  else rgb.edit(hex)
+}
 </script>
 
 <style scoped>

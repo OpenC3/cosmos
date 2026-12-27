@@ -454,6 +454,138 @@ module OpenC3
         expect(result).to eql "Critical command 'abc-123' not released: Timeout updating critical command 'abc-123'"
       end
 
+      describe "with an ontology command" do
+        before(:each) do
+          Tempfile.create('generated_ontologies.txt') do |file|
+            file.write(<<~TEXT)
+              COMMAND INST GEAR_STOP BIG_ENDIAN "Stop"
+                ONTOLOGY GEAR 1.0 STOP
+                MAP_CMD ABORT
+              COMMAND INST GEAR_WIPE BIG_ENDIAN "Wipe"
+                ONTOLOGY GEAR 1.0 WIPE
+                MAP_CMD CLEAR
+              COMMAND INST GEAR_RUN BIG_ENDIAN "Run"
+                APPEND_PARAMETER TIME 32 FLOAT 0.0 100.0 50.0 "Percent of the longest time"
+                APPEND_PARAMETER MODE 8 UINT 0 1 0 "Mode"
+                  STATE SLOW 0
+                  STATE FAST 1
+                ONTOLOGY GEAR 1.0 RUN
+                MAP_CMD COLLECT
+                  MAP_PARAM MODE TYPE
+                  MAP_PARAM TIME DURATION
+                    POLY_WRITE_CONVERSION 0 0.1
+            TEXT
+            file.close
+            System.commands.config.process_file(file.path, 'INST')
+          end
+          @written = []
+          allow(@interface).to receive(:write) { |command| @written << command }
+          @records = []
+          allow(CommandTopic).to receive(:write_packet) { |command, **_kwargs| @records << ["COMMAND", command] }
+          allow(CommandDecomTopic).to receive(:write_packet) { |command, **_kwargs| @records << ["DECOMCMD", command] }
+        end
+
+        def ontology_msg(cmd_name, params = {}, **options)
+          { 'target_name' => 'INST', 'cmd_name' => cmd_name, 'cmd_params' => JSON.generate(params), 'cmd_string' => %Q(cmd("INST #{cmd_name}")),
+            'username' => 'operator', 'hazardous_check' => 'true', 'log_message' => 'true' }.merge(options.transform_keys(&:to_s))
+        end
+
+        it "sends the native command and records both" do
+          messages = []
+          allow(Logger).to receive(:info) { |message, **_kwargs| messages << message }
+          expect(TargetModel).to receive(:increment_command_count).with('INST', 'COLLECT', 1, scope: 'DEFAULT').and_return(4)
+          expect(TargetModel).to receive(:increment_command_count).with('INST', 'GEAR_RUN', 1, scope: 'DEFAULT').and_return(7)
+          expect(handle(ontology_msg('GEAR_RUN', { 'TIME' => 25 }, extra: JSON.generate({ 'note' => 1 })))).to eql 'SUCCESS'
+
+          expect(@written.map(&:packet_name)).to eql ['COLLECT']
+          expect(@written[0].read('DURATION')).to eql 2.5
+          expect(@records.map { |topic, command| [topic, command.packet_name] }).to eql [%w(DECOMCMD COLLECT), %w(COMMAND COLLECT), %w(DECOMCMD GEAR_RUN)]
+          native, ontology = @records.values_at(1, 2).map(&:last)
+          native_string = %Q(cmd("INST COLLECT with TYPE 0, DURATION 2.5"))
+          expect(messages).to include(%Q(cmd("INST GEAR_RUN") sent as #{native_string}))
+          expect(native.extra).to include('cmd_string' => native_string, 'ontology_cmd' => 'GEAR_RUN', 'username' => 'operator', 'metadata' => { 'note' => 1 }, 'interface_name' => 'INST_INT')
+          expect(ontology.extra).to include('cmd_string' => 'cmd("INST GEAR_RUN")', 'native_cmd' => 'COLLECT', 'username' => 'operator', 'metadata' => { 'note' => 1 }, 'interface_name' => 'INST_INT')
+          expect(ontology.read('TIME')).to eql 25.0
+          expect([native.received_count, ontology.received_count]).to eql [4, 7]
+          expect(ontology.received_time).to eql native.received_time
+        end
+
+        it "asks for confirmation when only the native command is hazardous" do
+          expect(System.commands.packet('INST', 'GEAR_RUN').hazardous).to be_falsey
+          counted = []
+          allow(TargetModel).to receive(:increment_command_count) { |_target_name, cmd_name, *_args, **_kwargs| counted << cmd_name; 1 }
+          result = handle(ontology_msg('GEAR_WIPE'))
+          native_string = 'cmd("INST CLEAR")'
+          expect(result.split("\n")).to eql(
+            ['HazardousError', "Clearing counters may lose valuable information. - Sent as #{native_string}", %Q(cmd("INST GEAR_WIPE") sent as #{native_string})]
+          )
+          expect(handle(ontology_msg('GEAR_RUN', { 'MODE' => 'FAST' }))).to start_with("HazardousError\nSent as cmd(\"INST COLLECT with TYPE 1")
+          expect([@written, counted]).to eql [[], []]
+          expect(handle(ontology_msg('GEAR_WIPE', hazardous_check: 'false'))).to eql 'SUCCESS'
+          expect(counted).to eql %w(CLEAR GEAR_WIPE)
+        end
+
+        it "shows approvers both commands and sends the native one after approval" do
+          cmd_hash = nil
+          model = double("CriticalCmdModel", create: nil, name: 'abc-123', approver: 'approver', claim_release: true)
+          model_class = double(get_model: model)
+          allow(model_class).to receive(:new) { |**kwargs| cmd_hash = kwargs[:cmd_hash]; model }
+          stub_const("OpenC3::CriticalCmdModel", model_class)
+          display = 'cmd("INST GEAR_WIPE") sent as cmd("INST CLEAR")'
+          result = handle(ontology_msg('GEAR_WIPE', hazardous_check: 'false'), critical_commanding: 'NORMAL')
+          expect(result).to eql "CriticalCmdError\nabc-123\n#{display}"
+          expect(cmd_hash).to include('cmd_name' => 'GEAR_WIPE', 'cmd_string' => display, 'ontology_cmd_string' => 'cmd("INST GEAR_WIPE")')
+          expect(@written).to be_empty
+
+          allow(model).to receive(:cmd_hash).and_return(cmd_hash)
+          expect(handle({ 'release_critical' => 'abc-123' }, topic: "{DEFAULT__CMD}INTERFACE__INST_INT")).to eql 'SUCCESS'
+          expect(@written.map(&:packet_name)).to eql ['CLEAR']
+          expect(@written[0].extra).to include('approver' => 'approver', 'cmd_string' => 'cmd("INST CLEAR")')
+          expect(@records[-1][1].extra).to include('approver' => 'approver', 'cmd_string' => 'cmd("INST GEAR_WIPE")')
+        end
+
+        it "holds commands for approval like the native command" do
+          stub_const("OpenC3::CriticalCmdModel", double(new: double(create: nil, name: 'abc-123')))
+          System.commands.packet('INST', 'ABORT').restricted = true
+          expect(handle(ontology_msg('GEAR_STOP'), critical_commanding: 'NORMAL')).to start_with("CriticalCmdError\nabc-123\n")
+          expect(@written).to be_empty
+        end
+
+        it "rejects a value which is out of range for either command" do
+          expect(handle(ontology_msg('GEAR_RUN', { 'TIME' => 101 }))).to eql "Command parameter 'INST GEAR_RUN TIME' = 101 not in valid range of 0.0 to 100.0"
+          System.commands.packet('INST', 'COLLECT').get_item('DURATION').range = 0.0..5.0
+          expect(handle(ontology_msg('GEAR_RUN', { 'TIME' => 90 }))).to eql "Command parameter 'INST COLLECT DURATION' = 9.0 not in valid range of 0.0 to 5.0"
+          expect(@written).to be_empty
+          expect(handle(ontology_msg('GEAR_RUN', { 'TIME' => 90 }, range_check: 'false'))).to eql 'SUCCESS'
+          expect(@written[0].read('DURATION')).to eql 9.0
+        end
+
+        it "runs the native command's validator" do
+          validator = double("Validator", pre_check: [false, 'not ready'], post_check: [true, nil])
+          System.commands.packet('INST', 'ABORT').validator = validator
+          result = handle(ontology_msg('GEAR_STOP', validate: 'true'))
+          expect(result).to eql 'pre_check returned false for cmd("INST GEAR_STOP") sent as cmd("INST ABORT") due to not ready'
+          expect(@written).to be_empty
+        end
+
+        it "doesn't show a value the native command hides" do
+          System.commands.packet('INST', 'COLLECT').get_item('DURATION').obfuscate = true
+          System.commands.packet('INST', 'COLLECT').update_obfuscated_items_cache(System.commands.packet('INST', 'COLLECT').get_item('DURATION'))
+          expect(handle(ontology_msg('GEAR_RUN', { 'TIME' => 25 }))).to eql 'SUCCESS'
+          expect(@records[1][1].extra['cmd_string']).to eql 'cmd("INST COLLECT with TYPE 0, DURATION *****")'
+        end
+
+        it "records the ontology command on the target's db_shard" do
+          allow(CommandDecomTopic).to receive(:write_packet).and_call_original
+          set_target_db_shard('INST', 2)
+          expect(handle(ontology_msg('GEAR_STOP'))).to eql 'SUCCESS'
+          key = 'DEFAULT__DECOMCMD__{INST}__GEAR_STOP'
+          expect(EphemeralStore.instance(db_shard: 2).xlen(key)).to eql 1
+          expect(EphemeralStore.instance(db_shard: 0).exists?(key)).to be false
+          expect(Store.instance(db_shard: 2).hget('DEFAULT__COMMANDCNTS__{INST}', 'GEAR_STOP').to_i).to eql 1
+        end
+      end
+
       it "logs only the message for command parameter errors" do
         messages = []
         allow(Logger).to receive(:error) { |message, **_kwargs| messages << message }

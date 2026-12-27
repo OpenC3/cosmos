@@ -96,9 +96,16 @@ class Target:
                     "IMPLEMENTS"
                     | "MAP_TLM"
                     | "MAP_ITEM"
+                    | "MAP_CMD"
+                    | "MAP_PARAM"
+                    | "SET_PARAM"
+                    | "RANGE"
                     | "READ_CONVERSION"
                     | "POLY_READ_CONVERSION"
                     | "SEG_POLY_READ_CONVERSION"
+                    | "WRITE_CONVERSION"
+                    | "POLY_WRITE_CONVERSION"
+                    | "SEG_POLY_WRITE_CONVERSION"
                 ):
                     # Ruby checks these at install and generates ONTOLOGY_FILENAME from them
                     pass

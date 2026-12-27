@@ -14,12 +14,15 @@
 require 'openc3/models/ontology_model'
 require 'openc3/packets/packet'
 require 'openc3/packets/packet_config'
+require 'openc3/packets/ontology_command_generation'
 
 module OpenC3
   # Checks a target's IMPLEMENTS lines against the ontologies and the target's own
   # packets, and writes the ontology packets as definitions PacketConfig can load.
   # Everything is checked at install so a mapping can't fail once data arrives.
   class OntologyGenerator
+    include OntologyCommandGeneration
+
     HEADER = <<~TEXT
       # Generated from the IMPLEMENTS lines in target.txt and plugin.txt when the target was installed.
       # Change those lines and install the plugin again instead of editing this file.
@@ -34,10 +37,12 @@ module OpenC3
 
     # @param target_name [String] Name of the target
     # @param packets [Hash<String=>Packet>] The target's native telemetry packets
+    # @param commands [Hash<String=>Packet>] The target's native commands
     # @param decom_groups [Array<Array<String>>] The packet names of each TARGET_MICROSERVICE DECOM
-    def initialize(target_name, packets, decom_groups: [])
+    def initialize(target_name, packets, commands: {}, decom_groups: [])
       @target_name = target_name
       @packets = packets
+      @commands = commands
       @decom_groups = decom_groups
       @config = ''
       @instances = []
@@ -55,6 +60,7 @@ module OpenC3
           next
         end
         implementation.packet_maps.each { |packet_map| check_source(packet_map) }
+        implementation.command_maps.each { |command_map| check_native_command(command_map) }
         definition = definitions[implementation.ontology_name]
         implement(implementation, definition) if definition
       end
@@ -92,12 +98,16 @@ module OpenC3
         return
       end
 
-      commands = definition['commands'].reject { |_packet_name, packet| packet['optional'] }.keys
-      unless commands.empty?
-        add_error(implementation, "#{name} requires commands (#{commands.join(', ')}). Mapping commands isn't supported yet.")
-        return
-      end
+      @instances << {
+        'ontology' => name, 'version' => definition['version'], 'instance' => nil, 'label' => nil,
+        'commands' => implement_commands(implementation, definition),
+        'telemetry' => implement_telemetry(implementation, definition),
+      }
+    end
 
+    # @return [Hash<String=>Hash>] The packet_name and items of each telemetry packet the target has
+    def implement_telemetry(implementation, definition)
+      name = implementation.ontology_name
       implementation.packet_maps.each do |packet_map|
         next if definition['telemetry'][packet_map.packet_name]
 
@@ -120,9 +130,35 @@ module OpenC3
         end
         telemetry[packet_name] = { 'packet_name' => native_name, 'items' => items }
       end
-      @instances << {
-        'ontology' => name, 'version' => definition['version'], 'instance' => nil, 'label' => nil, 'telemetry' => telemetry
-      }
+      telemetry
+    end
+
+    # @return [Hash<String=>Hash>] The packet_name and parameters of each command the target has
+    def implement_commands(implementation, definition)
+      name = implementation.ontology_name
+      implementation.command_maps.each do |command_map|
+        next if definition['commands'][command_map.command_name]
+
+        add_error(command_map, "#{name} has no command #{command_map.command_name}")
+      end
+
+      commands = {}
+      definition['commands'].each do |command_name, packet|
+        generated_name = "#{name}_#{command_name}"
+        command_map = implementation.command_maps.find { |map| map.command_name == command_name }
+        if command_map
+          parameters = map_command(implementation, definition, packet, generated_name, command_map)
+        elsif @commands[generated_name]
+          parameters = match_command(implementation, definition, packet, generated_name)
+        elsif packet['optional']
+          next
+        else
+          add_error(implementation, "#{name} requires command #{command_name}. Map it with MAP_CMD #{command_name} <Native Command Name>")
+          next
+        end
+        commands[command_name] = { 'packet_name' => generated_name, 'parameters' => parameters }
+      end
+      commands
     end
 
     # Define an ontology packet which is filled in from one or more native packets
@@ -144,15 +180,13 @@ module OpenC3
       check_required_items(packet_maps, items)
       check_decom_groups(packet_maps, native_name)
 
-      @config << build_packet(packet, native_name, items.values.select { |item| sources.key?(item['name']) }).to_config(:TELEMETRY)
+      @config << build_telemetry(packet, native_name, items.values.select { |item| sources.key?(item['name']) }).to_config(:TELEMETRY)
       @config << ontology_line(implementation, definition, packet)
       packet_maps.each do |packet_map|
         @config << "  MAP_TLM #{packet_map.source_name.quote_if_necessary}\n"
         packet_map.item_maps.each do |item_map|
           @config << "    MAP_ITEM #{item_map.item_name.quote_if_necessary} #{item_map.source_name.quote_if_necessary}\n"
-          item_map.conversions.each do |keyword, params|
-            @config << "      #{keyword} #{params.map { |param| param.to_s.quote_if_necessary }.join(' ')}\n"
-          end
+          @config << conversion_lines(item_map)
         end
         unavailable_items(packet_map, packet_maps).each { |item_name| @config << "    MAP_ITEM #{item_name.quote_if_necessary}\n" }
       end
@@ -257,6 +291,11 @@ module OpenC3
       "  ONTOLOGY #{implementation.ontology_name} #{definition['version']} #{packet['packet_name'].quote_if_necessary}\n"
     end
 
+    # @param map [ItemMap, ParamMap]
+    def conversion_lines(map)
+      map.conversions.map { |keyword, params| "      #{keyword} #{params.map { |param| param.to_s.quote_if_necessary }.join(' ')}\n" }.join
+    end
+
     # @return [String, nil] Why a native item's value can't be used as is
     def mapping_problem(item, source_item)
       if source_item.array_size and !item['array_size']
@@ -300,6 +339,14 @@ module OpenC3
       item['states'].map { |state_name, state| "#{state_name} (#{state['value']})" }.join(', ')
     end
 
+    def build_telemetry(definition, native_name, items)
+      build_packet(definition, native_name, items) do |item, item_definition|
+        # Kept with the packet so a target doesn't change until it's installed again
+        item.meta['RANGE'] = [item_definition['minimum'], item_definition['maximum']] if item_definition['minimum']
+      end
+    end
+
+    # @yield [PacketItem, Hash] Each item and its definition
     def build_packet(definition, native_name, items)
       packet = Packet.new(@target_name, native_name, definition['endianness'].to_sym, definition['description'].tr('"', "'"))
       items.each do |item_definition|
@@ -309,8 +356,7 @@ module OpenC3
         item.units_full = item_definition['units_full']
         item.units = item_definition['units']
         item.states = state_values(item_definition)
-        # Kept with the packet so a target doesn't change until it's installed again
-        item.meta['RANGE'] = [item_definition['minimum'], item_definition['maximum']] if item_definition['minimum']
+        yield item, item_definition
         item.meta['SEMANTIC'] = [item_definition['semantic'].tr('"', "'")] if item_definition['semantic']
       end
       packet

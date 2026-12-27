@@ -22,6 +22,11 @@ IMPLEMENTS:
         MAP_ITEM LEFT_X AXIS_0
           POLY_READ_CONVERSION -1.0 0.0078431373
         MAP_ITEM BUTTON_BOTTOM BUTTON_CROSS
+      MAP_CMD RUMBLE SET_RUMBLE
+        MAP_PARAM STRONG LEFT
+          POLY_WRITE_CONVERSION 0 255
+        MAP_PARAM WEAK RIGHT
+          POLY_WRITE_CONVERSION 0 255
   modifiers:
     MAP_TLM:
       summary: Fills in a telemetry packet of the ontology from one of the target's own packets
@@ -74,3 +79,81 @@ IMPLEMENTS:
               summary: Applies a segmented polynomial conversion to the target's value
               description: Also useful for turning ranges of a value into states.
                 See [Segmented Polynomial Conversion](/docs/configuration/conversions#segmented_polynomial_conversion) for more information.
+    MAP_CMD:
+      summary: Sends a command of the ontology as one of the target's own commands
+      description: COSMOS adds a command to the target named after the ontology and its command,
+        such as LIGHT_ON. Parameters of the target's command which aren't given a value below it are
+        sent with their default. See [Mapping Commands](/docs/configuration/ontology#mapping-commands).
+      since: _Coming Soon_
+      parameters:
+        - name: Ontology Command Name
+          required: true
+          description: Name of the command in the ontology
+          values: .+
+        - name: Command Name
+          required: true
+          description: Name of the target's command
+          values: .+
+      modifiers:
+        MAP_PARAM:
+          summary: Gives a parameter of the target's command the value of an ontology parameter
+          description: States are sent by value, because state names differ between targets.
+            Integer parameters get the nearest whole number. Add a conversion below it if the units,
+            range or state values don't match the ontology. The same ontology parameter can be
+            mapped to several of the target's parameters.
+          since: _Coming Soon_
+          parameters:
+            - name: Ontology Parameter Name
+              required: true
+              description: Name of the parameter in the ontology command
+              values: .+
+            - name: Parameter Name
+              required: true
+              description: Name of the target's parameter
+              values: .+
+          modifiers:
+            RANGE:
+              summary: Sets the values the ontology parameter accepts
+              description: Only for parameters whose range depends on the target. The default is the
+                range of the target's parameter. Required if there is a conversion.
+              since: _Coming Soon_
+              parameters:
+                - name: Minimum Value
+                  required: true
+                  description: Lowest value of the ontology parameter, before any conversion
+                  values: .+
+                - name: Maximum Value
+                  required: true
+                  description: Highest value of the ontology parameter, before any conversion
+                  values: .+
+            WRITE_CONVERSION:
+              summary: Applies a conversion class to the ontology parameter's value
+              description: COSMOS can't check at install that the target accepts the result.
+                See [Conversions](/docs/configuration/conversions) for more information.
+              parameters:
+                - name: Class Filename
+                  required: true
+                  description: The filename which contains the Ruby or Python class
+                  values: .*
+                - name: Parameter
+                  required: false
+                  description: Additional parameter values for the conversion which are passed to the class constructor.
+                  values: .*
+            POLY_WRITE_CONVERSION:
+              summary: Applies a polynomial conversion to the ontology parameter's value
+              description: See [Polynomial Conversion](/docs/configuration/conversions#polynomial_conversion) for more information.
+            SEG_POLY_WRITE_CONVERSION:
+              summary: Applies a segmented polynomial conversion to the ontology parameter's value
+              description: See [Segmented Polynomial Conversion](/docs/configuration/conversions#segmented_polynomial_conversion) for more information.
+        SET_PARAM:
+          summary: Always sends a parameter of the target's command with the same value
+          since: _Coming Soon_
+          parameters:
+            - name: Parameter Name
+              required: true
+              description: Name of the target's parameter
+              values: .+
+            - name: Value
+              required: true
+              description: Value or state name to send
+              values: .+

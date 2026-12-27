@@ -1307,7 +1307,7 @@ cmd_raw_no_checks("INST", "COLLECT", "DURATION" => 11, "TYPE" => 1)
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.8.0</span></span>
 
-Builds a command binary string so you can see the raw bytes for a given command. Previously `build_command`. Use the [get_cmd](#get_cmd) to get information about a command like endianness, description, items, etc.
+Builds a command binary string so you can see the raw bytes for a given command. Previously `build_command`. Use the [get_cmd](#get_cmd) to get information about a command like endianness, description, items, etc. For a command mapped from an [ontology](/docs/configuration/ontology#mapping-commands), this builds the target's own command, because that is what gets sent.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -6388,7 +6388,7 @@ end
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since _Coming Soon_</span></span>
 
-Returns the ontologies targets [implement](/docs/configuration/ontology#implementing-an-ontology) as an array / list of hashes / dicts, in target name order. Each has the `target_name`, `ontology`, `version` and `telemetry`. `telemetry` is keyed by the ontology's packet names, and gives the `packet_name` in the target and its `items`. Each item has the packet and item names of the telemetry it's mapped from. `instance` and `label` are reserved for targets which implement an ontology more than once, and are always None / nil.
+Returns the ontologies targets [implement](/docs/configuration/ontology#implementing-an-ontology) as an array / list of hashes / dicts, in target name order. Each has the `target_name`, `ontology`, `version`, `commands` and `telemetry`. `commands` is keyed by the ontology's command names, and gives the `packet_name` to send and its `parameters`, with the `minimum` and `maximum` this target accepts, or None / nil for a parameter without a range. It leaves out commands and parameters the target doesn't support. `telemetry` is keyed by the ontology's packet names, and gives the `packet_name` in the target and its `items`. Each item has the packet and item names of the telemetry it's mapped from. `instance` and `label` are reserved for targets which implement an ontology more than once, and are always None / nil.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -6421,6 +6421,11 @@ for instance in get_ontology_instances("GAMEPAD", "1"):
     state = instance["telemetry"]["STATE"]
     print(f"{instance['target_name']} {state['packet_name']} {state['items']['LEFT_X']}")
 # CONTROLLER GAMEPAD_STATE [['JOYSTICK', 'AXIS_0']]
+
+for instance in get_ontology_instances("POWER_SUPPLY"):
+    command = instance["commands"]["SET_VOLTAGE"]
+    print(f"{instance['target_name']} {command['packet_name']} {command['parameters']['VOLTAGE']}")
+# SUPPLY POWER_SUPPLY_SET_VOLTAGE {'minimum': 0.0, 'maximum': 20.0}
 ```
 
 </TabItem>
@@ -6433,6 +6438,12 @@ get_ontology_instances("GAMEPAD", "1").each do |instance|
   puts "#{instance['target_name']} #{state['packet_name']} #{state['items']['LEFT_X']}"
 end
 # CONTROLLER GAMEPAD_STATE [["JOYSTICK", "AXIS_0"]]
+
+get_ontology_instances("POWER_SUPPLY").each do |instance|
+  command = instance['commands']['SET_VOLTAGE']
+  puts "#{instance['target_name']} #{command['packet_name']} #{command['parameters']['VOLTAGE']}"
+end
+# SUPPLY POWER_SUPPLY_SET_VOLTAGE {"minimum" => 0.0, "maximum" => 20.0}
 ```
 
 </TabItem>

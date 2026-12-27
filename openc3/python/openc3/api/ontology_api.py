@@ -66,10 +66,12 @@ def get_ontology_instances(
         scope: COSMOS scope.
 
     Returns:
-        The target_name, ontology, version, instance, label, and telemetry of each.
-        telemetry is keyed by ontology packet name and gives its packet_name in the
-        target and its items, each with the [packet name, item name] of the native
-        items it's read from.
+        The target_name, ontology, version, instance, label, commands, and telemetry of
+        each. commands is keyed by ontology command name and gives its packet_name in
+        the target and the parameters the target supports, each with its minimum and
+        maximum (None without a range). telemetry is keyed by ontology packet name and
+        gives its packet_name in the target and its items, each with the
+        [packet name, item name] of the native items it's read from.
     """
     authorize(permission="system", scope=scope)
     return TargetModel.ontology_instances(

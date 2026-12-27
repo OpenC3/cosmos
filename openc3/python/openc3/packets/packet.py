@@ -207,7 +207,10 @@ class Packet(Structure):
 
     @property
     def ontology_generated(self) -> bool:
-        """Whether COSMOS fills in this packet from the packets it's mapped from."""
+        """Whether COSMOS fills in this packet from the packets it's mapped from.
+
+        For a command, whether COSMOS sends the one it's mapped to instead.
+        """
         return self.virtual and self.ontology is not None
 
     @property

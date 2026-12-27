@@ -387,6 +387,24 @@ class TestCmdApi(unittest.TestCase):
             with self.assertRaisesRegex(DisabledError, "INST DISABLED is Disabled"):
                 func("INST DISABLED")
 
+    def test_cmd_does_not_send_ontology_commands_which_are_sent_as_a_disabled_command(self) -> None:
+        original = TargetModel.packet
+        ontology = {"name": "GEAR", "version": "1.0", "packet": "STOP", "native_command": "DISABLED"}
+
+        def packet(target_name: str, packet_name: str, **kwargs) -> dict:
+            if packet_name != "GEAR_STOP":
+                return original(target_name, packet_name, **kwargs)
+            return {**original(target_name, "ABORT", **kwargs), "packet_name": "GEAR_STOP", "ontology": ontology}
+
+        with (
+            patch("openc3.api.cmd_api.TargetModel.packet", side_effect=packet),
+            patch("openc3.api.cmd_api.CommandTopic.send_command") as send_command,
+        ):
+            for func in (cmd, cmd_no_checks, cmd_raw, cmd_raw_no_checks):
+                with self.assertRaisesRegex(DisabledError, "INST DISABLED is Disabled"):
+                    func("INST GEAR_STOP")
+        send_command.assert_not_called()
+
     def test_times_out_if_the_interface_does_not_process_the_command(self):
         for name in [
             "cmd",

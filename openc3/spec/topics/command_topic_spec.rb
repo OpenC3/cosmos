@@ -216,6 +216,15 @@ module OpenC3
       end
 
       describe "self.raise_critical_cmd_error" do
+        it "shows the command an ontology command will be sent as" do
+          command = { 'target_name' => 'INST', 'cmd_name' => 'LAMP_ON', 'cmd_params' => '{}', 'cmd_string' => 'cmd("INST LAMP_ON")' }
+          msg_hash = { 'result' => "CriticalCmdError\nuuid\ncmd(\"INST LAMP_ON\") sent as cmd(\"INST POWER\")" }
+          expect { CommandTopic.send(:raise_critical_cmd_error, msg_hash, command) }.to raise_error(CriticalCmdError) do |error|
+            expect(error.uuid).to eql 'uuid'
+            expect(error.command['cmd_string']).to eql 'cmd("INST LAMP_ON") sent as cmd("INST POWER")'
+          end
+        end
+
         it "creates CriticalCmdError with correct attributes" do
           msg_hash = { 'result' => "CriticalCmdError\ntest-uuid" }
           expect {

@@ -17,6 +17,7 @@
 
 require 'openc3/config/config_parser'
 require 'openc3/packets/packet'
+require 'openc3/packets/ontology_command'
 require 'openc3/packets/ontology_mapping'
 require 'openc3/packets/parsers/packet_parser'
 require 'openc3/packets/parsers/packet_item_parser'
@@ -55,9 +56,12 @@ module OpenC3
     # can't contain them so every group has its own column (TEMP.A and TEMP_A would share one).
     LIMITS_GROUP_COLUMN_INVALID_CHARS = /[?\.,'"\\\/:\)\(\+=\-\*\%~;!@#\$\^&]/
 
-    # Packet and item keywords allowed after MAP_TLM. ONTOLOGY, MAP_TLM and MAP_ITEM are
-    # only for the file OntologyGenerator writes, which checks the names they give.
-    ONTOLOGY_MAPPING_KEYWORDS = %w(MAP_TLM MAP_ITEM READ_CONVERSION POLY_READ_CONVERSION SEG_POLY_READ_CONVERSION).freeze
+    # Packet and item keywords allowed after MAP_TLM and MAP_CMD. ONTOLOGY and the mapping
+    # keywords are only for the file OntologyGenerator writes, which checks the names they give.
+    ONTOLOGY_MAPPING_KEYWORDS = {
+      'MAP_TLM' => %w(MAP_TLM MAP_ITEM READ_CONVERSION POLY_READ_CONVERSION SEG_POLY_READ_CONVERSION),
+      'MAP_CMD' => %w(MAP_PARAM SET_PARAM WRITE_CONVERSION POLY_WRITE_CONVERSION SEG_POLY_WRITE_CONVERSION),
+    }.freeze
 
     # @return [String] The name of this configuration. To be used by higher
     #   level classes to store information about the current PacketConfig.
@@ -96,6 +100,10 @@ module OpenC3
     # @return [Hash<String=>Hash<String=>Array(OntologyMapping)>>] The ontology packets
     #   filled in from each native packet, keyed by target name and then native packet name
     attr_reader :ontology_mappings
+
+    # @return [Hash<String=>Hash<String=>OntologyCommand>>] The translation of each generated
+    #   ontology command, keyed by target name and then ontology command name
+    attr_reader :ontology_commands
 
     # @return [Hash<String>=>Hash<Array>=>Packet] Hash keyed by target name
     # that returns a hash keyed by an array of id values. The id values resolve to the packet
@@ -139,6 +147,7 @@ module OpenC3
       # Returns an array of packets with that target and item.
       @latest_data = {}
       @ontology_mappings = {}
+      @ontology_commands = {}
       @warnings = []
       @cmd_id_value_hash = {}
       @cmd_subpacket_id_value_hash = {}
@@ -325,9 +334,9 @@ module OpenC3
               'APPEND_ARRAY_PARAMETER', 'ALLOW_SHORT', 'HAZARDOUS', 'PROCESSOR', 'META',\
               'DISABLE_MESSAGES', 'HIDDEN', 'DISABLED', 'VIRTUAL', 'CATCHALL', 'RESTRICTED', 'ACCESSOR', 'TEMPLATE', 'TEMPLATE_BASE64', 'TEMPLATE_FILE',\
               'RESPONSE', 'ERROR_RESPONSE', 'SCREEN', 'RELATED_ITEM', 'IGNORE_OVERLAP', 'VALIDATOR', 'SUBPACKET', 'SUBPACKETIZER',\
-              'STRUCTURE', 'APPEND_STRUCTURE', 'ONTOLOGY', 'MAP_TLM', 'MAP_ITEM'
+              'STRUCTURE', 'APPEND_STRUCTURE', 'ONTOLOGY', 'MAP_TLM', 'MAP_ITEM', 'MAP_CMD', 'MAP_PARAM', 'SET_PARAM'
             raise parser.error("No current packet for #{keyword}") unless @current_packet
-            raise parser.error("#{keyword} can't be used after MAP_TLM") if @current_ontology_mapping and !ONTOLOGY_MAPPING_KEYWORDS.include?(keyword)
+            check_ontology_mapping_keyword(parser, keyword)
 
             process_current_packet(parser, keyword, params)
 
@@ -341,7 +350,7 @@ module OpenC3
               'MINIMUM_VALUE', 'MAXIMUM_VALUE', 'DEFAULT_VALUE', 'OVERFLOW', 'OVERLAP', 'KEY', 'VARIABLE_BIT_SIZE',\
               'OBFUSCATE'
             raise parser.error("No current item for #{keyword}") unless @current_item
-            raise parser.error("#{keyword} can't be used after MAP_TLM") if @current_ontology_mapping and !ONTOLOGY_MAPPING_KEYWORDS.include?(keyword)
+            check_ontology_mapping_keyword(parser, keyword)
 
             process_current_item(parser, keyword, params)
 
@@ -457,6 +466,8 @@ module OpenC3
           # Doesn't exist
         end
         packets.each do |_packet_name, packet|
+          next if packet.ontology_generated?
+
           File.open(filename, 'a') do |file|
             file.puts packet.to_config(:COMMAND)
             file.puts ""
@@ -684,16 +695,36 @@ module OpenC3
       end
     end
 
-    # Start mapping the current ontology packet from a native packet
-    def start_ontology_mapping(source_name)
-      # Never used to identify data, but unlike a VIRTUAL packet it stays visible in the tools
+    def check_ontology_mapping_keyword(parser, keyword)
+      return unless @current_ontology_mapping
+
+      map_keyword = OntologyCommand === @current_ontology_mapping ? 'MAP_CMD' : 'MAP_TLM'
+      raise parser.error("#{keyword} can't be used after #{map_keyword}") unless ONTOLOGY_MAPPING_KEYWORDS[map_keyword].include?(keyword)
+    end
+
+    # Never used to identify data, but unlike a VIRTUAL packet it stays visible in the tools
+    def make_ontology_packet_virtual
       @current_packet.virtual = true
       @current_packet.hidden = false
       @current_packet.disabled = false
+    end
+
+    # Start mapping the current ontology packet from a native packet
+    def start_ontology_mapping(source_name)
+      make_ontology_packet_virtual()
       values = @current_ontology_mapping&.values || OntologyMapping::Values.new
       @current_ontology_mapping = OntologyMapping.new(@current_packet, values)
       target_mappings = (@ontology_mappings[@current_packet.target_name] ||= {})
       (target_mappings[source_name] ||= []) << @current_ontology_mapping
+    end
+
+    # Start mapping the current ontology command to a native command
+    def start_ontology_command(native_name)
+      make_ontology_packet_virtual()
+      # Included in the packet's JSON so the API can tell when the native command is disabled
+      @current_packet.ontology['native_command'] = native_name
+      @current_ontology_mapping = OntologyCommand.new(native_name)
+      (@ontology_commands[@current_packet.target_name] ||= {})[@current_packet.packet_name] = @current_ontology_mapping
     end
 
     def reset_processing_variables
@@ -900,8 +931,6 @@ module OpenC3
       when 'ONTOLOGY'
         usage = "ONTOLOGY <Name> <Version> <Ontology Packet Name>"
         parser.verify_num_parameters(3, 3, usage)
-        raise parser.error("ONTOLOGY only applies to telemetry packets", usage) if @current_cmd_or_tlm == COMMAND
-
         @current_packet.ontology = {
           'name' => params[0].upcase, 'version' => params[1], 'packet' => params[2].upcase,
           'instance' => nil, 'label' => nil,
@@ -910,7 +939,7 @@ module OpenC3
       when 'MAP_TLM'
         usage = "MAP_TLM <Native Packet Name>"
         parser.verify_num_parameters(1, 1, usage)
-        raise parser.error("MAP_TLM requires ONTOLOGY", usage) unless @current_packet.ontology
+        raise parser.error("MAP_TLM requires ONTOLOGY", usage) unless @current_packet.ontology and @current_cmd_or_tlm == TELEMETRY
 
         finish_item()
         start_ontology_mapping(params[0].upcase)
@@ -918,13 +947,39 @@ module OpenC3
       when 'MAP_ITEM'
         usage = "MAP_ITEM <Item Name> <Native Item Name (optional)>"
         parser.verify_num_parameters(1, 2, usage)
-        raise parser.error("MAP_ITEM requires MAP_TLM", usage) unless @current_ontology_mapping
+        raise parser.error("MAP_ITEM requires MAP_TLM", usage) unless OntologyMapping === @current_ontology_mapping
 
         finish_item()
         item = @current_packet.items[params[0].upcase]
         raise parser.error("#{params[0]} not found in telemetry packet #{@current_packet.target_name} #{@current_packet.packet_name}", usage) unless item
 
         @current_item = @current_ontology_mapping.add_item(item, params[1]&.upcase)
+
+      when 'MAP_CMD'
+        usage = "MAP_CMD <Native Command Name>"
+        parser.verify_num_parameters(1, 1, usage)
+        raise parser.error("MAP_CMD requires ONTOLOGY", usage) unless @current_packet.ontology and @current_cmd_or_tlm == COMMAND
+
+        finish_item()
+        start_ontology_command(params[0].upcase)
+
+      when 'MAP_PARAM'
+        usage = "MAP_PARAM <Parameter Name> <Native Parameter Name>"
+        parser.verify_num_parameters(2, 2, usage)
+        raise parser.error("MAP_PARAM requires MAP_CMD", usage) unless OntologyCommand === @current_ontology_mapping
+
+        @current_item = @current_ontology_mapping.map_param(params[0].upcase, params[1].upcase)
+
+      when 'SET_PARAM'
+        usage = "SET_PARAM <Native Parameter Name> <Value>"
+        parser.verify_num_parameters(2, 2, usage)
+        raise parser.error("SET_PARAM requires MAP_CMD", usage) unless OntologyCommand === @current_ontology_mapping
+
+        item = @commands.dig(@current_packet.target_name, @current_ontology_mapping.native_name)&.items&.[](params[0].upcase)
+        raise parser.error("#{params[0]} not found in command packet #{@current_packet.target_name} #{@current_ontology_mapping.native_name}", usage) unless item
+
+        @current_ontology_mapping.set_param(item.name, OntologyCommand.constant(item, params[1]))
+        @current_item = nil
       end
 
     end

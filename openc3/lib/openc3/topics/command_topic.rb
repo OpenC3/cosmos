@@ -104,7 +104,9 @@ module OpenC3
     end
 
     def self.raise_critical_cmd_error(msg_hash, command)
-      _, uuid = msg_hash["result"].split("\n")
+      _, uuid, cmd_string = msg_hash["result"].split("\n")
+      # An ontology command also gives the command it will be sent as
+      command['cmd_string'] = cmd_string if cmd_string
       # Create and populate a new CriticalCmdError and raise it up
       # The _cmd method in script/commands.rb rescues this and calls prompt_for_critical_cmd
       error = CriticalCmdError.new

@@ -217,6 +217,20 @@ module OpenC3
       return command
     end
 
+    # Translates a command COSMOS generated for an ontology into the target's own command
+    #
+    # @param command [Packet] Command returned by build_cmd
+    # @param range_checking [Boolean] Whether to range check the target's own command too
+    # @return [Packet] The target's own command, which is the same one if it isn't translated
+    def native_cmd(command, range_checking = true)
+      ontology_command = @config.ontology_commands.dig(command.target_name, command.packet_name)
+      return command unless ontology_command
+
+      native = packet(command.target_name, ontology_command.native_name)
+      # Raw only applies to the ontology command, since the other one gets converted values
+      build_cmd(command.target_name, ontology_command.native_name, ontology_command.translate(command, native), range_checking)
+    end
+
     # Formatted version of a command
     def format(packet, ignored_parameters = [])
       if packet.raw

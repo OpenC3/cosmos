@@ -12,6 +12,8 @@
 import errno
 import json
 import math
+import os
+import tempfile
 import threading
 import time
 import unittest
@@ -35,6 +37,7 @@ from openc3.topics.interface_topic import InterfaceTopic
 from openc3.topics.telemetry_decom_topic import TelemetryDecomTopic
 from openc3.topics.topic import Topic
 from openc3.utilities.json import JsonEncoder
+from openc3.utilities.store import EphemeralStore, Store
 from openc3.utilities.store_queued import EphemeralStoreQueued, StoreQueued
 from openc3.utilities.time import from_nsec_from_epoch
 from test.test_helper import *
@@ -1842,3 +1845,195 @@ class TestInterfaceCmdHandlerRoutedCommands(unittest.TestCase):
             )
         self.assertIsNone(result)
         self.assertEqual(self.written, [])
+
+
+GEAR = """
+COMMAND INST GEAR_STOP BIG_ENDIAN "Stop"
+  ONTOLOGY GEAR 1.0 STOP
+  MAP_CMD ABORT
+COMMAND INST GEAR_WIPE BIG_ENDIAN "Wipe"
+  ONTOLOGY GEAR 1.0 WIPE
+  MAP_CMD CLEAR
+COMMAND INST GEAR_RUN BIG_ENDIAN "Run"
+  APPEND_PARAMETER TIME 32 FLOAT 0.0 100.0 50.0 "Percent of the longest time"
+  APPEND_PARAMETER MODE 8 UINT 0 1 0 "Mode"
+    STATE SLOW 0
+    STATE FAST 1
+  ONTOLOGY GEAR 1.0 RUN
+  MAP_CMD COLLECT
+    MAP_PARAM MODE TYPE
+    MAP_PARAM TIME DURATION
+      POLY_WRITE_CONVERSION 0 0.1
+"""
+
+
+class TestInterfaceCmdHandlerOntologyCommands(unittest.TestCase):
+    def setUp(self) -> None:
+        mock_redis_db_shards(self)
+        setup_system()
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as file:
+            file.write(GEAR)
+        System.commands.config.process_file(file.name, "INST")
+        os.unlink(file.name)
+        self.interface = MyInterface()
+        self.interface.name = "INST_INT"
+        self.interface._connected = True
+        self.interface.cmd_target_names = ["INST"]
+        self.interface.cmd_target_enabled = {"INST": True}
+        self.written: list[Packet] = []
+        self.interface.write = Mock(side_effect=self.written.append)
+        self.records: list[tuple[str, Packet]] = []
+        self.counted: list[str] = []
+        module = "openc3.microservices.interface_microservice"
+        self.patch(
+            f"{module}.CommandTopic.write_packet", lambda packet, scope: self.records.append(("COMMAND", packet))
+        )
+        self.patch(
+            f"{module}.CommandDecomTopic.write_packet", lambda packet, scope: self.records.append(("DECOMCMD", packet))
+        )
+        self.patch(f"{module}.InterfaceStatusModel.set", None)
+        self.patch(f"{module}.TargetModel.increment_command_count", self.count)
+        self.logger = Mock()
+        self.handler = InterfaceCmdHandlerThread(self.interface, None, logger=self.logger, scope="DEFAULT")
+
+    def patch(self, name: str, side_effect) -> None:
+        patcher = patch(name, side_effect=side_effect)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def count(self, _target_name: str, cmd_name: str, _count: int, scope: str) -> int:
+        self.counted.append(cmd_name)
+        return len(self.counted)
+
+    def send(self, cmd_name: str, params: dict | None = None, **options: str) -> str:
+        msg_hash = {
+            b"target_name": b"INST",
+            b"cmd_name": cmd_name.encode(),
+            b"cmd_params": json.dumps(params or {}).encode(),
+            b"cmd_string": f'cmd("INST {cmd_name}")'.encode(),
+            b"username": b"operator",
+            b"hazardous_check": b"true",
+            b"log_message": b"true",
+        }
+        msg_hash.update({key.encode(): value.encode() for key, value in options.items()})
+        return self.handler.process_cmd("{DEFAULT__CMD}TARGET__INST", "1-0", msg_hash, None) or ""
+
+    @staticmethod
+    def extra(command: Packet) -> dict:
+        return command.extra or {}
+
+    def test_sends_the_native_command_and_records_both(self) -> None:
+        self.assertEqual(self.send("GEAR_RUN", {"TIME": 25}, extra=json.dumps({"note": 1})), "SUCCESS")
+        self.assertEqual([command.packet_name for command in self.written], ["COLLECT"])
+        self.assertEqual(self.written[0].read("DURATION"), 2.5)
+        self.assertEqual(self.counted, ["COLLECT", "GEAR_RUN"])
+        self.assertEqual(
+            [(topic, command.packet_name) for topic, command in self.records],
+            [("DECOMCMD", "COLLECT"), ("COMMAND", "COLLECT"), ("DECOMCMD", "GEAR_RUN")],
+        )
+        native, ontology = self.records[1][1], self.records[2][1]
+        native_string = 'cmd("INST COLLECT with TYPE 0, DURATION 2.5")'
+        self.logger.info.assert_called_once()
+        self.assertEqual(self.logger.info.call_args.args[0], f'cmd("INST GEAR_RUN") sent as {native_string}')
+        shared = {"username": "operator", "metadata": {"note": 1}, "interface_name": "INST_INT"}
+        self.assertLessEqual(shared.items(), self.extra(native).items())
+        self.assertEqual(self.extra(native)["cmd_string"], native_string)
+        self.assertEqual(self.extra(native)["ontology_cmd"], "GEAR_RUN")
+        self.assertEqual(ontology.extra, {**shared, "cmd_string": 'cmd("INST GEAR_RUN")', "native_cmd": "COLLECT"})
+        self.assertEqual(ontology.read("TIME"), 25.0)
+        self.assertEqual([native.received_count, ontology.received_count], [1, 2])
+        self.assertEqual(ontology.received_time, native.received_time)
+
+    def test_asks_for_confirmation_when_only_the_native_command_is_hazardous(self) -> None:
+        result = self.send("GEAR_WIPE")
+        native_string = 'cmd("INST CLEAR")'
+        self.assertEqual(
+            result.split("\n"),
+            [
+                "HazardousError",
+                f"Clearing counters may lose valuable information. - Sent as {native_string}",
+                f'cmd("INST GEAR_WIPE") sent as {native_string}',
+            ],
+        )
+        result = self.send("GEAR_RUN", {"MODE": "FAST"})
+        self.assertTrue(result.startswith('HazardousError\nSent as cmd("INST COLLECT with TYPE 1'), result)
+        self.assertEqual([self.written, self.counted], [[], []])
+        self.assertEqual(self.send("GEAR_WIPE", hazardous_check="false"), "SUCCESS")
+        self.assertEqual(self.counted, ["CLEAR", "GEAR_WIPE"])
+
+    def test_shows_approvers_both_commands_and_sends_the_native_one_after_approval(self) -> None:
+        display = 'cmd("INST GEAR_WIPE") sent as cmd("INST CLEAR")'
+        self.handler.critical_commanding = "NORMAL"
+        with patch("openc3.microservices.interface_microservice.CriticalCmdModel", create=True) as model_class:
+            model_class.return_value.name = "abc-123"
+            result = self.send("GEAR_WIPE", hazardous_check="false")
+            self.assertEqual(result, f"CriticalCmdError\nabc-123\n{display}")
+            cmd_hash = model_class.call_args.kwargs["cmd_hash"]
+            self.assertEqual(cmd_hash[b"cmd_name"], b"GEAR_WIPE")
+            self.assertEqual(cmd_hash[b"cmd_string"], display.encode())
+            self.assertEqual(cmd_hash[b"ontology_cmd_string"], b'cmd("INST GEAR_WIPE")')
+            self.assertEqual(self.written, [])
+
+            model_class.get_model.return_value = Mock(
+                approver="approver", cmd_hash=cmd_hash, claim_release=Mock(return_value=True)
+            )
+            result = self.handler.process_cmd(
+                "{DEFAULT__CMD}INTERFACE__INST_INT", "2-0", {b"release_critical": b"abc-123"}, None
+            )
+        self.assertEqual(result, "SUCCESS")
+        self.assertEqual([command.packet_name for command in self.written], ["CLEAR"])
+        for command, cmd_string in [
+            (self.written[0], 'cmd("INST CLEAR")'),
+            (self.records[-1][1], 'cmd("INST GEAR_WIPE")'),
+        ]:
+            self.assertEqual(self.extra(command)["approver"], "approver")
+            self.assertEqual(self.extra(command)["cmd_string"], cmd_string)
+
+    def test_holds_commands_for_approval_like_the_native_command(self) -> None:
+        System.commands.packet("INST", "ABORT").restricted = True
+        self.handler.critical_commanding = "NORMAL"
+        with patch("openc3.microservices.interface_microservice.CriticalCmdModel", create=True) as model_class:
+            model_class.return_value.name = "abc-123"
+            result = self.send("GEAR_STOP")
+        self.assertTrue(result.startswith("CriticalCmdError\nabc-123\n"), result)
+        self.assertEqual(self.written, [])
+
+    def test_rejects_a_value_which_is_out_of_range_for_either_command(self) -> None:
+        result = self.send("GEAR_RUN", {"TIME": 101})
+        self.assertEqual(result, "Command parameter 'INST GEAR_RUN TIME' = 101 not in valid range of 0.0 to 100.0")
+        System.commands.packet("INST", "COLLECT").get_item("DURATION").maximum = 5.0
+        result = self.send("GEAR_RUN", {"TIME": 90})
+        self.assertEqual(result, "Command parameter 'INST COLLECT DURATION' = 9.0 not in valid range of 0.0 to 5.0")
+        self.assertEqual(self.written, [])
+        self.assertEqual(self.send("GEAR_RUN", {"TIME": 90}, range_check="false"), "SUCCESS")
+        self.assertEqual(self.written[0].read("DURATION"), 9.0)
+
+    def test_runs_the_native_commands_validator(self) -> None:
+        validator = Mock()
+        validator.pre_check.return_value = [False, "not ready"]
+        System.commands.packet("INST", "ABORT").validator = validator
+        result = self.send("GEAR_STOP", validate="true")
+        self.assertEqual(
+            result, 'pre_check returned false for cmd("INST GEAR_STOP") sent as cmd("INST ABORT") due to not ready'
+        )
+        self.assertEqual(self.written, [])
+
+    def test_does_not_show_a_value_the_native_command_hides(self) -> None:
+        collect = System.commands.packet("INST", "COLLECT")
+        collect.get_item("DURATION").obfuscate = True
+        collect.update_obfuscated_items_cache(collect.get_item("DURATION"))
+        self.assertEqual(self.send("GEAR_RUN", {"TIME": 25}), "SUCCESS")
+        self.assertEqual(
+            self.extra(self.records[1][1])["cmd_string"], 'cmd("INST COLLECT with TYPE 0, DURATION *****")'
+        )
+
+    def test_records_the_ontology_command_on_the_targets_db_shard(self) -> None:
+        patch.stopall()
+        mock_redis_db_shards(self)
+        set_target_db_shard("INST", 2)
+        self.assertEqual(self.send("GEAR_STOP"), "SUCCESS")
+        key = "DEFAULT__DECOMCMD__{INST}__GEAR_STOP"
+        EphemeralStoreQueued.instance(db_shard=2).process_queue()
+        self.assertEqual(EphemeralStore.instance(db_shard=2).xlen(key), 1)
+        self.assertEqual(EphemeralStore.instance(db_shard=0).xlen(key), 0)
+        self.assertEqual(int(Store.instance(db_shard=2).hget("DEFAULT__COMMANDCNTS__{INST}", "GEAR_STOP")), 1)

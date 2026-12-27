@@ -1337,6 +1337,7 @@ module OpenC3
         expect(packet['ontology']).to include('name' => 'PAD', 'version' => '1.0', 'packet' => 'STATE')
         expect(TargetModel.ontology_instances(scope: 'DEFAULT')).to eql [{
           'target_name' => 'TGT', 'ontology' => 'PAD', 'version' => '1.0', 'instance' => nil, 'label' => nil,
+          'commands' => {},
           'telemetry' => { 'STATE' => { 'packet_name' => 'PAD_STATE', 'items' => { 'X' => [['RAW', 'X']], 'LEVEL' => [['RAW', 'TOP']] } } },
         }]
       end
@@ -1355,6 +1356,27 @@ module OpenC3
         build_model.deploy(@gem_path, {})
         expect(@files["DEFAULT/targets/TGT/cmd_tlm/#{Target::ONTOLOGY_FILENAME}"]).to include("MAP_ITEM LEVEL TOP\n      READ_CONVERSION level.py 2")
         expect(TargetModel.packet('TGT', 'PAD_STATE', scope: 'DEFAULT')['items'].map { |item| item['name'] }).to include('X', 'LEVEL')
+      end
+
+      it "adds the ontology commands to the target" do
+        definition = nil
+        Tempfile.create('ontology.txt') do |file|
+          file.write("ONTOLOGY LAMP 1.0\nCOMMAND LAMP DIM BIG_ENDIAN\n  APPEND_PARAMETER LEVEL 32 FLOAT 0.0 100.0 0.0\n")
+          file.close
+          definition = JSON.parse(JSON.generate(OntologyParser.parse_file(file.path, 'LAMP')), allow_nan: true)
+        end
+        OntologyModel.new(name: 'LAMP', version: '1.0', commands: definition['commands'], plugin: 'STANDARD', scope: 'DEFAULT').create
+        File.write(@tlm_path, "#{File.read(@tlm_path)}COMMAND TGT DIMMER BIG_ENDIAN\n  HAZARDOUS\n  APPEND_PARAMETER PERCENT 8 UINT 0 100 0\n")
+        target_txt("IMPLEMENTS LAMP 1\n  MAP_CMD DIM DIMMER\n    MAP_PARAM LEVEL PERCENT\n")
+        build_model.deploy(@gem_path, {})
+        expect(@files["DEFAULT/targets/TGT/cmd_tlm/#{Target::ONTOLOGY_FILENAME}"]).to include("COMMAND TGT LAMP_DIM", "MAP_PARAM LEVEL PERCENT")
+        packet = TargetModel.packet('TGT', 'LAMP_DIM', type: :CMD, scope: 'DEFAULT')
+        expect(packet['ontology']).to include('name' => 'LAMP', 'packet' => 'DIM', 'native_command' => 'DIMMER')
+        expect(packet['hazardous']).to be true
+        expect(packet).not_to include('disabled', 'hidden')
+        expect(TargetModel.ontology_instances(scope: 'DEFAULT')[0]['commands']).to eql(
+          { 'DIM' => { 'packet_name' => 'LAMP_DIM', 'parameters' => { 'LEVEL' => { 'minimum' => 0.0, 'maximum' => 100.0 } } } }
+        )
       end
 
       it "never resolves LATEST to the ontology packets" do

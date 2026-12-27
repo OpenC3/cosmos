@@ -9,11 +9,15 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
+import os
+import tempfile
 import unittest
+from typing import Any
 from unittest.mock import *
 
 from openc3.conversions.conversion import Conversion
 from openc3.packets.limits_response import LimitsResponse
+from openc3.packets.packet_config import PacketConfig
 from openc3.packets.packet_item import PacketItem
 from openc3.packets.packet_item_limits import PacketItemLimits
 from test.test_helper import *
@@ -207,6 +211,24 @@ class TestPacketItem(unittest.TestCase):
     def test_complains_about_units_that_arent_strings(self):
         with self.assertRaisesRegex(TypeError, f"{self.pi.name}: units must be a str but is a float"):
             self.pi.units = 5.1
+
+    def test_writes_defaults_without_a_range_which_can_be_parsed_back(self) -> None:
+        for data_type, default in {
+            "BOOL": False,
+            "ARRAY": [1, "two words"],
+            "OBJECT": {"a": [1.5, None]},
+            "ANY": "two words",
+        }.items():
+            with self.subTest(data_type):
+                pi: Any = PacketItem("test", 0, 8, data_type, "BIG_ENDIAN")
+                pi.default = default
+                with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as file:
+                    file.write("COMMAND TGT PKT BIG_ENDIAN\n  ACCESSOR JsonAccessor\n")
+                    file.write(pi.to_config("COMMAND", "BIG_ENDIAN"))
+                self.addCleanup(os.unlink, file.name)
+                config = PacketConfig()
+                config.process_file(file.name, "TGT")
+                self.assertEqual(config.commands["TGT"]["PKT"].get_item("TEST").default, default)
 
     def test_accepts_default_according_to_the_data_type(self):
         pi = PacketItem("test", 0, 8, "INT", "BIG_ENDIAN", 16)

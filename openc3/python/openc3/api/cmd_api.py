@@ -872,6 +872,32 @@ def _extract_target_command_parameter_names(method_name: str, *args: str):
     return (target_name, command_name, parameter_name)
 
 
+def _check_cmd_enabled(target_name: str, packet: dict[str, Any], scope: str) -> None:
+    """Check that a command isn't disabled.
+
+    Also checks the command an ontology command is sent as, so an ontology can't be used to
+    send a disabled command.
+
+    Args:
+        target_name: Target name.
+        packet: Definition of the command.
+        scope: COSMOS scope.
+
+    Raises:
+        DisabledError: If either one is disabled.
+    """
+    packets = [packet]
+    native_cmd_name = (packet.get("ontology") or {}).get("native_command")
+    if native_cmd_name:
+        packets.append(TargetModel.packet(target_name, native_cmd_name, type="CMD", scope=scope))
+    for checked_packet in packets:
+        if checked_packet.get("disabled", False):
+            error = DisabledError()
+            error.target_name = target_name
+            error.cmd_name = checked_packet["packet_name"]
+            raise error
+
+
 def _cmd_implementation(
     method_name: str,
     *args: Any,
@@ -931,11 +957,7 @@ def _cmd_implementation(
         #         break
 
     packet = TargetModel.packet(target_name, cmd_name, type="CMD", scope=scope)
-    if packet.get("disabled", False):
-        error = DisabledError()
-        error.target_name = target_name
-        error.cmd_name = cmd_name
-        raise error
+    _check_cmd_enabled(target_name, packet, scope=scope)
 
     timeout = None
     if kwargs.get("timeout") is not None:

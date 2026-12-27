@@ -236,7 +236,7 @@ Packets and items use the ontology's names, such as `STATE LEFT_X`. The target's
 
 A Screen panel with a role, such as `SCREEN $PAD OVERVIEW`, shows the chosen target's own screen with that name. Roles can't be used inside a screen yet.
 
-Command panels accept roles, but targets can't map commands to an ontology yet, so the panel says that the command isn't there.
+A Command panel with a role also uses the ontology's names, such as `COMMAND $LAMP SET_BRIGHTNESS`. If the chosen target doesn't [map that command](/docs/configuration/ontology#mapping-commands), the panel says that it isn't there.
 
 :::tip[Start from Telemetry Viewer]
 In [Telemetry Viewer](tlm-viewer.md), **File > Convert to Dashboard** saves the open screens as a new dashboard, one Screen panel per screen, ready to rearrange and add to.
@@ -259,7 +259,7 @@ COSMOS has standard panels for targets which implement one of the standard [onto
 | `POWER_SUPPLY`       | Output, measurements, and the voltage and current settings                              |
 | `SWITCH`             | On, off and toggle, with the reported state                                             |
 
-They are under **Ontologies** in the panel type picker, together with a panel for every other installed ontology, made from its definition and named after it. `LIGHT`, `MOBILE_BASE`, `POWER_SUPPLY` and `SWITCH` aren't listed yet. Every target needs commands for these, and targets can't map commands to an ontology yet.
+They are under **Ontologies** in the panel type picker, together with a panel for every other installed ontology, made from its definition and named after it. `LIGHT`, `MOBILE_BASE`, `POWER_SUPPLY` and `SWITCH` aren't listed yet.
 
 These panels take a target instead of items. In the panel dialog, **Target** is one of:
 

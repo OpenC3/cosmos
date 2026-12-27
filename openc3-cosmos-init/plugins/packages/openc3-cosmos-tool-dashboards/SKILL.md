@@ -94,8 +94,8 @@ END
 - Roles work in `ITEM`, in `TARGET` of LIMITS panels (which then list only the
   items mapped to the ontology) and in settings that name an item, such as
   `THRESHOLDS`. `SCREEN $PAD <Screen>` shows the chosen target's own screen
-  with that name, so each target needs one. COMMAND panels can't use roles
-  until targets can map commands.
+  with that name, so each target needs one. COMMAND panels use the ontology's
+  command and parameter names, such as `COMMAND $LAMP SET_BRIGHTNESS`.
 - Use a role only when the dashboard should work with other targets. For one
   known target, use its name.
 
@@ -218,7 +218,7 @@ that lists their items.
 | `IMU` | Rotation, acceleration, magnetic field, 10 times a second | 5×7 | 2×5 |
 
 `SWITCH`, `LIGHT`, `POWER_SUPPLY` and `MOBILE_BASE` panels exist too, but don't
-use them yet: they need commands, which targets can't map to an ontology.
+use them yet: they don't use the range of the target's own commands.
 
 - Prefer these over separate STAT and VALUES panels when the target implements
   the ontology. `get_ontology_instances` lists what each target implements.

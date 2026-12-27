@@ -10,8 +10,10 @@
 # if purchased from OpenC3, Inc.
 
 import unittest
+from unittest.mock import patch
 
 from openc3.interfaces.http_server_interface import HttpServerInterface
+from openc3.system.system import System
 from test.test_helper import mock_redis, setup_system
 
 
@@ -38,6 +40,23 @@ class TestHttpServerInterface(unittest.TestCase):
         i = HttpServerInterface(8080)
         i.set_option("LISTEN_ADDRESS", ["127.0.0.1"])
         self.assertEqual(i.connection_string(), "listening on 127.0.0.1:8080")
+
+    def test_only_serves_native_commands(self) -> None:
+        i = HttpServerInterface(8080)
+        i.target_names = ["INST"]
+        with patch("openc3.interfaces.http_server_interface.Logger") as logger:
+            i.build_path_lookup()
+            # One for each command without an HTTP_PATH
+            errors = logger.error.call_count
+            self.assertGreater(errors, 0)
+            command = System.commands.packet("INST", "ABORT")
+            System.commands.packets("INST")["GEAR_STOP"] = command.clone()
+            command = System.commands.packet("INST", "GEAR_STOP")
+            command.packet_name = "GEAR_STOP"
+            command.ontology = {"name": "GEAR"}
+            command.virtual = True
+            i.build_path_lookup()
+            self.assertEqual(logger.error.call_count, errors * 2)
 
     def test_details(self):
         i = HttpServerInterface(8080)

@@ -57,11 +57,13 @@ module OpenC3
       it "reads the ontologies target.txt implements" do
         tgt_path = File.join(OpenC3::USERPATH, 'target_spec_temp', 'TEST')
         FileUtils.mkdir_p(tgt_path)
-        File.write(File.join(tgt_path, 'target.txt'), "LANGUAGE python\nIMPLEMENTS PAD 1\n  MAP_TLM STATE RAW\n    MAP_ITEM X LEFT_X\n      POLY_READ_CONVERSION 0 1\n")
+        File.write(File.join(tgt_path, 'target.txt'), "LANGUAGE python\nIMPLEMENTS PAD 1\n  MAP_TLM STATE RAW\n    MAP_ITEM X LEFT_X\n      POLY_READ_CONVERSION 0 1\n  MAP_CMD RUMBLE MOTORS\n    MAP_PARAM STRONG LEFT\n      POLY_WRITE_CONVERSION 0 255\n    SET_PARAM MODE ON\n")
         implementation = Target.new('TEST', nil, tgt_path).implementations[0]
         expect(implementation.ontology_name).to eql 'PAD'
         expect(implementation.location).to eql 'target.txt:2'
         expect(implementation.packet_maps[0].item_maps[0].conversions).to eql [['POLY_READ_CONVERSION', ['0', '1']]]
+        expect(implementation.command_maps[0].param_maps[0].conversions).to eql [['POLY_WRITE_CONVERSION', ['0', '255']]]
+        expect(implementation.command_maps[0].set_params[0].value).to eql 'ON'
         File.write(File.join(tgt_path, 'target.txt'), "MAP_TLM STATE RAW\n")
         expect { Target.new('TEST', nil, tgt_path) }.to raise_error(ConfigParser::Error, /MAP_TLM must be under IMPLEMENTS/)
       ensure

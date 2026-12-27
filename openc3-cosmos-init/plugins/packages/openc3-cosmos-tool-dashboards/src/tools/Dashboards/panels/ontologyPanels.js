@@ -21,16 +21,16 @@ export function compatibleVersion(version) {
   return major === '0' ? `0.${minor}` : major
 }
 
-// Whether no target can implement the ontology yet, because targets can't map
-// commands
+// Whether every target needs commands for the ontology. These panels don't use
+// the range of the target's own commands yet.
 function needsCommands({ commands }) {
   return Object.values(commands ?? {}).some((command) => !command.optional)
 }
 
 // Adds a panel type for each installed ontology ({ name: definition } from
 // get_ontologies) which has none by that name, made from its definition. Call it
-// after registering the plugins' own panels, which are better. Panels no target
-// can be chosen for yet are left out of the type picker.
+// after registering the plugins' own panels, which are better. Panels for an
+// ontology which needs commands are left out of the type picker.
 export function registerOntologyPanels(definitions) {
   const names = Object.keys(definitions).sort((a, b) => a.localeCompare(b))
   for (const type of Object.values(PANEL_TYPES)) {

@@ -41,6 +41,10 @@ end
 
 module OpenC3
   class InterfaceCmdHandlerThread
+    # What an ontology command's record shares with the one of the native command it was sent as.
+    # The rest belongs to one of them, such as the keys an accessor adds.
+    SHARED_EXTRA_KEYS = %w(metadata username interface_name queue_username approver cmd_success cmd_reason).freeze
+
     include InterfaceDecomCommon
 
     def initialize(interface, tlm, logger: nil, metric: nil, lag_monitor: nil, db_shard: 0, scope:)
@@ -286,10 +290,18 @@ module OpenC3
             cmd_buffer = msg_hash['cmd_buffer']
           end
 
+          ontology_command = nil
           begin
             begin
               if cmd_params
                 command = System.commands.build_cmd(target_name, cmd_name, cmd_params, range_check, raw)
+                native_command = System.commands.native_cmd(command, range_check)
+                unless native_command.equal?(command)
+                  # Everything below applies to the native command, so an ontology can't be
+                  # used to avoid its checks
+                  ontology_command = command
+                  command = native_command
+                end
               elsif cmd_buffer
                 if target_name
                   command = System.commands.identify(cmd_buffer, [target_name])
@@ -333,7 +345,16 @@ module OpenC3
               # uses to build the outgoing request)
               command.extra['metadata'] = JSON.parse(msg_hash['extra'], allow_nan: true, create_additions: true)
             end
-            command.extra['cmd_string'] = msg_hash['cmd_string']
+            cmd_string = msg_hash['cmd_string']
+            command.extra['cmd_string'] = cmd_string
+            if ontology_command
+              # A command held for approval was stored with both in its cmd_string
+              ontology_cmd_string = msg_hash['ontology_cmd_string'] || cmd_string
+              native_cmd_string = System.commands.build_cmd_output_string(command.target_name, command.packet_name, command.given_values, false, command)
+              cmd_string = "#{ontology_cmd_string} sent as #{native_cmd_string}"
+              command.extra['cmd_string'] = native_cmd_string
+              command.extra['ontology_cmd'] = ontology_command.packet_name
+            end
             command.extra['username'] = msg_hash['username']
             command.extra['interface_name'] = @interface.name
             # Original author of a queued command (set when released from a queue)
@@ -343,11 +364,15 @@ module OpenC3
               command.extra['approver'] = critical_model.approver
             end
             hazardous, hazardous_description = System.commands.cmd_pkt_hazardous?(command)
+            if ontology_command
+              sent_as = "Sent as #{native_cmd_string}"
+              hazardous_description = hazardous_description.to_s.empty? ? sent_as : "#{hazardous_description} - #{sent_as}"
+            end
 
             # Initial Are you sure? Hazardous check
             # Return back the error, description, and the formatted command
             # This allows the error handler to simply re-send the command
-            next "HazardousError\n#{hazardous_description}\n#{msg_hash['cmd_string']}" if hazardous_check and hazardous and not release_critical
+            next "HazardousError\n#{hazardous_description}\n#{cmd_string}" if hazardous_check and hazardous and not release_critical
 
             # Check for Critical Command
             if @critical_commanding and @critical_commanding != 'OFF' and not release_critical
@@ -363,10 +388,12 @@ module OpenC3
                 elsif restricted
                   cmd_type = 'RESTRICTED'
                 end
+                # Approvers have to see the command which will be sent
+                msg_hash = msg_hash.merge('cmd_string' => cmd_string, 'ontology_cmd_string' => ontology_cmd_string) if ontology_command
                 model = CriticalCmdModel.new(name: SecureRandom.uuid, type: cmd_type, interface_name: @interface.name, username: msg_hash['username'], cmd_hash: msg_hash, scope: @scope)
                 model.create
-                @logger.info("Critical Cmd Pending: #{msg_hash['cmd_string']}", user: msg_hash['username'], scope: @scope)
-                next "CriticalCmdError\n#{model.name}"
+                @logger.info("Critical Cmd Pending: #{cmd_string}", user: msg_hash['username'], scope: @scope)
+                next ["CriticalCmdError", model.name, (cmd_string if ontology_command)].compact.join("\n")
               end
             end
 
@@ -392,7 +419,7 @@ module OpenC3
                   end
                   # Explicitly check for false to allow nil to represent unknown
                   if result == false
-                    message = "pre_check returned false for #{msg_hash['cmd_string']} due to #{reason}"
+                    message = "pre_check returned false for #{cmd_string} due to #{reason}"
                     raise WriteRejectError.new(message)
                   end
                 end
@@ -402,7 +429,7 @@ module OpenC3
 
                 log_message = ConfigParser.handle_true_false(msg_hash['log_message'], default: true)
                 if log_message
-                  @logger.info(msg_hash['cmd_string'], user: msg_hash['username'], scope: @scope)
+                  @logger.info(cmd_string, user: msg_hash['username'], scope: @scope)
                 end
 
                 @interface.write(command)
@@ -422,11 +449,12 @@ module OpenC3
 
                 CommandDecomTopic.write_packet(command, scope: @scope)
                 CommandTopic.write_packet(command, scope: @scope)
+                record_ontology_command(ontology_command, command, ontology_cmd_string) if ontology_command
                 InterfaceStatusModel.set(@interface.as_json(), queued: true, scope: @scope)
 
                 # Explicitly check for false to allow nil to represent unknown
                 if result == false
-                  message = "post_check returned false for #{msg_hash['cmd_string']} due to #{reason}"
+                  message = "post_check returned false for #{cmd_string} due to #{reason}"
                   raise WriteRejectError.new(message)
                 end
                 next 'SUCCESS'
@@ -445,6 +473,15 @@ module OpenC3
           end
         end
       end
+    end
+
+    # Only written to the decom topic, because this command itself wasn't sent to the target
+    def record_ontology_command(ontology_command, command, cmd_string)
+      ontology_command.received_count = TargetModel.increment_command_count(ontology_command.target_name, ontology_command.packet_name, 1, scope: @scope)
+      ontology_command.received_time = command.received_time
+      ontology_command.extra = command.extra.slice(*SHARED_EXTRA_KEYS).merge('cmd_string' => cmd_string, 'native_cmd' => command.packet_name)
+      ontology_command.obfuscate
+      CommandDecomTopic.write_packet(ontology_command, scope: @scope)
     end
   end
 
