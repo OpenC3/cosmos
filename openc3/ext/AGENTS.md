@@ -1,1 +1,1 @@
-This is a Ruby C extension. Its Python equivalent is plain Python (e.g. `ext/openc3/ext/structure` ↔ `openc3/python/openc3/packets/structure.py`); change both when behavior changes, including tests.
+This is a Ruby C extension. When behavior changes, follow the `ruby-python-parity` skill (`.agents/skills/ruby-python-parity/SKILL.md`): its Python equivalent is plain Python (see the skill for the mapping), and both change together, including tests.
