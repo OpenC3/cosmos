@@ -34,13 +34,9 @@ elsewhere you are the check. When you convert a whole package, add it there.
 Ruff can't check that they're accurate, so:
 
 - Make return types truthful: read what the method returns (often a model
-  method) and use `Any` when the shape varies, rather than a guess. COSMOS
-  Enterprise's MCP server builds tool schemas from `openc3.script` signatures,
-  so a wrong type breaks MCP clients, not just type checkers.
-- Type `RAW`/`CONVERTED`/`FORMATTED` parameters with `ValueType` or
-  `OverrideValueType` from `openc3/python/openc3/api/api_types.py`.
-- Follow the existing modules (e.g. `openc3/python/openc3/api/tlm_api.py`) for
-  calling styles, `Deprecated: use x.` notes, and `scope: str = OPENC3_SCOPE`.
+  method) and use `Any` when the shape varies, rather than a guess.
+
+`openc3/api` and `openc3/script` have extra conventions; see their `AGENTS.md`.
 
 # Ruby and Python parity
 
