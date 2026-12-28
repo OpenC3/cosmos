@@ -308,6 +308,51 @@ const unavailableAlert = (page: Page) =>
 // a few of them before the tool notices it is back
 const RECOVERY_TIMEOUT = 20000
 
+test('grays unchanged items while their rows are not rendered', async ({
+  page,
+  utils,
+}) => {
+  // Repeat the first response so that no value changes after the first poll
+  let frozen: string | null = null
+  let polls = 0
+  await page.route(API, async (route) => {
+    if (!isPacketPoll(route.request())) {
+      return await route.fallback()
+    }
+    if (frozen === null) {
+      const response = await route.fetch()
+      frozen = await response.text()
+    }
+    polls++
+    await route.fulfill({ contentType: 'application/json', body: frozen })
+  })
+  await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
+  const row = page.locator('tr:has(td div:text-is("BLOCKTEST"))')
+  const search = page.locator('[data-test="search"] input')
+  await expect(page.locator('[data-test=value]').first()).toBeVisible()
+  // Search rather than scroll the row away: the virtualized table still
+  // renders rows a little outside the view, which can be the whole packet
+  await search.fill('TEMP1')
+  await expect(row).toHaveCount(0)
+  // A value takes 10 updates to fade completely
+  const hiddenAt = polls
+  await expect
+    .poll(() => polls - hiddenAt, { timeout: 30000 })
+    .toBeGreaterThan(11)
+
+  // The short timeout is less than the time it would take to fade from the
+  // start once the row is back
+  await search.fill('BLOCKTEST')
+  const container = row.locator('.value-widget-container')
+  await expect(container).toHaveAttribute('style', /--aging: 30\b/, {
+    timeout: 3000,
+  })
+  await utils.sleep(1500) // It stays gray after the next update
+  await expect(container).toHaveAttribute('style', /--aging: 30\b/, {
+    timeout: 100,
+  })
+})
+
 test('stops polling a removed target and resumes when it returns', async ({
   page,
   utils,
