@@ -12,40 +12,46 @@
 -->
 
 <template>
-  <svg
-    :class="['dial', { disabled }]"
-    viewBox="-24 -24 48 48"
-    role="slider"
-    :tabindex="disabled ? -1 : 0"
-    :aria-label="label"
-    :aria-valuemin="range.min"
-    :aria-valuemax="range.max"
-    :aria-valuenow="value ?? undefined"
-    :aria-disabled="disabled"
-    @pointerdown="start"
-    @pointermove="turn"
-    @pointerup="drag = null"
-    @pointercancel="drag = null"
-    @keydown="press"
-  >
-    <title>{{ `${label}: ${range.min} to ${range.max}. Drag to turn.` }}</title>
-    <path class="track" :d="arcTo(FULL_TURN, 21)" />
-    <path v-if="value !== null" class="set" :d="arcTo(angle, 21)" />
-    <circle class="grip" r="15.5" />
-    <circle class="cap" r="12.5" />
-    <line
-      v-if="value !== null"
-      class="pointer"
-      y1="-6"
-      y2="-15"
-      :transform="`rotate(${angle})`"
+  <div class="dial">
+    <!-- Unseen on top of the drawing, for the keyboard and screen readers. Its own
+         dragging, which is sideways, is prevented. -->
+    <input
+      type="range"
+      :min="range.min"
+      :max="range.max"
+      step="any"
+      :value="from()"
+      :disabled="disabled"
+      :aria-label="label"
+      :title="`${label}: ${range.min} to ${range.max}. Drag to turn.`"
+      @pointerdown="start"
+      @pointermove="turn"
+      @pointerup="drag = null"
+      @pointercancel="drag = null"
+      @mousedown.prevent
+      @touchstart.prevent
+      @keydown="press"
+      @input="emit('edit', stopAt(range, Number($event.target.value)))"
     />
-  </svg>
+    <svg viewBox="-24 -24 48 48" aria-hidden="true">
+      <path class="track" :d="arcTo(FULL_TURN, 21)" />
+      <path v-if="value !== null" class="set" :d="arcTo(angle, 21)" />
+      <circle class="grip" r="15.5" />
+      <circle class="cap" r="12.5" />
+      <line
+        v-if="value !== null"
+        class="pointer"
+        y1="-6"
+        y2="-15"
+        :transform="`rotate(${angle})`"
+      />
+    </svg>
+  </div>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
-import { FULL_TURN, afterKey, angleOf, arcTo, dragged } from './dial'
+import { FULL_TURN, afterKey, angleOf, arcTo, dragged, stopAt } from './dial'
 
 // A knob for a number. It only emits `edit` with the new text, and sends nothing.
 const props = defineProps({
@@ -63,7 +69,8 @@ const from = () => props.value ?? props.range.min
 const drag = ref(null)
 
 function start(event) {
-  if (props.disabled || event.button !== 0) return
+  if (event.button !== 0) return
+  event.currentTarget.focus({ preventScroll: true })
   event.currentTarget.setPointerCapture(event.pointerId)
   const { clientX: x, clientY: y } = event
   drag.value = { x, y, value: from(), moved: false }
@@ -79,10 +86,9 @@ function turn(event) {
   emit('edit', dragged(props.range, value, pixels))
 }
 function press(event) {
-  if (props.disabled) return
   const text = afterKey(props.range, from(), event.key)
   if (text === null) return
-  // Or the dashboard scrolls
+  // Its own steps don't stop at round numbers
   event.preventDefault()
   emit('edit', text)
 }
@@ -90,19 +96,29 @@ function press(event) {
 
 <style scoped>
 .dial {
+  position: relative;
+}
+input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
   cursor: grab;
   touch-action: none;
-  user-select: none;
 }
-.dial:active {
+input:active {
   cursor: grabbing;
 }
-.dial.disabled {
-  opacity: 0.5;
+input:disabled {
   cursor: default;
 }
-.dial:focus {
-  outline: none;
+input:disabled + svg {
+  opacity: 0.5;
+}
+svg {
+  display: block;
 }
 .track,
 .set {
@@ -127,7 +143,7 @@ function press(event) {
   fill: rgba(var(--v-theme-on-surface), 0.12);
   stroke: rgba(0, 0, 0, 0.45);
 }
-.dial:focus-visible .cap {
+input:focus-visible + svg .cap {
   stroke: rgb(var(--v-theme-on-surface));
   stroke-width: 2;
 }
