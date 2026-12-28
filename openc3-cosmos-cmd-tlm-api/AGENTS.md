@@ -17,10 +17,7 @@ When touching code that reads or writes Redis, topics, or TSDB, follow the
 
 # Enterprise dependencies
 
-COSMOS Enterprise (the `cosmos-enterprise` checkout next to this repo) builds on this code. Before changing it, check what enterprise depends on (see Cross-Repo Changes in the root `AGENTS.md`):
-
-- **Optional enterprise hooks.** Core loads enterprise code with
-  `begin; require 'openc3-enterprise/...'; rescue LoadError` (e.g. `RolesController`,
-  `utilities/authorization.rb`, `api/api.rb`). Changing one of these files or its
-  fallback means the enterprise version (`openc3-enterprise-gem/lib/openc3-enterprise/`)
-  likely needs the same change. Find them with `grep -rn "openc3-enterprise" openc3/lib openc3-cosmos-*-api`.
+Enterprise builds on this code; see Cross-Repo Changes in the root `AGENTS.md`.
+Controllers here (e.g. `RolesController`) load optional enterprise code with
+`rescue LoadError`. Changing one means the enterprise version likely needs the
+same change; see "Optional enterprise hooks" in `openc3/lib/AGENTS.md`.

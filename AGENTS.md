@@ -70,6 +70,5 @@ Report the enterprise changes needed; don't edit that repo unless asked.
 Fill in the "Release notes" section of the PR description
 (`.github/pull_request_template.md`); the template says what to write.
 
-Commit messages use [Conventional Commits v1.0.0](https://www.conventionalcommits.org/en/v1.0.0/),
-e.g. `fix(cmd-sender): handle empty history time`. The `commit-message` skill
-generates one for the staged changes.
+Commit messages use Conventional Commits, e.g. `fix(cmd-sender): handle empty
+history time`. Use the `commit-message` skill.

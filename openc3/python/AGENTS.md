@@ -70,4 +70,4 @@ When touching code that reads or writes Redis, topics, or TSDB, follow the
 
 # Enterprise dependencies
 
-COSMOS Enterprise (the `cosmos-enterprise` checkout next to this repo) builds on this code. `openc3enterprise` imports `openc3.utilities`, `models`, `topics`, `api`, `io`, and `environment`; check enterprise before renaming or changing the signature of anything public there (see Cross-Repo Changes in the root `AGENTS.md`).
+Enterprise builds on this code; see Cross-Repo Changes in the root `AGENTS.md`. `openc3enterprise` imports `openc3.utilities`, `models`, `topics`, `api`, `io`, and `environment`, so renaming or changing the signature of anything public there can break it.

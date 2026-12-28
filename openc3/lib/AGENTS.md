@@ -42,7 +42,7 @@ When touching code that reads or writes Redis, topics, or TSDB, follow the
 
 # Enterprise dependencies
 
-COSMOS Enterprise (the `cosmos-enterprise` checkout next to this repo) builds on this code. Before changing it, check what enterprise depends on (see Cross-Repo Changes in the root `AGENTS.md`):
+Enterprise builds on this code; see Cross-Repo Changes in the root `AGENTS.md`. What it depends on here:
 
 - **Optional enterprise hooks.** Core loads enterprise code with
   `begin; require 'openc3-enterprise/...'; rescue LoadError` (e.g. `RolesController`,
