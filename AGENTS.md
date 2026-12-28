@@ -13,8 +13,12 @@ OpenC3 COSMOS is an open-source command and control system for embedded systems.
 - **openc3-cosmos-script-runner-api** - Rails API for script execution
 - **openc3-operator** - Ruby operator managing interfaces and microservices
 - **openc3-buckets** - S3-compatible object storage (Versitygw) for logs and configurations
-- **openc3-redis** - Valkey data store and pub/sub messaging
+- **openc3-redis** - Valkey data store and pub/sub messaging. `openc3-redis-ephemeral` runs the same image for ephemeral data.
+- **openc3-tsdb** - QuestDB time-series database for telemetry history
 - **openc3-traefik** - Reverse proxy (access at http://localhost:2900)
+- **openc3-cosmos-init** - Init container that builds and installs the built-in tools and plugins (frontend packages in `openc3-cosmos-init/plugins/`) on startup
+
+Not services: `openc3-ruby` and `openc3-node` are base images the others build from, and `openc3-anycable` holds the prebuilt anycable-go binaries bundled into the cmd-tlm-api image.
 
 Services communicate via Valkey pub/sub and HTTP APIs. WebSockets go through AnyCable.
 
