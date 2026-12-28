@@ -44,6 +44,15 @@ RSpec.describe TlmValuesApi, type: :model do
     message['values'] ? message.merge('values' => JSON.parse(message['values'])) : message
   end
 
+  # A check which had already started still sends what it reads. Clients ignore that
+  # because of its version.
+  def expect_nothing_more_for(item_name)
+    write(item_name => 100)
+    messages.pop(timeout: 0.2)
+    write(item_name => 101)
+    expect(messages.pop(timeout: 0.2)).to be_nil
+  end
+
   it "sends every item first and then only what changed" do
     set([0.02, 'PAD__STICKS__X__CONVERTED', 'PAD__STICKS__Y__CONVERTED__LIMITS', 'PAD__STICKS__NOPE__RAW'], version: 7)
     expect(receive_message).to eql({ 'version' => 7, 'poll' => 0, 'values' => [[0, 1, nil], [1, 2, 'RED_HIGH'], [2, nil, nil]] })
@@ -108,8 +117,7 @@ RSpec.describe TlmValuesApi, type: :model do
     write('X' => 8, 'Y' => 2, 'Y__L' => 'RED_HIGH')
     expect(messages.pop(timeout: 0.2)).to be_nil
     set(version: 3)
-    write('X' => 8, 'Y' => 9)
-    expect(messages.pop(timeout: 0.2)).to be_nil
+    expect_nothing_more_for('Y')
   end
 
   it "drops a poll it can't read and keeps the others" do
@@ -129,8 +137,7 @@ RSpec.describe TlmValuesApi, type: :model do
     receive_message
     expect(api).to receive(:authorize).and_raise(OpenC3::ForbiddenError)
     expect { set([0.02, 'PAD__STICKS__X__RAW'], version: 2) }.to raise_error(OpenC3::ForbiddenError)
-    write('X' => 6)
-    expect(messages.pop(timeout: 0.2)).to be_nil
+    expect_nothing_more_for('X')
   end
 
   it "stops when the subscription ends" do
