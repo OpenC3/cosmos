@@ -835,7 +835,7 @@ module OpenC3
         tf.unlink
 
         params = { "DATA_LENGTH" => 2, "DATA" => "\x0A\x0B" }
-        # The bytes after the data are left over because lengths with states aren't supported
+        # The bytes after the data are left over because a length matching a state value isn't supported
         expect(cmd.build_cmd("TGT1", "STATE_LENGTH", params).buffer).to eql "\x02\x0A\x0B\x00\x00\x00\x00"
         expect(cmd.build_cmd("TGT1", "DEPENDENT_LENGTH", params).buffer).to eql "\x01\x02\x0A\x0B"
         command = cmd.build_cmd("TGT1", "HEADER_LENGTH", { "HDR.LEN" => 4 })
@@ -907,11 +907,16 @@ module OpenC3
         tf.puts '  APPEND_PARAMETER NAME 16 BLOCK 0x0102'
         tf.puts '    VARIABLE_BIT_SIZE NAME_LENGTH'
         tf.puts '  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 0'
-        tf.puts '    STATE NINE 9'
+        tf.puts '    STATE FOUR 4'
         tf.puts '  APPEND_PARAMETER DATA 32 BLOCK 0x01020304'
         tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH'
         tf.puts '  APPEND_PARAMETER NAME_LENGTH 8 UINT 0 255 2'
         tf.puts '  APPEND_PARAMETER REST 0 BLOCK 0x05'
+        tf.puts 'COMMAND TGT1 OTHER_STATE BIG_ENDIAN'
+        tf.puts '  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 0'
+        tf.puts '    STATE NINE 9'
+        tf.puts '  APPEND_PARAMETER DATA 32 BLOCK 0x01020304'
+        tf.puts '    VARIABLE_BIT_SIZE DATA_LENGTH'
         tf.puts 'COMMAND TGT1 ZERO_DEFAULT BIG_ENDIAN'
         tf.puts '  APPEND_PARAMETER DATA_LENGTH 16 UINT 0 65535 0'
         tf.puts '  APPEND_PARAMETER DATA 32 BLOCK 0x00000000'
@@ -950,6 +955,7 @@ module OpenC3
           ["LENGTH_LAST", "DATA_LENGTH", {}, "\x01\x02\x03\x04\x00\x04"],
           ["MIXED", "DATA_LENGTH", {}, "a\x04\x01\x02\x03\x04\x00\x01\x05"],
           ["PARTLY_WRITABLE", "DATA_LENGTH", {}, "\x01\x02\x04\x01\x02\x03\x04\x02\x05"],
+          ["OTHER_STATE", "DATA_LENGTH", { "DATA" => "\x0A\x0B" }, "\x02\x0A\x0B"],
           ["SHORT_DEFAULT", "PKT_LENGTH", { "DATA" => "\x0A\x0B" }, "\x00\x03\x0A\x0B"],
           ["WRONG_DEFAULT", "DATA_LENGTH", { "DATA" => "\x0A\x0B" }, "\x02\x0A\x0B"],
           ["ZERO_DEFAULT", "DATA_LENGTH", { "DATA" => "\x0A\x0B" }, "\x00\x02\x0A\x0B"],

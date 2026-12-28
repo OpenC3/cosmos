@@ -297,9 +297,11 @@ module OpenC3
     # @return [Array<String>] Names of the length fields written. Their defaults
     #   must not be restored because they may describe another size.
     def write_defined_lengths(command, buffer)
-      return [] unless zeroed_lengths_sized?(command)
+      # A template or a text based accessor doesn't size items from lengths in the zeroed buffer
+      return [] if command.template or not command.accessor.is_a?(BinaryAccessor)
 
-      items_by_length = variable_sized_items(command).group_by { |item| item.variable_bit_size['length_item_name'].upcase }
+      variable_sized_items = command.sorted_items.select { |item| item.variable_bit_size and not item.parent_item }
+      items_by_length = variable_sized_items.group_by { |item| item.variable_bit_size['length_item_name'].upcase }
       lengths = items_by_length.transform_values do |items|
         item_lengths = items.map { |item| defined_length(item) }.uniq
         # One length can't describe items of different sizes
@@ -308,7 +310,7 @@ module OpenC3
 
       written_lengths = lengths.filter_map do |length_name, length|
         length_item = command.items[length_name]
-        next unless length and plain_length?(length_item)
+        next unless length and plain_length?(length_item, length)
 
         begin
           # RAW because a write conversion can depend on defaults not restored yet
@@ -327,24 +329,12 @@ module OpenC3
       return []
     end
 
-    # @param command [Packet] The command to check
-    # @return [Boolean] Whether item sizes come from lengths in the zeroed buffer,
-    #   rather than from a template or a text based accessor
-    def zeroed_lengths_sized?(command)
-      return (command.template.nil? and command.accessor.is_a?(BinaryAccessor))
-    end
-
-    # @param command [Packet] The command to search
-    # @return [Array<PacketItem>] Items sized by a length field
-    def variable_sized_items(command)
-      return command.sorted_items.select { |item| item.variable_bit_size and not item.parent_item }
-    end
-
     # @param length_item [PacketItem|nil] Length field of a variable sized item
-    # @return [Boolean] Whether a number written to it before the command has its
-    #   other defaults reads back unchanged
-    def plain_length?(length_item)
-      return false if length_item.nil? or length_item.states or length_item.read_conversion
+    # @param length [Integer] Value to write to the length field
+    # @return [Boolean] Whether the value reads back unchanged when written before
+    #   the command has its other defaults
+    def plain_length?(length_item, length)
+      return false if length_item.nil? or length_item.states&.value?(length) or length_item.read_conversion
 
       return !(length_item.variable_bit_size or length_item.parent_item)
     end

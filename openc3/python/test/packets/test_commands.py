@@ -844,7 +844,7 @@ class TestCommands(unittest.TestCase):
         cmd = Commands(pc, System)
 
         params = {"DATA_LENGTH": 2, "DATA": b"\x0a\x0b"}
-        # The bytes after the data are left over because lengths with states aren't supported
+        # The bytes after the data are left over because a length matching a state value isn't supported
         self.assertEqual(cmd.build_cmd("TGT1", "STATE_LENGTH", params).buffer, b"\x02\x0a\x0b\x00\x00\x00\x00")
         self.assertEqual(cmd.build_cmd("TGT1", "DEPENDENT_LENGTH", params).buffer, b"\x01\x02\x0a\x0b")
         command = cmd.build_cmd("TGT1", "HEADER_LENGTH", {"HDR.LEN": 4})
@@ -920,11 +920,16 @@ class TestCommands(unittest.TestCase):
             tf.write("  APPEND_PARAMETER NAME 16 BLOCK 0x0102\n")
             tf.write("    VARIABLE_BIT_SIZE NAME_LENGTH\n")
             tf.write("  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 0\n")
-            tf.write("    STATE NINE 9\n")
+            tf.write("    STATE FOUR 4\n")
             tf.write("  APPEND_PARAMETER DATA 32 BLOCK 0x01020304\n")
             tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH\n")
             tf.write("  APPEND_PARAMETER NAME_LENGTH 8 UINT 0 255 2\n")
             tf.write("  APPEND_PARAMETER REST 0 BLOCK 0x05\n")
+            tf.write("COMMAND TGT1 OTHER_STATE BIG_ENDIAN\n")
+            tf.write("  APPEND_PARAMETER DATA_LENGTH 8 UINT 0 255 0\n")
+            tf.write("    STATE NINE 9\n")
+            tf.write("  APPEND_PARAMETER DATA 32 BLOCK 0x01020304\n")
+            tf.write("    VARIABLE_BIT_SIZE DATA_LENGTH\n")
             tf.write("COMMAND TGT1 ZERO_DEFAULT BIG_ENDIAN\n")
             tf.write("  APPEND_PARAMETER DATA_LENGTH 16 UINT 0 65535 0\n")
             tf.write("  APPEND_PARAMETER DATA 32 BLOCK 0x00000000\n")
@@ -965,6 +970,7 @@ class TestCommands(unittest.TestCase):
             ("LENGTH_LAST", "DATA_LENGTH", {}, b"\x01\x02\x03\x04\x00\x04"),
             ("MIXED", "DATA_LENGTH", {}, b"a\x04\x01\x02\x03\x04\x00\x01\x05"),
             ("PARTLY_WRITABLE", "DATA_LENGTH", {}, b"\x01\x02\x04\x01\x02\x03\x04\x02\x05"),
+            ("OTHER_STATE", "DATA_LENGTH", {"DATA": b"\x0a\x0b"}, b"\x02\x0a\x0b"),
             ("SHORT_DEFAULT", "PKT_LENGTH", {"DATA": b"\x0a\x0b"}, b"\x00\x03\x0a\x0b"),
             ("WRONG_DEFAULT", "DATA_LENGTH", {"DATA": b"\x0a\x0b"}, b"\x02\x0a\x0b"),
             ("ZERO_DEFAULT", "DATA_LENGTH", {"DATA": b"\x0a\x0b"}, b"\x00\x02\x0a\x0b"),

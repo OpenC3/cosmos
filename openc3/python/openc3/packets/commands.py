@@ -442,11 +442,14 @@ class Commands:
             Names of the length fields written. Their defaults must not be
             restored because they may describe another size.
         """
-        if not self._zeroed_lengths_sized(command):
+        # A template or a text based accessor doesn't size items from lengths in the zeroed buffer
+        if command.template is not None or not isinstance(command.accessor, BinaryAccessor):
             return []
 
         lengths: dict[str, int | None] = {}
-        for item in self._variable_sized_items(command):
+        for item in command.sorted_items:
+            if not item.variable_bit_size or item.parent_item is not None:
+                continue
             length_name = item.variable_bit_size["length_item_name"].upper()
             length = self._defined_length(item)
             # One length can't describe items of different sizes
@@ -455,7 +458,7 @@ class Commands:
         written_lengths = []
         for length_name, length in lengths.items():
             length_item = command.items.get(length_name)
-            if length is None or not self._plain_length(length_item):
+            if length is None or not self._plain_length(length_item, length):
                 continue
             try:
                 # RAW because a write conversion can depend on defaults not restored yet
@@ -472,40 +475,21 @@ class Commands:
         buffer[:] = bytes(len(buffer))
         return []
 
-    def _zeroed_lengths_sized(self, command: Packet) -> bool:
-        """Returns whether item sizes come from lengths in the zeroed buffer.
-
-        Args:
-            command: The command to check.
-
-        Returns:
-            False if they come from a template or a text based accessor instead.
-        """
-        return command.template is None and isinstance(command.accessor, BinaryAccessor)
-
-    def _variable_sized_items(self, command: Packet) -> list[PacketItem]:
-        """Returns the items sized by a length field.
-
-        Args:
-            command: The command to search.
-
-        Returns:
-            The variable sized items, in packet order.
-        """
-        return [item for item in command.sorted_items if item.variable_bit_size and item.parent_item is None]
-
-    def _plain_length(self, length_item: PacketItem | None) -> TypeGuard[PacketItem]:
-        """Returns whether a number written to a length field early reads back unchanged.
+    def _plain_length(self, length_item: PacketItem | None, length: int) -> TypeGuard[PacketItem]:
+        """Returns whether a value written to a length field early reads back unchanged.
 
         Early means before the command has its other defaults.
 
         Args:
             length_item: Length field of a variable sized item, if it exists.
+            length: Value to write to the length field.
 
         Returns:
             Whether it does.
         """
-        if length_item is None or length_item.states or length_item.read_conversion:
+        if length_item is None or length_item.read_conversion:
+            return False
+        if length_item.states and length in length_item.states.values():
             return False
         return not length_item.variable_bit_size and length_item.parent_item is None
 
