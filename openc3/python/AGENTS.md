@@ -19,7 +19,7 @@ Run `just` to list all recipes. Always invoke tools via `uv run` rather than act
   uv run ruff check <files>
   uv run ty check <files>
   ```
-  A ty diagnostic in your code is a failure. CI runs ty as advisory, but that doesn't relax this rule. New files must pass all three with no errors. In existing files, no line you added or changed may produce an error. Errors that were already there on lines you didn't touch don't block your change.
+  CI runs ty with `--exit-zero`, so a ty error won't fail the build, but treat one in your code as a failure anyway. New files must pass all three with no errors. In existing files, no line you added or changed may produce an error. Errors that were already there on lines you didn't touch don't block your change.
 
 # Python docstrings and type hints
 
