@@ -30,6 +30,17 @@ export class ValueAges {
     return entry.age
   }
 
+  // An item that is no longer polled could change unseen, so it starts over
+  // if it comes back
+  retain(names) {
+    const kept = new Set(names)
+    for (const name of this.ages.keys()) {
+      if (!kept.has(name)) {
+        this.ages.delete(name)
+      }
+    }
+  }
+
   clear() {
     this.ages.clear()
   }

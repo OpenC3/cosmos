@@ -912,10 +912,11 @@ export default {
           let derived = []
           let other = []
           data.forEach((value) => {
+            // Before the ignored check so hidden items keep aging
+            const updatesSinceChange = this.valueAges.update(value[0], value[1])
             if (!this.showIgnored && this.ignoredItems.includes(value[0])) {
               return
             }
-            const updatesSinceChange = this.valueAges.update(value[0], value[1])
             if (this.derivedItems.includes(value[0])) {
               derived.push({
                 name: value[0],
@@ -1027,6 +1028,7 @@ export default {
         this.latestKey = key
         this.latestListedSearch = search
         this.latestItemNames = []
+        this.valueAges.clear()
         this.latestAvailable = []
         this.rows = []
         return Promise.resolve()
@@ -1046,6 +1048,7 @@ export default {
           this.latestKey = key
           this.latestListedSearch = search
           this.latestItemNames = itemNames
+          this.valueAges.retain(itemNames)
           this.latestAvailable = available
           return this.api.get_tlm_values(available, this.staleLimit)
         })

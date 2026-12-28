@@ -50,6 +50,18 @@ describe('ValueAges', () => {
     expect(ages.update('BLOCK', block([1, 3]))).toBe(0)
   })
 
+  it('forgets the items that are not retained', () => {
+    const ages = new ValueAges()
+    for (const name of ['TEMP1', 'TEMP2']) {
+      ages.update(name, 10)
+      ages.update(name, 10)
+    }
+    ages.retain(['TEMP2', 'TEMP3'])
+    expect(ages.update('TEMP1', 10)).toBe(0)
+    expect(ages.update('TEMP2', 10)).toBe(2)
+    expect(ages.update('TEMP3', 10)).toBe(0)
+  })
+
   it('starts over once cleared', () => {
     const ages = new ValueAges()
     ages.update('TEMP1', 10)

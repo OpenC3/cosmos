@@ -351,6 +351,16 @@ test('grays unchanged items while their rows are not rendered', async ({
   await expect(container).toHaveAttribute('style', /--aging: 30\b/, {
     timeout: 100,
   })
+
+  // Ignored items also fade while they are hidden
+  await search.fill('CCSDSVER')
+  await page.locator('[data-test=packet-viewer-view]').click()
+  await page.locator('text=Show Ignored').click()
+  await expect(
+    page
+      .locator('tr:has(td div:text-is("CCSDSVER"))')
+      .locator('.value-widget-container'),
+  ).toHaveAttribute('style', /--aging: 30\b/, { timeout: 3000 })
 })
 
 test('stops polling a removed target and resumes when it returns', async ({
