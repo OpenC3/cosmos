@@ -233,7 +233,6 @@ class BinaryAccessor(Accessor):
 
         # Recalculate bit offsets after this item
         if adjustment != 0 and item.bit_offset >= 0:
-            assert self.packet is not None
             for sitem in self.packet.sorted_items:
                 # Negative bit offsets are relative to the end of the packet
                 if sitem.data_type == "DERIVED" or sitem.bit_offset < item.bit_offset or sitem == item:
