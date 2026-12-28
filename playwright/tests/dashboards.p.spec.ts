@@ -564,9 +564,10 @@ test('turns a knob of a power supply', async ({ page, utils }) => {
   const payload = panelByTitle(page, 'Payload')
   const input = payload.locator('[data-test="supply-SET_VOLTAGE-input"]')
   const set = payload.locator('[data-test="command-SET_VOLTAGE"]')
-  const knob = payload.locator('[data-test="supply-SET_VOLTAGE-dial"]')
-  await expect(input).toHaveValue(/^\d+\.\d{3}$/)
-  const reported = await input.inputValue()
+  const knob = payload.getByRole('slider', { name: 'Voltage knob' })
+  // Another test can be setting this voltage
+  const reported = /^\d+\.\d{3}$/
+  await expect(input).toHaveValue(reported)
 
   const box = (await knob.boundingBox())!
   const x = box.x + box.width / 2
