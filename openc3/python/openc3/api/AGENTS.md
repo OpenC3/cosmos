@@ -1,1 +1,1 @@
-This directory is part of the public scripting API. Before changing a method here, update the docs as described under "Scripting API Docs" in `docs.openc3.com/AGENTS.md`.
+This directory is part of the public scripting API. When you add, remove, rename, or change a method here, follow the `scripting-api-docs` skill (`.agents/skills/scripting-api-docs/SKILL.md`) and update the docs in the same change.
