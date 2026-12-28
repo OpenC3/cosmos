@@ -28,7 +28,6 @@ on:
       - "openc3/python/uv.lock"
       - "openc3/python/tools/**"
       - ".agents/**/*.py"
-      - ".claude/**/*.py"
       - ".github/workflows/python_type_check.yml"
 
 concurrency:
