@@ -72,4 +72,17 @@ describe('useCurrentLimitsSet', () => {
     pending.at(-1)('TVAC')
     await vi.waitFor(() => expect(limits.currentLimitsSet.value).toBe('TVAC'))
   })
+
+  it('logs a failed refresh and keeps the last known set', async () => {
+    const error = new Error('request failed')
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { useCurrentLimitsSet } = await import('../useCurrentLimitsSet.js')
+    const limits = useCurrentLimitsSet()
+    release = limits.release
+    callbacks.received([limitsSetMessage('SAFE')])
+    pending.forEach((resolve) => resolve(Promise.reject(error)))
+    await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith(error))
+    expect(limits.currentLimitsSet.value).toBe('SAFE')
+    consoleError.mockRestore()
+  })
 })

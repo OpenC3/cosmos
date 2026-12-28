@@ -27,7 +27,9 @@
       :width="image.width"
       :height="image.height"
       :style="pointerStyle"
+      :tabindex="screenTarget && screenName ? 0 : undefined"
       @click="clickHandler"
+      @keydown.enter="clickHandler"
     />
     <image
       v-if="defaultImage"
@@ -38,7 +40,9 @@
       :width="defaultImage.width"
       :height="defaultImage.height"
       :style="pointerStyle"
+      :tabindex="screenTarget && screenName ? 0 : undefined"
       @click="clickHandler"
+      @keydown.enter="clickHandler"
     />
   </g>
 </template>

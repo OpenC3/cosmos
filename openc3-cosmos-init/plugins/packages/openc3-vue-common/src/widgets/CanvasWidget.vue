@@ -16,7 +16,13 @@
 -->
 
 <template>
-  <svg id="canvas" :width="width" :height="height" :style="computedStyle">
+  <svg
+    id="canvas"
+    aria-label="Canvas"
+    :width="width"
+    :height="height"
+    :style="computedStyle"
+  >
     <component
       v-bind="listeners"
       :is="widget.type"

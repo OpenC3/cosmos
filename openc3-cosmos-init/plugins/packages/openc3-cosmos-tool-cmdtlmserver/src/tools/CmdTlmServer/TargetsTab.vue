@@ -28,8 +28,14 @@
         <template #activator="{ props }">
           <!-- This is a little weird because it captures all the clicks -->
           <!-- including the clicks on the button so the tooltipHandler -->
-          <!-- is also the button handler  -->
-          <div v-bind="props" @click="tooltipHandler('takeAll')">
+          <!-- is also the button handler. Keydown is .self because Enter on -->
+          <!-- the enabled button already fires a click that bubbles here -->
+          <div
+            v-bind="props"
+            :tabindex="commandAuthority ? undefined : 0"
+            @click="tooltipHandler('takeAll')"
+            @keydown.enter.self="tooltipHandler('takeAll')"
+          >
             <v-btn
               color="primary"
               class="mr-2"
@@ -57,7 +63,12 @@
         :disabled="enterprise && commandAuthority"
       >
         <template #activator="{ props }">
-          <div v-bind="props" @click="tooltipHandler('releaseAll')">
+          <div
+            v-bind="props"
+            :tabindex="commandAuthority ? undefined : 0"
+            @click="tooltipHandler('releaseAll')"
+            @keydown.enter.self="tooltipHandler('releaseAll')"
+          >
             <v-btn
               color="primary"
               class="mr-2"

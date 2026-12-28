@@ -40,7 +40,7 @@ export function downloadBase64File(base64Contents, filename) {
   const uInt8Array = new Uint8Array(decodedData.length)
   // Insert all character code into uInt8Array
   for (let i = 0; i < decodedData.length; ++i) {
-    uInt8Array[i] = decodedData.charCodeAt(i)
+    uInt8Array[i] = decodedData.codePointAt(i)
   }
   const blob = new Blob([uInt8Array])
   const href = URL.createObjectURL(blob)

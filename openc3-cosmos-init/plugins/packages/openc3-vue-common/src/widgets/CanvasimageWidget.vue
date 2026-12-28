@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 
 # Modified by OpenC3, Inc.
-# All changes Copyright 2022, OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
 # All Rights Reserved
 #
 # This file may also be used under the terms of a commercial license
@@ -24,7 +24,9 @@
     :width="width"
     :height="height"
     :style="pointerStyle"
+    :tabindex="screenTarget && screenName ? 0 : undefined"
     @click="clickHandler"
+    @keydown.enter="clickHandler"
   />
 </template>
 

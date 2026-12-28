@@ -65,14 +65,15 @@
           <div v-else>
             <v-btn block color="primary" @click="login"> Login </v-btn>
           </div>
-          <div
+          <button
             v-if="name === 'Anonymous'"
-            class="pt-2 link"
+            type="button"
+            class="pt-2 link w-100"
             @click="showUpgradeToEnterpriseDialog = true"
           >
             Click to learn more about<br />
             COSMOS Enterprise
-          </div>
+          </button>
         </v-card-text>
         <div v-if="newsFeed">
           <v-row no-gutters class="news-header">
