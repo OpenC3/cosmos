@@ -13,7 +13,13 @@
 
 <template>
   <div class="switch flex-grow-1">
-    <div :class="['state', value.toLowerCase(), { stale: reported?.stale }]">
+    <div
+      :class="[
+        'state',
+        value.toLowerCase(),
+        { changing, stale: reported?.stale },
+      ]"
+    >
       <component
         :is="flip ? CommandButton : 'span'"
         class="flip"
@@ -50,6 +56,8 @@
         :commands="commands"
         :name="name"
         :label="label"
+        :unavailable="changing"
+        @sent="sent"
       />
     </div>
     <command-status class="status" :commands="commands" />
@@ -60,6 +68,7 @@
 import { computed } from 'vue'
 import { sdk } from './panelSdk'
 import { flipCommand } from './flipCommand'
+import { useChange } from './useChange'
 
 const props = defineProps({
   panel: { type: Object, required: true },
@@ -74,6 +83,11 @@ const KNOB = { OFF: 12, UNKNOWN: 22, ON: 32 }
 // Only what the device reports, never what was last sent
 const reported = computed(() => base.item('STATUS', 'STATE'))
 const value = computed(() => reported.value?.value ?? 'UNKNOWN')
+const { changing, sent } = useChange(
+  computed(() => (reported.value ? value.value : null)),
+  commands.sending,
+  commands.instanceId,
+)
 const LABELS = { ON: 'On', OFF: 'Off', TOGGLE: 'Toggle' }
 const buttons = computed(() =>
   Object.entries(LABELS)
@@ -83,14 +97,15 @@ const buttons = computed(() =>
 const flip = computed(() => flipCommand(value.value, commands.has))
 const flipProps = computed(() => {
   if (!flip.value) return {}
-  const action = { ON: 'Turn on', OFF: 'Turn off', TOGGLE: 'Toggle' }[
-    flip.value
-  ]
+  const name = flip.value
+  const action = { ON: 'Turn on', OFF: 'Turn off', TOGGLE: 'Toggle' }[name]
   return {
     bare: true,
     commands,
-    name: flip.value,
-    label: LABELS[flip.value],
+    name,
+    label: LABELS[name],
+    unavailable: changing.value,
+    onSent: sent,
     'aria-label': action,
     title:
       commands.confirm.value === 'HOLD'
@@ -144,6 +159,9 @@ button.flip:hover:not(:disabled) .track {
 .toggle {
   flex: none;
   width: 1.9em;
+}
+.changing .toggle {
+  opacity: var(--v-disabled-opacity);
 }
 .track {
   fill: rgba(var(--v-theme-on-surface), 0.08);

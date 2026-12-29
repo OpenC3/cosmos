@@ -89,7 +89,9 @@ const disabled = computed(
 )
 
 async function send() {
-  const result = await props.commands.send(props.name, props.params)
-  if (result === 'SENT') emit('sent')
+  // It can be for another command by the time this one was sent
+  const { name } = props
+  const result = await props.commands.send(name, props.params)
+  if (result === 'SENT') emit('sent', name)
 }
 </script>

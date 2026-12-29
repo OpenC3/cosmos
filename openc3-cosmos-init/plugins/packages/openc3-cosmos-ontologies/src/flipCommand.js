@@ -12,8 +12,8 @@
 */
 
 // The command for the other state, or null when there's none to send. ON and OFF
-// rather than TOGGLE, so that a second click before the new state is reported
-// repeats the first one instead of undoing it.
+// rather than TOGGLE, so that trying again when the new state is reported late
+// doesn't undo it.
 export function flipCommand(state, has) {
   const name = { ON: 'OFF', OFF: 'ON' }[state] ?? 'TOGGLE'
   return has(name) ? name : null

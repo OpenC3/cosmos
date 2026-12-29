@@ -268,7 +268,7 @@ They are under **Ontologies** in the panel type picker, together with a panel fo
 
 `POWER_SUPPLY` shows `CC` (constant current) when the current limit holds the voltage below its setting. It uses the `MODE` the target reports, or else works it out from the settings and measurements.
 
-Click the toggle in a `SWITCH` panel for the other state. It sends `ON` or `OFF`, so clicking again before the target reports its new state doesn't undo it. While the state is unknown it sends `TOGGLE`, if the target has it. A command that's marked hazardous asks for confirmation first.
+Click the toggle in a `SWITCH` panel for the other state. It sends `ON` or `OFF`, or `TOGGLE` while the state is unknown, if the target has it. The toggle and the buttons are then off until the target reports its new state, for up to 5 seconds. A command that's marked hazardous asks for confirmation first.
 
 These panels take a target instead of items. In the panel dialog, **Target** is one of:
 
