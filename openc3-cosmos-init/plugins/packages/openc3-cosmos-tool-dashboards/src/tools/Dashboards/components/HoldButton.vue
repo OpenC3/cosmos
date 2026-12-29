@@ -15,8 +15,10 @@
   <button
     type="button"
     :class="[
-      'hold d-flex align-center justify-center position-relative overflow-hidden rounded-lg text-body-2',
-      'w-100',
+      'hold position-relative overflow-hidden',
+      bare
+        ? 'bare'
+        : 'd-flex align-center justify-center rounded-lg text-body-2 w-100',
       { slim, holding, hz: hazardous },
     ]"
     :disabled="disabled"
@@ -49,6 +51,8 @@ const props = defineProps({
   disabled: { type: Boolean, default: false },
   hazardous: { type: Boolean, default: false },
   slim: { type: Boolean, default: false },
+  // Only what's in the slot, which fills while it's held
+  bare: { type: Boolean, default: false },
 })
 const emit = defineEmits(['held', 'released'])
 
@@ -103,6 +107,20 @@ defineExpose({ cancel })
 .hold:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.hold.bare {
+  min-height: 0;
+  color: inherit;
+  font-size: inherit;
+  background: none;
+  border: none;
+}
+.hold.bare:disabled {
+  opacity: inherit;
+}
+.hold.bare .hold-fill {
+  z-index: 1;
+  background: rgba(var(--v-theme-on-surface), 0.35);
 }
 .hold-fill {
   inset: 0 auto 0 0;

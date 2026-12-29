@@ -224,6 +224,9 @@ that has the field.
   N6700 series reports it with `STAT:OPER:COND?` (bit 0 is CV and bit 1 is CC). Other models
   use other registers, so the supply plugin only asks if a setting says so.
 - Each supply channel also implements `SWITCH`, for scripts which only need on and off.
+- **Switch panel.** Clicking the toggle sends the other state, as `ON` or `OFF` rather than
+  `TOGGLE`, so a second click before the report doesn't undo the first. One click is the
+  default there, and holding is an option. `POWER_SUPPLY` still holds by default.
 - `SWITCH`, `LIGHT` and `POWER_SUPPLY` move to 1.0 once a real device works with their
   panel.
 - Name single-channel supplies `CH1` too, so adding a channel doesn't rename packets and

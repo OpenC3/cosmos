@@ -13,29 +13,36 @@
 
 <template>
   <div class="switch flex-grow-1">
-    <component
-      :is="reported && base.openDetails ? 'button' : 'div'"
-      :class="[
-        'state',
-        value.toLowerCase(),
-        {
-          'cursor-pointer': reported && base.openDetails,
-          stale: reported?.stale,
-        },
-      ]"
-      :title="
-        reported ? 'Reported state' : 'This target doesn\'t report its state'
-      "
-      :data-state="value"
-      data-test="switch-state"
-      @click="reported && base.showDetails(reported.item)"
-    >
-      <svg class="toggle" viewBox="0 0 44 24" aria-hidden="true">
-        <rect class="track" x="1" y="1" width="42" height="22" rx="11" />
-        <circle class="knob" cy="12" r="8" :cx="KNOB[value] ?? KNOB.UNKNOWN" />
-      </svg>
-      {{ value }}
-    </component>
+    <div :class="['state', value.toLowerCase(), { stale: reported?.stale }]">
+      <component
+        :is="flip ? CommandButton : 'span'"
+        class="flip"
+        v-bind="flipProps"
+        data-test="switch-toggle"
+      >
+        <svg class="toggle" viewBox="0 0 44 24" aria-hidden="true">
+          <rect class="track" x="1" y="1" width="42" height="22" rx="11" />
+          <circle
+            class="knob"
+            cy="12"
+            r="8"
+            :cx="KNOB[value] ?? KNOB.UNKNOWN"
+          />
+        </svg>
+      </component>
+      <component
+        :is="reported && base.openDetails ? 'button' : 'span'"
+        :class="{ 'cursor-pointer': reported && base.openDetails }"
+        :title="
+          reported ? 'Reported state' : 'This target doesn\'t report its state'
+        "
+        :data-state="value"
+        data-test="switch-state"
+        @click="reported && base.showDetails(reported.item)"
+      >
+        {{ value }}
+      </component>
+    </div>
     <div class="controls">
       <command-button
         v-for="{ name, label } in buttons"
@@ -52,6 +59,7 @@
 <script setup>
 import { computed } from 'vue'
 import { sdk } from './panelSdk'
+import { flipCommand } from './flipCommand'
 
 const props = defineProps({
   panel: { type: Object, required: true },
@@ -66,13 +74,30 @@ const KNOB = { OFF: 12, UNKNOWN: 22, ON: 32 }
 // Only what the device reports, never what was last sent
 const reported = computed(() => base.item('STATUS', 'STATE'))
 const value = computed(() => reported.value?.value ?? 'UNKNOWN')
+const LABELS = { ON: 'On', OFF: 'Off', TOGGLE: 'Toggle' }
 const buttons = computed(() =>
-  [
-    { name: 'ON', label: 'On' },
-    { name: 'OFF', label: 'Off' },
-    { name: 'TOGGLE', label: 'Toggle' },
-  ].filter(({ name }) => commands.has(name)),
+  Object.entries(LABELS)
+    .map(([name, label]) => ({ name, label }))
+    .filter(({ name }) => commands.has(name)),
 )
+const flip = computed(() => flipCommand(value.value, commands.has))
+const flipProps = computed(() => {
+  if (!flip.value) return {}
+  const action = { ON: 'Turn on', OFF: 'Turn off', TOGGLE: 'Toggle' }[
+    flip.value
+  ]
+  return {
+    bare: true,
+    commands,
+    name: flip.value,
+    label: LABELS[flip.value],
+    'aria-label': action,
+    title:
+      commands.confirm.value === 'HOLD'
+        ? `Hold to ${action.toLowerCase()}`
+        : action,
+  }
+})
 </script>
 
 <style scoped>
@@ -94,6 +119,24 @@ const buttons = computed(() =>
   font-size: clamp(16px, min(11cqw, calc(55cqh - 34px)), 96px);
   font-weight: 500;
   line-height: 1.1;
+}
+.state button {
+  color: inherit;
+  font: inherit;
+}
+.flip {
+  display: flex;
+  border-radius: 999px;
+}
+button.flip:not(:disabled) {
+  cursor: pointer;
+}
+button.flip:hover:not(:disabled) .track {
+  stroke: rgb(var(--v-theme-on-surface));
+}
+.state button:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-on-surface));
+  outline-offset: 2px;
 }
 .state.stale {
   opacity: var(--v-disabled-opacity);

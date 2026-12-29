@@ -268,6 +268,8 @@ They are under **Ontologies** in the panel type picker, together with a panel fo
 
 `POWER_SUPPLY` shows `CC` (constant current) when the current limit holds the voltage below its setting. It uses the `MODE` the target reports, or else works it out from the settings and measurements.
 
+Click the toggle in a `SWITCH` panel for the other state. It sends `ON` or `OFF`, so clicking again before the target reports its new state doesn't undo it. While the state is unknown it sends `TOGGLE`, if the target has it. A command that's marked hazardous asks for confirmation first.
+
 These panels take a target instead of items. In the panel dialog, **Target** is one of:
 
 - A target that implements the ontology, or one instance of it, such as `PS CH2`.
@@ -295,7 +297,7 @@ The panels have a few options, which are `SETTING` lines in the dashboard file:
 | `EARTH_POSITION`                        | `VIEW`           | `WORLD` (default) shows the whole world, and `TRACK` zooms to the track                                |
 | `GAMEPAD`, `IMU`                        | `POLLING_PERIOD` | [Seconds between updates](#update-rate), 0.1 by default                                                    |
 | `HUMIDITY_SENSOR`, `TEMPERATURE_SENSOR` | `GRAPH`          | `TRUE` (default) or `FALSE` to leave out the trend                                                     |
-| `MOBILE_BASE`, `POWER_SUPPLY`, `SWITCH` | `CONFIRM`        | `HOLD` (default) sends when a button is held, and `CLICK` with one click. Stop always takes one click. |
+| `MOBILE_BASE`, `POWER_SUPPLY`, `SWITCH` | `CONFIRM`        | `HOLD` sends when a button is held, and `CLICK` with one click. `HOLD` is the default, except for `SWITCH`. Stop always takes one click. |
 
 The map is built in, so it also works without an internet connection. It only has coastlines, so at the scale of a city it shows the track on a grid.
 
