@@ -251,9 +251,10 @@ class TestRole(OntologyTestCase):
 
     def test_isnt_sent_to_the_server_by_methods_which_dont_support_it(self):
         start = datetime.fromtimestamp(time.time(), UTC) + timedelta(minutes=1)
+        stop = start + timedelta(seconds=5)
         with self.assertRaisesRegex(RuntimeError, r"can't use \$BUS"):
             openc3.script.create_timeline_activity(
-                "TL", kind="COMMAND", start=start, stop=start + timedelta(seconds=5), data={"command": "$BUS OFF"}
+                "TL", kind="COMMAND", start=start, stop=stop, data={"command": "$BUS OFF"}
             )
         with self.assertRaisesRegex(RuntimeError, r"doesn't work with \$BUS"):
             openc3.script.API_SERVER.set_limits("$BUS", "STATUS", "MEAS_VOLTAGE", 0, 1, 2, 3)

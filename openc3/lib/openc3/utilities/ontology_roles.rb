@@ -229,6 +229,8 @@ module OpenC3
         value.each { |each| refuse(each, &block) }
       when Hash
         value.each_value { |each| refuse(each, &block) }
+      else
+        nil # Other values, such as numbers, can't contain a role
       end
     end
 
