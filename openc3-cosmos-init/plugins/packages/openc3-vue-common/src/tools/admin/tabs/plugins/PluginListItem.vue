@@ -35,7 +35,7 @@
         <template v-if="isModified"> * </template>
         {{ name }}
       </div>
-      <div v-if="targets?.length">
+      <div v-if="targets?.length" data-test="plugin-targets">
         <!-- sub-subtitle -->
         <span v-for="(target, index) in targets" :key="index" class="mr-2">
           <a
