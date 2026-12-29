@@ -52,6 +52,47 @@ test('shows what is reported once the change was sent', async (context) => {
   assert.equal(value.value, 6.99)
 })
 
+test('ignores the report of an earlier change', async (context) => {
+  const { reported, value, edit, sent } = draft(context, 5)
+  edit(7)
+  sent()
+  edit(9)
+  sent()
+  reported.value = 6.99
+  await nextTick()
+  assert.equal(value.value, 9)
+  reported.value = 8.99
+  await nextTick()
+  assert.equal(value.value, 8.99)
+})
+
+test('an earlier report during an edit is not waited for', async (context) => {
+  const { reported, value, edit, sent } = draft(context, 5)
+  edit(7)
+  sent()
+  edit(9)
+  reported.value = 6.99
+  await nextTick()
+  sent()
+  assert.equal(value.value, 9)
+  reported.value = 8.99
+  await nextTick()
+  assert.equal(value.value, 8.99)
+})
+
+test('one report for two changes is enough', async (context) => {
+  const { reported, value, edit, sent } = draft(context, 5)
+  edit(7)
+  sent()
+  edit(9)
+  sent()
+  reported.value = 9
+  await nextTick()
+  reported.value = 3
+  await nextTick()
+  assert.equal(value.value, 3)
+})
+
 test('goes back when nothing happens', (context) => {
   const { value, edit, sent, timers } = draft(context, 5)
   edit(7)
