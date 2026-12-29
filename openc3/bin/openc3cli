@@ -246,7 +246,6 @@ def xtce_converter(args)
   end
 end
 
-# A helper method to make the zip writing recursion work
 def write_zip_entries(base_dir, entries, zip_path, io)
   io.add(zip_path, base_dir) # Add the directory whether it has entries or not
   entries.each do |e|
@@ -345,7 +344,6 @@ def update_plugin(plugin_file_path, plugin_name, variables: nil, plugin_txt_line
   puts "Updating existing plugin: #{existing_plugin_name} with #{File.basename(plugin_file_path)}"
   plugin_model = OpenC3::PluginModel.get_model(name: existing_plugin_name, scope: scope)
   begin
-    # Only update if something has changed
     if force or (new_gem != old_gem) or (variables and variables != plugin_model.variables) or (plugin_txt_lines and plugin_txt_lines != plugin_model.plugin_txt_lines)
       puts "Gem version change detected - New: #{new_gem}, Old: #{old_gem}" if new_gem != old_gem
       if variables and variables != plugin_model.variables
@@ -465,9 +463,6 @@ def load_plugin(plugin_file_path, scope:, plugin_hash_file: nil, force: false, v
   scope ||= 'DEFAULT'
   check_environment()
   if $openc3_in_cluster
-    # In Cluster
-
-    # Only create the scope if it doesn't already exist
     unless OpenC3::ScopeModel.names.include?(scope)
       begin
         puts "Creating scope: #{scope}"
@@ -498,7 +493,6 @@ def load_plugin(plugin_file_path, scope:, plugin_hash_file: nil, force: false, v
           if file_gem_name == gem_name
             found = true
             force_install = force || ENV['OPENC3_FORCE_INSTALL']
-            # Upgrade if version changed or force install is set
             if file_full_name != full_name || force_install
               update_plugin(plugin_file_path, plugin_name, scope: scope, existing_plugin_name: plugin_name, force: force_install)
             else
@@ -511,28 +505,21 @@ def load_plugin(plugin_file_path, scope:, plugin_hash_file: nil, force: false, v
         plugin_hash = OpenC3::PluginModel.install_phase1(plugin_file_path, existing_variables: existing_variables, scope: scope)
       end
 
-      # Determine if plugin named in plugin_hash exists
       existing_plugin_hash = OpenC3::PluginModel.get(name: plugin_hash['name'], scope: scope)
 
-      # Existing plugin hash will be present if plugin is being edited or upgraded
-      # However, a missing existing could also be that a plugin was updated in local mode directly from across installations
-      # changing the plugin name without really meaning to create a new instance of the plugin
-      # ie.
-      # User on machine 1 checks in a changed plugin_instance.json with a different name - There is still only one plugin desired and committed
-      # User on machine 2 starts up with the new configuration, OpenC3::PluginModel.get will return nil because the exact name is different
-      # In this case, the plugin should be updated without installing a second instance. analyze_local_mode figures this out.
+      # A plugin_instance.json shared between machines in local mode can name
+      # this plugin differently than it is installed here. That should update
+      # the installed plugin, not install a second one.
       unless existing_plugin_hash
         existing_plugin_hash = OpenC3::LocalMode.analyze_local_mode(plugin_name: plugin_hash['name'], scope: scope)
       end
 
       if existing_plugin_hash
-        # Upgrade or Edit
         update_plugin(plugin_file_path, plugin_hash['name'], variables: plugin_hash['variables'], scope: scope,
           plugin_txt_lines: plugin_hash['plugin_txt_lines'], existing_plugin_name: existing_plugin_hash['name'], force: force,
           username: plugin_hash['username'], version_history_files: plugin_hash['version_history_files'],
           store_plugin_id: plugin_hash['store_plugin_id'], store_version_id: plugin_hash['store_version_id'])
       else
-        # New Install
         puts "Loading new plugin: #{plugin_file_path}\n#{plugin_hash}"
         plugin_hash = OpenC3::PluginModel.install_phase2(plugin_hash, scope: scope)
         OpenC3::LocalMode.update_local_plugin(plugin_file_path, plugin_hash, scope: scope)
@@ -541,7 +528,6 @@ def load_plugin(plugin_file_path, scope:, plugin_hash_file: nil, force: false, v
       abort("Error installing plugin: #{scope}: #{plugin_file_path}\n#{e.formatted}")
     end
   else
-    # Outside Cluster
     require 'openc3/script'
     if plugin_hash_file
       plugin_hash = JSON.parse(File.read(plugin_hash_file), allow_nan: true, create_additions: true)
@@ -579,7 +565,6 @@ def unload_plugin(plugin_name, scope:)
       abort("Error uninstalling plugin: #{scope}: #{plugin_name}: #{e.formatted}")
     end
   else
-    # Outside Cluster
     require 'openc3/script'
     process_name = plugin_uninstall(plugin_name, scope: scope)
     print "Uninstalling..."
@@ -599,7 +584,6 @@ def cli_pkg_install(filename, scope:)
       wait_process_complete_internal(process_name, scope: scope)
     end
   else
-    # Outside Cluster
     require 'openc3/script'
     process_name = package_install(filename, scope: scope)
     print "Installing..."
@@ -619,7 +603,6 @@ def cli_pkg_uninstall(filename, scope:)
       wait_process_complete_internal(process_name, scope: scope)
     end
   else
-    # Outside Cluster
     require 'openc3/script'
     process_name = package_uninstall(filename, scope: scope)
     if File.extname(filename) == '.rb'
@@ -669,7 +652,6 @@ def run_migrations(folder)
     brand_new = false
   end
 
-  # Run each newly discovered migration unless brand_new
   if !folder
     folder = "/openc3/lib/openc3/migrations"
     entries = Dir.entries(folder).map { |entry| File.join(folder, entry) }
@@ -762,7 +744,6 @@ def cli_script_monitor(script_id, format: 'text')
       end
     end
   ensure
-    # Force flush output streams to ensure all data is written
     STDOUT.flush
     STDERR.flush
   end
@@ -1011,12 +992,10 @@ def cli_script(args=[])
   else
     abort 'openc3cli internal error: parsing arguments'
   end
-  # Ensure output is flushed before exit
   STDOUT.flush
   STDERR.flush
 
-  # Kill any non-daemon threads that might prevent exit
-  # This is necessary because WebSocket/TCP streams may create background threads
+  # WebSocket/TCP streams may leave background threads that prevent exit
   Thread.list.each do |thread|
     thread.kill unless thread == Thread.current || thread == Thread.main
   end
@@ -1059,9 +1038,8 @@ def migrate_password_hash
   exit 0
 end
 
-if not ARGV[0].nil? # argument(s) given
+if not ARGV[0].nil?
 
-  # Handle each task
   case ARGV[0].downcase
 
   when 'irb'
@@ -1088,7 +1066,6 @@ if not ARGV[0].nil? # argument(s) given
     cli_script(ARGV[1..-1])
 
   when 'rake'
-    # Check for --help first, before checking for Rakefile
     if ARGV[1] == '--help' || ARGV[1] == '-h'
       puts "Usage: cli rake [RAKE_OPTIONS] [TASKS...]"
       puts ""
@@ -1110,7 +1087,6 @@ if not ARGV[0].nil? # argument(s) given
       puts "Note: Must be run in a directory containing a Rakefile"
       exit 0
     end
-    # Now check for Rakefile existence
     unless File.exist?('Rakefile')
       abort("No Rakefile found! Only run 'rake' in the presence of a Rakefile which is typically at the root of your COSMOS project.")
     end
@@ -1153,7 +1129,6 @@ if not ARGV[0].nil? # argument(s) given
     validate_plugin(ARGV[1], scope: ARGV[2], variables_file: ARGV[3])
 
   when 'load'
-    # Check for help flag or missing arguments
     if ARGV[1].nil? || ARGV[1] == '--help' || ARGV[1] == '-h'
       puts "Usage:"
       puts "  cli load PLUGIN.gem"
@@ -1908,11 +1883,11 @@ if not ARGV[0].nil? # argument(s) given
       abort("ERROR: #{e.message}")
     end
 
-  else # Unknown task
+  else
     print_usage()
     abort("Unknown task: #{ARGV[0]}")
   end
 
-else # No arguments given
+else
   print_usage()
 end

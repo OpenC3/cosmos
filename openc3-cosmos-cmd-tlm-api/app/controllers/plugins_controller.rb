@@ -114,7 +114,6 @@ class PluginsController < ModelController
         end
       end
 
-      # Flag the plugins that ship with COSMOS so clients can hide them by default
       plugins.each do |plugin_name, plugin|
         plugin['default'] = OpenC3::DefaultPlugins.default?(plugin_name)
       end
@@ -352,7 +351,7 @@ class PluginsController < ModelController
       return unless gem_name
       gem_name = gem_name[0].split("__")[0]
       result = OpenC3::ProcessManager.instance.spawn(
-        ["ruby", "/openc3/bin/openc3cli", "load", gem_name, scope, plugin_hash_file_path, "force"], # force install
+        ["ruby", "/openc3/bin/openc3cli", "load", gem_name, scope, plugin_hash_file_path, "force"],
         "plugin_install", params[:id], Time.now + 1.hour, temp_dir: temp_dir, scope: scope
       )
       render json: result.name

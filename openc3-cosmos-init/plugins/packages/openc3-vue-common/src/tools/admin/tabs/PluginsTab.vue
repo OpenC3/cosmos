@@ -175,7 +175,6 @@
       :version-history="scriptVersionsEnabled"
       @submit="modifiedSubmit"
     />
-    <!-- <download-dialog v-model="showDownloadDialog" /> -->
     <simple-text-dialog
       v-model="showProcessOutput"
       title="Process Output"
@@ -214,7 +213,6 @@ export default {
   mixins: [TimeFilters],
   data() {
     return {
-      // Control state
       pluginName: null,
       variables: {},
       // Values for the plugin dialog to start with, from hardware discovery
@@ -255,7 +253,6 @@ export default {
     }
   },
   watch: {
-    // watcher to reset the file input when the dialog is closed
     showPluginDialog: function (newValue, oldValue) {
       if (newValue === false) {
         this.editingInstalled = false
@@ -643,7 +640,6 @@ export default {
           this.upload()
         }
       } else {
-        // Reset the input element
         this.$refs.fileInput.value = null
       }
     },
