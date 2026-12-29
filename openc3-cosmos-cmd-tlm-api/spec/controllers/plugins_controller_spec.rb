@@ -125,38 +125,50 @@ RSpec.describe PluginsController, type: :controller do
 
     # The edit dialog loads the plugin from here and sends its Store link back
     context "with a plugin installed from the Store" do
-      let(:plugin) { {"name" => "TEST_PLUGIN", "store_plugin_id" => 65, "store_version_id" => 90} }
+      let(:plugin) { { "name" => "TEST_PLUGIN", "store_plugin_id" => 65, "store_version_id" => 90 } }
 
       before(:each) do
         allow(OpenC3::PluginModel).to receive(:get).and_return(plugin)
-        allow(OpenC3::PluginModel).to receive(:all).and_return({"TEST_PLUGIN" => plugin})
+        allow(OpenC3::PluginModel).to receive(:all).and_return({ "TEST_PLUGIN" => plugin })
       end
 
       it "returns the Store link with the details of the installed version" do
-        store = [{"id" => 65, "current_version_id" => 91, "versions" => [{"id" => 90, "version" => "1.0.0"}, {"id" => 91, "version" => "2.0.0"}]}]
+        store = [{ "id" => 65, "current_version_id" => 91, "versions" => [{ "id" => 90, "version" => "1.0.0" }, { "id" => 91, "version" => "2.0.0" }] }]
         allow(OpenC3::PluginStoreModel).to receive(:all).and_return(store.to_json)
 
-        get :show, params: {id: "TEST_PLUGIN", scope: "DEFAULT"}
+        get :show, params: { id: "TEST_PLUGIN", scope: "DEFAULT" }
         expect(response).to have_http_status(:ok)
         expect(JSON.parse(response.body)).to include("store_plugin_id" => 65, "store_version_id" => 90, "version" => "1.0.0")
       end
 
       it "returns the plugin when the Store couldn't be reached" do
-        allow(OpenC3::PluginStoreModel).to receive(:all).and_return({"title" => "Plugin Store Error", "error" => true}.to_json)
+        allow(OpenC3::PluginStoreModel).to receive(:all).and_return({ "title" => "Plugin Store Error", "error" => true }.to_json)
 
-        get :show, params: {id: "TEST_PLUGIN", scope: "DEFAULT"}
+        get :show, params: { id: "TEST_PLUGIN", scope: "DEFAULT" }
         expect(response).to have_http_status(:ok)
-        expect(JSON.parse(response.body)).to eq(plugin)
+        expect(JSON.parse(response.body)).to eq("name" => "TEST_PLUGIN", "store_plugin_id" => 65, "store_version_id" => 90)
       end
 
       it "returns plugins that are no longer in the Store" do
         allow(OpenC3::PluginStoreModel).to receive(:all).and_return([].to_json)
 
-        get :show, params: {id: "TEST_PLUGIN", scope: "DEFAULT"}
+        get :show, params: { id: "TEST_PLUGIN", scope: "DEFAULT" }
         expect(response).to have_http_status(:ok)
-        expect(JSON.parse(response.body)).to eq(plugin)
+        expect(JSON.parse(response.body)).to eq("name" => "TEST_PLUGIN", "store_plugin_id" => 65, "store_version_id" => 90)
 
-        get :show, params: {id: "all", scope: "DEFAULT"}
+        get :show, params: { id: "all", scope: "DEFAULT" }
+        expect(response).to have_http_status(:ok)
+        expect(JSON.parse(response.body)["TEST_PLUGIN"]).to include("store_plugin_id" => 65, "store_version_id" => 90)
+      end
+
+      it "returns plugins when the Store data isn't JSON" do
+        allow(OpenC3::PluginStoreModel).to receive(:all).and_return("<html>Sign in</html>")
+
+        get :show, params: { id: "TEST_PLUGIN", scope: "DEFAULT" }
+        expect(response).to have_http_status(:ok)
+        expect(JSON.parse(response.body)).to eq("name" => "TEST_PLUGIN", "store_plugin_id" => 65, "store_version_id" => 90)
+
+        get :show, params: { id: "all", scope: "DEFAULT" }
         expect(response).to have_http_status(:ok)
         expect(JSON.parse(response.body)["TEST_PLUGIN"]).to include("store_plugin_id" => 65, "store_version_id" => 90)
       end

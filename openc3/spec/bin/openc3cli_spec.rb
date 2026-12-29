@@ -189,6 +189,7 @@ module OpenC3
                                            "-e", stub, "load", gem, "DEFAULT", "plugin_hash.json", "force", chdir: @dir)
           installed = output[/^INSTALLED (.*)$/, 1]
           raise "Nothing was installed:\n#{output}" unless installed
+
           return JSON.parse(installed), status
         end
 

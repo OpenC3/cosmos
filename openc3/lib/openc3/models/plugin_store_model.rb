@@ -43,6 +43,7 @@ module OpenC3
     def self.get_by_id(id)
       plugins = JSON.parse(all()) rescue []
       return nil unless plugins.is_a?(Array) # as opposed to a Hash, which indicates an error
+
       plugins.find { |plugin| plugin["id"] == Integer(id) }
     end
 

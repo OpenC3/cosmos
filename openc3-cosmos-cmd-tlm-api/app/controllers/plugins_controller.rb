@@ -100,7 +100,7 @@ class PluginsController < ModelController
       end
       OpenC3::PluginStoreModel.ensure_exists()
       store_plugins = OpenC3::PluginStoreModel.all()
-      store_plugins = JSON.parse(store_plugins)
+      store_plugins = JSON.parse(store_plugins) rescue []
       if store_plugins.is_a?(Array) # as opposed to a Hash, which indicates an error
         plugins.each do |plugin_name, plugin|
           if plugin['store_plugin_id']
