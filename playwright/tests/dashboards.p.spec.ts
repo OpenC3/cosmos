@@ -677,7 +677,7 @@ test('drops a value typed for another channel', async ({ page, utils }) => {
   await createDashboard(page, name)
   await setCode(page, [
     'DASHBOARD "Draft"',
-    '  ROLE BUS POWER_SUPPLY 0.1',
+    '  ROLE BUS POWER_SUPPLY 1',
     'PANEL POWER_SUPPLY 0 0 5 6 "Bus"',
     '  TARGET $BUS',
     'END',

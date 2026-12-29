@@ -22,7 +22,7 @@ export default function lightPanel(sdk) {
     description: 'Turn a light on and off, and set its brightness and color',
     icon: 'mdi-lightbulb-outline',
     component: LightPanel,
-    ontology: 'LIGHT 0.1',
+    ontology: 'LIGHT 1',
     defaults: { w: 4, h: 6 },
     minSize: { w: 2, h: 5 },
   }

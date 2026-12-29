@@ -22,7 +22,7 @@ export default function switchPanel(sdk) {
     description: 'Turn something on and off, with its reported state',
     icon: 'mdi-toggle-switch-outline',
     component: SwitchPanel,
-    ontology: 'SWITCH 0.1',
+    ontology: 'SWITCH 1',
     defaults: { w: 3, h: 4 },
     minSize: { w: 2, h: 3 },
     // One click, as people expect of a switch

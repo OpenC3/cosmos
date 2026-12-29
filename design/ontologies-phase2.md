@@ -233,8 +233,8 @@ that has the field.
   off wait for the reported state like in the Switch panel.
 - **Scenes.** Govee models number their scenes differently, so a setting chooses the model.
   The status doesn't say which scene runs, and `LIGHT` has no scenes.
-- `SWITCH`, `LIGHT` and `POWER_SUPPLY` move to 1.0 once a real device works with their
-  panel.
+- `SWITCH`, `LIGHT` and `POWER_SUPPLY` are at 1.0, now that a Keysight N6700B and a Govee
+  lamp work with their panels.
 - Name single-channel supplies `CH1` too, so adding a channel doesn't rename packets and
   split their history.
 

@@ -233,7 +233,7 @@ END
 - **Name**: starts with a letter, and only has letters, numbers and single underscores.
 - **Version**: the oldest version of the ontology that has what the dashboard uses. `1` accepts 1.0, 1.1 and later, but not 2.0. Before 1.0, the minor version must match: `0.1` doesn't accept 0.2.
 - **Target**: the target to use unless another one is chosen. Leave it out to [choose when viewing](#choosing-targets), which is best for dashboards that you share.
-- **Instance**: which one to use of a target that implements the ontology several times, such as `CH2` in `ROLE BUS POWER_SUPPLY 0.1 PS CH2`. In the URL, it's `?BUS=PS+CH2`.
+- **Instance**: which one to use of a target that implements the ontology several times, such as `CH2` in `ROLE BUS POWER_SUPPLY 1 PS CH2`. In the URL, it's `?BUS=PS+CH2`.
 
 Packets and items use the ontology's names, such as `STATE LEFT_X`. The target's own packets can't be used with a role, because another target wouldn't have them. A Limits panel with a role only lists the target's items which are mapped to the ontology, and with an instance, only the ones of that instance.
 

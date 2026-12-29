@@ -22,7 +22,7 @@ export default function powerSupplyPanel(sdk) {
     description: 'Output, measurements and settings of a power supply channel',
     icon: 'mdi-power-plug-outline',
     component: PowerSupplyPanel,
-    ontology: 'POWER_SUPPLY 0.1',
+    ontology: 'POWER_SUPPLY 1',
     defaults: { w: 5, h: 6 },
     minSize: { w: 2, h: 5 },
     options: [sdk.CONFIRM_OPTION],

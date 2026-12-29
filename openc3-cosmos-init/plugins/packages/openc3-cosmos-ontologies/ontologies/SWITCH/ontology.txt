@@ -1,4 +1,4 @@
-ONTOLOGY SWITCH 0.1 "Anything that turns on and off"
+ONTOLOGY SWITCH 1.0 "Anything that turns on and off"
 
 COMMAND SWITCH ON BIG_ENDIAN "Turn on"
 

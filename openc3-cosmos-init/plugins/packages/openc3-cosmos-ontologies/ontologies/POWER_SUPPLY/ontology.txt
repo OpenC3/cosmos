@@ -1,4 +1,4 @@
-ONTOLOGY POWER_SUPPLY 0.1 "One channel of a power supply"
+ONTOLOGY POWER_SUPPLY 1.0 "One channel of a power supply"
 
 COMMAND POWER_SUPPLY ON BIG_ENDIAN "Turn the output on"
 

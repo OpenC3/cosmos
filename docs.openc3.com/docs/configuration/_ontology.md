@@ -92,7 +92,7 @@ If the target sends the same information in different packets, such as one for U
 Map each command of the ontology to one of the target's own commands with `MAP_CMD`:
 
 ```cosmos
-IMPLEMENTS LIGHT 0.1
+IMPLEMENTS LIGHT 1
   MAP_CMD ON SET_POWER
     SET_PARAM VALUE ON
   MAP_CMD OFF SET_POWER
@@ -134,7 +134,7 @@ COSMOS checks the command against the ontology, and then builds and sends the ta
 A target can implement an ontology more than once, such as a power supply with several channels or a board with several switches. Name each instance with `AS`, and optionally give it a label for users:
 
 ```cosmos
-IMPLEMENTS POWER_SUPPLY 0.1 AS CH1 "Channel 1"
+IMPLEMENTS POWER_SUPPLY 1 AS CH1 "Channel 1"
   MAP_TLM STATUS MEASUREMENTS
     MAP_ITEM OUTPUT OUTPUT_1
     MAP_ITEM MEAS_VOLTAGE VOLTAGE_1
@@ -142,7 +142,7 @@ IMPLEMENTS POWER_SUPPLY 0.1 AS CH1 "Channel 1"
     MAP_PARAM VOLTAGE VOLTAGE
     SET_PARAM CHANNEL 1
 
-IMPLEMENTS POWER_SUPPLY 0.1 AS CH2 "Channel 2"
+IMPLEMENTS POWER_SUPPLY 1 AS CH2 "Channel 2"
   MAP_TLM STATUS MEASUREMENTS
     MAP_ITEM OUTPUT OUTPUT_2
     MAP_ITEM MEAS_VOLTAGE VOLTAGE_2
@@ -168,7 +168,7 @@ target.txt and plugin.txt are [ERB](/docs/configuration/format#erb) templates, s
 
 ```cosmos
 <% (1..num_channels.to_i).each do |channel| %>
-IMPLEMENTS POWER_SUPPLY 0.1 AS CH<%= channel %> "Channel <%= channel %>"
+IMPLEMENTS POWER_SUPPLY 1 AS CH<%= channel %> "Channel <%= channel %>"
   MAP_TLM STATUS MEASUREMENTS
     MAP_ITEM OUTPUT OUTPUT_<%= channel %>
     MAP_ITEM MEAS_VOLTAGE VOLTAGE_<%= channel %>

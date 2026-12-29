@@ -1,9 +1,9 @@
 DASHBOARD "<%= target_name %> Power and Switching"
   # Works with any target which implements these. Edit the dashboard to choose others.
-  ROLE BUS POWER_SUPPLY 0.1 <%= target_name %> CH1
-  ROLE PAYLOAD POWER_SUPPLY 0.1 <%= target_name %> CH2
-  ROLE LAMP LIGHT 0.1 <%= target_name %>
-  ROLE RELAY SWITCH 0.1 <%= target_name %>
+  ROLE BUS POWER_SUPPLY 1 <%= target_name %> CH1
+  ROLE PAYLOAD POWER_SUPPLY 1 <%= target_name %> CH2
+  ROLE LAMP LIGHT 1 <%= target_name %>
+  ROLE RELAY SWITCH 1 <%= target_name %>
   SETTING ICON mdi-power-plug-outline
   SETTING COLOR "#ffb302"
 

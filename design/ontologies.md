@@ -296,8 +296,8 @@ uses `BATTERY` as its example, so standard names need reserving early.
 
 ## Standard ontologies
 
-`GAMEPAD` and `BATTERY` are at version 1.0. The others are 0.1 drafts to refine
-alongside each panel, and can change until they reach 1.0.
+`GAMEPAD`, `BATTERY`, `LIGHT`, `SWITCH` and `POWER_SUPPLY` are at version 1.0. The
+others are 0.1 drafts to refine alongside each panel, and can change until they reach 1.0.
 
 | Ontology | Existing plugins whose definitions fit |
 | --- | --- |
