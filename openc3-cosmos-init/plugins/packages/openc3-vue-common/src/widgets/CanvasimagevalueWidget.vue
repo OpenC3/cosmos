@@ -16,7 +16,13 @@
 -->
 
 <template>
-  <g>
+  <g
+    :style="pointerStyle"
+    :tabindex="screenTarget && screenName ? 0 : undefined"
+    @click="clickHandler"
+    @keydown.enter="clickHandler"
+  >
+    <!-- Focus is on the group because v-show blurs an image when hiding it -->
     <image
       v-for="image in images"
       v-show="image.value == selectedValue"
@@ -26,10 +32,6 @@
       :y="image.y"
       :width="image.width"
       :height="image.height"
-      :style="pointerStyle"
-      :tabindex="screenTarget && screenName ? 0 : undefined"
-      @click="clickHandler"
-      @keydown.enter="clickHandler"
     />
     <image
       v-if="defaultImage"
@@ -39,10 +41,6 @@
       :y="defaultImage.y"
       :width="defaultImage.width"
       :height="defaultImage.height"
-      :style="pointerStyle"
-      :tabindex="screenTarget && screenName ? 0 : undefined"
-      @click="clickHandler"
-      @keydown.enter="clickHandler"
     />
   </g>
 </template>
