@@ -12,6 +12,7 @@
 # if purchased from OpenC3, Inc.
 
 require 'openc3/script/extract'
+require 'openc3/utilities/ontology_roles'
 
 module OpenC3
   module Script
@@ -34,6 +35,7 @@ module OpenC3
           break
         end
       end
+      OntologyRoles.add_names(packets, scope: scope) if packets
       return id, packets
     end
 
@@ -41,39 +43,43 @@ module OpenC3
     # these methods modify the telemetry so the user should be notified in the Script Runner log messages
 
     def inject_tlm(target_name, packet_name, item_hash = nil, type: :CONVERTED, stored: false, received_time: nil, scope: $openc3_scope, token: $openc3_token)
+      (target_name, packet_name), comment = OntologyRoles.resolve_call(:inject_tlm, [target_name, packet_name], scope: scope)
       message = "inject_tlm(\"#{target_name}\", \"#{packet_name}\", #{item_hash}, type: #{type}, stored: #{stored}"
       kwargs = { type: type, stored: stored, scope: scope, token: token }
       unless received_time.nil?
         message << ", received_time: #{received_time}"
         kwargs[:received_time] = received_time
       end
-      puts "#{message})"
+      puts "#{message})#{comment}"
       $api_server.method_missing(:inject_tlm, target_name, packet_name, item_hash, **kwargs)
     end
 
     def set_tlm(*args, type: :ALL, scope: $openc3_scope, token: $openc3_token)
+      args, comment = OntologyRoles.resolve_call(:set_tlm, args, scope: scope)
       if args.length == 1
-        puts "set_tlm(\"#{args.join('')}\", type: #{type})"
+        puts "set_tlm(\"#{args.join('')}\", type: #{type})#{comment}"
       else
-        puts "set_tlm(\"#{args.join('", "')}\", type: #{type})"
+        puts "set_tlm(\"#{args.join('", "')}\", type: #{type})#{comment}"
       end
       $api_server.method_missing(:set_tlm, *args, type: type, scope: scope, token: token)
     end
 
     def override_tlm(*args, type: :ALL, scope: $openc3_scope, token: $openc3_token)
+      args, comment = OntologyRoles.resolve_call(:override_tlm, args, scope: scope)
       if args.length == 1
-        puts "override_tlm(\"#{args.join('')}\", type: #{type})"
+        puts "override_tlm(\"#{args.join('')}\", type: #{type})#{comment}"
       else
-        puts "override_tlm(\"#{args.join('", "')}\", type: #{type})"
+        puts "override_tlm(\"#{args.join('", "')}\", type: #{type})#{comment}"
       end
       $api_server.method_missing(:override_tlm, *args, type: type, scope: scope, token: token)
     end
 
     def normalize_tlm(*args, type: :ALL, scope: $openc3_scope, token: $openc3_token)
+      args, comment = OntologyRoles.resolve_call(:normalize_tlm, args, scope: scope)
       if args.length == 1
-        puts "normalize_tlm(\"#{args.join('')}\", type: #{type})"
+        puts "normalize_tlm(\"#{args.join('')}\", type: #{type})#{comment}"
       else
-        puts "normalize_tlm(\"#{args.join('", "')}\", type: #{type})"
+        puts "normalize_tlm(\"#{args.join('", "')}\", type: #{type})#{comment}"
       end
       $api_server.method_missing(:normalize_tlm, *args, type: type, scope: scope, token: token)
     end

@@ -241,21 +241,29 @@ that has the field.
 ### PR 11: script roles
 
 ```python
-ontology_role("SWITCH")                               # $SWITCH
-ontology_role("POWER_SUPPLY", name="BUS", target="PS", instance="CH2")  # $BUS
+ontology_role("SWITCH", 1)                                                # $SWITCH
+ontology_role("POWER_SUPPLY", 1, name="BUS", target="PS", instance="CH2")  # $BUS
 cmd("$SWITCH OFF")
 wait_check("$BUS STATUS MEAS_VOLTAGE < 0.5", 10)
 ```
 
 - Names are resolved in `ServerProxy` and `ApiServerProxy`, which every script call goes
-  through. Calls without a `$` name aren't touched.
-- The target comes from the call, then an environment variable such as `ROLE_BUS=PS CH2`
-  (Script Runner can set those when starting a script, and reserves `OPENC3_` names), then
-  the only conforming target, and otherwise the user is asked. A script without a user,
-  such as one started by a timeline, fails instead.
-- Output shows the role and the real name.
-- A method that doesn't support roles raises an error rather than sending `$SWITCH` to
-  the server.
+  through. Calls without a `$` name aren't touched. `utilities/ontology_roles` has the
+  rules, and a list of what each API method takes. A test fails if a new method which
+  takes a target isn't in it.
+- The target comes from the call, then an environment variable such as `ROLE_BUS=PS CH2`,
+  then the target the script already uses for the role, and otherwise the user is asked,
+  even if only one target conforms. A named target which can't fill the role is an error.
+- Script Runner tells the script whether a person started it, in
+  `OPENC3_SCRIPT_INTERACTIVE`. Enterprise already says when a timeline or reaction does.
+  Those scripts fail instead of waiting for an answer.
+- It returns the target's entry from `get_ontology_instances`, so a script can check for
+  optional commands and items.
+- Output shows the real names and the role: `cmd("PS SWITCH_CH2_OFF")  # $SWITCH`, and
+  `CHECK: PS POWER_SUPPLY_CH2_STATUS MEAS_VOLTAGE ($BUS) < 0.5 success`.
+- Limits methods, the streaming API, screens, timelines, triggers and reactions raise an
+  error when given a role. Limits belong to the target's own items, and the server uses the
+  others when the script and its roles are gone.
 
 ### PR 12: generated target dashboards
 

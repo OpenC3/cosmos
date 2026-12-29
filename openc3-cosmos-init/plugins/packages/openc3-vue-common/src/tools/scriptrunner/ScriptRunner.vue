@@ -2807,7 +2807,7 @@ export default {
           }
           if (skipped.length) {
             alertText +=
-              '<strong>Mnemonics with string interpolation were not checked.</strong>'
+              '<strong>Mnemonics with string interpolation or roles were not checked.</strong>'
           }
           if (alertText === '') {
             alertText = '<strong>Everything looks good!</strong>'

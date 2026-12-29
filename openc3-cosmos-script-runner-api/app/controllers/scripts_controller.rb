@@ -266,7 +266,9 @@ class ScriptsController < ApplicationController
       end
     end
     python_venv = params[:pythonVenv]
-    running_script_id = Script.run(scope, name, suite_runner, disconnect, environment, user_full_name(), username(), line_no, end_line_no, python_venv)
+    # COSMOS Enterprise timelines and reactions say which of them runs the script
+    interactive = (params[:timeline].blank? and params[:reaction].blank?)
+    running_script_id = Script.run(scope, name, suite_runner, disconnect, environment, user_full_name(), username(), line_no, end_line_no, python_venv, interactive: interactive)
     if running_script_id
       OpenC3::Logger.info("Script started: #{name}", scope: scope, user: username())
       render plain: running_script_id.to_s

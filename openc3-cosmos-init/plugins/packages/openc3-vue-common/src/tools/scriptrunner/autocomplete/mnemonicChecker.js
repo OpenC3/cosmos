@@ -161,6 +161,12 @@ export default class MnemonicChecker {
           }
         }
 
+        // A role such as $BUS has no target until the script runs
+        if (mnemonic.target.startsWith('$')) {
+          result.linesToSkip.push(index + 1)
+          return result
+        }
+
         result.linesToCheck.push({
           line,
           mnemonic,

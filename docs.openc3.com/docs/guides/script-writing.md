@@ -709,6 +709,41 @@ end
 
 This can also be useful when looping through a numbered set of telemetry points but be considerate of the downsides of looping as discussed in the [Looping vs Unrolled Loops](#looping-vs-unrolled-loops) section.
 
+### Writing Scripts for Any Device
+
+A script which names its targets only works with those. If the targets implement an [ontology](/docs/configuration/ontology), a script can ask for "a power supply" or "a light" instead with [ontology_role](/docs/guides/scripting-api#ontology_role), and use the ontology's commands and telemetry:
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python">
+
+```python
+ontology_role("POWER_SUPPLY", 1, name="BUS")
+ontology_role("LIGHT", 1)
+
+cmd("$BUS OFF")
+cmd("$LIGHT OFF")
+wait_check("$BUS STATUS MEAS_VOLTAGE < 0.5", 10)
+```
+
+</TabItem>
+<TabItem value="ruby" label="Ruby">
+
+```ruby
+ontology_role("POWER_SUPPLY", 1, name: "BUS")
+ontology_role("LIGHT", 1)
+
+cmd("$BUS OFF")
+cmd("$LIGHT OFF")
+wait_check("$BUS STATUS MEAS_VOLTAGE < 0.5", 10)
+```
+
+</TabItem>
+</Tabs>
+
+Script Runner asks which targets to use. To choose them when starting the script instead, set environment variables such as `ROLE_BUS` to `PS CH2`. Scripts started by a timeline or reaction need them, because there's nobody to ask.
+
+In a [suite](/docs/tools/script-runner#running-script-suites), declare the roles in a setup method rather than at the top of the file, which also runs when Script Runner opens it.
+
 ### Using Custom wait_check_expression
 
 The COSMOS wait_check_expression (and check_expression) allow you to perform more complicated checks and still stop the script with a CHECK error message if something goes wrong. For example, you can check variables against each other or check a telemetry point against a range. The exact string of text passed to wait_check_expression is repeatedly evaluated until it passes, or a timeout occurs. It is important to not use string interpolation within the actual expression or the values inside of the string interpolation syntax will only be evaluated once when it is converted into a string.

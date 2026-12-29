@@ -21,6 +21,7 @@ from typing import Any
 import openc3.script
 from openc3.api.api_types import ValueType
 from openc3.environment import OPENC3_SCOPE
+from openc3.utilities import ontology_roles
 from openc3.utilities.extract import (
     compare_values,
     extract_comparison,
@@ -926,7 +927,7 @@ def openc3_script_sleep(sleep_time: float | None = None) -> bool | None:
 
 def _upcase(target_name: str, packet_name: str, item_name: str):
     """Create a string with the parameters upcased."""
-    return f"{target_name.upper()} {packet_name.upper()} {item_name.upper()}"
+    return ontology_roles.describe(target_name, packet_name, item_name)
 
 
 def _check(*args: Any, type: ValueType = "CONVERTED", scope: str = OPENC3_SCOPE):
@@ -1033,10 +1034,10 @@ def _wait_packet(
     if success:
         if not quiet:
             print(
-                f"{type}: {target_name.upper()} {packet_name.upper()} received {value - initial_count} times after waiting {time_diff:.3f} seconds"
+                f"{type}: {ontology_roles.describe(target_name, packet_name)} received {value - initial_count} times after waiting {time_diff:.3f} seconds"
             )
     else:
-        message = f"{type}: {target_name.upper()} {packet_name.upper()} expected to be received {num_packets} times but only received {value - initial_count} times after waiting {time_diff:.3f} seconds"
+        message = f"{type}: {ontology_roles.describe(target_name, packet_name)} expected to be received {num_packets} times but only received {value - initial_count} times after waiting {time_diff:.3f} seconds"
         if check:
             if openc3.script.DISCONNECT:
                 print(f"ERROR: {message}")

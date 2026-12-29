@@ -13,6 +13,7 @@
 
 require 'openc3/streams/web_socket_client_stream'
 require 'openc3/utilities/authentication'
+require 'openc3/utilities/ontology_roles'
 require 'openc3/io/json_rpc'
 
 module OpenC3
@@ -543,6 +544,7 @@ module OpenC3
     # Build and write a StreamingChannel action. extra carries action specific
     # keys (the times for 'add') and is merged first to preserve wire ordering.
     def stream_action(action, items:, packets:, scope:, extra: {})
+      OntologyRoles.check_stream([*items, *packets].flatten)
       data_hash = {}
       data_hash['action'] = action
       data_hash.merge!(extra)

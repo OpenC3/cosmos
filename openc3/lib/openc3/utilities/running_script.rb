@@ -537,7 +537,7 @@ class RunningScript
     self.class.message_log
   end
 
-  def self.spawn(scope, name, suite_runner = nil, disconnect = false, environment = nil, user_full_name = nil, username = nil, line_no = nil, end_line_no = nil, python_venv = nil)
+  def self.spawn(scope, name, suite_runner = nil, disconnect = false, environment = nil, user_full_name = nil, username = nil, line_no = nil, end_line_no = nil, python_venv = nil, interactive: true)
     extension = File.extname(name).to_s.downcase
     script_engine = nil
     if extension == '.py'
@@ -689,6 +689,7 @@ class RunningScript
       end
       process.environment['RUBYOPT'] = nil # Removes loading bundler setup
       process.environment['OPENC3_SCOPE'] = scope
+      process.environment[OpenC3::OntologyRoles::INTERACTIVE_VARIABLE] = interactive.to_s
       process.environment['RAILS_ROOT'] = RAILS_ROOT
 
       process.detach = true

@@ -4217,7 +4217,7 @@ id = subscribe_packets([['INST', 'HEALTH_STATUS'], ['INST', 'ADCS']])
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since 5.0.0</span></span>
 
-Streams packet data from a previous subscription. Returns an updated id and an array of packet hashes/dictionaries. The updated id should be passed to the next call to `get_packets` to continue streaming.
+Streams packet data from a previous subscription. Returns an updated id and an array of packet hashes/dictionaries. The updated id should be passed to the next call to `get_packets` to continue streaming. Packets which were subscribed to with a [role](#ontology_role) also have a `role_name` and a `role_packet_name`.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -6292,7 +6292,7 @@ end
 
 ## Ontologies
 
-An [ontology](/docs/configuration/ontology) is a standard set of commands and telemetry which targets can implement. These methods return the definitions of the installed ontologies.
+An [ontology](/docs/configuration/ontology) is a standard set of commands and telemetry which targets can implement. These methods return the definitions of the installed ontologies and the targets which implement them, and let a script work with any of those targets.
 
 ### get_ontologies
 
@@ -6501,6 +6501,98 @@ end
 
 </TabItem>
 </Tabs>
+
+### ontology_role
+
+<span class="since-heading"><span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since _Coming Soon_</span></span>
+
+Declares a role: a name which stands for a target that [implements](/docs/configuration/ontology#implementing-an-ontology) an ontology. After `ontology_role("SWITCH")`, the script can use `$SWITCH` like a target which has the packets of the `SWITCH` ontology, so it works with every switch.
+
+The first of these which names a target decides which one it is:
+
+1. The `target` given in the call.
+2. The environment variable `ROLE_` followed by the role's name, such as `ROLE_BUS` with the value `PS CH2`. Set it in the [Script Environment Variables](/docs/tools/script-runner#script-environment-variables) or in the environment of a timeline activity or reaction.
+3. The target the script already uses for this role, so procedures can declare the roles they need without the user being asked again.
+4. The user, who is asked to choose one, even if only one target implements the ontology. A script started by a timeline or reaction has no user, so it stops with an error instead.
+
+A target which is named but doesn't implement the ontology is an error. The script never uses another one instead.
+
+Roles belong to the running script. The procedures it calls with `start` or `load_utility` share them, and they're gone when it ends. Other scripts, and the next run of the same script, declare their own.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Syntax">
+
+```python
+ontology_role("<Ontology Name>", "<Version (optional)>", name="<Role Name>", target="<Target Name>", instance="<Instance>")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Syntax">
+
+```ruby
+ontology_role("<Ontology Name>", "<Version (optional)>", name: "<Role Name>", target: "<Target Name>", instance: "<Instance>")
+```
+
+</TabItem>
+</Tabs>
+
+| Parameter     | Description                                                                                                                                                          |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ontology Name | Name of the ontology                                                                                                                                                 |
+| Version       | Version the target must be compatible with, e.g. 1 or 1.2. Optional, defaults to any version.                                                                        |
+| name          | Name of the role, without the `$`. Optional, defaults to the name of the ontology. Name the roles if a script uses the same ontology twice.                          |
+| target        | Name of the target to use. Optional.                                                                                                                                 |
+| instance      | Which one to use of a target that implements the ontology [several times](/docs/configuration/ontology#several-instances), such as a power supply's `CH2`. Optional. |
+
+Returns what the target implements, its entry from [get_ontology_instances](#get_ontology_instances). Use it to find out whether the target supports an optional command or item.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Example">
+
+```python
+ontology_role("SWITCH", 1) # Asks which switch to use
+supply = ontology_role("POWER_SUPPLY", 1, name="BUS", target="PS", instance="CH2")
+
+cmd("$SWITCH OFF")
+wait_check("$BUS STATUS MEAS_VOLTAGE < 0.5", 10)
+cmd("$SWITCH ON")
+# cmd("RELAY SWITCH_ON")  # $SWITCH
+
+if "MODE" in supply["telemetry"]["STATUS"]["items"]:
+    print(tlm("$BUS", "STATUS", "MODE"))
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Example">
+
+```ruby
+ontology_role("SWITCH", 1) # Asks which switch to use
+supply = ontology_role("POWER_SUPPLY", 1, name: "BUS", target: "PS", instance: "CH2")
+
+cmd("$SWITCH OFF")
+wait_check("$BUS STATUS MEAS_VOLTAGE < 0.5", 10)
+cmd("$SWITCH ON")
+# cmd("RELAY SWITCH_ON") # $SWITCH
+
+if supply['telemetry']['STATUS']['items'].key?('MODE')
+  puts tlm("$BUS", "STATUS", "MODE")
+end
+```
+
+</TabItem>
+</Tabs>
+
+Roles work in every form a method accepts, such as `get_tlm_values(["$BUS__STATUS__MEAS_VOLTAGE__CONVERTED"])`. Methods which take a target without a packet, such as `get_target("$BUS")`, use the target itself. Only the ontology's own packets can be used, because another target wouldn't have the rest.
+
+The script gets real names back from the server, and prints both. Packets from [get_packets](#get_packets) which were subscribed to with a role also have a `role_name`, such as `$BUS`, and a `role_packet_name`, such as `STATUS`.
+
+These raise an error if they're given a role. Use the names of the target instead:
+
+- Limits methods, because limits belong to the target's own items.
+- Timelines, triggers, reactions and screens, because only the script knows about its roles.
+- The streaming API.
 
 ## Interfaces
 

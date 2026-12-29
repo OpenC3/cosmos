@@ -283,7 +283,7 @@ RSpec.describe Script, type: :model do
     it "spawns a running script" do
       allow(Script).to receive(:body).with("DEFAULT", "script.rb").and_return("puts 'Hello'")
       expect(RunningScript).to receive(:spawn).with(
-        "DEFAULT", "script.rb", nil, false, nil, "User Name", "username", nil, nil, nil
+        "DEFAULT", "script.rb", nil, false, nil, "User Name", "username", nil, nil, nil, interactive: true
       ).and_return(12345)
 
       expect(Script.run("DEFAULT", "script.rb", nil, false, nil, "User Name", "username")).to be 12345
@@ -299,10 +299,17 @@ RSpec.describe Script, type: :model do
     it "passes python_venv through to RunningScript.spawn" do
       allow(Script).to receive(:body).with("DEFAULT", "script.py").and_return("print('hello')")
       expect(RunningScript).to receive(:spawn).with(
-        "DEFAULT", "script.py", nil, false, nil, "User Name", "username", nil, nil, "/gems/plugin_venvs/demo/.venv"
+        "DEFAULT", "script.py", nil, false, nil, "User Name", "username", nil, nil, "/gems/plugin_venvs/demo/.venv", interactive: true
       )
 
       Script.run("DEFAULT", "script.py", nil, false, nil, "User Name", "username", nil, nil, "/gems/plugin_venvs/demo/.venv")
+    end
+
+    it "passes interactive through to RunningScript.spawn" do
+      allow(Script).to receive(:body).with("DEFAULT", "script.py").and_return("print('hello')")
+      expect(RunningScript).to receive(:spawn).with(any_args, interactive: false)
+
+      Script.run("DEFAULT", "script.py", interactive: false)
     end
   end
 

@@ -17,6 +17,7 @@ import openc3.script
 from openc3.environment import OPENC3_SCOPE
 from openc3.packets.packet import Packet
 from openc3.top_level import CriticalCmdError, HazardousError
+from openc3.utilities import ontology_roles
 from openc3.utilities.extract import *
 
 
@@ -262,7 +263,7 @@ def _cmd_string(
 
 # Log any warnings about disabling checks and log the command itself
 # NOTE: This is a helper method and should not be called directly
-def _log_cmd(cmd: dict[str, Any], raw: bool, no_range: bool, no_hazardous: bool):
+def _log_cmd(cmd: dict[str, Any], raw: bool, no_range: bool, no_hazardous: bool, comment: str = ""):
     if no_range:
         print(f"WARN: Command {cmd['target_name']} {cmd['cmd_name']} being sent ignoring range checks")
     if no_hazardous:
@@ -275,10 +276,11 @@ def _log_cmd(cmd: dict[str, Any], raw: bool, no_range: bool, no_hazardous: bool)
             raw,
             cmd["obfuscated_items"],
         )
+        + comment
     )
 
 
-def _cmd_disconnect(cmd: str, raw: bool, no_range: bool, no_hazardous: bool, *args: Any, scope: str):
+def _cmd_disconnect(cmd: str, raw: bool, no_range: bool, no_hazardous: bool, *args: Any, scope: str, comment: str = ""):
     match len(args):
         case 1:
             target_name, cmd_name, cmd_params = extract_fields_from_cmd_text(args[0])
@@ -310,7 +312,7 @@ def _cmd_disconnect(cmd: str, raw: bool, no_range: bool, no_hazardous: bool, *ar
                 raise RuntimeError(
                     f"Item '{target_name} {cmd_name} {param_name}' does not exist (command parameter validation)"
                 )
-    _log_cmd(command, raw, no_range, no_hazardous)
+    _log_cmd(command, raw, no_range, no_hazardous, comment)
 
 
 # Send the command and log the results
@@ -327,6 +329,7 @@ def _cmd(
     extra: dict[str, Any] | None = None,
     scope: str = OPENC3_SCOPE,
 ):
+    args, comment = ontology_roles.resolve_call(cmd, args, scope)
     raw = "raw" in cmd
     no_range = "no_range" in cmd or "no_checks" in cmd
     no_hazardous = "no_hazardous" in cmd or "no_checks" in cmd
@@ -334,7 +337,7 @@ def _cmd(
     extra_kwargs = {} if extra is None else {"extra": extra}
 
     if openc3.script.DISCONNECT:
-        _cmd_disconnect(cmd, raw, no_range, no_hazardous, *args, scope=scope)
+        _cmd_disconnect(cmd, raw, no_range, no_hazardous, *args, scope=scope, comment=comment)
     else:
         try:
             try:
@@ -348,7 +351,7 @@ def _cmd(
                     scope=scope,
                 )
                 if log_message is None or log_message:
-                    _log_cmd(command, raw, no_range, no_hazardous)
+                    _log_cmd(command, raw, no_range, no_hazardous, comment)
             except HazardousError as error:
                 # Need to reimport here to pick up changes from running_script
                 from openc3.script import prompt_for_hazardous
@@ -370,7 +373,7 @@ def _cmd(
                     scope=scope,
                 )
                 if log_message is None or log_message:
-                    _log_cmd(command, raw, no_range, no_hazardous)
+                    _log_cmd(command, raw, no_range, no_hazardous, comment)
         except CriticalCmdError as error:
             # Need to reimport here to pick up changes from running_script
             from openc3.script import prompt_for_critical_cmd
@@ -386,4 +389,4 @@ def _cmd(
                 scope=scope,
             )
             if log_message is None or log_message:
-                _log_cmd(error.command, raw, no_range, no_hazardous)
+                _log_cmd(error.command, raw, no_range, no_hazardous, comment)

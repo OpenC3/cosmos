@@ -20,6 +20,7 @@ import openc3.script
 from openc3.environment import *
 from openc3.io.json_api_object import JsonApiObject
 from openc3.io.json_drb_object import JsonDRbObject
+from openc3.utilities import ontology_roles
 from openc3.utilities.authentication import OpenC3Authentication, authentication_from_environment
 
 
@@ -79,7 +80,8 @@ class ApiServerProxy:
         """Return a function that calls the named method on the API server.
 
         The returned function adds ``scope=OPENC3_SCOPE`` when no scope is
-        given. ``shutdown`` and ``request`` go straight to the JsonDRbObject.
+        given, and replaces roles such as $SWITCH with real names.
+        ``shutdown`` and ``request`` go straight to the JsonDRbObject.
         Other methods pop a ``disconnect`` keyword: in disconnect mode a truthy
         ``disconnect`` value is returned instead of calling the server, read-only
         methods (``*_get``, ``get_*``, ``*_list``, ``list_*``, ``tlm*``,
@@ -101,8 +103,10 @@ class ApiServerProxy:
                 case "shutdown":
                     return self.json_drb.shutdown()
                 case "request":
+                    ontology_roles.check_request(args[1] if len(args) > 1 else None, kwargs.get("data"))
                     return self.json_drb.request(*args, **kwargs)
 
+            args = ontology_roles.resolve(func, args, scope=kwargs["scope"])
             disconnect = kwargs.pop("disconnect", None)
             if openc3.script.DISCONNECT:
                 if disconnect:
