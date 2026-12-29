@@ -77,6 +77,8 @@ function start(event) {
 }
 // Up and right turn it up
 function turn(event) {
+  // In case the release was missed, such as while it was disabled
+  if (!event.buttons) drag.value = null
   if (!drag.value || props.disabled) return
   const { x, y, value } = drag.value
   const pixels = event.clientX - x + (y - event.clientY)
