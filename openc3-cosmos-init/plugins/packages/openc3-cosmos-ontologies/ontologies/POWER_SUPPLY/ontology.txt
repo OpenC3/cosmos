@@ -34,3 +34,9 @@ TELEMETRY POWER_SUPPLY STATUS BIG_ENDIAN "Channel status"
     UNITS Watts W
     FORMAT_STRING "%0.3f"
     OPTIONAL
+  APPEND_ITEM MODE 8 UINT "What holds the output at its present level"
+    STATE CV 0
+    STATE CC 1
+    STATE OTHER 2
+    SEMANTIC "CV (constant voltage) is the voltage setting and CC (constant current) is the current limit. OTHER when the output is off, unregulated, or at a power limit."
+    OPTIONAL

@@ -131,6 +131,10 @@ TELEMETRY <%= target_name %> PSU BIG_ENDIAN "Power supply of the <%= target_name
     UNITS Milliamps mA
   APPEND_ITEM POUT_<%= channel %> 32 UINT "Measured power of channel <%= channel %>"
     UNITS Milliwatts mW
+  APPEND_ITEM REG_<%= channel %> 8 UINT "What regulates the output of channel <%= channel %>"
+    STATE VOLTAGE 0
+    STATE CURRENT 1
+    STATE NOTHING 2
 <% end %>
 
 TELEMETRY <%= target_name %> LAMP BIG_ENDIAN "Lamp of the <%= target_name %> target"

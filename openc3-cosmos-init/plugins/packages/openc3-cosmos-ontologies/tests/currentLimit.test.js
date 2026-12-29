@@ -39,6 +39,15 @@ test('is not limited while it holds the voltage', () => {
   assert.equal(limited({ current: 0.5 }), false)
 })
 
+test('believes what the supply reports over the numbers', () => {
+  assert.equal(limited({ mode: 'CC', voltage: 12, current: 0.5 }), true)
+  assert.equal(limited({ mode: 'CV' }), false)
+  assert.equal(limited({ mode: 'OTHER' }), false)
+  // Not received yet
+  assert.equal(limited({ mode: null }), false)
+  assert.equal(limited({ mode: 'CC', on: false }), false)
+})
+
 test('is not limited when it is off or something is not known', () => {
   assert.equal(limited({ on: false }), false)
   for (const name of ['setVoltage', 'setCurrent', 'voltage', 'current']) {

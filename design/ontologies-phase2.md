@@ -217,6 +217,13 @@ that has the field.
     doesn't say whether it's rejected or becomes the module's minimum.
   - With four equal modules, different limits per channel need a test with settings lower
     than the module's, such as `20,5,5,5`.
+  - The maximum of its `POWER` command (50 W before) is the highest voltage times the
+    highest current.
+- **Constant current.** `POWER_SUPPLY` gets an optional `MODE` item (`CV`, `CC` or `OTHER`),
+  because the panel's own estimate can be wrong when a supply measures imprecisely. The
+  N6700 series reports it with `STAT:OPER:COND?` (bit 0 is CV and bit 1 is CC). Other models
+  use other registers, so the supply plugin only asks if a setting says so.
+- Each supply channel also implements `SWITCH`, for scripts which only need on and off.
 - `SWITCH`, `LIGHT` and `POWER_SUPPLY` move to 1.0 once a real device works with their
   panel.
 - Name single-channel supplies `CH1` too, so adding a channel doesn't rename packets and

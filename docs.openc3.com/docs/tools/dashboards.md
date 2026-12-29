@@ -266,6 +266,8 @@ They are under **Ontologies** in the panel type picker, together with a panel fo
 
 `POWER_SUPPLY` and `LIGHT` only accept what the target says it can do: a voltage above the channel's maximum can't be sent, and the slider for white covers the color temperatures of that light. Panels made from a definition check their inputs the same way.
 
+`POWER_SUPPLY` shows `CC` (constant current) when the current limit holds the voltage below its setting. It uses the `MODE` the target reports, or else works it out from the settings and measurements.
+
 These panels take a target instead of items. In the panel dialog, **Target** is one of:
 
 - A target that implements the ontology, or one instance of it, such as `PS CH2`.

@@ -380,7 +380,7 @@ One instance per channel.
 | | |
 | --- | --- |
 | Commands | `ON`, `OFF`, `SET_VOLTAGE`, `SET_CURRENT` |
-| Telemetry | `STATUS`: `OUTPUT`, `SET_VOLTAGE`, `SET_CURRENT`, `MEAS_VOLTAGE`, `MEAS_CURRENT`, optional `MEAS_POWER` |
+| Telemetry | `STATUS`: `OUTPUT`, `SET_VOLTAGE`, `SET_CURRENT`, `MEAS_VOLTAGE`, `MEAS_CURRENT`, optional `MEAS_POWER` and `MODE` (CV, CC or OTHER) |
 
 A channel can also implement `SWITCH`, so a power-cycle script written for
 `SWITCH` works on it. The plugin declares both; ontologies don't inherit from each

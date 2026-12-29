@@ -650,6 +650,9 @@ module OpenC3
             packet.write("VOUT_#{number}", (voltage * 1000).round)
             packet.write("IOUT_#{number}", (current * 1000).round)
             packet.write("POUT_#{number}", (voltage * current * 1000).round)
+            limited = channel[:voltage] / channel[:load] > channel[:current]
+            regulation = limited ? 'CURRENT' : 'VOLTAGE'
+            packet.write("REG_#{number}", channel[:on] ? regulation : 'NOTHING')
           end
 
         when 'LAMP'
