@@ -59,6 +59,7 @@ import {
   toSeconds,
 } from './format'
 import { stateToLevel, worstLevel } from '../status'
+import ColorPicker from '../components/ColorPicker.vue'
 import CommandButton from '../components/CommandButton.vue'
 import CommandStatus from '../components/CommandStatus.vue'
 import LimitsBar from '../components/LimitsBar.vue'
@@ -107,6 +108,7 @@ export const PANEL_SDK = Object.freeze({
   seriesColor,
   // Building blocks that match the built-in panels
   components: {
+    ColorPicker,
     CommandButton,
     CommandStatus,
     LimitsBar,

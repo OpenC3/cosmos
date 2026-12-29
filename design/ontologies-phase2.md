@@ -228,6 +228,11 @@ that has the field.
   `TOGGLE`, so trying again after a late report doesn't undo it. The toggle and the buttons
   are off until the new state is reported, for up to 5 seconds. One click is the default
   there, and holding is an option. `POWER_SUPPLY` still holds by default.
+- **Light panel.** The first design was plain. Now a lamp glows in the reported color and
+  brightness, the sliders show what they change, common colors take one click, and on and
+  off wait for the reported state like in the Switch panel.
+- **Scenes.** Govee models number their scenes differently, so a setting chooses the model.
+  The status doesn't say which scene runs, and `LIGHT` has no scenes.
 - `SWITCH`, `LIGHT` and `POWER_SUPPLY` move to 1.0 once a real device works with their
   panel.
 - Name single-channel supplies `CH1` too, so adding a channel doesn't rename packets and

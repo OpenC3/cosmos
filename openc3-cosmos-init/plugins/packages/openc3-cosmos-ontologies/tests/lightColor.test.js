@@ -14,11 +14,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  COLORS,
   START_COLOR,
   fromHex,
   kelvinToRgb,
   reportedColor,
   toHex,
+  whiteColors,
   whiteRange,
 } from '../src/lightColor.js'
 
@@ -63,4 +65,20 @@ test('offers the whites the light has', () => {
   // Unusual, but it's what the light has
   const cold = { min: 7000, max: 65535 }
   assert.deepEqual(whiteRange(cold), cold)
+})
+
+test('shows the whites from one end of the slider to the other', () => {
+  const colors = whiteColors({ min: 2200, max: 6500 })
+  assert.equal(colors.length, 6)
+  assert.equal(colors[0], toHex(kelvinToRgb(2200)))
+  assert.equal(colors[5], toHex(kelvinToRgb(6500)))
+  assert.equal(new Set(colors).size, 6)
+})
+
+// As the reported color is compared with them
+test('offers colors in the form lights report', () => {
+  for (const { hex } of COLORS) {
+    const { RED, GREEN, BLUE } = fromHex(hex)
+    assert.equal(toHex([RED, GREEN, BLUE]), hex)
+  }
 })

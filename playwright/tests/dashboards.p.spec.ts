@@ -566,6 +566,24 @@ test('controls one channel of a power supply', async ({ page, utils }) => {
   await clickCommand(page, relay, 'command-TOGGLE', 'SWITCH_TOGGLE')
   await expect(state).toContainText('ON')
 
+  const lamp = panelByTitle(page, 'Lamp')
+  await clickCommand(page, lamp, 'light-blue', 'LIGHT_SET_COLOR')
+  await expect(lamp.locator('[data-test="light-bulb"]')).toHaveAttribute(
+    'data-color',
+    '#0000ff',
+  )
+  // Any other color is sent once the mouse is released
+  await lamp.locator('[data-test="light-color"]').click()
+  const picker = page.locator('[data-test="color-picker"]')
+  const setColor = commandRequest(page, 'LIGHT_SET_COLOR')
+  await picker.locator('canvas').first().click()
+  await setColor
+  await expect(lamp.locator('[data-test="light-bulb"]')).not.toHaveAttribute(
+    'data-color',
+    '#0000ff',
+  )
+  await page.keyboard.press('Escape')
+  await expect(picker).toBeHidden()
   // The lamp's own whites
   const white = page.locator('[data-test="light-temperature"]')
   await expect(white).toHaveAttribute('min', '2200')

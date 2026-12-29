@@ -15,6 +15,18 @@
 // or gray the chooser's hue slider does nothing.
 export const START_COLOR = '#ff0000'
 
+// Offered with one click
+export const COLORS = [
+  { name: 'Red', hex: '#ff0000' },
+  { name: 'Orange', hex: '#ff6000' },
+  { name: 'Yellow', hex: '#ffc800' },
+  { name: 'Green', hex: '#00ff00' },
+  { name: 'Cyan', hex: '#00ffff' },
+  { name: 'Blue', hex: '#0000ff' },
+  { name: 'Purple', hex: '#8000ff' },
+  { name: 'Pink', hex: '#ff0080' },
+]
+
 const HEX = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i
 const byte = (value) => Math.round(Math.min(255, Math.max(0, value)))
 
@@ -55,4 +67,11 @@ export function whiteRange(range) {
   const min = range?.min >= 1000 ? range.min : 2000
   const max = range?.max <= 20000 ? range.max : 6500
   return min < max ? { min, max } : { min: range.min, max: range.max }
+}
+
+// What the whites from one end of the slider to the other look like
+export function whiteColors({ min, max }, count = 6) {
+  return Array.from({ length: count }, (_, index) =>
+    toHex(kelvinToRgb(min + ((max - min) * index) / (count - 1))),
+  )
 }

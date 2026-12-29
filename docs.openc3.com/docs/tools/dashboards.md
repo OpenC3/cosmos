@@ -270,6 +270,8 @@ They are under **Ontologies** in the panel type picker, together with a panel fo
 
 Click the toggle in a `SWITCH` panel for the other state. It sends `ON` or `OFF`, or `TOGGLE` while the state is unknown, if the target has it. The toggle and the buttons are then off until the target reports its new state, for up to 5 seconds. A command that's marked hazardous asks for confirmation first.
 
+The lamp in a `LIGHT` panel glows in the color and brightness the target reports. Click a color to send it, or the rainbow for any other color, which is sent when you release the mouse.
+
 These panels take a target instead of items. In the panel dialog, **Target** is one of:
 
 - A target that implements the ontology, or one instance of it, such as `PS CH2`.
