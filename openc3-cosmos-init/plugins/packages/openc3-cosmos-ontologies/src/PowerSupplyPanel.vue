@@ -173,6 +173,7 @@ const limited = computed(() => {
   const number = (name) => base.item('STATUS', name).number
   return isCurrentLimited({
     on: output.value.value === 'ON',
+    mode: base.item('STATUS', 'MODE')?.value,
     setVoltage: number('SET_VOLTAGE'),
     setCurrent: number('SET_CURRENT'),
     voltage: number('MEAS_VOLTAGE'),

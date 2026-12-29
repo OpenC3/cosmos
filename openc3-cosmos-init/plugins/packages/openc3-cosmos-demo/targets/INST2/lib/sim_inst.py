@@ -686,6 +686,9 @@ class SimInst(SimulatedTarget):
                         packet.write(f"VOUT_{number}", round(voltage * 1000))
                         packet.write(f"IOUT_{number}", round(current * 1000))
                         packet.write(f"POUT_{number}", round(voltage * current * 1000))
+                        limited = channel["voltage"] / channel["load"] > channel["current"]
+                        regulation = "CURRENT" if limited else "VOLTAGE"
+                        packet.write(f"REG_{number}", regulation if channel["on"] else "NOTHING")
 
                 case "LAMP":
                     packet.write("timesec", int(time - self.time_offset))

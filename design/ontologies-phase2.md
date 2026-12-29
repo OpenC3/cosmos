@@ -217,8 +217,24 @@ that has the field.
     doesn't say whether it's rejected or becomes the module's minimum.
   - With four equal modules, different limits per channel need a test with settings lower
     than the module's, such as `20,5,5,5`.
-- `SWITCH`, `LIGHT` and `POWER_SUPPLY` move to 1.0 once a real device works with their
-  panel.
+  - The maximum of its `POWER` command (50 W before) is the highest voltage times the
+    highest current.
+- **Constant current.** `POWER_SUPPLY` gets an optional `MODE` item (`CV`, `CC` or `OTHER`),
+  because the panel's own estimate can be wrong when a supply measures imprecisely. The
+  N6700 series reports it with `STAT:OPER:COND?` (bit 0 is CV and bit 1 is CC). Other models
+  use other registers, so the supply plugin only asks if a setting says so.
+- Each supply channel also implements `SWITCH`, for scripts which only need on and off.
+- **Switch panel.** Clicking the toggle sends the other state, as `ON` or `OFF` rather than
+  `TOGGLE`, so trying again after a late report doesn't undo it. The toggle and the buttons
+  are off until the new state is reported, for up to 5 seconds. One click is the default
+  there, and holding is an option. `POWER_SUPPLY` still holds by default.
+- **Light panel.** The first design was plain. Now a lamp glows in the reported color and
+  brightness, the sliders show what they change, common colors take one click, and on and
+  off wait for the reported state like in the Switch panel.
+- **Scenes.** Govee models number their scenes differently, so a setting chooses the model.
+  The status doesn't say which scene runs, and `LIGHT` has no scenes.
+- `SWITCH`, `LIGHT` and `POWER_SUPPLY` are at 1.0, now that a Keysight N6700B and a Govee
+  lamp work with their panels.
 - Name single-channel supplies `CH1` too, so adding a channel doesn't rename packets and
   split their history.
 

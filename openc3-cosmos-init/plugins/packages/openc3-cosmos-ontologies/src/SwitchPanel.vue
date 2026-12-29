@@ -13,29 +13,42 @@
 
 <template>
   <div class="switch flex-grow-1">
-    <component
-      :is="reported && base.openDetails ? 'button' : 'div'"
+    <div
       :class="[
         'state',
         value.toLowerCase(),
-        {
-          'cursor-pointer': reported && base.openDetails,
-          stale: reported?.stale,
-        },
+        { changing, stale: reported?.stale },
       ]"
-      :title="
-        reported ? 'Reported state' : 'This target doesn\'t report its state'
-      "
-      :data-state="value"
-      data-test="switch-state"
-      @click="reported && base.showDetails(reported.item)"
     >
-      <svg class="toggle" viewBox="0 0 44 24" aria-hidden="true">
-        <rect class="track" x="1" y="1" width="42" height="22" rx="11" />
-        <circle class="knob" cy="12" r="8" :cx="KNOB[value] ?? KNOB.UNKNOWN" />
-      </svg>
-      {{ value }}
-    </component>
+      <component
+        :is="flip ? CommandButton : 'span'"
+        class="flip"
+        v-bind="flipProps"
+        data-test="switch-toggle"
+      >
+        <svg class="toggle" viewBox="0 0 44 24" aria-hidden="true">
+          <rect class="track" x="1" y="1" width="42" height="22" rx="11" />
+          <circle
+            class="knob"
+            cy="12"
+            r="8"
+            :cx="KNOB[value] ?? KNOB.UNKNOWN"
+          />
+        </svg>
+      </component>
+      <component
+        :is="reported && base.openDetails ? 'button' : 'span'"
+        :class="{ 'cursor-pointer': reported && base.openDetails }"
+        :title="
+          reported ? 'Reported state' : 'This target doesn\'t report its state'
+        "
+        :data-state="value"
+        data-test="switch-state"
+        @click="reported && base.showDetails(reported.item)"
+      >
+        {{ value }}
+      </component>
+    </div>
     <div class="controls">
       <command-button
         v-for="{ name, label } in buttons"
@@ -43,6 +56,8 @@
         :commands="commands"
         :name="name"
         :label="label"
+        :unavailable="changing"
+        @sent="sent"
       />
     </div>
     <command-status class="status" :commands="commands" />
@@ -52,6 +67,8 @@
 <script setup>
 import { computed } from 'vue'
 import { sdk } from './panelSdk'
+import { flipCommand } from './flipCommand'
+import { useChange } from './useChange'
 
 const props = defineProps({
   panel: { type: Object, required: true },
@@ -66,13 +83,36 @@ const KNOB = { OFF: 12, UNKNOWN: 22, ON: 32 }
 // Only what the device reports, never what was last sent
 const reported = computed(() => base.item('STATUS', 'STATE'))
 const value = computed(() => reported.value?.value ?? 'UNKNOWN')
-const buttons = computed(() =>
-  [
-    { name: 'ON', label: 'On' },
-    { name: 'OFF', label: 'Off' },
-    { name: 'TOGGLE', label: 'Toggle' },
-  ].filter(({ name }) => commands.has(name)),
+const { changing, sent } = useChange(
+  computed(() => (reported.value ? value.value : null)),
+  commands.sending,
+  commands.instanceId,
 )
+const LABELS = { ON: 'On', OFF: 'Off', TOGGLE: 'Toggle' }
+const buttons = computed(() =>
+  Object.entries(LABELS)
+    .map(([name, label]) => ({ name, label }))
+    .filter(({ name }) => commands.has(name)),
+)
+const flip = computed(() => flipCommand(value.value, commands.has))
+const flipProps = computed(() => {
+  if (!flip.value) return {}
+  const name = flip.value
+  const action = { ON: 'Turn on', OFF: 'Turn off', TOGGLE: 'Toggle' }[name]
+  return {
+    bare: true,
+    commands,
+    name,
+    label: LABELS[name],
+    unavailable: changing.value,
+    onSent: sent,
+    'aria-label': action,
+    title:
+      commands.confirm.value === 'HOLD'
+        ? `Hold to ${action.toLowerCase()}`
+        : action,
+  }
+})
 </script>
 
 <style scoped>
@@ -95,12 +135,33 @@ const buttons = computed(() =>
   font-weight: 500;
   line-height: 1.1;
 }
+.state button {
+  color: inherit;
+  font: inherit;
+}
+.flip {
+  display: flex;
+  border-radius: 999px;
+}
+button.flip:not(:disabled) {
+  cursor: pointer;
+}
+button.flip:hover:not(:disabled) .track {
+  stroke: rgb(var(--v-theme-on-surface));
+}
+.state button:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-on-surface));
+  outline-offset: 2px;
+}
 .state.stale {
   opacity: var(--v-disabled-opacity);
 }
 .toggle {
   flex: none;
   width: 1.9em;
+}
+.changing .toggle {
+  opacity: var(--v-disabled-opacity);
 }
 .track {
   fill: rgba(var(--v-theme-on-surface), 0.08);

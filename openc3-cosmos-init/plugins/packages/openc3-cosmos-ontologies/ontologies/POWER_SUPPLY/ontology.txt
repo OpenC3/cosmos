@@ -1,4 +1,4 @@
-ONTOLOGY POWER_SUPPLY 0.1 "One channel of a power supply"
+ONTOLOGY POWER_SUPPLY 1.0 "One channel of a power supply"
 
 COMMAND POWER_SUPPLY ON BIG_ENDIAN "Turn the output on"
 
@@ -33,4 +33,10 @@ TELEMETRY POWER_SUPPLY STATUS BIG_ENDIAN "Channel status"
   APPEND_ITEM MEAS_POWER 32 FLOAT "Measured power"
     UNITS Watts W
     FORMAT_STRING "%0.3f"
+    OPTIONAL
+  APPEND_ITEM MODE 8 UINT "What holds the output at its present level"
+    STATE CV 0
+    STATE CC 1
+    STATE OTHER 2
+    SEMANTIC "CV (constant voltage) is the voltage setting and CC (constant current) is the current limit. OTHER when the output is off, unregulated, or at a power limit."
     OPTIONAL

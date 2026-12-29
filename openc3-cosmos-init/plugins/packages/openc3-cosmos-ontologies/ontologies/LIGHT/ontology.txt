@@ -1,4 +1,4 @@
-ONTOLOGY LIGHT 0.1 "Light with optional brightness and color"
+ONTOLOGY LIGHT 1.0 "Light with optional brightness and color"
 
 COMMAND LIGHT ON BIG_ENDIAN "Turn on"
 

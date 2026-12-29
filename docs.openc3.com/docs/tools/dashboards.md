@@ -233,7 +233,7 @@ END
 - **Name**: starts with a letter, and only has letters, numbers and single underscores.
 - **Version**: the oldest version of the ontology that has what the dashboard uses. `1` accepts 1.0, 1.1 and later, but not 2.0. Before 1.0, the minor version must match: `0.1` doesn't accept 0.2.
 - **Target**: the target to use unless another one is chosen. Leave it out to [choose when viewing](#choosing-targets), which is best for dashboards that you share.
-- **Instance**: which one to use of a target that implements the ontology several times, such as `CH2` in `ROLE BUS POWER_SUPPLY 0.1 PS CH2`. In the URL, it's `?BUS=PS+CH2`.
+- **Instance**: which one to use of a target that implements the ontology several times, such as `CH2` in `ROLE BUS POWER_SUPPLY 1 PS CH2`. In the URL, it's `?BUS=PS+CH2`.
 
 Packets and items use the ontology's names, such as `STATE LEFT_X`. The target's own packets can't be used with a role, because another target wouldn't have them. A Limits panel with a role only lists the target's items which are mapped to the ontology, and with an instance, only the ones of that instance.
 
@@ -266,6 +266,12 @@ They are under **Ontologies** in the panel type picker, together with a panel fo
 
 `POWER_SUPPLY` and `LIGHT` only accept what the target says it can do: a voltage above the channel's maximum can't be sent, and the slider for white covers the color temperatures of that light. Panels made from a definition check their inputs the same way.
 
+`POWER_SUPPLY` shows `CC` (constant current) when the current limit holds the voltage below its setting. It uses the `MODE` the target reports, or else works it out from the settings and measurements.
+
+Click the toggle in a `SWITCH` panel for the other state. It sends `ON` or `OFF`, or `TOGGLE` while the state is unknown, if the target has it. The toggle and the buttons are then off until the target reports its new state, for up to 5 seconds. A command that's marked hazardous asks for confirmation first.
+
+The lamp in a `LIGHT` panel glows in the color and brightness the target reports. Click a color to send it, or the rainbow for any other color, which is sent when you release the mouse.
+
 These panels take a target instead of items. In the panel dialog, **Target** is one of:
 
 - A target that implements the ontology, or one instance of it, such as `PS CH2`.
@@ -293,7 +299,7 @@ The panels have a few options, which are `SETTING` lines in the dashboard file:
 | `EARTH_POSITION`                        | `VIEW`           | `WORLD` (default) shows the whole world, and `TRACK` zooms to the track                                |
 | `GAMEPAD`, `IMU`                        | `POLLING_PERIOD` | [Seconds between updates](#update-rate), 0.1 by default                                                    |
 | `HUMIDITY_SENSOR`, `TEMPERATURE_SENSOR` | `GRAPH`          | `TRUE` (default) or `FALSE` to leave out the trend                                                     |
-| `MOBILE_BASE`, `POWER_SUPPLY`, `SWITCH` | `CONFIRM`        | `HOLD` (default) sends when a button is held, and `CLICK` with one click. Stop always takes one click. |
+| `MOBILE_BASE`, `POWER_SUPPLY`, `SWITCH` | `CONFIRM`        | `HOLD` sends when a button is held, and `CLICK` with one click. `HOLD` is the default, except for `SWITCH`. Stop always takes one click. |
 
 The map is built in, so it also works without an internet connection. It only has coastlines, so at the scale of a city it shows the track on a grid.
 

@@ -116,7 +116,7 @@ IMPLEMENTS HUMIDITY_SENSOR 0.1
 
 # Two channels with different limits
 <% { 1 => ["Main bus", 20, 3], 2 => ["Payload", 8, 1] }.each do |channel, (label, volts, amps)| %>
-IMPLEMENTS POWER_SUPPLY 0.1 AS CH<%= channel %> "<%= label %>"
+IMPLEMENTS POWER_SUPPLY 1 AS CH<%= channel %> "<%= label %>"
   MAP_TLM STATUS PSU
     MAP_ITEM OUTPUT OUT_<%= channel %>
     MAP_ITEM SET_VOLTAGE VSET_<%= channel %>
@@ -129,6 +129,7 @@ IMPLEMENTS POWER_SUPPLY 0.1 AS CH<%= channel %> "<%= label %>"
       POLY_READ_CONVERSION 0.0 0.001
     MAP_ITEM MEAS_POWER POUT_<%= channel %>
       POLY_READ_CONVERSION 0.0 0.001
+    MAP_ITEM MODE REG_<%= channel %>
   MAP_CMD ON PSU_OUTPUT
     SET_PARAM CHANNEL <%= channel %>
     SET_PARAM STATE ENABLED
@@ -147,7 +148,7 @@ IMPLEMENTS POWER_SUPPLY 0.1 AS CH<%= channel %> "<%= label %>"
       RANGE 0 <%= amps %>
 <% end %>
 
-IMPLEMENTS LIGHT 0.1
+IMPLEMENTS LIGHT 1
   MAP_TLM STATUS LAMP
     MAP_ITEM STATE LIT
     MAP_ITEM BRIGHTNESS LEVEL
@@ -170,7 +171,7 @@ IMPLEMENTS LIGHT 0.1
   MAP_CMD SET_COLOR_TEMPERATURE LAMP_WHITE
     MAP_PARAM COLOR_TEMPERATURE KELVIN
 
-IMPLEMENTS SWITCH 0.1
+IMPLEMENTS SWITCH 1
   MAP_TLM STATUS RELAY
     MAP_ITEM STATE CONTACT
   MAP_CMD ON RELAY_SET

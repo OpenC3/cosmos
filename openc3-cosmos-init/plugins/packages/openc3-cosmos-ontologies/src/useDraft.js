@@ -23,15 +23,20 @@ const WAIT_MS = 5000
 export function useDraft(reported, instanceId) {
   const draft = ref(null)
   const waiting = ref(false)
+  // Changes sent and not reported yet
+  let unreported = 0
   let timer = null
 
   function clear() {
     clearTimeout(timer)
     waiting.value = false
     draft.value = null
+    unreported = 0
   }
-  watch(reported, () => {
-    if (waiting.value) clear()
+  watch(reported, (value) => {
+    if (unreported > 0) unreported -= 1
+    // Not for the report of an earlier change, or the control would jump back to it
+    if (waiting.value && (!unreported || value === draft.value)) clear()
   })
   watch(instanceId, clear)
   onScopeDispose(() => clearTimeout(timer))
@@ -49,6 +54,7 @@ export function useDraft(reported, instanceId) {
       // Nothing to go back to when it isn't reported
       if (reported.value === null) return
       waiting.value = true
+      unreported += 1
       clearTimeout(timer)
       timer = setTimeout(clear, WAIT_MS)
     },

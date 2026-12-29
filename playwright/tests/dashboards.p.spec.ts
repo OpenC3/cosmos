@@ -97,16 +97,31 @@ async function chooseTarget(page, panel, target: string) {
 
 // Holds a button of a panel for an ontology until its command is sent
 async function holdCommand(page, panel, command: string, packet: string) {
-  // The status may still be about the last time it was sent
-  const request = page.waitForRequest((request) => {
-    if (!request.url().endsWith('/openc3-api/api')) return false
-    const { method, params } = request.postDataJSON()
-    return method === 'cmd' && params[1] === packet
-  })
+  const request = commandRequest(page, packet)
   await panel.locator(`[data-test="command-${command}"]`).hover()
   await page.mouse.down()
   await request
   await page.mouse.up()
+  await expectSent(panel, packet)
+}
+
+async function clickCommand(page, panel, button: string, packet: string) {
+  const request = commandRequest(page, packet)
+  await panel.locator(`[data-test="${button}"]`).click()
+  await request
+  await expectSent(panel, packet)
+}
+
+// The status may still be about the last time it was sent
+function commandRequest(page, packet: string) {
+  return page.waitForRequest((request) => {
+    if (!request.url().endsWith('/openc3-api/api')) return false
+    const { method, params } = request.postDataJSON()
+    return method === 'cmd' && params[1] === packet
+  })
+}
+
+async function expectSent(panel, packet: string) {
   await expect(panel.locator('[data-test="command-status"]')).toContainText(
     `Sent INST ${packet} at`,
   )
@@ -543,11 +558,32 @@ test('controls one channel of a power supply', async ({ page, utils }) => {
 
   const relay = panelByTitle(page, 'Relay')
   const state = relay.locator('[data-test="switch-state"]')
-  await holdCommand(page, relay, 'ON', 'SWITCH_ON')
+  await clickCommand(page, relay, 'command-ON', 'SWITCH_ON')
   await expect(state).toContainText('ON')
-  await holdCommand(page, relay, 'TOGGLE', 'SWITCH_TOGGLE')
+  // The toggle itself sends the other state
+  await clickCommand(page, relay, 'switch-toggle', 'SWITCH_OFF')
   await expect(state).toContainText('OFF')
+  await clickCommand(page, relay, 'command-TOGGLE', 'SWITCH_TOGGLE')
+  await expect(state).toContainText('ON')
 
+  const lamp = panelByTitle(page, 'Lamp')
+  await clickCommand(page, lamp, 'light-blue', 'LIGHT_SET_COLOR')
+  await expect(lamp.locator('[data-test="light-bulb"]')).toHaveAttribute(
+    'data-color',
+    '#0000ff',
+  )
+  // Any other color is sent once the mouse is released
+  await lamp.locator('[data-test="light-color"]').click()
+  const picker = page.locator('[data-test="color-picker"]')
+  const setColor = commandRequest(page, 'LIGHT_SET_COLOR')
+  await picker.locator('canvas').first().click()
+  await setColor
+  await expect(lamp.locator('[data-test="light-bulb"]')).not.toHaveAttribute(
+    'data-color',
+    '#0000ff',
+  )
+  await page.keyboard.press('Escape')
+  await expect(picker).toBeHidden()
   // The lamp's own whites
   const white = page.locator('[data-test="light-temperature"]')
   await expect(white).toHaveAttribute('min', '2200')
@@ -641,7 +677,7 @@ test('drops a value typed for another channel', async ({ page, utils }) => {
   await createDashboard(page, name)
   await setCode(page, [
     'DASHBOARD "Draft"',
-    '  ROLE BUS POWER_SUPPLY 0.1',
+    '  ROLE BUS POWER_SUPPLY 1',
     'PANEL POWER_SUPPLY 0 0 5 6 "Bus"',
     '  TARGET $BUS',
     'END',

@@ -296,8 +296,8 @@ uses `BATTERY` as its example, so standard names need reserving early.
 
 ## Standard ontologies
 
-`GAMEPAD` and `BATTERY` are at version 1.0. The others are 0.1 drafts to refine
-alongside each panel, and can change until they reach 1.0.
+`GAMEPAD`, `BATTERY`, `LIGHT`, `SWITCH` and `POWER_SUPPLY` are at version 1.0. The
+others are 0.1 drafts to refine alongside each panel, and can change until they reach 1.0.
 
 | Ontology | Existing plugins whose definitions fit |
 | --- | --- |
@@ -380,7 +380,7 @@ One instance per channel.
 | | |
 | --- | --- |
 | Commands | `ON`, `OFF`, `SET_VOLTAGE`, `SET_CURRENT` |
-| Telemetry | `STATUS`: `OUTPUT`, `SET_VOLTAGE`, `SET_CURRENT`, `MEAS_VOLTAGE`, `MEAS_CURRENT`, optional `MEAS_POWER` |
+| Telemetry | `STATUS`: `OUTPUT`, `SET_VOLTAGE`, `SET_CURRENT`, `MEAS_VOLTAGE`, `MEAS_CURRENT`, optional `MEAS_POWER` and `MODE` (CV, CC or OTHER) |
 
 A channel can also implement `SWITCH`, so a power-cycle script written for
 `SWITCH` works on it. The plugin declares both; ontologies don't inherit from each
