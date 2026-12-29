@@ -7,11 +7,11 @@ description: Rules for code that reads or writes Redis, ephemeral Redis, QuestDB
 
 Sharding bugs are easy to miss because nothing fails locally: the default
 `.env` and `compose.yaml` have one Redis, one ephemeral Redis, and one TSDB
-(no `SHARDNUM` in the hostnames). The test mocks
-(`mock_redis` in `spec_helper.rb`, `FakeValkey` in `test_helper.py`) also return
-the same instance for every shard. So code that reads shard 0 instead of the
-target's shard passes every test and only breaks in multi-shard Enterprise
-deployments. Two separate concepts:
+(no `SHARDNUM` in the hostnames). `mock_redis` (in `spec_helper.rb` and
+`test_helper.py`) gives each db_shard its own mock, but a test whose data is all
+on shard 0 still can't catch code that reads shard 0 instead of the target's
+shard. That code only breaks in multi-shard Enterprise deployments. Two separate
+concepts:
 
 - **`db_shard`** - which Redis / ephemeral Redis / QuestDB instance holds a
   target's data. Set per target, interface, router, and microservice with
@@ -56,7 +56,9 @@ When touching code that reads or writes Redis, topics, or TSDB:
 - **Ruby and Python must match.** Most of this logic exists in both
   `openc3/lib` and `openc3/python/openc3`; past bugs were fixed in one and not
   the other.
-- **Tests:** a test that only uses db_shard 0 proves nothing about sharding.
-  Because the mocks share one instance, assert that the call used the right
-  `db_shard:` (e.g. `expect(Store).to receive(:instance).with(db_shard: 1)`)
-  rather than only checking that the data came back.
+- **Tests:** a test that only uses db_shard 0 proves nothing about sharding. Put
+  the target on a nonzero db_shard (`set_target_db_shard` in `spec_helper.rb` and
+  `test_helper.py`) and check that the data is on that shard, e.g. with
+  `Store.instance(db_shard: 1)`. `mock_redis` keeps a separate mock per db_shard,
+  so a wrong-shard read or write misses. It doesn't cover `QuestDBClient`; there,
+  assert that the call used the right `db_shard:`.
