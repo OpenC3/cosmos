@@ -513,6 +513,8 @@ export default {
           }
           this.pluginName = response.data.name
           this.variables = response.data.variables
+          this.storePluginId = response.data.store_plugin_id
+          this.storeVersionId = response.data.store_version_id
           this.pluginTxt = response.data.plugin_txt_lines.join('\n')
           this.pluginText = response.data.plugin_text
           this.existingPluginTxt = existingPluginTxt

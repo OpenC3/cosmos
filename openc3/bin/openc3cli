@@ -339,7 +339,7 @@ ensure
   exit(0)
 end
 
-def update_plugin(plugin_file_path, plugin_name, variables: nil, plugin_txt_lines: nil, scope:, existing_plugin_name:, force: false, username: nil, version_history_files: nil)
+def update_plugin(plugin_file_path, plugin_name, variables: nil, plugin_txt_lines: nil, scope:, existing_plugin_name:, force: false, username: nil, version_history_files: nil, store_plugin_id: nil, store_version_id: nil)
   new_gem = File.basename(plugin_file_path)
   old_gem = existing_plugin_name.split("__")[0]
   puts "Updating existing plugin: #{existing_plugin_name} with #{File.basename(plugin_file_path)}"
@@ -359,7 +359,8 @@ def update_plugin(plugin_file_path, plugin_name, variables: nil, plugin_txt_line
       variables = plugin_model.variables unless variables
       plugin_model.destroy
 
-      plugin_hash = OpenC3::PluginModel.install_phase1(plugin_file_path, existing_variables: variables, existing_plugin_txt_lines: plugin_txt_lines, process_existing: true, scope: scope)
+      plugin_hash = OpenC3::PluginModel.install_phase1(plugin_file_path, existing_variables: variables, existing_plugin_txt_lines: plugin_txt_lines,
+        store_plugin_id: store_plugin_id, store_version_id: store_version_id, process_existing: true, scope: scope)
       # Carry Version History upgrade hints into the regenerated hash so
       # install_phase2 can version modified files taken from the plugin.
       plugin_hash['username'] = username if username
@@ -528,7 +529,8 @@ def load_plugin(plugin_file_path, scope:, plugin_hash_file: nil, force: false, v
         # Upgrade or Edit
         update_plugin(plugin_file_path, plugin_hash['name'], variables: plugin_hash['variables'], scope: scope,
           plugin_txt_lines: plugin_hash['plugin_txt_lines'], existing_plugin_name: existing_plugin_hash['name'], force: force,
-          username: plugin_hash['username'], version_history_files: plugin_hash['version_history_files'])
+          username: plugin_hash['username'], version_history_files: plugin_hash['version_history_files'],
+          store_plugin_id: plugin_hash['store_plugin_id'], store_version_id: plugin_hash['store_version_id'])
       else
         # New Install
         puts "Loading new plugin: #{plugin_file_path}\n#{plugin_hash}"

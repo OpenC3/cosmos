@@ -105,6 +105,8 @@ class PluginsController < ModelController
         plugins.each do |plugin_name, plugin|
           if plugin['store_plugin_id']
             store_plugin = store_plugins.find { |store_plugin| store_plugin['id'] == plugin['store_plugin_id'] }
+            next unless store_plugin
+
             store_version_id = plugin['store_version_id'] || store_plugin['current_version_id']
             store_version = store_plugin['versions'].find { |store_version| store_version['id'] == store_version_id }
             plugin.merge!(store_version) if store_version
@@ -122,9 +124,11 @@ class PluginsController < ModelController
       plugin = @model_class.get(name: params[:id], scope: params[:scope])
       if plugin && plugin['store_plugin_id']
         store_plugin = OpenC3::PluginStoreModel.get_by_id(plugin['store_plugin_id'])
-        store_version_id = plugin['store_version_id'] || store_plugin['current_version_id']
-        store_version = store_plugin['versions'].find { |store_version| store_version['id'] == store_version_id }
-        plugin.merge!(store_version) if store_version
+        if store_plugin
+          store_version_id = plugin['store_version_id'] || store_plugin['current_version_id']
+          store_version = store_plugin['versions'].find { |store_version| store_version['id'] == store_version_id }
+          plugin.merge!(store_version) if store_version
+        end
       end
 
       render json: text_json(plugin)
