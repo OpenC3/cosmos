@@ -20,12 +20,14 @@ import {
 } from '../dashboardParser'
 import {
   compatibleVersion,
+  ontologyCommandForms,
   ontologySections,
   rangeFill,
   registerOntologyPanels,
 } from '../panels/ontologyPanels'
 import { useOntologyPanel } from '../panels/ontologyPanel'
 import {
+  CONFIRM_OPTION,
   PANEL_TYPES,
   panelProblem,
   panelTitle,
@@ -117,6 +119,33 @@ describe('panel types for an ontology', () => {
     expect(messages('  TARGET A\n  ITEM A B C')[0]).toContain('ITEM')
   })
 
+  it('can show one instance of a target', () => {
+    registerPanelType('PAD', { component, ontology: 'GAMEPAD 1' })
+    const text = 'PANEL PAD 0 0 4 4\n  TARGET PS CH2\nEND'
+    const { model, errors } = parsePanel(text.toLowerCase(), 12, [])
+    expect(errors).toEqual([])
+    expect(model.targets).toEqual(['PS CH2'])
+    expect(serializePanel(model).trim()).toBe(text)
+    expect(PANEL_TYPES.PAD.subtitle(model)).toBe('PS CH2')
+
+    const roles = [
+      { name: 'A', ontology: 'GAMEPAD', version: '1', target: null },
+    ]
+    for (const [type, target, usage] of [
+      ['PAD', 'PS CH2 EXTRA', 'TARGET <Target> [Instance]'],
+      ['PAD', '$A CH2', 'TARGET <Target> [Instance]'],
+      // Shows everything on a target, unless it's a role
+      ['LIMITS', 'PS CH2', 'TARGET <Target>'],
+    ]) {
+      const wrong = `PANEL ${type} 0 0 4 4\n  TARGET ${target}\nEND`
+      const [error] = parsePanel(wrong, 12, roles).errors
+      expect(error).toMatchObject({
+        message: expect.stringContaining('Too many parameters'),
+        usage,
+      })
+    }
+  })
+
   it('need a name and a version', () => {
     for (const ontology of ['GAMEPAD', 'GAMEPAD one', 'gamepad 1', '1']) {
       expect(registerPanelType('PAD', { component, ontology })).toContain(
@@ -181,6 +210,27 @@ describe('resolving a panel for an ontology', () => {
     }
   })
 
+  it('gives it the items of the chosen instance', () => {
+    const channels = ['CH1', 'CH2'].map((name) => ({
+      ...instance('PS', 'GAMEPAD'),
+      instance: name,
+      telemetry: {
+        STATE: { packet_name: `GAMEPAD_${name}_STATE`, items: { HOME: [] } },
+      },
+    }))
+    const { panel: shown } = resolve(panel('PS CH2'), {}, channels)
+    expect(shown.targets).toEqual(['PS'])
+    expect(shown.items.map(({ packetName }) => packetName)).toEqual([
+      'GAMEPAD_CH2_STATE',
+    ])
+    expect(PANEL_TYPES.PAD.subtitle(shown)).toBe('PS CH2')
+    expect(useOntologyPanel({ panel: shown }).instanceId.value).toBe('PS CH2')
+    delete PANEL_TYPES.PAD
+    expect(resolve(panel('PS'), {}, channels).problem.message).toBe(
+      "PS doesn't implement GAMEPAD 1.1, but PS CH1 and PS CH2 do",
+    )
+  })
+
   it('keeps the same objects while nothing changes', () => {
     registerPanelType('PAD', { component, ontology: 'GAMEPAD 1' })
     const resolver = createPanelResolver()
@@ -231,6 +281,7 @@ describe('useOntologyPanel', () => {
     ]
     const panel = useOntologyPanel({ panel: { instance: shown, items } })
     expect(panel.target.value).toBe('XBOX1')
+    expect(panel.instanceId.value).toBe('XBOX1')
     expect(panel.item('STATE', 'LEFT_X').text).toBe('LEFT_X')
     expect(panel.item('STATE', 'MISSING')).toBeNull()
     expect(panel.item('OTHER', 'LEFT_X')).toBeNull()
@@ -251,12 +302,10 @@ describe('panels made from a definition', () => {
 
   it('are only for ontologies without a panel by that name', () => {
     registerPanelType('GAMEPAD', { component, ontology: 'GAMEPAD 1' })
-    const command = (optional) => ({ commands: { ON: { optional } } })
     registerOntologyPanels({
       GAMEPAD: definition('GAMEPAD'),
       IMU: definition('IMU', { version: '0.1' }),
-      LAMP: definition('LAMP', command(false)),
-      BUZZER: definition('BUZZER', command(true)),
+      LAMP: definition('LAMP', { commands: { ON: { packet_name: 'ON' } } }),
       // Named like a built-in type, which stays
       STAT: definition('STAT'),
     })
@@ -266,25 +315,58 @@ describe('panels made from a definition', () => {
       label: 'IMU',
       description: 'IMU things',
       ontology: { ontology: 'IMU', version: '0.1' },
-      hidden: false,
+      options: [],
+      virtual: true,
     })
-    // No target can implement it until commands can be mapped
-    expect(PANEL_TYPES.LAMP.hidden).toBe(true)
-    expect(PANEL_TYPES.BUZZER.hidden).toBe(false)
+    expect(PANEL_TYPES.LAMP).toMatchObject({
+      options: [CONFIRM_OPTION],
+      virtual: false,
+    })
+    for (const type of ['IMU', 'LAMP']) {
+      expect(PANEL_TYPES[type].hidden).toBeFalsy()
+    }
   })
 
-  it("hide a plugin's own panel while no target can implement its ontology", () => {
-    registerPanelType('LAMP', { component, ontology: 'LAMP 1' })
-    registerPanelType('PAD', { component, ontology: 'GAMEPAD 1' })
-    registerPanelType('GONE', { component, ontology: 'GONE 1' })
-    registerOntologyPanels({
-      LAMP: definition('LAMP', { commands: { ON: { optional: false } } }),
-      GAMEPAD: definition('GAMEPAD', { commands: { ON: { optional: true } } }),
+  it('have the commands of the target, with the parameters it takes', () => {
+    const command = (packet_name, items = []) => ({
+      packet_name,
+      description: `Do ${packet_name}`,
+      items,
     })
-    expect(PANEL_TYPES.LAMP.hidden).toBe(true)
-    expect(PANEL_TYPES.LAMP.component).toBe(component)
-    expect(PANEL_TYPES.PAD.hidden).toBeFalsy()
-    expect(PANEL_TYPES.GONE.hidden).toBeFalsy()
+    const thermostat = definition('THERMOSTAT', {
+      commands: {
+        OFF: command('OFF'),
+        HEAT: command('HEAT', [
+          { name: 'PACKET_TIMESECONDS', data_type: 'DERIVED' },
+          item('TEMPERATURE', { required: true, units: 'C', default: null }),
+          item('SPEED', { states: { LOW: { value: 0 } }, default: 0 }),
+          item('SECRET', { hidden: true }),
+          item('HUMIDITY'),
+        ]),
+        COOL: command('COOL'),
+      },
+    })
+    const parameters = { TEMPERATURE: {}, SPEED: {}, SECRET: {} }
+    const forms = ontologyCommandForms(thermostat, {
+      commands: {
+        HEAT: { packet_name: 'THERMOSTAT_HEAT', parameters },
+        OFF: { packet_name: 'THERMOSTAT_OFF', parameters: {} },
+      },
+    })
+    expect(forms.map(({ name, params }) => [name, params.length])).toEqual([
+      ['OFF', 0],
+      ['HEAT', 2],
+    ])
+    expect(forms[1].description).toBe('Do HEAT')
+    expect(forms[1].params[0]).toMatchObject({
+      name: 'TEMPERATURE',
+      type: 'FLOAT',
+      units: 'C',
+      required: true,
+      states: null,
+    })
+    expect(forms[1].params[1].states).toEqual({ LOW: { value: 0 } })
+    expect(ontologyCommandForms(definition('IMU'), {})).toEqual([])
   })
 
   it('show what the target has', () => {

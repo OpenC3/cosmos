@@ -18,9 +18,9 @@ const WAIT_MS = 5000
 // A control which shows what the target reports, except while someone is changing it
 // and until the target reports the change. Returns `value` for the control, `edit`
 // for its input events, and `sent` for when the command went out. A command which
-// did nothing shows as the control going back. Choosing another target drops a change,
-// which was meant for the last one.
-export function useDraft(reported, target) {
+// did nothing shows as the control going back. A change is dropped when `instanceId`
+// changes, as it was meant for the last target, or the last channel of the same one.
+export function useDraft(reported, instanceId) {
   const draft = ref(null)
   const waiting = ref(false)
   let timer = null
@@ -33,7 +33,7 @@ export function useDraft(reported, target) {
   watch(reported, () => {
     if (waiting.value) clear()
   })
-  watch(target, clear)
+  watch(instanceId, clear)
   onScopeDispose(() => clearTimeout(timer))
 
   return {

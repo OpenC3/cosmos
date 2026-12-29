@@ -166,17 +166,29 @@ that has the field.
 
 - **Choosing an instance.** `$SUPPLY` can stand for `PS CH2`, written the same way
   everywhere: `ROLE SUPPLY POWER_SUPPLY 1 PS CH2`, `TARGET PS CH2`, `?SUPPLY=PS+CH2`, and
-  the last choice in the browser. Pickers show the label. The code finds instances by
-  target name in several places, and each needs the instance too.
+  the last choice in the browser. Pickers show the label.
+  - Inside, a target and its instance are one text, `PS CH2`. Target names can't have
+    spaces, so that's never ambiguous.
+  - `PS` alone never stands for its only named instance: it could get another one, and a
+    command would then go to a channel nobody chose. The message names the ones it has.
+  - Only `TARGET` of panels for an ontology takes an instance. After a role (`$X CH2`) or
+    in a Limits panel it's an error.
+- **Values typed for one channel** are dropped when the panel changes to another. The
+  panels compared only the target, so 15 V entered for channel 1 could have been sent to
+  channel 2.
 - **Type picker.** `SWITCH`, `LIGHT` and `POWER_SUPPLY` are no longer hidden.
   `MOBILE_BASE` stays hidden until phase 3.
-- **Ranges.** `LIGHT` has a fixed 2000 to 6500 K slider, but Govee lights take 2000 to
-  9000. `POWER_SUPPLY` has no limits on its inputs. Both use the target's own ranges.
+- **Ranges.** `POWER_SUPPLY` shows why a value can't be sent, such as "Voltage must be 0 to
+  8", and `LIGHT` has the whites of that light. An end which no lamp has, such as 0 or
+  65535 K, still becomes 2000 or 6500. Custom panels get the same from `range` and
+  `problem` of `useOntologyCommands`.
 - `COMMAND $SUPPLY ON` works in COMMAND panels.
 - **Fallback panel:** commands become buttons, with inputs for their parameters.
-- **Demo:** INST and INST2 simulate a two-channel supply, a light and a relay, so
-  Playwright can check that a button changes the reported state. The two
-  channels have different maximums.
+- **Labels.** A graph of two channels had two lines called `MEAS_VOLTAGE`. Items of one
+  target with the same name now get the instance, or else the packet: `CH1 MEAS_VOLTAGE`.
+- **Demo:** INST and INST2 simulate a two-channel supply, a light and a relay, and INST has
+  a "Power and Switching" dashboard. Playwright checks that a button changes the reported
+  state. The two channels have different maximums.
 
 ### PR 10: real devices
 

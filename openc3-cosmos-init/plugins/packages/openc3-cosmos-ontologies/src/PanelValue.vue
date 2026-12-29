@@ -47,8 +47,12 @@ const shownUnits = computed(() => props.units ?? props.state?.units)
 </script>
 
 <style scoped>
-.panel-value {
+/* Every panel's bundle has a copy of these styles, and the last one to load comes
+   after the styles of all other panels. :where lets a panel's own color win. */
+:where(.panel-value) {
   color: inherit;
+}
+.panel-value {
   white-space: nowrap;
 }
 .unit {

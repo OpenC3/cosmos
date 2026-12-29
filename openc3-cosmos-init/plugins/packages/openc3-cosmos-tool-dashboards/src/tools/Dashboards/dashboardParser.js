@@ -16,6 +16,7 @@
 //   DASHBOARD "INST Overview"
 //     COLUMNS 24
 //     ROLE PAD GAMEPAD 1 XBOX1
+//     ROLE BUS POWER_SUPPLY 1 PS CH2
 //     SETTING POLLING_PERIOD 1
 //   PANEL GRAPH 0 3 8 7 "Temperatures"
 //     ITEM INST HEALTH_STATUS TEMP1
@@ -28,9 +29,10 @@
 // places a panel on that grid. Column and row are 0 based, height is in grid rows. The
 // keywords a panel accepts come from its entry in panels/registry.js.
 //
-// ROLE <Name> <Ontology> <Version> [Target] lets panels use $<Name> in place of
-// a target name. The model keeps $<Name>; panels/panelRoles.js replaces it with
-// the chosen target when a panel is shown.
+// ROLE <Name> <Ontology> <Version> [Target] [Instance] lets panels use $<Name> in
+// place of a target name. The model keeps $<Name>; panels/panelRoles.js replaces it
+// with the chosen target when a panel is shown. A target and instance are one name in
+// the model, 'PS CH2' (instanceId in js-common).
 
 import {
   ConfigParserError,
@@ -47,11 +49,12 @@ export const VALUE_TYPES = ['RAW', 'CONVERTED', 'FORMATTED', 'WITH_UNITS']
 const USAGE = {
   DASHBOARD: 'DASHBOARD <Title>',
   COLUMNS: `COLUMNS <${COLUMN_CHOICES.join(' or ')}>`,
-  ROLE: 'ROLE <Name> <Ontology> <Version> [Target]',
+  ROLE: 'ROLE <Name> <Ontology> <Version> [Target] [Instance]',
   PANEL: 'PANEL <Type> <Column> <Row> <Width> <Height> [Title]',
   ITEM: 'ITEM <Target> <Packet> <Item> [Value Type]',
   ITEM_SETTING: 'ITEM_SETTING <Name> [Values...] (applies to the ITEM above)',
   TARGET: 'TARGET <Target>',
+  ONTOLOGY_TARGET: 'TARGET <Target> [Instance]',
   COMMAND: 'COMMAND <Target> <Command>',
   SCRIPT: 'SCRIPT <Script file, e.g. INST/procedures/collect.rb>',
   SCREEN: 'SCREEN <Target> <Screen>',
@@ -141,27 +144,38 @@ export function roleNameProblem(name, roles) {
 
 // { name, ontology, version, target } from a ROLE line
 function parseRole(parser, parameters, roles) {
-  parser.verify_num_parameters(3, 4, USAGE.ROLE)
+  parser.verify_num_parameters(3, 5, USAGE.ROLE)
   const fail = (message) => {
     throw new ConfigParserError(parser, message, USAGE.ROLE)
   }
-  const [name, ontology, version, target] = parameters
+  const [name, ontology, version, ...target] = parameters
   const role = {
     name: name.toUpperCase(),
     ontology: ontology.toUpperCase(),
     version,
     // null: chosen when viewing
-    target: target ? target.toUpperCase() : null,
+    target: target.join(' ').toUpperCase() || null,
   }
   const problem = roleNameProblem(role.name, roles)
   if (problem) fail(problem)
   if (!ROLE_VERSION.test(version)) {
     fail(`Invalid version '${version}'. Must be a version such as 1 or 1.2`)
   }
-  if (isRole(target)) {
-    fail(`The target of a role must be a real target, got '${target}'`)
+  if (isRole(role.target)) {
+    fail(`The target of a role must be a real target, got '${target[0]}'`)
   }
   return role
+}
+
+// Only panels for an ontology show one instance of a target, and a role already
+// stands for one
+function verifyTarget(parser, parameters, { ontology }) {
+  if (!ontology) {
+    parser.verify_num_parameters(1, 1, USAGE.TARGET)
+  } else {
+    const max = isRole(parameters[0]) ? 1 : 2
+    parser.verify_num_parameters(1, max, USAGE.ONTOLOGY_TARGET)
+  }
 }
 
 export function parseDashboard(text) {
@@ -362,7 +376,7 @@ export function parseDashboard(text) {
         }
         case 'TARGET':
           requireKeyword(keyword)
-          parser.verify_num_parameters(1, 1, USAGE.TARGET)
+          verifyTarget(parser, parameters, PANEL_TYPES[panel.type])
           if (panel.targets.length >= PANEL_TYPES[panel.type].maxTargets) {
             throw new ConfigParserError(
               parser,
@@ -370,7 +384,7 @@ export function parseDashboard(text) {
               USAGE.TARGET,
             )
           }
-          panel.targets.push(parameters[0].toUpperCase())
+          panel.targets.push(parameters.join(' ').toUpperCase())
           break
         case 'COMMAND':
           requireKeyword(keyword)

@@ -18,7 +18,10 @@ import {
   RoleError,
   chooseInstance,
   conformingInstances,
+  instanceChoices,
+  instanceId,
   isRole,
+  missingInstanceText,
   ontologyVersionCompatible,
   resolveInstance,
   resolvePacketName,
@@ -48,6 +51,22 @@ const gamepad = (target_name, version = '1.0') => ({
 })
 const XBOX1 = gamepad('XBOX1')
 const XBOX2 = gamepad('XBOX2')
+const channel = (instance, target_name = 'PS') => ({
+  target_name,
+  ontology: 'POWER_SUPPLY',
+  version: '0.1',
+  instance,
+  label: null,
+  telemetry: {
+    STATUS: {
+      packet_name: ['POWER_SUPPLY', instance, 'STATUS']
+        .filter(Boolean)
+        .join('_'),
+      items: { OUTPUT: [['MEAS', `OUTPUT_${instance}`]] },
+    },
+  },
+})
+const [CH1, CH2] = [channel('CH1'), channel('CH2')]
 
 describe('ontologyVersionCompatible', () => {
   // The same cases as spec/models/ontology_model_spec.rb
@@ -125,6 +144,71 @@ describe('chooseInstance', () => {
         missing: 'GONE',
       })
     }
+  })
+})
+
+describe('several instances of a target', () => {
+  const supply = { ontology: 'POWER_SUPPLY', version: '0.1' }
+  const all = [CH1, CH2, channel(null, 'BENCH')]
+
+  test('are written with their name', () => {
+    assert.deepEqual(all.map(instanceId), ['PS CH1', 'PS CH2', 'BENCH'])
+  })
+
+  test('are offered with their label, in order', () => {
+    const labeled = { ...channel('CH10'), label: 'Channel 10' }
+    assert.deepEqual(instanceChoices([labeled, CH2, XBOX1]), [
+      { name: 'PS CH2', label: null },
+      { name: 'PS CH10', label: 'Channel 10' },
+      { name: 'XBOX1', label: null },
+    ])
+  })
+
+  test('are chosen by their name', () => {
+    assert.equal(chooseInstance(all, { url: 'PS CH2' }).instance, CH2)
+    assert.equal(chooseInstance(all, { saved: 'BENCH' }).instance, all[2])
+    // Any channel would be a guess, also when there's only one
+    for (const conforming of [all, [CH1]]) {
+      assert.deepEqual(chooseInstance(conforming, { saved: 'PS' }), {
+        instance: null,
+        missing: 'PS',
+      })
+    }
+  })
+
+  test('are found by their name', () => {
+    assert.equal(resolveInstance('PS CH2', supply, {}, all), CH2)
+    const roles = { BUS: { ontology: 'POWER_SUPPLY', instance: CH2 } }
+    assert.equal(resolveTargetName('$BUS', roles), 'PS')
+    assert.deepEqual(resolvePacketName('$BUS', 'STATUS', roles), [
+      'PS',
+      'POWER_SUPPLY_CH2_STATUS',
+    ])
+    assert.deepEqual(roleNativeItems('$BUS', roles), [['MEAS', 'OUTPUT_CH2']])
+    assert.throws(() => resolvePacketName('$BUS', 'NOPE', roles), {
+      message: 'PS CH2 has no POWER_SUPPLY NOPE packet',
+    })
+  })
+
+  test('are listed when another one is missing', () => {
+    const missing = (named, conforming = all) =>
+      missingInstanceText(named, conforming, supply)
+    assert.equal(
+      missing('PS'),
+      "PS doesn't implement POWER_SUPPLY 0.1, but PS CH1 and PS CH2 do",
+    )
+    assert.equal(
+      missing('PS CH9', [CH1]),
+      "PS CH9 doesn't implement POWER_SUPPLY 0.1, but PS CH1 does",
+    )
+    assert.equal(
+      missing('GONE CH1'),
+      "GONE CH1 isn't installed or doesn't implement POWER_SUPPLY 0.1",
+    )
+    assert.throws(() => resolveInstance('PS', supply, {}, all), {
+      name: 'RoleError',
+      message: missing('PS'),
+    })
   })
 })
 

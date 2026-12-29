@@ -211,7 +211,7 @@ Call one of these at the top of `<script setup>`. They poll the right items, rep
 
 Options: `extraPollKeys: () => keys` to poll more than the items and `panelLevel: () => level` to report a status other than the worst item's.
 
-**`sdk.useOntologyPanel(props, options?)`** is for [panels for an ontology](#panels-for-an-ontology). It takes the same options as `useTlmPanel` and returns the same things, plus `target`, `item` and `has`.
+**`sdk.useOntologyPanel(props, options?)`** is for [panels for an ontology](#panels-for-an-ontology). It takes the same options as `useTlmPanel` and returns the same things, plus `target`, `instanceId`, `item` and `has`.
 
 **`sdk.usePanel(props, options?)`** is the base for every panel. Options: `pollKeys: () => keys` (build keys with `sdk.itemKey(item, sdk.pollType(item))`) and `panelLevel: () => level` (e.g. `worstOf(keys)`). The getters are first read when the panel mounts, so they can use computeds declared after the call. It returns:
 
@@ -249,7 +249,7 @@ PANEL COMPASS 0 0 3 4
 END
 ```
 
-The target can also be a [role](../tools/dashboards.md#roles) such as `$NAV`. Dashboards then adds a menu next to the panel's title to choose the target. Set `ontology` in the panel type instead of `content`, `keywords` and `maxItems`, and the panel dialog lists the targets and roles:
+A target that implements the ontology several times takes the instance too, such as `TARGET PS CH2`. The target can also be a [role](../tools/dashboards.md#roles) such as `$NAV`. Dashboards then adds a menu next to the panel's title to choose the target. Set `ontology` in the panel type instead of `content`, `keywords` and `maxItems`, and the panel dialog lists the targets and roles:
 
 ```js
 export default (sdk) => {
@@ -287,6 +287,7 @@ The component calls `sdk.useOntologyPanel(props)` and uses the ontology's packet
 | Name                 | Description                                                                                                                                                       |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `target`             | Name of the target shown.                                                                                                                                         |
+| `instanceId`         | The target with its instance, such as `PS CH2`, or just the target. If people can enter something in the panel, watch this one to clear it, not `target`.         |
 | `item(packet, item)` | The item's entry in `itemStates`, or `null` if the target doesn't have it. Its `level` is the limits state of the target's own item. Call it inside a `computed`. |
 | `has(packet, item)`  | Whether the target has an optional item. `has(packet)` is whether it has the packet.                                                                              |
 
@@ -318,20 +319,18 @@ If the ontology has commands, `sdk.useOntologyCommands(props, base)` sends them 
 </script>
 ```
 
-| Name                 | Description                                                                                                                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `has(command)`       | Whether the target has an optional command.                                                                                                                                                       |
-| `send(name, params)` | Send a command without a `CommandButton`, such as when a slider moves. Resolves to `'SENT'`, `'CRITICAL'` (waiting for approval), `'HAZARDOUS'` (the person decided not to send it) or `'ERROR'`. |
-| `canSend`            | `false` while the dashboard is edited or played back.                                                                                                                                             |
-| `sending`, `status`  | Whether a command is on its way, and what happened to the last one.                                                                                                                               |
+| Name                                 | Description                                                                                                                                                                                       |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `has(command)`                       | Whether the target has an optional command.                                                                                                                                                       |
+| `range(command, parameter)`          | What the target accepts, as `{ min, max }`, or `null` if any number is fine. It can be different for each target and each instance.                                                               |
+| `problem(command, parameter, value)` | Why that number can't be sent, such as `'must be 0 to 20.4'`, or `null`. Pass `unavailable` to the `CommandButton` then.                                                                          |
+| `send(name, params)`                 | Send a command without a `CommandButton`, such as when a slider moves. Resolves to `'SENT'`, `'CRITICAL'` (waiting for approval), `'HAZARDOUS'` (the person decided not to send it) or `'ERROR'`. |
+| `canSend`                            | `false` while the dashboard is edited or played back.                                                                                                                                             |
+| `sending`, `status`                  | Whether a command is on its way, and what happened to the last one.                                                                                                                               |
 
 A `CommandButton` sends on a click. To let people choose between that and holding the button, add `options: [sdk.CONFIRM_OPTION]` to the panel type, which makes holding the default. `CommandButton` also takes an `icon`, `unavailable` to turn it off, and `immediate` for a button that stops something: it always sends on a click, even while another command is on its way. It emits `sent`.
 
-:::note
-Panels for an ontology with a command that isn't `OPTIONAL` are left out of the panel type picker for now.
-:::
-
-An ontology without a panel of its own gets one named after it, such as `PANEL THERMOSTAT`, with a bar for each item that has a range, a lamp for each one that is on or off, and the value for the rest. To replace it, name your panel after the ontology. The exception is an ontology with the name of a built-in panel type, which gets none.
+An ontology without a panel of its own gets one named after it, such as `PANEL THERMOSTAT`, with a bar for each item that has a range, a lamp for each one that is on or off, and the value for the rest. Each command is a button, with inputs for its parameters. To replace it, name your panel after the ontology. The exception is an ontology with the name of a built-in panel type, which gets none.
 
 ### Other SDK helpers
 

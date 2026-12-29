@@ -155,8 +155,10 @@ test('selects a target and packet', async ({ page, utils }) => {
   )
   // Test the autocomplete by typing in a command
   await page.locator('[data-test=select-packet]').click()
-  await page.locator('[data-test=select-packet] input[type="text"]').fill('COL')
-  await page.locator('span:has-text("COL")').click()
+  await page
+    .locator('[data-test=select-packet] input[type="text"]')
+    .fill('COLL')
+  await page.locator('span:has-text("COLL")').click()
   await expect(page.locator('main')).toContainText('Starts a collect')
   // The status described the previous command, so it's cleared
   await expect(page.locator('[data-test=sender-status]')).toHaveText('')

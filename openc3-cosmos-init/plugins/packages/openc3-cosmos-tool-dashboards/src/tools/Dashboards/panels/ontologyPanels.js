@@ -12,7 +12,8 @@
 */
 
 import OntologyPanel from './OntologyPanel.vue'
-import { PANEL_TYPES, registerPanelType } from './registry'
+import { own } from './ontologyPanel'
+import { CONFIRM_OPTION, PANEL_TYPES, registerPanelType } from './registry'
 
 // The version to ask for so that every compatible version is accepted, whichever
 // one is installed now: 1 for 1.2, and 0.1 for 0.1.3 since any 0.x can differ
@@ -21,22 +22,11 @@ export function compatibleVersion(version) {
   return major === '0' ? `0.${minor}` : major
 }
 
-// Whether every target needs commands for the ontology. These panels don't use
-// the range of the target's own commands yet.
-function needsCommands({ commands }) {
-  return Object.values(commands ?? {}).some((command) => !command.optional)
-}
-
 // Adds a panel type for each installed ontology ({ name: definition } from
 // get_ontologies) which has none by that name, made from its definition. Call it
-// after registering the plugins' own panels, which are better. Panels for an
-// ontology which needs commands are left out of the type picker.
+// after registering the plugins' own panels, which are better.
 export function registerOntologyPanels(definitions) {
   const names = Object.keys(definitions).sort((a, b) => a.localeCompare(b))
-  for (const type of Object.values(PANEL_TYPES)) {
-    const definition = definitions[type.ontology?.ontology]
-    if (definition && needsCommands(definition)) type.hidden = true
-  }
   for (const name of names) {
     // Also an ontology named like a built-in type, which then has no panel
     if (PANEL_TYPES[name]) continue
@@ -47,10 +37,41 @@ export function registerOntologyPanels(definitions) {
       component: OntologyPanel,
       ontology: `${name} ${compatibleVersion(definition.version)}`,
       definition,
-      virtual: true,
-      hidden: needsCommands(definition),
+      // Far away panels are drawn anew, which would clear what someone entered
+      virtual: !hasCommands(definition),
+      options: hasCommands(definition) ? [CONFIRM_OPTION] : [],
     })
   }
+}
+
+function hasCommands({ commands }) {
+  return Object.keys(commands ?? {}).length > 0
+}
+
+// The commands OntologyPanel has buttons for: the ones in the definition which the
+// `instance` has. Returns { name, description, params } where params has the same
+// form as in commandParams.js, without the ones the target doesn't take.
+export function ontologyCommandForms(definition, { commands }) {
+  return Object.values(definition.commands ?? {})
+    .filter(({ packet_name }) => own(commands, packet_name))
+    .map(({ packet_name, description, items }) => ({
+      name: packet_name,
+      description,
+      params: items
+        .filter(
+          ({ name, hidden }) =>
+            !hidden && own(own(commands, packet_name).parameters, name),
+        )
+        .map((item) => ({
+          name: item.name,
+          states: item.states || null,
+          units: item.units || '',
+          type: item.data_type,
+          required: item.required,
+          default: item.default,
+          description: item.description,
+        })),
+    }))
 }
 
 // What OntologyPanel draws, from the ontology's definition and what the target has

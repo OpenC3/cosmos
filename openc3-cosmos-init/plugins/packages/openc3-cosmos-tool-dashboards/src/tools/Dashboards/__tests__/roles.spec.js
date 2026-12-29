@@ -23,6 +23,7 @@ import { describeDashboardChange } from '../dashboardChanges'
 import { cloneData } from '../composables/clone'
 import { ontologyFolder } from '../navigator/navigatorStore'
 import { PANEL_TYPES } from '../panels/registry'
+import { itemLabels } from '../panels/itemLabels'
 import { shownEntries } from '../panels/limitsEntries'
 import {
   createPanelResolver,
@@ -112,6 +113,19 @@ describe('ROLE', () => {
     ])
   })
 
+  it('can name one instance of a target', () => {
+    const text = `DASHBOARD "Power"\n  ROLE BUS POWER_SUPPLY 0.1 PS CH2\n`
+    expect(parse(text.toLowerCase()).roles).toEqual([
+      {
+        name: 'BUS',
+        ontology: 'POWER_SUPPLY',
+        version: '0.1',
+        target: 'PS CH2',
+      },
+    ])
+    expect(serializeDashboard(parse(text))).toBe(text)
+  })
+
   it('is kept when saved, along with the names which use it', () => {
     const text = serializeDashboard(parse(TEXT))
     expect(text).toContain(
@@ -132,7 +146,7 @@ describe('ROLE', () => {
   it('reports lines which are wrong', () => {
     const lines = {
       'ROLE PAD GAMEPAD': /Not enough parameters/,
-      'ROLE PAD GAMEPAD 1 XBOX1 EXTRA': /Too many parameters/,
+      'ROLE PAD GAMEPAD 1 PS CH2 EXTRA': /Too many parameters/,
       'ROLE $PAD GAMEPAD 1': /Invalid role name '\$PAD'/,
       'ROLE MY__PAD GAMEPAD 1': /Invalid role name/,
       'ROLE PAD GAMEPAD latest': /Invalid version 'latest'/,
@@ -222,6 +236,32 @@ describe('createPanelResolver', () => {
       expect(shown.uid).toBe(panel.uid)
     }
     expect(model).toEqual(before)
+  })
+
+  it('labels the items of each channel', () => {
+    const channel = (name) => ({
+      ...instance('PS', 'POWER_SUPPLY'),
+      instance: name,
+      telemetry: {
+        STATUS: { packet_name: `POWER_SUPPLY_${name}_STATUS`, items: {} },
+      },
+    })
+    const assigned = {
+      A: { ontology: 'POWER_SUPPLY', instance: channel('CH1') },
+      B: { ontology: 'POWER_SUPPLY', instance: channel('CH2') },
+    }
+    const text = `DASHBOARD "Power"
+  ROLE A POWER_SUPPLY 0.1
+  ROLE B POWER_SUPPLY 0.1
+PANEL VALUES 0 0 4 4
+  ITEM $A STATUS MEAS_VOLTAGE
+  ITEM $B STATUS MEAS_VOLTAGE
+END`
+    const { panel } = createPanelResolver()(parse(text).panels[0], assigned)
+    expect(itemLabels(panel.items)).toEqual([
+      'CH1 MEAS_VOLTAGE',
+      'CH2 MEAS_VOLTAGE',
+    ])
   })
 
   it('passes panels without roles through', () => {
@@ -375,8 +415,27 @@ describe('LIMITS panels with a role', () => {
 
   it('combine roles which are on the same target', () => {
     expect(show(['$BASE', '$PAD'], roles('DOG1', 'DOG1'))).toEqual({
-      subtitle: 'DOG1 MOBILE_BASE GAMEPAD',
+      subtitle: 'DOG1 MOBILE_BASE + GAMEPAD',
       paths: ['DOG1 STATUS MOTORS_ON'],
+    })
+  })
+
+  it('list only the items of the instance', () => {
+    const channel = (name, item) => ({
+      ...instance('DOG1', 'POWER_SUPPLY', {}, { OUT: [['STATUS', item]] }),
+      instance: name,
+    })
+    const assigned = {
+      PAD: { ontology: 'POWER_SUPPLY', instance: channel('CH1', 'CPU_TEMP') },
+      BASE: { ontology: 'POWER_SUPPLY', instance: channel('CH2', 'MOTORS_ON') },
+    }
+    expect(show(['$BASE'], assigned)).toEqual({
+      subtitle: 'DOG1 CH2 POWER_SUPPLY',
+      paths: ['DOG1 STATUS MOTORS_ON'],
+    })
+    expect(show(['$BASE', '$PAD'], assigned)).toEqual({
+      subtitle: 'DOG1 CH2 POWER_SUPPLY + CH1 POWER_SUPPLY',
+      paths: ['DOG1 STATUS MOTORS_ON', 'DOG1 STATUS CPU_TEMP'],
     })
   })
 

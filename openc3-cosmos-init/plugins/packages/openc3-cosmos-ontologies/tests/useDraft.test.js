@@ -20,14 +20,14 @@ import { useDraft } from '../src/useDraft.js'
 function draft(context, value) {
   context.mock.timers.enable({ apis: ['setTimeout'] })
   const reported = ref(value)
-  const target = ref('PS1')
+  const instanceId = ref('PS CH1')
   const scope = effectScope()
   context.after(() => scope.stop())
   return {
     reported,
-    target,
+    instanceId,
     timers: context.mock.timers,
-    ...scope.run(() => useDraft(reported, target)),
+    ...scope.run(() => useDraft(reported, instanceId)),
   }
 }
 
@@ -71,10 +71,10 @@ test('keeps an edit made while waiting', (context) => {
   assert.equal(value.value, 8)
 })
 
-test('drops a change meant for another target', async (context) => {
-  const { target, value, changed, edit } = draft(context, 5)
+test('drops a change meant for another channel', async (context) => {
+  const { instanceId, value, changed, edit } = draft(context, 5)
   edit(7)
-  target.value = 'PS2'
+  instanceId.value = 'PS CH2'
   await nextTick()
   assert.equal(value.value, 5)
   assert.equal(changed.value, false)

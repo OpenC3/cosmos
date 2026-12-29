@@ -153,14 +153,18 @@ import {
 } from 'vue'
 import { Api, OpenC3Api } from '@openc3/js-common/services'
 import { CriticalCmdDialog } from '@openc3/vue-common/components'
-import { convertToValue, removeQuotes } from '@openc3/vue-common/util'
 import HoldButton from '../components/HoldButton.vue'
 import StatusSymbol from '../components/StatusSymbol.vue'
 import CommandParamField from './CommandParamField.vue'
 import { createCommandSender } from './commandSender'
 import { panelProps, usePanel } from './panelBase'
 import { option } from './options'
-import { loadCommandParams, unsetRequired as findUnset } from './commandParams'
+import {
+  loadCommandParams,
+  sentValues,
+  startValues,
+  unsetRequired as findUnset,
+} from './commandParams'
 import { clock } from '../composables/format'
 
 const HOLD_MS = 800
@@ -310,26 +314,7 @@ async function load() {
 }
 
 function applyDefaults() {
-  const defaults = {}
-  for (const param of params.value) {
-    const preset = props.panel.parameters[param.name]
-    if (preset !== undefined) {
-      defaults[param.name] = preset
-    } else if (param.required) {
-      defaults[param.name] = ''
-    } else if (param.states) {
-      defaults[param.name] =
-        Object.keys(param.states).find(
-          (s) => param.states[s].value === param.default,
-        ) || ''
-    } else {
-      defaults[param.name] =
-        param.default === undefined || param.default === null
-          ? ''
-          : String(param.default)
-    }
-  }
-  values.value = defaults
+  values.value = startValues(params.value, props.panel.parameters)
   valuesChanged()
 }
 
@@ -346,27 +331,6 @@ function valuesChanged() {
   hazardTimer = setTimeout(checkHazard, 300)
 }
 
-function paramList() {
-  const list = {}
-  for (const param of params.value) {
-    const value = values.value[param.name]
-    if (value === '' || value === undefined) {
-      if (param.required) throw new Error(`${param.name} is required`)
-      continue
-    }
-    if (param.states || param.type === 'STRING' || param.type === 'BLOCK') {
-      // States send their name, strings are sent as typed
-      list[param.name] = param.states ? value : removeQuotes(String(value))
-    } else {
-      list[param.name] = convertToValue({
-        val: String(value),
-        type: param.type,
-      })
-    }
-  }
-  return list
-}
-
 async function checkHazard() {
   if (isScript.value || !command.value) return
   const { targetName, commandName } = props.panel.command
@@ -376,7 +340,7 @@ async function checkHazard() {
     result = !!(await api.get_cmd_hazardous(
       targetName,
       commandName,
-      paramList(),
+      sentValues(params.value, values.value),
       { 'Ignore-Errors': '500' },
     ))
   } catch {
@@ -445,7 +409,7 @@ async function sendCommand(confirmedHazardous) {
   const { targetName, commandName } = props.panel.command
   let list
   try {
-    list = paramList()
+    list = sentValues(params.value, values.value)
   } catch (error) {
     status.value = error.message
     return

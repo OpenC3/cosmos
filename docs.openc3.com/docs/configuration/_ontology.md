@@ -158,6 +158,8 @@ cmd("SUPPLY POWER_SUPPLY_CH2_SET_VOLTAGE with VOLTAGE 5")
 wait_check("SUPPLY POWER_SUPPLY_CH2_STATUS MEAS_VOLTAGE > 4.9", 5)
 ```
 
+In [Dashboards](/docs/tools/dashboards#choosing-targets), users choose `SUPPLY CH1` or `SUPPLY CH2` and see the labels.
+
 - **Names**: An instance name must start with a letter and only contain letters, numbers, and single underscores. One instance of each ontology can be without a name.
 - **Changing names**: A new instance name gives its packets new names, so their history starts over. If a similar device can have more channels, name the instance of a device with one channel too.
 - **Load**: Each instance adds a packet to decommutate and store whenever the target sends the packet it's mapped from. Only map the instances you use from a packet which arrives often.
@@ -225,7 +227,7 @@ ERB is not run on ontology.txt, because an ontology must be the same on every sy
 
 ### Panels
 
-Dashboards has a [panel](/docs/tools/dashboards#panels-for-ontologies) for every installed ontology. The standard ones have their own, and the rest get one made from the definition: a bar for each item with a range, a lamp for each item with two states where one is 0, and the value for the rest. Descriptions, units, ranges and states in the ontology therefore make a better panel.
+Dashboards has a [panel](/docs/tools/dashboards#panels-for-ontologies) for every installed ontology. The standard ones have their own, and the rest get one made from the definition: a bar for each item with a range, a lamp for each item with two states where one is 0, the value for the rest, and a button for each command with inputs for its parameters. Descriptions, units, ranges and states in the ontology therefore make a better panel.
 
 To design your own, add a [custom panel](/docs/guides/custom-panels#panels-for-an-ontology) with the ontology's name to the plugin.
 

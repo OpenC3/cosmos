@@ -124,7 +124,12 @@ describe('choosing the target', () => {
       const page = open({ ...options, targets: ['XBOX2'] })
       expect(page.target()).toBeNull()
       expect(page.roles.value).toMatchObject([
-        { name: 'PAD', missing: 'GONE', targets: ['XBOX2'] },
+        {
+          name: 'PAD',
+          missing: 'GONE',
+          problem: "GONE isn't installed or doesn't implement GAMEPAD 1",
+          targets: [{ name: 'XBOX2', label: null }],
+        },
       ])
       expect(page.assignments.value).toEqual({
         PAD: { ontology: 'GAMEPAD', instance: null },
@@ -141,7 +146,52 @@ describe('choosing the target', () => {
         instance('BATTERY1', 'BATTERY'),
       ],
     })
-    expect(page.roles.value[0].targets).toEqual(['XBOX1', 'XBOX2'])
+    expect(page.roles.value[0].targets.map(({ name }) => name)).toEqual([
+      'XBOX1',
+      'XBOX2',
+    ])
+  })
+
+  it('can choose one of several instances of a target', () => {
+    const instances = ['CH10', 'CH2'].map((name) => ({
+      ...instance('PS'),
+      instance: name,
+      label: `Channel ${name.slice(2)}`,
+    }))
+    const page = open({ instances })
+    const channel = () => page.roles.value[0].instance?.instance ?? null
+    expect(channel()).toBeNull()
+    expect(page.roles.value[0].targets).toEqual([
+      { name: 'PS CH2', label: 'Channel 2' },
+      { name: 'PS CH10', label: 'Channel 10' },
+    ])
+
+    page.choose('PAD', 'PS CH2')
+    expect(channel()).toBe('CH2')
+    expect(route.query).toEqual({ PAD: 'PS CH2' })
+    expect(JSON.parse(storage.dashboards__role_targets)).toEqual({
+      'INST/TELEOP': { PAD: 'PS CH2' },
+    })
+    expect(
+      open({ instances, query: { PAD: 'ps ch10' } }).roles.value[0].instance,
+    ).toBe(instances[0])
+
+    page.editing.value = true
+    page.choose('PAD', 'PS CH10')
+    expect(page.model.value.roles[0].target).toBe('PS CH10')
+    expect(channel()).toBe('CH10')
+  })
+
+  it("doesn't choose a channel for a target which has several", () => {
+    const instances = ['CH1', 'CH2'].map((name) => ({
+      ...instance('PS'),
+      instance: name,
+    }))
+    const page = open({ instances, saved: 'PS' })
+    expect(page.roles.value[0]).toMatchObject({
+      instance: null,
+      problem: "PS doesn't implement GAMEPAD 1, but PS CH1 and PS CH2 do",
+    })
   })
 
   it('ignores storage it did not write', () => {

@@ -22,7 +22,7 @@
         :color="unusable ? 'warning' : undefined"
         :class="['role-picker text-none', { compact, 'px-1': !prominent }]"
         :aria-label="`Target: ${text}`"
-        :title="compact ? `Target: ${text}` : 'Choose the target'"
+        :title="tooltip"
         data-test="role-picker"
       >
         <v-icon
@@ -70,14 +70,17 @@
           @click="$emit('choose', role.name, null)"
         />
         <v-list-item
-          v-for="target in role.targets"
-          :key="target"
-          :class="{ current: target === role.selected }"
-          :aria-current="target === role.selected || undefined"
-          :data-test="`role-target-${target}`"
-          @click="$emit('choose', role.name, target)"
+          v-for="{ name, label: targetLabel } in role.targets"
+          :key="name"
+          :class="{ current: name === role.selected }"
+          :aria-current="name === role.selected || undefined"
+          :data-test="`role-target-${name}`"
+          @click="$emit('choose', role.name, name)"
         >
-          <v-list-item-title class="mono">{{ target }}</v-list-item-title>
+          <v-list-item-title class="mono">{{ name }}</v-list-item-title>
+          <v-list-item-subtitle v-if="targetLabel">
+            {{ targetLabel }}
+          </v-list-item-subtitle>
         </v-list-item>
         <v-list-item v-if="!role.targets.length" disabled>
           No installed target implements it
@@ -89,6 +92,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { instanceId } from '@openc3/js-common/utils'
 
 // Picks the target of each role a panel uses, usually one. While viewing it
 // shows the target in use; while editing, the one saved in the dashboard.
@@ -103,21 +107,23 @@ const props = defineProps({
   // Just the arrow, where there's no room for more
   compact: { type: Boolean, default: false },
 })
-// choose carries the role's name, and a target name or null for "Choose when
-// viewing"
+// choose carries the role's name, and the name of one of its targets or null for
+// "Choose when viewing"
 defineEmits(['choose'])
 
+function inUse({ instance, missing }) {
+  return instance ? instanceId(instance) : missing
+}
 const choices = computed(() =>
   props.roles.map((role) => ({
     ...role,
-    selected: props.editing
-      ? role.target
-      : (role.instance?.target_name ?? role.missing),
+    selected: props.editing ? role.target : inUse(role),
   })),
 )
 const unusable = computed(() =>
   choices.value.some(
-    ({ selected, targets }) => selected && !targets.includes(selected),
+    ({ selected, targets }) =>
+      selected && !targets.some(({ name }) => name === selected),
   ),
 )
 const text = computed(() => {
@@ -127,6 +133,17 @@ const text = computed(() => {
   return [
     ...new Set(choices.value.map(({ selected }) => selected ?? none)),
   ].join(' · ')
+})
+// With the labels, which don't fit on the button
+const tooltip = computed(() => {
+  const labels = choices.value
+    .map(({ selected, targets }) =>
+      targets.find(({ name }) => name === selected),
+    )
+    .filter((target) => target?.label)
+    .map(({ name, label }) => `${name}: ${label}`)
+  if (labels.length) return [...new Set(labels)].join('\n')
+  return props.compact ? `Target: ${text.value}` : 'Choose the target'
 })
 
 function sharedText({ users }) {

@@ -62,6 +62,8 @@ Graphs and sparklines draw the lowest and highest value of each thousandth of th
 
 Some panels work with any target that implements an [ontology](../configuration/ontology.md), such as any gamepad. The target's name is next to the panel's title.
 
+A target can implement an ontology several times, such as a power supply with several channels. You then choose one of them, such as `PS CH2`, and the menu shows its label below it.
+
 To change a panel's target, click **Edit** and choose another one in the menu next to its title. Each panel has its own target, unless the dashboard makes several follow the same one, such as a gamepad and a graph of its sticks. The menu then says how many other panels it changes.
 
 A dashboard can also leave the choice to each person who views it. The panel then asks for a target, and you can change it in the same menu without editing the dashboard. Your choice is added to the URL, such as `?PAD=XBOX1`, so you can share a link to the dashboard with that target.
@@ -169,12 +171,12 @@ END
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DASHBOARD`    | `DASHBOARD <Title>`: first line of the file                                                                                                                     |
 | `COLUMNS`      | `COLUMNS <12 or 24>`: the grid, before the first panel. 12 when left out.                                                                                       |
-| `ROLE`         | `ROLE <Name> <Ontology> <Version> [Target]`: a [role](#roles), before the first panel                                                                            |
+| `ROLE`         | `ROLE <Name> <Ontology> <Version> [Target] [Instance]`: a [role](#roles), before the first panel                                                                 |
 | `SETTING`      | `SETTING <Name> [Values...]`: after `DASHBOARD`, a dashboard setting (`ICON`, `COLOR`, `POLLING_PERIOD` in seconds); inside a panel, one of the panel's options |
 | `PANEL`        | `PANEL <Type> <Column> <Row> <Width> <Height> [Title]`: starts a panel. Column and row start at 0; width is in columns and height in rows.                      |
 | `ITEM`         | `ITEM <Target> <Packet> <Item> [Value Type]`: a telemetry item                                                                                                  |
 | `ITEM_SETTING` | `ITEM_SETTING <Name> [Values...]`: an option for the `ITEM` above it, such as `COLOR`                                                                           |
-| `TARGET`       | `TARGET <Target>`: a target for a Limits panel, or the one shown by a [panel for an ontology](#panels-for-ontologies)                                           |
+| `TARGET`       | `TARGET <Target> [Instance]`: a target for a Limits panel, or the one shown by a [panel for an ontology](#panels-for-ontologies), which can also take an instance |
 | `COMMAND`      | `COMMAND <Target> <Command>`: the command a Command panel sends                                                                                                 |
 | `PARAMETER`    | `PARAMETER <Parameter> <Value>`: a preset command parameter                                                                                                     |
 | `SCRIPT`       | `SCRIPT <Script>`: the script a Command panel runs, e.g. `INST/procedures/collect.rb`                                                                           |
@@ -231,8 +233,9 @@ END
 - **Name**: starts with a letter, and only has letters, numbers and single underscores.
 - **Version**: the oldest version of the ontology that has what the dashboard uses. `1` accepts 1.0, 1.1 and later, but not 2.0. Before 1.0, the minor version must match: `0.1` doesn't accept 0.2.
 - **Target**: the target to use unless another one is chosen. Leave it out to [choose when viewing](#choosing-targets), which is best for dashboards that you share.
+- **Instance**: which one to use of a target that implements the ontology several times, such as `CH2` in `ROLE BUS POWER_SUPPLY 0.1 PS CH2`. In the URL, it's `?BUS=PS+CH2`.
 
-Packets and items use the ontology's names, such as `STATE LEFT_X`. The target's own packets can't be used with a role, because another target wouldn't have them. A Limits panel with a role only lists the target's items which are mapped to the ontology.
+Packets and items use the ontology's names, such as `STATE LEFT_X`. The target's own packets can't be used with a role, because another target wouldn't have them. A Limits panel with a role only lists the target's items which are mapped to the ontology, and with an instance, only the ones of that instance.
 
 A Screen panel with a role, such as `SCREEN $PAD OVERVIEW`, shows the chosen target's own screen with that name. Roles can't be used inside a screen yet.
 
@@ -259,11 +262,13 @@ COSMOS has standard panels for targets which implement one of the standard [onto
 | `POWER_SUPPLY`       | Output, measurements, and the voltage and current settings                              |
 | `SWITCH`             | On, off and toggle, with the reported state                                             |
 
-They are under **Ontologies** in the panel type picker, together with a panel for every other installed ontology, made from its definition and named after it. `LIGHT`, `MOBILE_BASE`, `POWER_SUPPLY` and `SWITCH` aren't listed yet.
+They are under **Ontologies** in the panel type picker, together with a panel for every other installed ontology, made from its definition and named after it. `MOBILE_BASE` isn't listed yet.
+
+`POWER_SUPPLY` and `LIGHT` only accept what the target says it can do: a voltage above the channel's maximum can't be sent, and the slider for white covers the color temperatures of that light. Panels made from a definition check their inputs the same way.
 
 These panels take a target instead of items. In the panel dialog, **Target** is one of:
 
-- A target that implements the ontology.
+- A target that implements the ontology, or one instance of it, such as `PS CH2`.
 - **Choose when viewing**: each person who views the dashboard [chooses](#choosing-targets) the target in the panel.
 - **Same as other panels**: a [role](#roles) the dashboard already has. Choosing a target in one of the panels changes all of them.
 

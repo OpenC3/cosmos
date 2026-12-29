@@ -95,6 +95,23 @@ async function chooseTarget(page, panel, target: string) {
   await expect(menu).toHaveCount(0)
 }
 
+// Holds a button of a panel for an ontology until its command is sent
+async function holdCommand(page, panel, command: string, packet: string) {
+  // The status may still be about the last time it was sent
+  const request = page.waitForRequest((request) => {
+    if (!request.url().endsWith('/openc3-api/api')) return false
+    const { method, params } = request.postDataJSON()
+    return method === 'cmd' && params[1] === packet
+  })
+  await panel.locator(`[data-test="command-${command}"]`).hover()
+  await page.mouse.down()
+  await request
+  await page.mouse.up()
+  await expect(panel.locator('[data-test="command-status"]')).toContainText(
+    `Sent INST ${packet} at`,
+  )
+}
+
 // Deletes the open dashboard and checks the navigator no longer lists it
 async function deleteDashboard(page, name: string) {
   await fileMenu(page, 'Delete Dashboard')
@@ -467,6 +484,185 @@ test('shows the position and sensors of whichever target is chosen', async ({
   ).toContainText(/^\s*10[45]\.\d{6}\s*°W/)
 })
 
+test('controls one channel of a power supply', async ({ page, utils }) => {
+  await openDashboard(page, 'INST/POWERANDSWITCHING')
+  const bus = panelByTitle(page, 'Main bus')
+  const payload = panelByTitle(page, 'Payload')
+  await expect(bus).toContainText('INST CH1')
+  await expect(payload).toContainText('INST CH2')
+
+  const output = payload.locator('[data-test="supply-output"]')
+  for (const state of ['OFF', 'ON']) {
+    await holdCommand(page, payload, state, `POWER_SUPPLY_CH2_${state}`)
+    await expect(output).toContainText(state)
+  }
+
+  // Each channel has its own maximum
+  const input = (panel) =>
+    panel.locator('[data-test="supply-SET_VOLTAGE-input"]')
+  await expect(input(bus)).toHaveAttribute('title', '0 to 20')
+  await expect(input(payload)).toHaveAttribute('title', '0 to 8')
+  await input(payload).fill('9')
+  await expect(payload.locator('[data-test="supply-problem"]')).toHaveText(
+    'Voltage must be 0 to 8',
+  )
+  const set = payload.locator('[data-test="command-SET_VOLTAGE"]')
+  await expect(set).toBeDisabled()
+
+  const measured = (panel) => panel.locator('[data-test="supply-MEAS_VOLTAGE"]')
+  for (const voltage of ['3.25', '6.5']) {
+    await input(payload).fill(voltage)
+    await expect(set).toBeEnabled()
+    await holdCommand(
+      page,
+      payload,
+      'SET_VOLTAGE',
+      'POWER_SUPPLY_CH2_SET_VOLTAGE',
+    )
+    await expect(measured(payload)).toContainText(Number(voltage).toFixed(3))
+  }
+  await expect(measured(bus)).not.toContainText('6.500')
+
+  // The demo's load takes 20 ohms, so 0.1 A holds it at 2 V
+  const limited = payload.locator('[data-test="supply-cc"]')
+  await expect(limited).toHaveCount(0)
+  for (const [limit, volts, count] of [
+    ['0.1', '2.000', 1],
+    ['0.5', '6.500', 0],
+  ] as const) {
+    await payload.locator('[data-test="supply-SET_CURRENT-input"]').fill(limit)
+    await holdCommand(
+      page,
+      payload,
+      'SET_CURRENT',
+      'POWER_SUPPLY_CH2_SET_CURRENT',
+    )
+    await expect(measured(payload)).toContainText(volts)
+    await expect(limited).toHaveCount(count)
+  }
+
+  const relay = panelByTitle(page, 'Relay')
+  const state = relay.locator('[data-test="switch-state"]')
+  await holdCommand(page, relay, 'ON', 'SWITCH_ON')
+  await expect(state).toContainText('ON')
+  await holdCommand(page, relay, 'TOGGLE', 'SWITCH_TOGGLE')
+  await expect(state).toContainText('OFF')
+
+  // The lamp's own whites
+  const white = page.locator('[data-test="light-temperature"]')
+  await expect(white).toHaveAttribute('min', '2200')
+  await expect(white).toHaveAttribute('max', '9000')
+
+  // A channel in a link
+  await openDashboard(page, 'INST/POWERANDSWITCHING?BUS=INST2+CH2')
+  await expect(bus).toContainText('INST2 CH2')
+  await expect(input(bus)).toHaveAttribute('title', '0 to 8')
+})
+
+test('turns a knob of a power supply', async ({ page, utils }) => {
+  await openDashboard(page, 'INST/POWERANDSWITCHING')
+  const payload = panelByTitle(page, 'Payload')
+  const input = payload.locator('[data-test="supply-SET_VOLTAGE-input"]')
+  const set = payload.locator('[data-test="command-SET_VOLTAGE"]')
+  const knob = payload.getByRole('slider', { name: 'Voltage knob' })
+  // Another test can be setting this voltage
+  const reported = /^\d+\.\d{3}$/
+  await expect(input).toHaveValue(reported)
+
+  const box = (await knob.boundingBox())!
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  // Far enough for the ends, which are the ones of this channel
+  await page.mouse.move(x, y + 400, { steps: 4 })
+  await expect(input).toHaveValue('0')
+  await page.mouse.move(x, y - 400, { steps: 4 })
+  await expect(input).toHaveValue('8')
+  await page.mouse.up()
+  // It's up to Set to send it
+  await expect(set).toBeEnabled()
+
+  await knob.press('ArrowDown')
+  await expect(input).toHaveValue('7.99')
+  await knob.press('Escape')
+  await expect(input).toHaveValue(reported)
+  await expect(set).toBeDisabled()
+})
+
+test('keeps the colors of a panel when others load after it', async ({
+  page,
+  utils,
+}) => {
+  // Every panel's file has the styles they share
+  await page.route(/\/panels\/(?!POWER_SUPPLY)\w+\/\w+\.js/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    await route.continue()
+  })
+  const last = page.waitForResponse(/\/panels\/IMU\/IMU\.js/)
+  await openDashboard(page, 'INST/POWERANDSWITCHING')
+  await last
+  const color = (name) =>
+    panelByTitle(page, 'Main bus')
+      .locator(`[data-test="supply-${name}"]`)
+      .evaluate((element) => getComputedStyle(element).color)
+  await expect(page.locator('[data-test="switch-state"]')).toBeVisible()
+  expect(await color('MEAS_VOLTAGE')).not.toBe(await color('output'))
+})
+
+test('chooses a channel by its label', async ({ page, utils }) => {
+  const name = uniqueName('PW_CHANNEL')
+  await createDashboard(page, name)
+  await page.locator('[data-test="panel-add"]').click()
+  const dialog = page.locator('[data-test="panel-dialog"]')
+  await dialog.locator('[data-test="panel-type"]').click()
+  await page.locator('[data-test="panel-type-POWER_SUPPLY"]').click()
+  await dialog.locator('[data-test="config-ontology-target"]').click()
+  const choice = page.locator('[data-test="config-ontology-target-INST CH2"]')
+  await expect(choice).toContainText('Payload')
+  await choice.click()
+  await dialog.locator('[data-test="panel-save"]').click()
+
+  const panel = page.locator('[data-test="dashboard-panel"]')
+  await expect(panel).toContainText('INST CH2')
+  await chooseTarget(page, panel, 'INST2 CH1')
+  await save(page)
+  await page.reload()
+  await expect(panel).toContainText('INST2 CH1')
+  await expect(
+    panel.locator('[data-test="supply-SET_VOLTAGE-input"]'),
+  ).toHaveAttribute('title', '0 to 20')
+
+  await deleteDashboard(page, name)
+})
+
+test('drops a value typed for another channel', async ({ page, utils }) => {
+  const name = uniqueName('PW_DRAFT')
+  await createDashboard(page, name)
+  await setCode(page, [
+    'DASHBOARD "Draft"',
+    '  ROLE BUS POWER_SUPPLY 0.1',
+    'PANEL POWER_SUPPLY 0 0 5 6 "Bus"',
+    '  TARGET $BUS',
+    'END',
+  ])
+  await save(page)
+  await page.locator('[data-test="dashboard-done"]').click()
+
+  const panel = panelByTitle(page, 'Bus')
+  const input = panel.locator('[data-test="supply-SET_VOLTAGE-input"]')
+  const set = panel.locator('[data-test="command-SET_VOLTAGE"]')
+  await chooseTarget(page, panel, 'INST CH1')
+  await input.fill('7.77')
+  await expect(set).toBeEnabled()
+  // Or Set would send it to this one
+  await chooseTarget(page, panel, 'INST CH2')
+  await expect(input).toHaveValue(/^\d+\.\d{3}$/)
+  await expect(set).toBeDisabled()
+
+  await deleteDashboard(page, name)
+})
+
 test('adds panels which each have their own target', async ({
   page,
   utils,
@@ -532,22 +728,22 @@ test('adds panels which each have their own target', async ({
 })
 
 test('says when a target has no such ontology', async ({ page, utils }) => {
-  const name = uniqueName('PW_SWITCH')
+  const name = uniqueName('PW_MOBILE_BASE')
   await createDashboard(page, name)
   // Nothing in the demo implements it
   await setCode(page, [
     'DASHBOARD "Switch"',
-    'PANEL SWITCH 0 0 4 4',
+    'PANEL MOBILE_BASE 0 0 4 4',
     '  TARGET INST',
     'END',
   ])
   await expect(page.locator('[data-test="panel-role-problem"]')).toHaveText(
-    /INST isn't installed or doesn't implement SWITCH/,
+    /INST isn't installed or doesn't implement MOBILE_BASE/,
   )
   await page.locator('[data-test="dashboard-code-btn"]').click()
   await expect(
     page.locator('[data-test="dashboard-code"] textarea'),
-  ).toHaveValue(/PANEL SWITCH 0 0 4 4\n  TARGET INST\nEND/)
+  ).toHaveValue(/PANEL MOBILE_BASE 0 0 4 4\n  TARGET INST\nEND/)
   await page.locator('[data-test="code-dialog"]').getByLabel('Close').click()
   await deleteDashboard(page, name)
 })

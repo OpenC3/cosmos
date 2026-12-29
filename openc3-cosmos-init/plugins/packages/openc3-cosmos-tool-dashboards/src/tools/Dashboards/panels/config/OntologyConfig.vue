@@ -74,6 +74,7 @@
 import { computed, inject, onMounted, unref, watch } from 'vue'
 import {
   conformingInstances,
+  instanceChoices,
   isRole,
   ontologyVersionCompatible,
 } from '@openc3/js-common/utils'
@@ -124,9 +125,7 @@ const sharedRoles = computed(() =>
   ),
 )
 const targets = computed(() =>
-  conformingInstances(instances.value ?? [], ontology.value)
-    .map((instance) => instance.target_name)
-    .sort((a, b) => a.localeCompare(b)),
+  instanceChoices(conformingInstances(instances.value ?? [], ontology.value)),
 )
 const choices = computed(() => {
   const result = [
@@ -136,7 +135,11 @@ const choices = computed(() => {
       subtitle: 'Each person chooses in the panel',
     },
     { title: 'Targets', value: '__targets', header: true },
-    ...targets.value.map((name) => ({ title: name, value: name })),
+    ...targets.value.map(({ name, label }) => ({
+      title: name,
+      value: name,
+      subtitle: label ?? undefined,
+    })),
   ]
   if (instances.value && !targets.value.length) {
     result.push({
@@ -195,8 +198,8 @@ function rename(text) {
 // For a new panel, or one which just became this type
 watch(
   [target, targets],
-  ([name, names]) => {
-    if (!name && names.length === 1) setOwn(names[0])
+  ([name, choosable]) => {
+    if (!name && choosable.length === 1) setOwn(choosable[0].name)
   },
   { immediate: true },
 )

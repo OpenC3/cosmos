@@ -15,6 +15,7 @@ import { computed } from 'vue'
 import { usePanel } from './panelBase'
 import { itemKey, packetTimeKey as timeKeyOf } from '../composables/tlmPoller'
 import { formatItem, formatTime, toSeconds } from '../composables/format'
+import { itemLabels } from './itemLabels'
 import { option } from './options'
 import { stateToLevel, worstLevel } from '../status'
 
@@ -22,25 +23,6 @@ import { stateToLevel, worstLevel } from '../status'
 // state name and the limits state; formatting happens on the client.
 export function pollType(item) {
   return item.valueType === 'RAW' ? 'RAW' : 'CONVERTED'
-}
-
-function mixesTargets(items) {
-  return new Set(items.map((i) => i.targetName)).size > 1
-}
-
-function label(item, multiTarget) {
-  return multiTarget ? `${item.targetName} ${item.itemName}` : item.itemName
-}
-
-// Label for an item, with its target only when the items mix targets
-export function itemLabel(items, item) {
-  return label(item, mixesTargets(items))
-}
-
-// Labels for all the items, checking for mixed targets once
-export function itemLabels(items) {
-  const multiTarget = mixesTargets(items)
-  return items.map((item) => label(item, multiTarget))
 }
 
 // Panels that show polled telemetry for their ITEMs. `itemStates` has what

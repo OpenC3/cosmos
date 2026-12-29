@@ -19,7 +19,13 @@ import { CONFIRM_OPTION, PANEL_TYPES } from '../panels/registry'
 const instance = (target_name) => ({
   target_name,
   commands: {
-    SET_VOLTAGE: { packet_name: 'POWER_SUPPLY_SET_VOLTAGE' },
+    SET_VOLTAGE: {
+      packet_name: 'POWER_SUPPLY_SET_VOLTAGE',
+      parameters: {
+        VOLTAGE: { minimum: 0, maximum: 20.399999618530273 },
+        MODE: { minimum: null, maximum: null },
+      },
+    },
     ON: { packet_name: 'POWER_SUPPLY_ON' },
   },
 })
@@ -66,6 +72,32 @@ describe('commands of an ontology', () => {
     expect(commands.has('ON')).toBe(true)
     expect(commands.has('OFF')).toBe(false)
     expect(commands.has('constructor')).toBe(false)
+  })
+
+  it('have the range of the target', () => {
+    const problem = (value) => commands.problem('SET_VOLTAGE', 'VOLTAGE', value)
+    expect(commands.range('SET_VOLTAGE', 'VOLTAGE')).toEqual({
+      min: 0,
+      max: 20.399999618530273,
+    })
+    expect(problem(0)).toBeNull()
+    expect(problem(20)).toBeNull()
+    expect(problem(20.5)).toBe('must be 0 to 20.4')
+    expect(problem(-1)).toBe('must be 0 to 20.4')
+    expect(problem(NaN)).toBe('must be a number')
+
+    for (const name of ['MODE', 'MISSING', 'constructor']) {
+      expect(commands.range('SET_VOLTAGE', name)).toBeNull()
+      expect(commands.problem('SET_VOLTAGE', name, 1e9)).toBeNull()
+    }
+    expect(commands.range('ON', 'VOLTAGE')).toBeNull()
+    expect(commands.range('OFF', 'VOLTAGE')).toBeNull()
+
+    const other = instance('PS1')
+    other.commands.SET_VOLTAGE.parameters.VOLTAGE.maximum = 8
+    panel.value = { ...panel.value, instance: { ...other, instance: 'CH2' } }
+    expect(problem(20)).toBe('must be 0 to 8')
+    expect(commands.instanceId.value).toBe('PS1 CH2')
   })
 
   it('are off while editing and in playback', async () => {

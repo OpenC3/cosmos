@@ -26,5 +26,7 @@ export default function mobileBasePanel(sdk) {
     defaults: { w: 4, h: 5 },
     minSize: { w: 2, h: 3 },
     options: [sdk.CONFIRM_OPTION],
+    // Until there are controls for driving, which need safety rules first
+    hidden: true,
   }
 }

@@ -84,7 +84,7 @@ const props = defineProps({
 })
 
 const base = sdk.useOntologyPanel(props)
-const { item, has, target } = base
+const { item, has, instanceId } = base
 const glide = computed(() => glideTime(props.panel))
 
 const GROUPS = [
@@ -106,7 +106,7 @@ const states = computed(() =>
 
 // The ontology has no ranges, so each group's bars fit the largest value so far
 const largest = ref({})
-watch(target, () => {
+watch(instanceId, () => {
   largest.value = {}
 })
 watch(

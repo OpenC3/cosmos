@@ -17,6 +17,10 @@
 // "XBOX1 GAMEPAD_STATE LEFT_X". Only clients know about roles, the server
 // always gets real names.
 //
+// A target which implements an ontology several times, such as a power supply
+// with several channels, names each instance. "PS CH2" is instance CH2 of target
+// PS wherever a target can be chosen: dashboard files, page URLs and menus.
+//
 // `instances` below are what the get_ontology_instances API method returns.
 // `roles` is { PAD: { ontology: 'GAMEPAD', instance } } where instance is the
 // chosen target's entry from instances, or null.
@@ -41,6 +45,11 @@ export function isRole(targetName) {
 /** 'PAD' for '$PAD', and null for the name of a real target */
 export function roleName(targetName) {
   return isRole(targetName) ? targetName.slice(PREFIX.length) : null
+}
+
+/** How an entry of `instances` is written: 'PS CH2', or 'PS' if it has no name */
+export function instanceId({ target_name, instance }) {
+  return instance ? `${target_name} ${instance}` : target_name
 }
 
 /**
@@ -70,6 +79,39 @@ export function conformingInstances(instances, { ontology, version }) {
 }
 
 /**
+ * What can be chosen out of the `conforming` instances of an ontology, for menus:
+ * [{ name: 'PS CH2', label: 'Channel 2' }] where label is null if it has none
+ */
+export function instanceChoices(conforming) {
+  return conforming
+    .map((instance) => ({
+      name: instanceId(instance),
+      label: instance.label ?? null,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+}
+
+/**
+ * Why `named`, such as 'PS CH2', isn't one of the `conforming` instances of an
+ * ontology. 'PS' alone doesn't stand for its only channel, because it could get
+ * another one.
+ */
+export function missingInstanceText(named, conforming, { ontology, version }) {
+  const [target] = named.split(' ')
+  const others = conforming
+    .filter(({ target_name }) => target_name === target)
+    .map(instanceId)
+  if (!others.length) {
+    return `${named} isn't installed or doesn't implement ${ontology} ${version}`
+  }
+  const last = others.pop()
+  const list = others.length
+    ? `${others.join(', ')} and ${last} do`
+    : `${last} does`
+  return `${named} doesn't implement ${ontology} ${version}, but ${list}`
+}
+
+/**
  * Chooses the target for a role from `conforming`. The first of `url`, `saved`,
  * and `last` which names a target decides. If that target can't fill the role
  * it's returned as `missing` for the user to choose again: anything else would
@@ -78,7 +120,7 @@ export function conformingInstances(instances, { ontology, version }) {
 export function chooseInstance(conforming, { url, saved, last } = {}) {
   const named = url || saved || last
   if (named) {
-    const instance = conforming.find((each) => each.target_name === named)
+    const instance = conforming.find((each) => instanceId(each) === named)
     return { instance: instance ?? null, missing: instance ? null : named }
   }
   return {
@@ -121,7 +163,7 @@ export function resolvePacketName(
   const packets = instance[cmdOrTlm] ?? {}
   if (!Object.hasOwn(packets, packetName)) {
     throw new RoleError(
-      `${instance.target_name} has no ${ontology} ${packetName} ${cmdOrTlm === 'commands' ? 'command' : 'packet'}`,
+      `${instanceId(instance)} has no ${ontology} ${packetName} ${cmdOrTlm === 'commands' ? 'command' : 'packet'}`,
       { role: roleName(targetName) },
     )
   }
@@ -130,7 +172,8 @@ export function resolvePacketName(
 
 /**
  * What a target implements of an ontology, its entry from `instances`. The name can
- * be a real target's or a role's. `instances` is null until they're known.
+ * be a real target's, with the instance's if it has one, or a role's. `instances` is
+ * null until they're known.
  */
 export function resolveInstance(
   targetName,
@@ -156,12 +199,11 @@ export function resolveInstance(
   if (!instances) {
     throw new RoleError(`Waiting to find out which targets implement ${needed}`)
   }
-  const instance = conformingInstances(instances, { ontology, version }).find(
-    (each) => each.target_name === targetName,
-  )
+  const conforming = conformingInstances(instances, { ontology, version })
+  const instance = conforming.find((each) => instanceId(each) === targetName)
   if (!instance) {
     throw new RoleError(
-      `${targetName} isn't installed or doesn't implement ${needed}`,
+      missingInstanceText(targetName, conforming, { ontology, version }),
     )
   }
   return instance
