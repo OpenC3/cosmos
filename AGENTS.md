@@ -42,6 +42,17 @@ Services communicate via Valkey pub/sub and HTTP APIs. WebSockets go through Any
 Gemfile, gemspec, `pyproject.toml`, or `package.json`, run `just lock` (or
 `lock-ruby` / `lock-uv` / `lock-pnpm`) to regenerate them without upgrading anything else.
 
+# Before Changing Code
+
+Read the `AGENTS.md` nearest the files you're changing; it may not load automatically.
+
+- **Ruby, anywhere:** must pass `just lint-ruby <files>`. See `openc3/lib/AGENTS.md`.
+- **Python, anywhere:** must pass ruff and ty. See `openc3/python/AGENTS.md`.
+- **Core library:** change Ruby and Python together, with tests in both (`ruby-python-parity` skill).
+- **Redis, topics, or TSDB:** use the `sharding` skill. Mistakes pass local tests.
+- **Scripting API:** use the `scripting-api-docs` skill.
+- **`since:` in `openc3/data/config/*.yaml`:** write `_Coming Soon_`, never a version number.
+
 # Code Style
 
 - **Comments**: Write a new comment only to give a *why* the code can't show: a non-obvious choice, a constraint, or a gotcha that someone would otherwise undo. Keep it short. The code itself shows the *how*, so if it needs explaining, rename or restructure it first. Most changes need no new comments. This doesn't cover API docs (docstrings, YARD), linter and type-checker directives, license headers, or comments that document settings for users (`.env`, `compose.yaml`, generator templates). Comments already in a file can stay as they are.
