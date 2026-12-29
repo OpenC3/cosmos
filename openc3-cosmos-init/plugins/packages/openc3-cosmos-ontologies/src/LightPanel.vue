@@ -241,11 +241,11 @@ const setColorTemperature = (event) =>
   })
 function setColor(hex) {
   rgb.edit(hex)
-  sendColor(hex)
+  return sendColor(hex)
 }
-function sendColor(hex) {
+async function sendColor(hex) {
   // Not when it was for the target the panel showed before
-  if (rgb.changed.value) set(rgb, 'SET_COLOR', fromHex(hex))
+  if (rgb.changed.value) await set(rgb, 'SET_COLOR', fromHex(hex))
 }
 </script>
 

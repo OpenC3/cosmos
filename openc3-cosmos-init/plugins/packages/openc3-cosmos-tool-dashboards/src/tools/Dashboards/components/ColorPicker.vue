@@ -62,7 +62,8 @@ let timer = null
 
 // Captured, as the sliders set the color in their own keydown
 function press() {
-  if (pressed) return
+  // It can come before the last release was handled
+  clearTimeout(timer)
   pressed = true
   for (const name of RELEASES) window.addEventListener(name, release)
 }
