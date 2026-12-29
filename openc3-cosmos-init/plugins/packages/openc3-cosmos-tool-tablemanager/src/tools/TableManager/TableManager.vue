@@ -549,7 +549,7 @@ export default {
         const uInt8Array = new Uint8Array(decodedData.length)
         // Insert all character code into uInt8Array
         for (let i = 0; i < decodedData.length; ++i) {
-          uInt8Array[i] = decodedData.charCodeAt(i)
+          uInt8Array[i] = decodedData.codePointAt(i)
         }
         // Return BLOB image after conversion
         const blob = new Blob([uInt8Array], {

@@ -125,6 +125,7 @@
           :refresh-interval-ms="settings.refreshIntervalMs.value"
           :hide-legend="settings.hideLegend.value"
           :time-zone="timeZone"
+          tabindex="0"
           @close-graph="() => closeGraph(graph)"
           @min-max-graph="() => minMaxGraph(graph)"
           @resize="() => resize()"

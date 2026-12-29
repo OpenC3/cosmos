@@ -116,6 +116,7 @@ class TestBridgeInterface(unittest.TestCase):
         self.assertEqual(options["relay_mode"], "custom-relay")
         fake_iroh.RelayMode.custom_from_urls.assert_called_once_with(["https://relay.example"])
         self.assertIs(interface._endpoint, endpoint)
+        self.assertIsInstance(interface._ctrl_task, asyncio.Task)
 
 
 class TestBridgeInterfaceDeviceOpen(unittest.IsolatedAsyncioTestCase):

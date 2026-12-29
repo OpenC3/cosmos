@@ -30,6 +30,7 @@
       :class="{ 'bg-primary': !node.children && node.path === selected }"
       :data-path="node.path"
       @click="handleClick(node)"
+      @keyup.enter="handleClick(node)"
     >
       <div class="content-wrapper">
         <v-icon
@@ -62,7 +63,6 @@
         <span
           class="text-h6"
           :tabindex="node.children ? -1 : 0"
-          @keyup.enter="handleClick(node)"
           @mouseenter="showGlobalTooltip($event, node.title)"
           @mouseleave="hideGlobalTooltip"
         >
@@ -76,6 +76,7 @@
           style="margin-left: auto"
           aria-label="Delete"
           @click="emit('delete')"
+          @keyup.enter.stop
         />
       </div>
     </div>

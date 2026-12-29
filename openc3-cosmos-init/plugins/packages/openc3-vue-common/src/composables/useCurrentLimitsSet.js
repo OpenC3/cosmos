@@ -30,11 +30,14 @@ let setEvents = 0
 
 function refresh() {
   const requestedAt = setEvents
-  api?.get_limits_set().then((limitsSet) => {
-    if (users > 0 && requestedAt === setEvents) {
-      currentLimitsSet.value = limitsSet
-    }
-  })
+  api
+    ?.get_limits_set()
+    .then((limitsSet) => {
+      if (users > 0 && requestedAt === setEvents) {
+        currentLimitsSet.value = limitsSet
+      }
+    })
+    .catch(console.error)
 }
 
 function handleMessages(messages) {

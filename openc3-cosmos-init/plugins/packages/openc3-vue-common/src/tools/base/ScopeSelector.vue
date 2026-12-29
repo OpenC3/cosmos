@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 
 # Modified by OpenC3, Inc.
-# All changes Copyright 2024, OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
 # All Rights Reserved
 #
 # This file may also be used under the terms of a commercial license
@@ -16,7 +16,12 @@
 -->
 
 <template>
-  <div style="cursor: pointer" @click="showUpgradeToEnterpriseDialog = true">
+  <div
+    style="cursor: pointer"
+    :tabindex="scopes.length <= 1 ? 0 : undefined"
+    @click="showUpgradeToEnterpriseDialog = true"
+    @keydown.enter.self="showUpgradeToEnterpriseDialog = true"
+  >
     <v-select
       v-model="scope"
       :items="scopes"

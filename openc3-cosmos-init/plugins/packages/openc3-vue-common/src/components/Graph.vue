@@ -19,7 +19,7 @@
 -->
 
 <template>
-  <div @click.prevent="$emit('click')">
+  <div @click.prevent="$emit('click')" @keydown.enter.self="$emit('click')">
     <v-card>
       <v-toolbar
         v-show="!hideToolbarData"
@@ -2045,7 +2045,7 @@ export default {
           this.overview.addSeries(this.createOverviewSeriesConfig(), index)
         }
 
-        this.data.splice(index, 0, Array(this.data[0].length))
+        this.data.splice(index, 0, new Array(this.data[0].length))
         this.indexes[this.subscriptionKey(item)] = index
       })
 
@@ -2164,7 +2164,7 @@ export default {
     clearData: function (itemArray) {
       for (const key of itemArray.map(this.subscriptionKey)) {
         let index = this.indexes[key]
-        this.data[index] = Array(this.data[0].length).fill(null)
+        this.data[index] = new Array(this.data[0].length).fill(null)
         this.graph.setData(this.data)
         if (this.overview) {
           this.overview.setData(this.data)

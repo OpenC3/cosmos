@@ -2677,7 +2677,7 @@ export default {
           break
         case 'remove':
           offset = -$event.lines.length + 1
-          rowsToDelete = [...Array($event.lines.length).keys()].map(
+          rowsToDelete = [...new Array($event.lines.length).keys()].map(
             (row) => row + $event.start.row,
           )
           break

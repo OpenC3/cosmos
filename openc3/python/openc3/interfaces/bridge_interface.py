@@ -127,7 +127,7 @@ class BridgeInterface(Interface):
         # receiving status even while the data tunnel is disconnected.
         self._loop = None
         self._thread = None
-        self._endpoint = None
+        self._endpoint: Any = None
         self._started = False
         self._addr = None
         # Data path (per connect/disconnect).
@@ -211,19 +211,14 @@ class BridgeInterface(Interface):
             self._loop = asyncio.new_event_loop()
             self._thread = threading.Thread(target=self._run_loop, daemon=True)
             startup = None
-            control = None
             try:
                 self._thread.start()
                 startup = asyncio.run_coroutine_threadsafe(self._startup(), self._loop)
                 startup.result(self.connect_timeout)
-                control = asyncio.run_coroutine_threadsafe(self._start_control(), self._loop)
-                self._ctrl_task = control.result(5)
                 self._started = True
             except BaseException:
                 if startup is not None:
                     startup.cancel()
-                if control is not None:
-                    control.cancel()
                 self._stop_failed_startup()
                 raise
         # Ask the host to (re)connect, then bring up the data tunnel. connect()
@@ -280,7 +275,7 @@ class BridgeInterface(Interface):
                     _ = await result
 
     async def _startup(self):
-        """One-time setup on the loop: identity, registration, and the endpoint."""
+        """One-time setup on the loop: identity, registration, endpoint, and control channel."""
         import iroh
 
         # Bind a stable per-process identity and register its public key so the
@@ -300,9 +295,10 @@ class BridgeInterface(Interface):
             options = {"preset": iroh.preset_n0_disable_relay()}
         options["secret_key"] = bytes.fromhex(self._secret_key_hex)
         self._endpoint = await iroh.Endpoint.bind(iroh.EndpointOptions(**options))
+        self._ctrl_task = self._start_control()
 
-    async def _start_control(self) -> asyncio.Task:
-        """Launch the persistent control-channel task on the loop.
+    def _start_control(self) -> asyncio.Task:
+        """Launch the persistent control-channel task. Must be called on the loop.
 
         Returns:
             The control-channel task.
@@ -462,7 +458,7 @@ class BridgeInterface(Interface):
         while True:
             connection = None
             try:
-                connection = await self._endpoint.connect(self._addr or await self._resolve_addr(), alpn)
+                connection = await self._endpoint.connect(self._addr or self._resolve_addr(), alpn)
                 bi = await connection.accept_bi()  # hub opens+primes
                 self._ctrl_send = bi.send()
                 recv = bi.recv()
@@ -486,7 +482,12 @@ class BridgeInterface(Interface):
                             _ = await result
             await asyncio.sleep(CTRL_RECONNECT_DELAY)
 
-    async def _resolve_addr(self):
+    def _resolve_addr(self) -> Any:
+        """Parse the bridge's ticket into its endpoint address.
+
+        Returns:
+            The bridge's Iroh `EndpointAddr`.
+        """
         import iroh
 
         return iroh.EndpointTicket.from_string(self.ticket).endpoint_addr()
