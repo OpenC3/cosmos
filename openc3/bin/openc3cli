@@ -104,7 +104,6 @@ def check_environment
   end
 
   unless $openc3_in_cluster
-    # Make sure the user has all the required environment variables set
     abort "OPENC3_API_HOSTNAME environment variable is required" unless ENV['OPENC3_API_HOSTNAME']
     abort "OPENC3_API_PORT environment variable is required" unless ENV['OPENC3_API_PORT']
     abort "OPENC3_API_PASSWORD environment variable is required" unless ENV['OPENC3_API_PASSWORD']
@@ -477,11 +476,9 @@ def load_plugin(plugin_file_path, scope:, plugin_hash_file: nil, force: false, v
     begin
       existing_variables = JSON.parse(File.read(variables_file)) if variables_file
       if plugin_hash_file
-        # Admin Create / Edit / or Upgrade Plugin
         OpenC3::PluginModel.install_phase1(plugin_file_path, existing_variables: existing_variables, scope: scope)
         plugin_hash = JSON.parse(File.read(plugin_hash_file), allow_nan: true, create_additions: true)
       else
-        # Init or Command Line openc3cli load with no plugin_hash_file
         file_full_name = File.basename(plugin_file_path, ".gem")
         file_gem_name = file_full_name.split('-')[0..-2].join('-')
         found = false

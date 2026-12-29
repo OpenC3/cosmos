@@ -115,6 +115,7 @@ class PluginsController < ModelController
       end
 
       plugins.each do |plugin_name, plugin|
+        # Clients hide the plugins that ship with COSMOS by default
         plugin['default'] = OpenC3::DefaultPlugins.default?(plugin_name)
       end
 
