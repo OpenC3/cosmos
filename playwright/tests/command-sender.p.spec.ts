@@ -1549,6 +1549,57 @@ for (const target of ['INST', 'INST2']) {
   })
 }
 
+//
+// Test commands whose length field is sent along with the data it sizes (#4212)
+//
+for (const target of ['INST', 'INST2']) {
+  for (const { packet, lengthField, length, dataLength } of [
+    {
+      packet: 'LENGTH_OFFSET_CMD',
+      lengthField: 'PKT_LENGTH',
+      length: '5',
+      dataLength: 3, // 2 byte length field + 2 bytes of data - 1
+    },
+    {
+      packet: 'NONEMPTY_DEFAULT_CMD',
+      lengthField: 'DATA_LENGTH',
+      length: '4',
+      dataLength: 2,
+    },
+  ]) {
+    test(`sends ${target} ${packet} without extra bytes`, async ({
+      page,
+      utils,
+    }) => {
+      await utils.selectTargetPacketItem(target, packet)
+      const lengthInput = page.locator(
+        `tr:has(td:text-is("${lengthField}")) [data-test=cmd-param-value] input`,
+      )
+      await expect(lengthInput).toBeDisabled({ timeout: 15000 })
+      await checkValue(page, lengthField, length)
+
+      for (const { data, bytes } of [
+        { data: '0x0000000C', bytes: [0, Number(length), 0, 0, 0, 0x0c] },
+        { data: '0xCAFE', bytes: [0, dataLength, 0xca, 0xfe] },
+      ]) {
+        await setValue(page, 'DATA', data)
+        await page.locator('[data-test="select-send"]').click()
+        await expect(page.locator('main')).toContainText(
+          `cmd("${target} ${packet} with ${lengthField} ${length}, DATA ${data}") sent`,
+        )
+        // The status only shows the parameters, so check the bytes sent
+        // after the 8 byte CCSDS header
+        await expect
+          .poll(async () => {
+            const cmd: any = await utils.api('get_cmd_buffer', [target, packet])
+            return cmd?.buffer.raw.slice(8)
+          })
+          .toEqual(bytes)
+      }
+    })
+  }
+}
+
 test('sends manually entered state values', async ({ page, utils }) => {
   await page.locator('[data-test="clear-history"]').click()
   await utils.selectTargetPacketItem('INST', 'COLLECT')
