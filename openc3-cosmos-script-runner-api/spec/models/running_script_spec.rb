@@ -526,6 +526,14 @@ RSpec.describe RunningScript, type: :model do
         expect(status["environment"]).to eql({ "MYVAR" => "script", "OTHER" => "global" })
       end
 
+      it "says whether there's a user, whatever the entries say" do
+        create_global("OPENC3_SCRIPT_INTERACTIVE", "true")
+        RunningScript.spawn("DEFAULT", "script.rb", interactive: false)
+        expect(@process_env["OPENC3_SCRIPT_INTERACTIVE"]).to eql("false")
+        RunningScript.spawn("DEFAULT", "script.rb")
+        expect(@process_env["OPENC3_SCRIPT_INTERACTIVE"]).to eql("true")
+      end
+
       it "ignores reserved global entries stored before they were rejected" do
         create_global("OPENC3_API_HOSTNAME", "other.example.com")
         create_global("OPENC3_API_PORT", "1")

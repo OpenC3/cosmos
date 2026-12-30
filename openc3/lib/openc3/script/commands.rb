@@ -18,6 +18,7 @@
 require 'json'
 require 'openc3/packets/packet'
 require 'openc3/script/extract'
+require 'openc3/utilities/ontology_roles'
 
 module OpenC3
   module Script
@@ -71,17 +72,17 @@ module OpenC3
 
     # Log any warnings about disabling checks and log the command itself
     # NOTE: This is a helper method and should not be called directly
-    def _log_cmd(cmd, raw, no_range, no_hazardous)
+    def _log_cmd(cmd, raw, no_range, no_hazardous, comment = '')
       if no_range
         puts "WARN: Command #{cmd['target_name']} #{cmd['cmd_name']} being sent ignoring range checks"
       end
       if no_hazardous
         puts "WARN: Command #{cmd['target_name']} #{cmd['cmd_name']} being sent ignoring hazardous warnings"
       end
-      puts _cmd_string(cmd['target_name'], cmd['cmd_name'], cmd['cmd_params'], raw, cmd['obfuscated_items'])
+      puts "#{_cmd_string(cmd['target_name'], cmd['cmd_name'], cmd['cmd_params'], raw, cmd['obfuscated_items'])}#{comment}"
     end
 
-    def _cmd_disconnect(cmd, raw, no_range, no_hazardous, *args, scope: $openc3_scope)
+    def _cmd_disconnect(cmd, raw, no_range, no_hazardous, *args, comment: '', scope: $openc3_scope)
       case args.length
       when 1
         target_name, cmd_name, cmd_params = extract_fields_from_cmd_text(args[0], scope: scope)
@@ -109,7 +110,7 @@ module OpenC3
           raise "Item '#{target_name} #{cmd_name} #{param_name}' does not exist (command parameter validation)"
         end
       end
-      _log_cmd(command, raw, no_range, no_hazardous)
+      _log_cmd(command, raw, no_range, no_hazardous, comment)
     end
 
     # Send the command and log the results
@@ -119,19 +120,20 @@ module OpenC3
     # NOTE: This is a helper method and should not be called directly
     def _cmd(cmd, cmd_no_hazardous, *args, timeout: nil, log_message: nil, validate: true, queue: nil, extra: nil, scope: $openc3_scope, token: $openc3_token, **kwargs)
       extract_string_kwargs_to_args(args, kwargs)
+      args, comment = OntologyRoles.resolve_call(cmd, args, scope: scope)
       raw = cmd.include?('raw')
       no_range = cmd.include?('no_range') || cmd.include?('no_checks')
       no_hazardous = cmd.include?('no_hazardous') || cmd.include?('no_checks')
       # Only send extra when given so commands still work against servers that predate it
       extra_kwargs = extra.nil? ? {} : { extra: extra }
       if $disconnect
-        _cmd_disconnect(cmd, raw, no_range, no_hazardous, *args, scope: scope)
+        _cmd_disconnect(cmd, raw, no_range, no_hazardous, *args, comment: comment, scope: scope)
       else
         begin
           begin
             command = $api_server.method_missing(cmd, *args, timeout: timeout, log_message: log_message, validate: validate, queue: queue, **extra_kwargs, scope: scope, token: token)
             if log_message.nil? or log_message
-              _log_cmd(command, raw, no_range, no_hazardous)
+              _log_cmd(command, raw, no_range, no_hazardous, comment)
             end
           rescue HazardousError => e
             # This opens a prompt at which point they can cancel and stop the script
@@ -139,14 +141,14 @@ module OpenC3
             prompt_for_hazardous(e.target_name, e.cmd_name, e.hazardous_description)
             command = $api_server.method_missing(cmd_no_hazardous, *args, timeout: timeout, log_message: log_message, validate: validate, queue: queue, **extra_kwargs, scope: scope, token: token)
             if log_message.nil? or log_message
-              _log_cmd(command, raw, no_range, no_hazardous)
+              _log_cmd(command, raw, no_range, no_hazardous, comment)
             end
           end
         rescue CriticalCmdError => e
           # This should not return until the critical command has been approved
           prompt_for_critical_cmd(e.uuid, e.command['username'], e.command['target_name'], e.command['cmd_name'], e.command['cmd_params'], e.command['cmd_string'], scope: scope)
           if log_message.nil? or log_message
-            _log_cmd(e.command, raw, no_range, no_hazardous)
+            _log_cmd(e.command, raw, no_range, no_hazardous, comment)
           end
         end
       end

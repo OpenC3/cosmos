@@ -535,6 +535,28 @@ for (const { language, filename } of [
   })
 }
 
+test('asks which targets a script uses', async ({ page, utils }) => {
+  const choose = async (question: string, target: string) => {
+    const dialog = page.locator('.v-dialog').filter({ hasText: question })
+    await dialog.getByRole('combobox').filter({ hasText: 'Select' }).click()
+    await page
+      .locator('div[role="listbox"]')
+      .getByText(target, { exact: true })
+      .click()
+    await dialog.locator('button:has-text("Ok")').click()
+  }
+  // No other test changes this channel and light. Ruby and Python take turns
+  // because both use them.
+  for (const filename of ['power_cycle.rb', 'power_cycle.py']) {
+    await runScript(page, utils, filename, async function () {
+      await choose('Which POWER_SUPPLY should $BUS be?', 'INST2 CH1 (Main bus)')
+      await choose('Which LIGHT should $LIGHT be?', 'INST2')
+    })
+    await expectMessage(page, '$LIGHT is INST2, chosen by the user')
+    await expectMessage(page, 'cmd("INST2 POWER_SUPPLY_CH1_ON")')
+  }
+})
+
 test('test python numpy import', async ({ page, utils }) => {
   await openFile(page, utils, 'numpy.py')
   await page.locator('[data-test=start-button]').click()

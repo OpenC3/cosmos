@@ -186,6 +186,16 @@ If a target's own packet or command already has the name COSMOS would give it, s
 
 A target keeps the version of the ontology it was installed with. Install its plugin again to use a newer one.
 
+### Using Ontologies in Scripts
+
+Scripts can use the generated commands and packets by name, like any others. To write a script which works with every target that implements an ontology, use [ontology_role](/docs/guides/scripting-api#ontology_role):
+
+```python
+ontology_role("POWER_SUPPLY", 1, name="BUS")
+cmd("$BUS SET_VOLTAGE with VOLTAGE 5")
+wait_check("$BUS STATUS MEAS_VOLTAGE > 4.9", 5)
+```
+
 Use [get_ontology_instances](/docs/guides/scripting-api#get_ontology_instances) to find the targets which implement an ontology.
 
 ## Defining an Ontology

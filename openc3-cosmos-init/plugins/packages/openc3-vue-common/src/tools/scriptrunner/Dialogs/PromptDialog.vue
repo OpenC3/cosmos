@@ -79,6 +79,9 @@
             v-model="selectedItem"
             label="Select"
             color="secondary"
+            variant="outlined"
+            density="compact"
+            hide-details
             class="ma-1"
             data-test="prompt-select"
             :items="buttons"

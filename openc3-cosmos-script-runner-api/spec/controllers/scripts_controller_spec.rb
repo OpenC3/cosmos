@@ -357,13 +357,21 @@ RSpec.describe ScriptsController, type: :controller do
 
   describe "run" do
     it "returns an ok response" do
-      expect(Script).to receive(:run).with("DEFAULT", "INST/procedures/test.rb", nil, false, nil, "Anonymous", "anonymous", 1, nil, nil).and_return(1)
+      expect(Script).to receive(:run).with("DEFAULT", "INST/procedures/test.rb", nil, false, nil, "Anonymous", "anonymous", 1, nil, nil, interactive: true).and_return(1)
       post :run, params: {scope: "DEFAULT", name: "INST/procedures/test.rb"}
       expect(response).to have_http_status(:ok)
     end
 
+    it "tells scripts started by a timeline or reaction that there's no user" do
+      expect(Script).to receive(:run).with(any_args, interactive: false).twice.and_return(1)
+      post :run, params: { scope: "DEFAULT", name: "INST/procedures/test.rb", timeline: "TL", id: 1 }, as: :json
+      expect(response).to have_http_status(:ok)
+      post :run, params: { scope: "DEFAULT", name: "INST/procedures/test.rb", reaction: "REACT1", id: 1 }, as: :json
+      expect(response).to have_http_status(:ok)
+    end
+
     it "returns a not found response with the script name when the script does not exist" do
-      expect(Script).to receive(:run).with("DEFAULT", "INST/procedures/test.rb", nil, false, nil, "Anonymous", "anonymous", 1, nil, nil).and_return(nil)
+      expect(Script).to receive(:run).with("DEFAULT", "INST/procedures/test.rb", nil, false, nil, "Anonymous", "anonymous", 1, nil, nil, interactive: true).and_return(nil)
       post :run, params: {scope: "DEFAULT", name: "INST/procedures/test.rb"}
       expect(response).to have_http_status(:not_found)
       expect(response.body).to include("INST/procedures/test.rb")
@@ -436,14 +444,14 @@ RSpec.describe ScriptsController, type: :controller do
     end
 
     it "treats an empty environment array as no environment" do
-      expect(Script).to receive(:run).with("DEFAULT", "INST/procedures/test.rb", nil, false, nil, "Anonymous", "anonymous", 1, nil, nil).and_return(1)
+      expect(Script).to receive(:run).with("DEFAULT", "INST/procedures/test.rb", nil, false, nil, "Anonymous", "anonymous", 1, nil, nil, interactive: true).and_return(1)
       post :run, params: {scope: "DEFAULT", name: "INST/procedures/test.rb", environment: []}, as: :json
       expect(response).to have_http_status(:ok)
     end
 
     it "passes a valid suiteRunner through to Script.run" do
       suite_runner = {"suite" => "MySuite", "group" => "MyGroup", "script" => "test_foo", "method" => "start"}
-      expect(Script).to receive(:run).with("DEFAULT", "INST/procedures/test.rb", suite_runner, false, nil, "Anonymous", "anonymous", 1, nil, nil).and_return(1)
+      expect(Script).to receive(:run).with("DEFAULT", "INST/procedures/test.rb", suite_runner, false, nil, "Anonymous", "anonymous", 1, nil, nil, interactive: true).and_return(1)
       post :run, params: {scope: "DEFAULT", name: "INST/procedures/test.rb", suiteRunner: suite_runner}
       expect(response).to have_http_status(:ok)
     end
@@ -481,7 +489,7 @@ RSpec.describe ScriptsController, type: :controller do
     end
 
     it "passes pythonVenv parameter through to Script.run" do
-      expect(Script).to receive(:run).with("DEFAULT", "INST/procedures/test.py", nil, false, nil, "Anonymous", "anonymous", 1, nil, "/gems/plugin_venvs/demo/.venv").and_return(1)
+      expect(Script).to receive(:run).with("DEFAULT", "INST/procedures/test.py", nil, false, nil, "Anonymous", "anonymous", 1, nil, "/gems/plugin_venvs/demo/.venv", interactive: true).and_return(1)
       post :run, params: {scope: "DEFAULT", name: "INST/procedures/test.py", pythonVenv: "/gems/plugin_venvs/demo/.venv"}
       expect(response).to have_http_status(:ok)
     end

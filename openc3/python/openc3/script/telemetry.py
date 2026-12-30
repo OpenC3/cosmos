@@ -20,6 +20,7 @@ import openc3.script
 from openc3.api.api_types import OverrideValueType, ValueType
 from openc3.environment import OPENC3_SCOPE
 from openc3.script.api_shared import openc3_script_sleep
+from openc3.utilities import ontology_roles
 
 
 def _format_call(method_name: str, args: tuple[Any, ...], type: str) -> str:
@@ -57,6 +58,8 @@ def get_packets(
             openc3_script_sleep(block_delay)
         else:
             break
+    if packets:
+        ontology_roles.add_names(packets, scope)
     return id, packets
 
 
@@ -88,12 +91,13 @@ def inject_tlm(
         scope: COSMOS scope.
         received_time: Received time in nanoseconds since the Unix epoch. Defaults to now.
     """
+    (target_name, packet_name), comment = ontology_roles.resolve_call("inject_tlm", (target_name, packet_name), scope)
     message = f'inject_tlm("{target_name}", "{packet_name}", {item_hash}, type="{type}", stored={stored}'
     kwargs = {"type": type, "stored": stored, "scope": scope}
     if received_time is not None:
         message += f", received_time={received_time}"
         kwargs["received_time"] = received_time
-    print(f"{message})")
+    print(f"{message}){comment}")
     openc3.script.API_SERVER.inject_tlm(target_name, packet_name, item_hash, **kwargs)
 
 
@@ -117,7 +121,8 @@ def set_tlm(*args: Any, type: OverrideValueType = "CONVERTED", scope: str = OPEN
             to set every value type.
         scope: COSMOS scope.
     """
-    print(_format_call("set_tlm", args, type))
+    args, comment = ontology_roles.resolve_call("set_tlm", args, scope)
+    print(_format_call("set_tlm", args, type) + comment)
     openc3.script.API_SERVER.set_tlm(*args, type=type, scope=scope)
 
 
@@ -141,7 +146,8 @@ def override_tlm(*args: Any, type: OverrideValueType = "ALL", scope: str = OPENC
         type: Value type to override: ALL (default), RAW, CONVERTED or FORMATTED.
         scope: COSMOS scope.
     """
-    print(_format_call("override_tlm", args, type))
+    args, comment = ontology_roles.resolve_call("override_tlm", args, scope)
+    print(_format_call("override_tlm", args, type) + comment)
     openc3.script.API_SERVER.override_tlm(*args, type=type, scope=scope)
 
 
@@ -162,5 +168,6 @@ def normalize_tlm(*args: str, type: OverrideValueType = "ALL", scope: str = OPEN
         type: Value type to normalize: ALL (default), RAW, CONVERTED or FORMATTED.
         scope: COSMOS scope.
     """
-    print(_format_call("normalize_tlm", args, type))
+    args, comment = ontology_roles.resolve_call("normalize_tlm", args, scope)
+    print(_format_call("normalize_tlm", args, type) + comment)
     openc3.script.API_SERVER.normalize_tlm(*args, type=type, scope=scope)

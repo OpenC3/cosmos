@@ -326,6 +326,7 @@ from .critical_cmd import *
 from .exceptions import *
 from .limits import *
 from .metadata import *
+from .ontology import *
 from .packages import *
 from .plugins import *
 from .queue import *

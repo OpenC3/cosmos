@@ -17,6 +17,7 @@
 
 require 'openc3/script/extract'
 require 'openc3/script/exceptions'
+require 'openc3/utilities/ontology_roles'
 
 module OpenC3
   module ApiShared
@@ -527,7 +528,7 @@ module OpenC3
 
     # Creates a string with the parameters upcased
     def _upcase(target_name, packet_name, item_name)
-      "#{target_name.upcase} #{packet_name.upcase} #{item_name.upcase}"
+      OntologyRoles.describe(target_name, packet_name, item_name)
     end
 
     # Implementation of the various check commands. It yields back to the
@@ -623,9 +624,9 @@ module OpenC3
       value = 0 unless value
       time_diff = Time.now.sys - start_time
       if success
-        puts "#{type}: #{target_name.upcase} #{packet_name.upcase} received #{value - initial_count} times after waiting #{time_diff} seconds" unless quiet
+        puts "#{type}: #{OntologyRoles.describe(target_name, packet_name)} received #{value - initial_count} times after waiting #{time_diff} seconds" unless quiet
       else
-        message = "#{type}: #{target_name.upcase} #{packet_name.upcase} expected to be received #{num_packets} times but only received #{value - initial_count} times after waiting #{time_diff} seconds"
+        message = "#{type}: #{OntologyRoles.describe(target_name, packet_name)} expected to be received #{num_packets} times but only received #{value - initial_count} times after waiting #{time_diff} seconds"
         if check
           if $disconnect
             puts "ERROR: #{message}"

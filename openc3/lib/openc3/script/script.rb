@@ -27,6 +27,7 @@ require 'openc3/script/exceptions'
 # openc3/script/extract is just helper methods
 require 'openc3/script/limits'
 require 'openc3/script/metadata'
+require 'openc3/script/ontology'
 require 'openc3/script/packages'
 require 'openc3/script/plugins'
 require 'openc3/script/queue'
@@ -40,6 +41,7 @@ require 'openc3/script/tables'
 require 'openc3/script/telemetry'
 require 'openc3/script/web_socket_api'
 require 'openc3/utilities/authentication'
+require 'openc3/utilities/ontology_roles'
 
 $api_server = nil
 $script_runner_api_server = nil
@@ -297,8 +299,10 @@ module OpenC3
       when :shutdown
         @json_drb.shutdown
       when :request
+        OntologyRoles.check_request(method_params[1], kw_params[:data])
         @json_drb.request(*method_params, **kw_params)
       else
+        method_params = OntologyRoles.resolve(method_name, method_params, scope: kw_params[:scope])
         # If :disconnect is there delete it and return the value
         # If it is not there, delete returns nil
         disconnect = kw_params.delete(:disconnect)

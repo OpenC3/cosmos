@@ -22,6 +22,7 @@ from typing import Any, TypeVar
 from openc3.environment import OPENC3_SCOPE
 from openc3.script.exceptions import StopScriptError
 from openc3.streams.web_socket_client_stream import WebSocketClientStream
+from openc3.utilities import ontology_roles
 from openc3.utilities.authentication import authentication_from_environment
 from openc3.utilities.time import to_nsec_from_epoch
 
@@ -693,6 +694,7 @@ class StreamingWebSocketApi(CmdTlmWebSocketApi):
         extra carries action specific keys (the times for add) and is merged
         first to preserve wire ordering.
         """
+        ontology_roles.check_stream([*(items or []), *(packets or [])])
         data_hash = {}
         data_hash["action"] = action
         if extra:
