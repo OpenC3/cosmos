@@ -42,7 +42,7 @@ TELEMETRY INST PAD_STATE BIG_ENDIAN "Pad"
 
 def load_pad(text: str = PAD) -> None:
     with tempfile.TemporaryDirectory() as folder:
-        filename = os.path.join(folder, "ontology.txt")
+        filename = os.path.join(folder, "1.0.txt")
         with open(filename, "w") as file:
             file.write(text)
         System.telemetry.config.process_file(filename, "INST")

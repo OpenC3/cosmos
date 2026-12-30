@@ -17,7 +17,7 @@ import {
   chooseInstance,
   conformingInstances,
   instanceChoices,
-  implementedVersion,
+  implementedVersions,
   missingInstanceText,
 } from '@openc3/js-common/utils'
 import { readJson, writeJson } from './storage'
@@ -86,7 +86,7 @@ export function useDashboardRoles({
 
   // Each role with the targets which can fill it (instanceChoices), the instance
   // chosen (or null), the name of a chosen target which can't be used, why, and the
-  // version it implements instead (or null), and the uids of the panels which use
+  // newest version it implements instead (or null), and the uids of the panels which use
   // the role
   const roles = computed(() => {
     const panels = model.value.panels.map((panel) => ({
@@ -109,11 +109,12 @@ export function useDashboardRoles({
           missingInstanceText(chosen.missing, instances.value ?? [], role),
         otherVersion:
           chosen.missing &&
-          implementedVersion(
+          (implementedVersions(
             chosen.missing,
             instances.value ?? [],
             role.ontology,
-          ),
+          ).at(-1) ??
+            null),
         targets: instanceChoices(conforming),
         users: panels
           .filter(({ names }) => names.includes(`$${role.name}`))

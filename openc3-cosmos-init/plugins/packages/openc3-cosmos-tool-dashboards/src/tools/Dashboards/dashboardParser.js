@@ -38,7 +38,7 @@ import {
   ConfigParserError,
   ConfigParserService,
 } from '@openc3/js-common/services'
-import { isRole, roleName } from '@openc3/js-common/utils'
+import { isRole, neededOntologyText, roleName } from '@openc3/js-common/utils'
 import { PANEL_TYPES, UNKNOWN_TYPE, panelProblem } from './panels/registry'
 import { COLUMN_CHOICES, GRID_COLUMNS, MAX_H, clampRect } from './layout'
 import { validateItemOption, validateOption } from './panels/options'
@@ -467,7 +467,7 @@ function roleProblem(panel, { roles }) {
   const needed = PANEL_TYPES[panel.type].ontology
   const role = roles.find(({ name }) => name === roleName(panel.targets[0]))
   return needed && role && role.ontology !== needed.ontology
-    ? `$${role.name} is for ${role.ontology}, but this panel needs ${needed.ontology} ${needed.version}`
+    ? `$${role.name} is for ${role.ontology}, but this panel needs ${neededOntologyText(needed)}`
     : null
 }
 

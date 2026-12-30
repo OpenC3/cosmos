@@ -180,11 +180,55 @@ IMPLEMENTS POWER_SUPPLY 1 AS CH<%= channel %> "Channel <%= channel %>"
 
 If a mapping in a loop has a problem, the error names the instance, such as `(POWER_SUPPLY CH2)`. Its line number is counted after ERB repeated the lines.
 
-### Matching Packets and Versions
+### Several Versions
+
+An ontology can have several versions installed at once. `IMPLEMENTS BATTERY 1` names the one your mappings are written for, and they must have everything it requires. COSMOS then checks the target against every other installed version, and the target works with everything written for any version it meets.
+
+To meet another version too, map what it needs next to the rest. If a BATTERY 2.0 also required a `TEMPERATURE`, this target would meet both:
+
+```cosmos
+IMPLEMENTS BATTERY 1
+  MAP_TLM STATUS POWER
+    MAP_ITEM LEVEL PERCENT
+    MAP_ITEM TEMPERATURE CELL_TEMP
+```
+
+The same lines also work on a system which only has version 1.0. `TEMPERATURE` is then an [extra item](#extra-items).
+
+When you install the plugin, COSMOS says which other versions each target meets, and what's missing for the rest:
+
+```text
+Target ROVER BATTERY also meets 2.0
+Target CAR BATTERY doesn't meet 2.0: STATUS TEMPERATURE is missing
+```
+
+A target can't meet two versions which define the same item differently, such as with another range. It then meets the one its mappings are written for.
+
+A target keeps the versions it met when it was installed. After installing a new version of an ontology, install the target's plugin again to use it.
+
+### Extra Items
+
+The packets can have more than the ontology defines. Map an item with any name it doesn't use:
+
+```cosmos
+IMPLEMENTS BATTERY 1
+  MAP_TLM STATUS POWER
+    MAP_ITEM LEVEL PERCENT
+    MAP_ITEM CELL_COUNT CELLS
+```
+
+`BATTERY_STATUS` then also has `CELL_COUNT`, with the type, units and states of the target's own item. Parameters, whole packets and whole commands can be extra too:
+
+- **Names**: COSMOS lists everything the ontology doesn't define when you install the plugin, so check that list for misspelled names.
+- **Other targets**: They don't have your extra items. A dashboard or script which should work with every target can't rely on them.
+- **Conversions**: An item with a polynomial conversion below it becomes a 64-bit floating point number without units. A parameter with a conversion needs a `RANGE`.
+- **Defaults**: An extra parameter has the default of the target's own parameter. A command the ontology defines can't have an extra parameter which is `REQUIRED`, because nothing written for the ontology would send it. Give it a value with `SET_PARAM`.
+
+COSMOS leaves out an extra item it can't copy, and says why. These are items whose size varies, items with a conversion class, and parameters which are arrays or true/false.
+
+### Matching Packets
 
 If a target's own packet or command already has the name COSMOS would give it, such as `GAMEPAD_STATE` or `POWER_SUPPLY_CH1_STATUS`, and the ontology's items or parameters, and states, it only needs the `IMPLEMENTS` line. For a command, this includes the optional parameters.
-
-A target keeps the version of the ontology it was installed with. Install its plugin again to use a newer one.
 
 ### Using Ontologies in Scripts
 
@@ -206,7 +250,7 @@ A plugin defines an ontology with the [ONTOLOGY](/docs/configuration/plugins#ont
 ONTOLOGY THERMOSTAT
 ```
 
-The definition is in `ontologies/THERMOSTAT/ontology.txt`. Include the ontologies folder in the `s.files` line of the plugin's gemspec.
+The folder `ontologies/THERMOSTAT` has a file for each version, named after it, such as `1.0.txt`. Include the ontologies folder in the `s.files` line of the plugin's gemspec.
 
 ```cosmos
 ONTOLOGY THERMOSTAT 1.0 "Thermostat"
@@ -233,7 +277,18 @@ COMMAND THERMOSTAT SET_TEMPERATURE BIG_ENDIAN "Set the temperature to hold"
 
 Only one plugin in a scope can define an ontology with a given name. If your plugin can be installed more than once, put its ontologies in a separate plugin.
 
-ERB is not run on ontology.txt, because an ontology must be the same on every system.
+ERB is not run on these files, because an ontology must be the same on every system.
+
+### Adding a Version
+
+Each file is a complete definition. What to do depends on the change:
+
+- **Additions which are optional**: Increase the minor version. Rename `1.0.txt` to `1.1.txt`, because 1.1 works wherever 1.0 does.
+- **Anything else**, such as a new required item or a different range: Copy `1.1.txt` to `2.0.txt` and change the copy. Keep `1.1.txt`, so that existing targets, dashboards and scripts still work.
+
+Targets can [meet both versions](#several-versions) as long as they don't contradict each other. A new version can require more or leave something out. To change the units, range or states of an item, give it a new name instead, so that a target can have the old one too.
+
+A version below 1.0 is a draft. Each minor version can then change anything.
 
 ### Panels
 

@@ -29,7 +29,7 @@ module OpenC3
     #    a timeline or reaction started the script, it's an error.
     #
     # @param ontology_name [String] Ontology name
-    # @param version [String] Version the target must be compatible with. nil allows any version.
+    # @param version [String] Version the target must meet. nil allows any version.
     # @param name [String] Name of the role. The ontology's name if it isn't given.
     # @param target [String] Target to use. Can include its instance: 'PS CH2'
     # @param instance [String] Instance of the target, if it implements the ontology more than once

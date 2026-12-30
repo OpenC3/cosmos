@@ -31,7 +31,7 @@ class OntologyModel(Model):
             scope: COSMOS scope.
 
         Returns:
-            The ontology definition, or None if it isn't installed.
+            The ontology with its definitions, or None if it isn't installed.
         """
         return super().get(f"{scope}__{cls.PRIMARY_KEY}", name=name)
 
@@ -49,15 +49,43 @@ class OntologyModel(Model):
 
     @classmethod
     def all(cls, scope: str = OPENC3_SCOPE) -> dict[str, dict[str, Any]]:  # ty: ignore[lost-keyword-for-regular-parameter]
+        """Return all installed ontologies.
+
+        Args:
+            scope: COSMOS scope.
+
+        Returns:
+            Ontologies with their definitions, keyed by name.
+        """
+        return super().all(f"{scope}__{cls.PRIMARY_KEY}")
+
+    @classmethod
+    def definitions(cls, scope: str = OPENC3_SCOPE) -> dict[str, dict[str, dict[str, Any]]]:
         """Return the definitions of all installed ontologies.
 
         Args:
             scope: COSMOS scope.
 
         Returns:
-            Ontology definitions keyed by name.
+            Definitions keyed by name and version, from the oldest version to the newest.
         """
-        return super().all(f"{scope}__{cls.PRIMARY_KEY}")
+        return {name: ontology["versions"] for name, ontology in cls.all(scope=scope).items()}
+
+    @classmethod
+    def newest(cls, versions: dict[str, dict[str, Any]], requested_version: str | None = None) -> dict[str, Any] | None:
+        """Return the newest definition which works with a version.
+
+        Args:
+            versions: Definitions by version, from the oldest to the newest.
+            requested_version: Version it has to work with. None allows any version.
+
+        Returns:
+            The definition, or None if there is none.
+        """
+        for version, definition in reversed(versions.items()):
+            if requested_version is None or cls.version_compatible(version, requested_version):
+                return definition
+        return None
 
     @staticmethod
     def version_compatible(version: str, requested_version: str) -> bool:
@@ -83,10 +111,7 @@ class OntologyModel(Model):
     def __init__(
         self,
         name: str,
-        version: str | None = None,
-        description: str | None = None,
-        commands: dict[str, Any] | None = None,
-        telemetry: dict[str, Any] | None = None,
+        versions: dict[str, dict[str, Any]] | None = None,
         updated_at: int | None = None,
         plugin: str | None = None,
         scope: str = OPENC3_SCOPE,
@@ -95,10 +120,7 @@ class OntologyModel(Model):
 
         Args:
             name: Ontology name.
-            version: Version of the ontology.
-            description: Description of the ontology.
-            commands: Command packets keyed by packet name.
-            telemetry: Telemetry packets keyed by packet name.
+            versions: Definitions by version, from the oldest to the newest.
             updated_at: Time of the last update in nanoseconds since the epoch.
             plugin: Name of the plugin which installed the ontology.
             scope: COSMOS scope.
@@ -110,23 +132,17 @@ class OntologyModel(Model):
             plugin=plugin,
             scope=scope,
         )
-        self.version = version
-        self.description = description
-        self.commands = commands or {}
-        self.telemetry = telemetry or {}
+        self.versions = versions or {}
 
     def as_json(self) -> dict[str, Any]:
         """Return the model as it is stored.
 
         Returns:
-            The ontology definition.
+            The ontology with its definitions.
         """
         return {
             "name": self.name,
-            "version": self.version,
-            "description": self.description,
-            "commands": self.commands,
-            "telemetry": self.telemetry,
+            "versions": self.versions,
             "updated_at": self.updated_at,
             "plugin": self.plugin,
         }

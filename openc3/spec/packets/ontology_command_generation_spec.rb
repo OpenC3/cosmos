@@ -109,10 +109,13 @@ module OpenC3
         parser = ConfigParser.new
         parser.parse_file(path) { |keyword, params| implements_parser.parse(parser, keyword, params) if keyword }
       end
-      definition = with_file(ontology) { |path| OntologyParser.parse_file(path, name) }
+      versions = [*ontology].to_h do |text|
+        definition = with_file(text) { |path| OntologyParser.parse_file(path, name) }
+        [definition['version'], definition]
+      end
       generator = OntologyGenerator.new('TGT', {}, commands: load_config(native_text).commands['TGT'])
       # Definitions are read back from Redis
-      generator.generate(implements_parser.implementations, definitions || { name => JSON.parse(JSON.generate(definition), allow_nan: true) })
+      generator.generate(implements_parser.implementations, definitions || { name => JSON.parse(JSON.generate(versions), allow_nan: true) })
       generator
     end
 
@@ -129,7 +132,7 @@ module OpenC3
 
     it "lists the commands and the parameters the target supports" do
       expect(generate(good).instances).to eql [{
-        'ontology' => 'LAMP', 'version' => '1.0', 'instance' => nil, 'label' => nil,
+        'ontology' => 'LAMP', 'versions' => ['1.0'], 'instance' => nil, 'label' => nil,
         'commands' => {
           'ON' => { 'packet_name' => 'LAMP_ON', 'parameters' => {} },
           'DIM' => { 'packet_name' => 'LAMP_DIM', 'parameters' => { 'LEVEL' => { 'minimum' => 0.0, 'maximum' => 100.0 } } },
@@ -342,10 +345,10 @@ module OpenC3
 
     {
       "a required command which isn't mapped" => [["  MAP_CMD ON POWER\n    SET_PARAM STATE ON\n", ''], /:1: LAMP requires command ON\. Map it with MAP_CMD ON <Native Command Name>/],
-      "an unknown ontology command" => [['MAP_CMD ON', 'MAP_CMD NOPE'], /:2: LAMP has no command NOPE/],
+      "a wrong name for a required command" => [['MAP_CMD ON', 'MAP_CMD NOPE'], /LAMP requires command ON/],
       "an unknown native command" => [['ON POWER', 'ON NOPE'], /:2: Command TGT NOPE does not exist/],
       "a disabled native command" => [["ON POWER\n    SET_PARAM STATE ON", 'ON BROKEN'], /:2: Command TGT BROKEN is disabled/],
-      "an unknown ontology parameter" => [['LEVEL PERCENT', "LEVEL PERCENT\n    MAP_PARAM NOPE HALF"], /:6: DIM has no parameter NOPE/],
+      "a wrong name for a required parameter" => [['LEVEL PERCENT', 'NOPE PERCENT'], /:4: MAP_CMD DIM LEVEL must map required parameter\(s\) LEVEL/],
       "an unknown native parameter" => [['LEVEL PERCENT', 'LEVEL NOPE'], /:5: Parameter TGT LEVEL NOPE does not exist/],
       "an unknown native parameter to set" => [['SET_PARAM STATE', 'SET_PARAM NOPE'], /:3: Parameter TGT POWER NOPE does not exist/],
       "a missing required parameter" => [['MAP_PARAM LEVEL PERCENT', ''], /:4: MAP_CMD DIM LEVEL must map required parameter\(s\) LEVEL/],

@@ -114,27 +114,53 @@ module OpenC3
     #
     # @return (see #map_command)
     def match_command(implementation, definition, packet, generated_name)
-      native = @commands[generated_name]
-      names = packet['items'].map { |item| item['name'] }
-      missing = names - native.items.keys
-      unless missing.empty?
-        # Even an optional one, because every target has to accept its default
-        add_error(implementation, "Command #{@target_name} #{generated_name} must have the parameter(s) #{missing.join(', ')}")
-        return {}
-      end
+      command_map, ranges = check_matching_command(implementation, packet, generated_name)
+      return {} unless command_map
 
-      param_maps = names.map { |name| ImplementsParser::ParamMap.new(name, name, implementation.location, [], nil) }
-      command_map = ImplementsParser::CommandMap.new(packet['packet_name'], generated_name, implementation.location, param_maps)
-      check_native_command(command_map)
-      ranges = check_param_maps(packet, command_map, native)
-      packet['items'].each do |item|
-        problem = match_problem(item, native.items[item['name']])
-        add_error(implementation, "#{@target_name} #{generated_name} #{item['name']} doesn't match the ontology because #{problem}") if problem
-      end
       @config << "SELECT_COMMAND #{@target_name.quote_if_necessary} #{generated_name}\n"
       @config << ontology_line(implementation, definition, packet)
       @config << "\n"
       supported_parameters(command_map, ranges)
+    end
+
+    # @return [Array(CommandMap, Hash), nil] Maps each parameter to itself, and their
+    #   ranges (see #check_param_maps). nil if one is missing.
+    def check_matching_command(implementation, packet, generated_name)
+      native = @commands[generated_name]
+      missing = item_names(packet) - native.items.keys
+      unless missing.empty?
+        # Even an optional one, because every target has to accept its default
+        add_error(implementation, "Command #{@target_name} #{generated_name} must have the parameter(s) #{missing.join(', ')}")
+        return nil
+      end
+
+      command_map = matching_map(implementation, packet, native)
+      check_native_command(command_map)
+      [command_map, check_matching_params(implementation, packet, command_map, native)]
+    end
+
+    def check_matching_params(implementation, packet, command_map, native)
+      ranges = check_param_maps(packet, command_map, native)
+      packet['items'].each do |item|
+        problem = match_problem(item, native.items[item['name']])
+        add_error(implementation, "#{@target_name} #{native.packet_name} #{item['name']} doesn't match the ontology because #{problem}") if problem
+      end
+      ranges
+    end
+
+    def matching_map(implementation, packet, native)
+      param_maps = item_names(packet).map { |name| ImplementsParser::ParamMap.new(name, name, implementation.location, [], nil) }
+      ImplementsParser::CommandMap.new(packet['packet_name'], native.packet_name, implementation.location, param_maps)
+    end
+
+    # Define the parameters of other versions which a native command also has
+    def add_matching_params(implementation, packet, others, native)
+      packet = add_matching_items(packet, others, native) do |item, _native_item|
+        only_item = packet.merge('items' => [item])
+        problems_in { check_matching_params(implementation, only_item, matching_map(implementation, only_item, native), native) }.empty?
+      end
+      # The native command decides whether they can be left out
+      packet.merge('items' => packet['items'].map { |item| item['required'] && !native.items[item['name']].required ? item.merge('required' => false) : item })
     end
 
     # Senders use this parameter directly, so what they can send has to match too
@@ -154,11 +180,6 @@ module OpenC3
     # @return [Hash<String=>Array>] The minimum and maximum of each ontology parameter which is a number
     def check_param_maps(packet, command_map, native)
       items = packet['items'].to_h { |item| [item['name'], item] }
-      command_map.param_maps.each do |param_map|
-        next if items[param_map.param_name]
-
-        add_error(param_map, "#{packet['packet_name']} has no parameter #{param_map.param_name}")
-      end
       required = items.values.reject { |item| item['optional'] }.map { |item| item['name'] }
       missing = required - command_map.param_maps.map(&:param_name)
       unless missing.empty?

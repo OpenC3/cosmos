@@ -19,8 +19,8 @@ require 'openc3/packets/parsers/state_parser'
 require 'openc3/packets/parsers/format_string_parser'
 
 module OpenC3
-  # Parses an ontology.txt file: the commands and telemetry a target provides to
-  # implement an ontology. It uses the command and telemetry definition syntax,
+  # Parses one version of an ontology: the commands and telemetry a target provides to
+  # implement it. It uses the command and telemetry definition syntax,
   # limited to the keywords which describe an item's meaning rather than its layout.
   class OntologyParser
     URL = 'https://docs.openc3.com/docs/configuration/ontology'
@@ -31,7 +31,7 @@ module OpenC3
     PARAMETER_KEYS = (ITEM_KEYS + %w(default required)).freeze
     NUMERIC_TYPES = [:INT, :UINT, :FLOAT].freeze
 
-    # @param filename [String] Path to the ontology.txt file
+    # @param filename [String] Path to the file
     # @param name [String] Name the file must define
     # @return [Hash] The version, description, and command and telemetry packets keyed by name
     def self.parse_file(filename, name)

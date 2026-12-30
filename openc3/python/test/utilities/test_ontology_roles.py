@@ -24,7 +24,7 @@ def instance(target_name, name=None, label=None):
     return {
         "target_name": target_name,
         "ontology": "POWER_SUPPLY",
-        "version": "1.0",
+        "versions": ["1.0"],
         "instance": name,
         "label": label,
         "commands": {

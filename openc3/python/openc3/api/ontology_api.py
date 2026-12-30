@@ -28,31 +28,38 @@ WHITELIST.extend(
 )
 
 
-def get_ontologies(scope: str = OPENC3_SCOPE) -> dict[str, dict[str, Any]]:
+def get_ontologies(scope: str = OPENC3_SCOPE) -> dict[str, dict[str, dict[str, Any]]]:
     """Return the definitions of all installed ontologies.
 
     Args:
         scope: COSMOS scope.
 
     Returns:
-        Ontology definitions keyed by name.
+        Ontology definitions keyed by name and version, from the oldest version to the newest.
     """
     authorize(permission="system", scope=scope)
-    return OntologyModel.all(scope=scope)
+    return OntologyModel.definitions(scope=scope)
 
 
-def get_ontology(ontology_name: str, scope: str = OPENC3_SCOPE) -> dict[str, Any] | None:
+def get_ontology(ontology_name: str, version: str | None = None, scope: str = OPENC3_SCOPE) -> dict[str, Any] | None:
     """Return the definition of an installed ontology.
 
     Args:
         ontology_name: Name of the ontology.
+        version: Version the definition must be compatible with. None allows any version.
         scope: COSMOS scope.
 
     Returns:
-        The ontology definition, or None if it isn't installed.
+        The newest definition, or None if there is none.
     """
     authorize(permission="system", scope=scope)
-    return OntologyModel.get(name=ontology_name.upper(), scope=scope)
+    ontology = OntologyModel.get(name=ontology_name.upper(), scope=scope)
+    if ontology is None:
+        return None
+    definition = OntologyModel.newest(ontology["versions"], None if version is None else str(version))
+    if definition is None:
+        return None
+    return {"name": ontology["name"], "plugin": ontology["plugin"], **definition}
 
 
 def get_ontology_instances(
@@ -62,17 +69,19 @@ def get_ontology_instances(
 
     Args:
         ontology_name: Only return this ontology. None returns all of them.
-        version: Only return ontologies compatible with this version.
+        version: Only return the ones which meet this version.
         scope: COSMOS scope.
 
     Returns:
-        The target_name, ontology, version, instance, label, commands, and telemetry of
-        each. A target which implements an ontology more than once has one for each
-        instance. instance and label are None if it doesn't name them. commands is keyed by ontology command name and gives its packet_name in
-        the target and the parameters the target supports, each with its minimum and
-        maximum (None without a range). telemetry is keyed by ontology packet name and
-        gives its packet_name in the target and its items, each with the
-        [packet name, item name] of the native items it's read from.
+        The target_name, ontology, versions, instance, label, commands, and telemetry of
+        each. versions has every installed version the target meets, from the oldest to
+        the newest. A target which implements an ontology more than once has one for each
+        instance. instance and label are None if it doesn't name them. commands is keyed
+        by ontology command name and gives its packet_name in the target and the
+        parameters the target supports, each with its minimum and maximum (None without a
+        range). telemetry is keyed by ontology packet name and gives its packet_name in
+        the target and its items, each with the [packet name, item name] of the native
+        items it's read from.
     """
     authorize(permission="system", scope=scope)
     return TargetModel.ontology_instances(
@@ -90,7 +99,7 @@ def target_implements(
     Args:
         target_name: Name of the target.
         ontology_name: Name of the ontology.
-        version: Version the ontology must be compatible with. None allows any version.
+        version: Version the target must meet. None allows any version.
         scope: COSMOS scope.
 
     Returns:

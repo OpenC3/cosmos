@@ -19,7 +19,7 @@ module OpenC3
   describe OntologyRoles do
     def instance(target_name, name = nil, label = nil)
       prefix = ['POWER_SUPPLY', name].compact.join('_')
-      { 'target_name' => target_name, 'ontology' => 'POWER_SUPPLY', 'version' => '1.0', 'instance' => name, 'label' => label,
+      { 'target_name' => target_name, 'ontology' => 'POWER_SUPPLY', 'versions' => ['1.0'], 'instance' => name, 'label' => label,
         'commands' => { 'OFF' => { 'packet_name' => "#{prefix}_OFF" }, 'SET_VOLTAGE' => { 'packet_name' => "#{prefix}_SET_VOLTAGE" } },
         'telemetry' => { 'STATUS' => { 'packet_name' => "#{prefix}_STATUS" } } }
     end

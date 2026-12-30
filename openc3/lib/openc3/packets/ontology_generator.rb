@@ -15,6 +15,8 @@ require 'openc3/models/ontology_model'
 require 'openc3/packets/packet'
 require 'openc3/packets/packet_config'
 require 'openc3/packets/ontology_command_generation'
+require 'openc3/packets/ontology_conformance'
+require 'openc3/packets/ontology_extras'
 
 module OpenC3
   # Checks a target's IMPLEMENTS lines against the ontologies and the target's own
@@ -22,6 +24,8 @@ module OpenC3
   # Everything is checked at install so a mapping can't fail once data arrives.
   class OntologyGenerator
     include OntologyCommandGeneration
+    include OntologyConformance
+    include OntologyExtras
 
     HEADER = <<~TEXT
       # Generated from the IMPLEMENTS lines in target.txt and plugin.txt when the target was installed.
@@ -34,6 +38,9 @@ module OpenC3
     attr_reader :config
     # @return [Array<Hash>] The ontologies the target implements
     attr_reader :instances
+    # @return [Array<String>] What to tell whoever installs the target: the other versions
+    #   it meets, and what it has besides the ontology
+    attr_reader :notes
 
     # @param target_name [String] Name of the target
     # @param packets [Hash<String=>Packet>] The target's native telemetry packets
@@ -46,13 +53,15 @@ module OpenC3
       @decom_groups = decom_groups
       @config = ''
       @instances = []
+      @notes = []
       @errors = []
       @claimed_names = {}
+      @extras = []
     end
 
     # @param implementations [Array<ImplementsParser::Implementation>]
-    # @param definitions [Hash<String=>Hash>] Ontology definitions by name. An
-    #   implementation without one only has its native names checked.
+    # @param definitions [Hash<String=>Hash<String=>Hash>] Ontology definitions by name and
+    #   version. An implementation without any only has its native names checked.
     # @raise [RuntimeError] Lists every problem found
     def generate(implementations, definitions)
       implementations.each_with_index do |implementation, index|
@@ -64,8 +73,8 @@ module OpenC3
         end
         implementation.packet_maps.each { |packet_map| check_source(packet_map) }
         implementation.command_maps.each { |command_map| check_native_command(command_map) }
-        definition = definitions[implementation.ontology_name]
-        implement(implementation, definition) if definition
+        versions = definitions[implementation.ontology_name]
+        implement(implementation, versions) if versions
       end
       unless @errors.empty?
         raise "Target #{@target_name} doesn't match the ontologies it implements:\n  #{@errors.join("\n  ")}"
@@ -78,6 +87,11 @@ module OpenC3
 
     def add_error(line, message)
       @errors << "#{line.location}: #{message}"
+    end
+
+    def add_note(implementation, text)
+      name = [@target_name, implementation.ontology_name, implementation.instance].compact.join(' ')
+      @notes << "Target #{name} #{text}"
     end
 
     def check_source(packet_map)
@@ -94,39 +108,52 @@ module OpenC3
       end
     end
 
-    def implement(implementation, definition)
+    def implement(implementation, versions)
       name = implementation.ontology_name
-      unless OntologyModel.version_compatible?(definition['version'], implementation.version)
-        add_error(implementation, "IMPLEMENTS #{name} #{implementation.version} isn't compatible with the installed version #{definition['version']}")
+      definition = OntologyModel.newest(versions, implementation.version)
+      unless definition
+        add_error(implementation, "IMPLEMENTS #{name} #{implementation.version} isn't compatible with the installed version#{'s' if versions.length > 1} #{versions.keys.join(', ')}")
         return
       end
 
+      others = versions.values.reverse - [definition]
+      provided = { 'commands' => {}, 'telemetry' => {} }
+      @extras = []
+      commands = implement_commands(implementation, definition, others, provided['commands'])
+      telemetry = implement_telemetry(implementation, definition, others, provided['telemetry'])
+      # The items of an extra packet are extra too
+      extras = @extras.uniq.reject { |extra| extra.include?(' ') and @extras.include?(extra.split[0]) }
+      add_note(implementation, "also has #{extras.join(', ')}, which #{name} doesn't define") unless extras.empty?
       @instances << {
-        'ontology' => name, 'version' => definition['version'],
+        'ontology' => name, 'versions' => versions_met(implementation, versions, definition, provided),
         'instance' => implementation.instance, 'label' => implementation.label,
-        'commands' => implement_commands(implementation, definition),
-        'telemetry' => implement_telemetry(implementation, definition),
+        'commands' => commands, 'telemetry' => telemetry,
       }
     end
 
+    # @param others [Array<Hash>] Definitions of the ontology's other versions, the newest first
+    # @param provided [Hash<String=>Hash>] Gets the definition of each packet the target has
     # @return [Hash<String=>Hash>] The packet_name and items of each telemetry packet the target has
-    def implement_telemetry(implementation, definition)
+    def implement_telemetry(implementation, definition, others, provided)
       name = implementation.ontology_name
-      implementation.packet_maps.each do |packet_map|
-        next if definition['telemetry'][packet_map.packet_name]
-
-        add_error(packet_map, "#{name} has no telemetry packet #{packet_map.packet_name}")
-      end
-
       telemetry = {}
-      definition['telemetry'].each do |packet_name, packet|
+      packet_names(definition, others, 'telemetry', implementation.packet_maps.map(&:packet_name)).each do |packet_name|
         native_name = implementation.target_packet_name(packet_name)
+        packet = definition['telemetry'][packet_name]
+        other_packets = others.filter_map { |other| other['telemetry'][packet_name] }
         packet_maps = implementation.packet_maps.select { |packet_map| packet_map.packet_name == packet_name }
+        mapped_packet, packet_maps = add_mapped_items(implementation, packet, other_packets, packet_maps) unless packet_maps.empty?
         if !packet_maps.empty?
-          items = map_packet(implementation, definition, packet, native_name, packet_maps)
+          add_extra(packet_name) unless packet or !other_packets.empty?
+          items = map_packet(implementation, definition, mapped_packet, native_name, packet_maps)
+          packet = mapped_packet
         elsif @packets[native_name]
+          packet ||= other_packets.find { |other| problems_in { check_native_packet(implementation, other, native_name) }.empty? }
+          next unless packet
+
+          packet = add_matching_items(packet, other_packets, @packets[native_name]) { |item, native_item| native_problem(item, native_item).nil? }
           items = match_packet(implementation, definition, packet, native_name)
-        elsif packet['optional']
+        elsif packet.nil? or packet['optional']
           next
         else
           add_error(implementation, "#{name} requires telemetry packet #{packet_name}. Map it with MAP_TLM #{packet_name} <Native Packet Name>")
@@ -134,28 +161,33 @@ module OpenC3
         end
         claim_name('Telemetry packet', native_name, implementation)
         telemetry[packet_name] = { 'packet_name' => native_name, 'items' => items }
+        provided[packet_name] = { 'items' => packet['items'].select { |item| items.key?(item['name']) } }
       end
       telemetry
     end
 
+    # @param others (see #implement_telemetry)
+    # @param provided (see #implement_telemetry)
     # @return [Hash<String=>Hash>] The packet_name and parameters of each command the target has
-    def implement_commands(implementation, definition)
+    def implement_commands(implementation, definition, others, provided)
       name = implementation.ontology_name
-      implementation.command_maps.each do |command_map|
-        next if definition['commands'][command_map.command_name]
-
-        add_error(command_map, "#{name} has no command #{command_map.command_name}")
-      end
-
       commands = {}
-      definition['commands'].each do |command_name, packet|
+      packet_names(definition, others, 'commands', implementation.command_maps.map(&:command_name)).each do |command_name|
         generated_name = implementation.target_packet_name(command_name)
+        packet = definition['commands'][command_name]
+        other_packets = others.filter_map { |other| other['commands'][command_name] }
         command_map = implementation.command_maps.find { |map| map.command_name == command_name }
         if command_map
+          add_extra(command_name) unless packet or !other_packets.empty?
+          packet, command_map = add_mapped_params(implementation, packet, other_packets, command_map)
           parameters = map_command(implementation, definition, packet, generated_name, command_map)
         elsif @commands[generated_name]
+          packet ||= other_packets.find { |other| problems_in { check_matching_command(implementation, other, generated_name) }.empty? }
+          next unless packet
+
+          packet = add_matching_params(implementation, packet, other_packets, @commands[generated_name])
           parameters = match_command(implementation, definition, packet, generated_name)
-        elsif packet['optional']
+        elsif packet.nil? or packet['optional']
           next
         else
           add_error(implementation, "#{name} requires command #{command_name}. Map it with MAP_CMD #{command_name} <Native Command Name>")
@@ -163,8 +195,13 @@ module OpenC3
         end
         claim_name('Command', generated_name, implementation)
         commands[command_name] = { 'packet_name' => generated_name, 'parameters' => parameters }
+        provided[command_name] = { 'items' => packet['items'], 'supported' => parameters.keys }
       end
       commands
+    end
+
+    def packet_names(definition, others, kind, mapped_names)
+      definition[kind].keys | mapped_names | others.flat_map { |other| other[kind].keys }
     end
 
     # Names are joined with underscores, which they can also contain, so different
@@ -266,12 +303,8 @@ module OpenC3
       source = @packets[packet_map.source_name]
       packet_map.item_maps.each do |item_map|
         item = items[item_map.item_name]
-        if item.nil?
-          add_error(item_map, "#{packet_map.packet_name} has no item #{item_map.item_name}")
-          next
-        end
         # What a conversion returns isn't known until it runs
-        next unless item_map.conversions.empty?
+        next unless item and item_map.conversions.empty?
 
         source_item = source&.items&.[](item_map.source_name)
         problem = mapping_problem(item, source_item) if source_item
@@ -283,6 +316,15 @@ module OpenC3
     #
     # @return (see #map_packet)
     def match_packet(implementation, definition, packet, native_name)
+      sources = check_native_packet(implementation, packet, native_name)
+      @config << "SELECT_TELEMETRY #{@target_name.quote_if_necessary} #{native_name}\n"
+      @config << ontology_line(implementation, definition, packet)
+      @config << "\n"
+      sources
+    end
+
+    # @return (see #map_packet)
+    def check_native_packet(implementation, packet, native_name)
       native_packet = @packets[native_name]
       sources = {}
       packet['items'].each do |item|
@@ -292,15 +334,16 @@ module OpenC3
           next
         end
         sources[item['name']] = [[native_name, item['name']]]
-        # Readers see this item's own state names, so they have to match too
-        problem = mapping_problem(item, native_item)
-        problem ||= "its states aren't #{state_list(item)}" if state_values(item) != native_item.states
+        problem = native_problem(item, native_item)
         add_error(implementation, "#{@target_name} #{native_name} #{item['name']} doesn't match the ontology because #{problem}") if problem
       end
-      @config << "SELECT_TELEMETRY #{@target_name.quote_if_necessary} #{native_name}\n"
-      @config << ontology_line(implementation, definition, packet)
-      @config << "\n"
       sources
+    end
+
+    # Why the target's own item can't be the ontology's. Readers see its state names, so
+    # they have to match too.
+    def native_problem(item, native_item)
+      mapping_problem(item, native_item) || ("its states aren't #{state_list(item)}" if state_values(item) != native_item.states)
     end
 
     def ontology_line(implementation, definition, packet)

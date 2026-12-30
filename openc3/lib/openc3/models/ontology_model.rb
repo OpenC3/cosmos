@@ -20,8 +20,8 @@ module OpenC3
   #
   #   ONTOLOGY GAMEPAD
   #
-  # stores the definition in ontologies/GAMEPAD/ontology.txt from the plugin gem, and
-  # installs the dashboards in ontologies/GAMEPAD/dashboards.
+  # stores the definition of each version in ontologies/GAMEPAD from the plugin gem, such as
+  # 1.0.txt, and installs the dashboards in ontologies/GAMEPAD/dashboards.
   class OntologyModel < Model
     PRIMARY_KEY = 'openc3_ontologies'
     # The name prefixes packet names and is a path segment in the plugin
@@ -30,10 +30,8 @@ module OpenC3
     # mix with those of a target which has the same name
     TARGET_FILE_PREFIX = 'ONTOLOGY__'
 
-    attr_accessor :version
-    attr_accessor :description
-    attr_accessor :commands
-    attr_accessor :telemetry
+    # Definitions by version, from the oldest to the newest (see OntologyParser.parse_file)
+    attr_accessor :versions
 
     # NOTE: The following three class methods are used by the ModelController
     # and are reimplemented to enable various Model class methods to work
@@ -54,6 +52,21 @@ module OpenC3
     # @return [Array<String>]
     def self.target_file_folders(scope:)
       names(scope: scope).map { |name| "#{TARGET_FILE_PREFIX}#{name}" }
+    end
+
+    # @return [Hash<String=>Hash<String=>Hash>] Definitions of the installed ontologies by
+    #   name and version, from the oldest version to the newest
+    def self.definitions(scope:)
+      all(scope: scope).transform_values { |ontology| ontology['versions'] }
+    end
+
+    # @param versions [Hash<String=>Hash>] Definitions by version, from the oldest to the newest
+    # @param requested_version [String, nil] Version it has to work with. nil allows any version.
+    # @return [Hash, nil] The newest definition which does
+    def self.newest(versions, requested_version = nil)
+      versions.values.reverse.find do |definition|
+        requested_version.nil? or version_compatible?(definition['version'], requested_version)
+      end
     end
 
     # Whether something written for one version of an ontology works with another.
@@ -88,12 +101,9 @@ module OpenC3
       end
     end
 
-    def initialize(name:, version: nil, description: nil, commands: {}, telemetry: {}, updated_at: nil, plugin: nil, scope:)
+    def initialize(name:, versions: {}, updated_at: nil, plugin: nil, scope:)
       super("#{scope}__#{PRIMARY_KEY}", name: name, plugin: plugin, updated_at: updated_at, scope: scope)
-      @version = version
-      @description = description
-      @commands = commands
-      @telemetry = telemetry
+      @versions = versions
     end
 
     def create(update: false, force: false, queued: false)
@@ -107,10 +117,7 @@ module OpenC3
     def as_json(*)
       {
         'name' => @name,
-        'version' => @version,
-        'description' => @description,
-        'commands' => @commands,
-        'telemetry' => @telemetry,
+        'versions' => @versions,
         'updated_at' => @updated_at,
         'plugin' => @plugin,
       }
@@ -121,11 +128,7 @@ module OpenC3
     end
 
     def deploy(gem_path, _variables, validate_only: false)
-      definition = OntologyParser.parse_file(File.join(gem_path, 'ontologies', @name, 'ontology.txt'), @name)
-      @version = definition['version']
-      @description = definition['description']
-      @commands = definition['commands']
-      @telemetry = definition['telemetry']
+      @versions = parse_versions(File.join(gem_path, 'ontologies', @name))
       return if validate_only
 
       update()
@@ -142,6 +145,23 @@ module OpenC3
     end
 
     private
+
+    def parse_versions(folder)
+      definitions = Dir.glob('*.txt', base: folder).map do |filename|
+        definition = OntologyParser.parse_file(File.join(folder, filename), @name)
+        expected = "#{definition['version']}.txt"
+        raise "ontologies/#{@name}/#{filename} defines version #{definition['version']}, so it must be named #{expected}" unless filename == expected
+
+        definition
+      end
+      raise "ontologies/#{@name} must have a file for each version of the ontology, such as 1.0.txt" if definitions.empty?
+
+      definitions.sort_by! { |definition| Gem::Version.new(definition['version']) }
+      definitions.map { |definition| definition['version'] }.each_cons(2) do |version, next_version|
+        raise "ONTOLOGY #{@name} #{version} and #{next_version} are the same version" if Gem::Version.new(version) == Gem::Version.new(next_version)
+      end
+      definitions.to_h { |definition| [definition['version'], definition] }
+    end
 
     def target_files_key
       "#{@scope}/targets/#{TARGET_FILE_PREFIX}#{@name}/"

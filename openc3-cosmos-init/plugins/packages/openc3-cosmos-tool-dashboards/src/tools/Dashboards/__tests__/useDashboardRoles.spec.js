@@ -32,10 +32,10 @@ vi.mock('vue-router', () => ({
   useRouter: () => router,
 }))
 
-const instance = (target_name, ontology = 'GAMEPAD', version = '1.0') => ({
+const instance = (target_name, ontology = 'GAMEPAD', ...versions) => ({
   target_name,
   ontology,
-  version,
+  versions: versions.length ? versions : ['1.0'],
   telemetry: {},
 })
 
@@ -140,13 +140,13 @@ describe('choosing the target', () => {
   it('says which version the named target has instead', () => {
     const page = open({
       saved: 'XBOX2',
-      instances: [instance('XBOX2', 'GAMEPAD', '2.0')],
+      instances: [instance('XBOX2', 'GAMEPAD', '2.0', '3.0')],
     })
     expect(page.roles.value).toMatchObject([
       {
         missing: 'XBOX2',
-        problem: 'XBOX2 implements GAMEPAD 2.0, but 1 is needed',
-        otherVersion: '2.0',
+        problem: 'XBOX2 implements GAMEPAD 2.0 and 3.0, but 1 is needed',
+        otherVersion: '3.0',
         targets: [],
       },
     ])
@@ -162,12 +162,14 @@ describe('choosing the target', () => {
         instance('XBOX2'),
         instance('XBOX1', 'GAMEPAD', '1.3'),
         instance('XBOX3', 'GAMEPAD', '2.0'),
+        instance('XBOX4', 'GAMEPAD', '1.0', '2.0'),
         instance('BATTERY1', 'BATTERY'),
       ],
     })
     expect(page.roles.value[0].targets.map(({ name }) => name)).toEqual([
       'XBOX1',
       'XBOX2',
+      'XBOX4',
     ])
   })
 

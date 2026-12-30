@@ -1,7 +1,7 @@
 ---
 ONTOLOGY:
   summary: Names and versions the ontology
-  description: Must be the first keyword in ontology.txt.
+  description: Must be the first keyword in the file, which is named after the version, such as 1.0.txt.
   example: ONTOLOGY BATTERY 1.0 "Battery"
   since: _Coming Soon_
   parameters:
@@ -12,9 +12,10 @@ ONTOLOGY:
     - name: Version
       required: true
       description:
-        Version of the ontology as `<Major>.<Minor>` or `<Major>.<Minor>.<Patch>`. Increase the major version
-        for changes which existing targets don't meet, such as a new required item or a different range. Increase the
-        minor version for additions which they do, such as a new optional item.
+        Version of the ontology as `<Major>.<Minor>` or `<Major>.<Minor>.<Patch>`. Must match the name of the file.
+        Increase the major version for changes which existing targets might not meet, such as a new required item or a
+        different range. Increase the minor version for additions which they do, such as a new optional item.
+        See [Adding a Version](/docs/configuration/ontology#adding-a-version).
       values: \d+\.\d+(\.\d+)?
     - name: Description
       required: false

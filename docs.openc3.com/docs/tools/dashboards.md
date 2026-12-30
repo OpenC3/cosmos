@@ -232,7 +232,7 @@ END
 ```
 
 - **Name**: starts with a letter, and only has letters, numbers and single underscores.
-- **Version**: the oldest version of the ontology that has what the dashboard uses. `1` accepts 1.0, 1.1 and later, but not 2.0. Before 1.0, the minor version must match: `0.1` doesn't accept 0.2.
+- **Version**: the oldest version of the ontology that has what the dashboard uses. `1` accepts targets which meet 1.0, 1.1 and later, but not ones which only meet 2.0: a target can [meet both](../configuration/ontology.md#several-versions). Before 1.0, the minor version must match: `0.1` doesn't accept 0.2.
 - **Target**: the target to use unless another one is chosen. Leave it out to [choose when viewing](#choosing-targets), which is best for dashboards that you share.
 - **Instance**: which one to use of a target that implements the ontology several times, such as `CH2` in `ROLE BUS POWER_SUPPLY 1 PS CH2`. In the URL, it's `?BUS=PS+CH2`.
 
@@ -263,7 +263,7 @@ COSMOS has standard panels for targets which implement one of the standard [onto
 | `POWER_SUPPLY`       | Output, measurements, and the voltage and current settings                              |
 | `SWITCH`             | On, off and toggle, with the reported state                                             |
 
-They are under **Ontologies** in the panel type picker, together with a panel for every other installed ontology, made from its definition and named after it. `MOBILE_BASE` isn't listed yet.
+They are under **Ontologies** in the panel type picker, together with a panel for every other installed ontology, made from its definition and named after it. If several versions are installed, it uses the newest one the target meets. `MOBILE_BASE` isn't listed yet.
 
 `POWER_SUPPLY` and `LIGHT` only accept what the target says it can do: a voltage above the channel's maximum can't be sent, and the slider for white covers the color temperatures of that light. Panels made from a definition check their inputs the same way.
 

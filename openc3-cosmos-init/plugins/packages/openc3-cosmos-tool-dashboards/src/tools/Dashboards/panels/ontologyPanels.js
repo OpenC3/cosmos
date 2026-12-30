@@ -11,41 +11,46 @@
 # if purchased from OpenC3, Inc.
 */
 
+import { ontologyVersionCompatible } from '@openc3/js-common/utils'
 import OntologyPanel from './OntologyPanel.vue'
 import { own } from './ontologyPanel'
 import { CONFIRM_OPTION, PANEL_TYPES, registerPanelType } from './registry'
 
-// The version to ask for so that every compatible version is accepted, whichever
-// one is installed now: 1 for 1.2, and 0.1 for 0.1.3 since any 0.x can differ
-export function compatibleVersion(version) {
-  const [major, minor = '0'] = version.split('.')
-  return major === '0' ? `0.${minor}` : major
-}
-
-// Adds a panel type for each installed ontology ({ name: definition } from
-// get_ontologies) which has none by that name, made from its definition. Call it
-// after registering the plugins' own panels, which are better.
-export function registerOntologyPanels(definitions) {
-  const names = Object.keys(definitions).sort((a, b) => a.localeCompare(b))
+// Adds a panel type for each installed ontology ({ name: { version: definition } }
+// from get_ontologies) which has none by that name, made from its definitions. Call
+// it after registering the plugins' own panels, which are better.
+export function registerOntologyPanels(ontologies) {
+  const names = Object.keys(ontologies).sort((a, b) => a.localeCompare(b))
   for (const name of names) {
     // Also an ontology named like a built-in type, which then has no panel
     if (PANEL_TYPES[name]) continue
-    const definition = definitions[name]
+    const definitions = Object.values(ontologies[name])
+    const commands = definitions.some(hasCommands)
     registerPanelType(name, {
-      description: definition.description,
+      description: definitions.at(-1).description,
       icon: 'mdi-view-list-outline',
       component: OntologyPanel,
-      ontology: `${name} ${compatibleVersion(definition.version)}`,
-      definition,
+      ontology: { ontology: name, version: null },
+      definitions,
       // Far away panels are drawn anew, which would clear what someone entered
-      virtual: !hasCommands(definition),
-      options: hasCommands(definition) ? [CONFIRM_OPTION] : [],
+      virtual: !commands,
+      options: commands ? [CONFIRM_OPTION] : [],
     })
   }
 }
 
 function hasCommands({ commands }) {
   return Object.keys(commands ?? {}).length > 0
+}
+
+// The newest of an ontology's definitions, which are sorted, that the target meets.
+// Its plugin may have been upgraded since the target was installed.
+export function definitionFor(definitions, { versions }) {
+  return (
+    definitions.findLast(({ version }) =>
+      versions.some((met) => ontologyVersionCompatible(version, met)),
+    ) ?? definitions.at(-1)
+  )
 }
 
 // The commands OntologyPanel has buttons for: the ones in the definition which the

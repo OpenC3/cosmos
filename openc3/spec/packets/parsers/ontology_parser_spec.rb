@@ -22,7 +22,7 @@ module OpenC3
     COMMAND_HEADER = "ONTOLOGY PAD 1.0\nCOMMAND PAD MOVE BIG_ENDIAN\n"
 
     def parse(text, name = 'PAD')
-      Tempfile.create('ontology.txt') do |tf|
+      Tempfile.create('1.0.txt') do |tf|
         tf.write(text)
         tf.close
         OntologyParser.parse_file(tf.path, name)
@@ -175,13 +175,21 @@ module OpenC3
     end
 
     describe "standard ontologies" do
-      path = File.expand_path('../../../../openc3-cosmos-init/plugins/packages/openc3-cosmos-ontologies', __dir__)
+      ONTOLOGIES_PATH = File.expand_path('../../../../openc3-cosmos-init/plugins/packages/openc3-cosmos-ontologies', __dir__).freeze
 
-      names = Dir[File.join(path, 'ontologies', '*')].map { |dir| File.basename(dir) }
+      names = Dir[File.join(ONTOLOGIES_PATH, 'ontologies', '*')].map { |dir| File.basename(dir) }
 
-      names.each do |name|
-        it "defines #{name}" do
-          definition = OntologyParser.parse_file(File.join(path, 'ontologies', name, 'ontology.txt'), name)
+      def newest(name)
+        filename = Dir[File.join(ONTOLOGIES_PATH, 'ontologies', name, '*.txt')].max_by { |file| Gem::Version.new(File.basename(file, '.txt')) }
+        OntologyParser.parse_file(filename, name)
+      end
+
+      Dir[File.join(ONTOLOGIES_PATH, 'ontologies', '*', '*.txt')].each do |filename|
+        name = File.basename(File.dirname(filename))
+        version = File.basename(filename, '.txt')
+        it "defines #{name} #{version}" do
+          definition = OntologyParser.parse_file(filename, name)
+          expect(definition['version']).to eql version
           expect(definition['description']).to_not be_empty
           packets = definition['commands'].values + definition['telemetry'].values
           expect(packets.flat_map { |packet| [packet, *packet['items']] }).to all(include('description' => a_string_matching(/\S/)))
@@ -190,34 +198,34 @@ module OpenC3
 
       # A robot which can't be told to stop must not count as a MOBILE_BASE
       it "requires STOP from every MOBILE_BASE" do
-        definition = OntologyParser.parse_file(File.join(path, 'ontologies', 'MOBILE_BASE', 'ontology.txt'), 'MOBILE_BASE')
+        definition = newest('MOBILE_BASE')
         expect(definition['commands']['STOP']).to include('optional' => false, 'items' => [])
         expect(definition['commands']['VELOCITY']['items']).to all(include('minimum' => -1.0, 'maximum' => 1.0, 'default' => 0.0))
       end
 
       it "are all listed in plugin.txt" do
         expect(names).to include('BATTERY', 'GAMEPAD')
-        lines = File.readlines(File.join(path, 'plugin.txt'), chomp: true)
+        lines = File.readlines(File.join(ONTOLOGIES_PATH, 'plugin.txt'), chomp: true)
         expect(lines.grep(/^ONTOLOGY /)).to match_array(names.map { |name| "ONTOLOGY #{name}" })
         expect(lines.grep(/^PANEL /)).to match_array(names.map { |name| "PANEL #{name}" })
       end
 
       it "requires a level from every BATTERY" do
-        definition = OntologyParser.parse_file(File.join(path, 'ontologies', 'BATTERY', 'ontology.txt'), 'BATTERY')
+        definition = newest('BATTERY')
         required = definition['telemetry']['STATUS']['items'].reject { |item| item['optional'] }
         expect(required.map { |item| item['name'] }).to eql ['LEVEL']
         expect(required[0]).to include('minimum' => 0.0, 'maximum' => 100.0)
       end
 
       it "lets a SWITCH report that its state is unknown" do
-        definition = OntologyParser.parse_file(File.join(path, 'ontologies', 'SWITCH', 'ontology.txt'), 'SWITCH')
+        definition = newest('SWITCH')
         states = { 'OFF' => { 'value' => 0 }, 'ON' => { 'value' => 1 }, 'UNKNOWN' => { 'value' => 2 } }
         expect(items(definition, 'STATUS')['STATE']['states']).to eql states
       end
 
       # Adding to this list breaks existing targets so it needs a new major version
       it "only requires the GAMEPAD controls every controller has" do
-        definition = OntologyParser.parse_file(File.join(path, 'ontologies', 'GAMEPAD', 'ontology.txt'), 'GAMEPAD')
+        definition = newest('GAMEPAD')
         required = definition['telemetry']['STATE']['items'].reject { |item| item['optional'] }
         names = %w(
           LEFT_X LEFT_Y RIGHT_X RIGHT_Y LEFT_TRIGGER RIGHT_TRIGGER BUTTON_TOP BUTTON_LEFT BUTTON_BOTTOM BUTTON_RIGHT
@@ -228,7 +236,7 @@ module OpenC3
       end
 
       it "normalizes GAMEPAD sticks and triggers and gives buttons the same states" do
-        definition = OntologyParser.parse_file(File.join(path, 'ontologies', 'GAMEPAD', 'ontology.txt'), 'GAMEPAD')
+        definition = newest('GAMEPAD')
         items = items(definition)
         %w(LEFT_X LEFT_Y RIGHT_X RIGHT_Y).each { |name| expect(items[name]).to include('minimum' => -1.0, 'maximum' => 1.0) }
         %w(LEFT_TRIGGER RIGHT_TRIGGER).each { |name| expect(items[name]).to include('minimum' => 0.0, 'maximum' => 1.0) }

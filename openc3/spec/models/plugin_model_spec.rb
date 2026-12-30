@@ -1275,14 +1275,14 @@ module OpenC3
     describe "ONTOLOGY" do
       isolate_plugin_venvs_dir
 
-      let(:files) { { 'ontologies/PAD/ontology.txt' => "ONTOLOGY PAD 1.0\nTELEMETRY PAD STATE BIG_ENDIAN\n  APPEND_ITEM X 8 UINT\n" } }
+      let(:files) { { 'ontologies/PAD/1.0.txt' => "ONTOLOGY PAD 1.0\nTELEMETRY PAD STATE BIG_ENDIAN\n  APPEND_ITEM X 8 UINT\n" } }
 
       it "installs ontologies before the targets above them" do
         installed = nil
         allow_any_instance_of(TargetModel).to receive(:deploy) { installed = OntologyModel.get(name: 'PAD', scope: 'DEFAULT') }
         lines = ["PLUGIN_TEXT_START", "ONTOLOGY TEXT", "PLUGIN_TEXT_END", "TARGET <%= folder %> <%= folder %>", "<% if folder == 'INST' %>", "ONTOLOGY PAD", "<% else %>", "ONTOLOGY OTHER", "<% end %>"]
         install(lines, files)
-        expect(installed['telemetry'].keys).to eql ['STATE']
+        expect(installed['versions']['1.0']['telemetry'].keys).to eql ['STATE']
         expect(OntologyModel.names(scope: 'DEFAULT')).to eql ['PAD']
         expect(OntologyModel.get(name: 'PAD', scope: 'DEFAULT')['plugin']).to eql 'name__0'
       end
@@ -1292,14 +1292,14 @@ module OpenC3
         allow_any_instance_of(TargetModel).to receive(:deploy) { |model, *| given << model.instance_variable_get(:@plugin_ontologies) }
         lines = ["TARGET INST INST", "  IMPLEMENTS PAD 1", "TARGET INST INST2", "ONTOLOGY PAD"]
         install(lines, files, validate_only: true)
-        expect(given.map { |ontologies| ontologies['PAD']['telemetry'].keys }).to eql [['STATE'], ['STATE']]
+        expect(given.map { |ontologies| ontologies['PAD']['1.0']['telemetry'].keys }).to eql [['STATE'], ['STATE']]
         expect(OntologyModel.names(scope: 'DEFAULT')).to be_empty
       end
 
       it "validates the definition without storing it in a dry run" do
         install(["ONTOLOGY PAD"], files, validate_only: true)
         expect(OntologyModel.names(scope: 'DEFAULT')).to be_empty
-        expect { install(["ONTOLOGY PAD"], { 'ontologies/PAD/ontology.txt' => "ONTOLOGY PAD 1.0\n" }, validate_only: true) }.to raise_error(/must define at least one COMMAND or TELEMETRY packet/)
+        expect { install(["ONTOLOGY PAD"], { 'ontologies/PAD/1.0.txt' => "ONTOLOGY PAD 1.0\n" }, validate_only: true) }.to raise_error(/must define at least one COMMAND or TELEMETRY packet/)
       end
 
       it "doesn't apply the keywords after it to the previous model" do
@@ -1313,9 +1313,9 @@ module OpenC3
       end
 
       it "leaves another plugin's ontology alone when the names clash" do
-        OntologyModel.new(name: 'PAD', version: '3.0', plugin: 'other', scope: 'DEFAULT').create
+        OntologyModel.new(name: 'PAD', versions: { '3.0' => {} }, plugin: 'other', scope: 'DEFAULT').create
         expect { install(["ONTOLOGY PAD"], files) }.to raise_error(/ONTOLOGY PAD is already installed by plugin other/)
-        expect(OntologyModel.get(name: 'PAD', scope: 'DEFAULT')).to include('plugin' => 'other', 'version' => '3.0')
+        expect(OntologyModel.get(name: 'PAD', scope: 'DEFAULT')).to include('plugin' => 'other', 'versions' => { '3.0' => {} })
       end
     end
 

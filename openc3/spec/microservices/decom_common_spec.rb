@@ -378,7 +378,7 @@ module OpenC3
       end
 
       def load_ontology(text)
-        Tempfile.create('ontology.txt') do |file|
+        Tempfile.create('1.0.txt') do |file|
           file.write(text)
           file.close
           System.telemetry.config.process_file(file.path, 'INST')

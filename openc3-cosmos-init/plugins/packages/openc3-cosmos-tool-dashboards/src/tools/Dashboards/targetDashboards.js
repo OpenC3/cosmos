@@ -11,7 +11,7 @@
 # if purchased from OpenC3, Inc.
 */
 
-import { instanceId, ontologyVersionCompatible } from '@openc3/js-common/utils'
+import { instanceId, instanceMeets } from '@openc3/js-common/utils'
 import { emptyDashboard, newPanel } from './dashboardParser'
 import { GRID_COLUMNS } from './layout'
 import { PANEL_TYPES } from './panels/registry'
@@ -64,12 +64,10 @@ export function targetDashboards(instances) {
 }
 
 // Hidden types aren't ready to be used, so nobody should come across them here
-function hasPanel({ ontology, version }) {
-  const type = PANEL_TYPES[ontology]
+function hasPanel(instance) {
+  const type = PANEL_TYPES[instance.ontology]
   return (
-    type?.ontology?.ontology === ontology &&
-    !type.hidden &&
-    ontologyVersionCompatible(version, type.ontology.version)
+    !!type?.ontology && !type.hidden && instanceMeets(instance, type.ontology)
   )
 }
 

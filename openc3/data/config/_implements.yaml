@@ -16,6 +16,8 @@ IMPLEMENTS:
       required: true
       description: Version of the ontology the mappings were written for, e.g. 1 or 1.2.
         A later minor version also works. Before version 1.0, the minor version must be the same.
+        The target also implements every other installed version it meets. See
+        [Several Versions](/docs/configuration/ontology#several-versions).
       values: \d+(\.\d+){0,2}
     - name: AS
       required: false
@@ -51,7 +53,7 @@ IMPLEMENTS:
       parameters:
         - name: Ontology Packet Name
           required: true
-          description: Name of the telemetry packet in the ontology
+          description: Name of the telemetry packet in the ontology, or of an [extra](/docs/configuration/ontology#extra-items) one
           values: .+
         - name: Packet Name
           required: true
@@ -67,7 +69,7 @@ IMPLEMENTS:
           parameters:
             - name: Ontology Item Name
               required: true
-              description: Name of the item in the ontology packet
+              description: Name of the item in the ontology packet, or of an [extra](/docs/configuration/ontology#extra-items) one
               values: .+
             - name: Item Name
               required: true
@@ -102,7 +104,7 @@ IMPLEMENTS:
       parameters:
         - name: Ontology Command Name
           required: true
-          description: Name of the command in the ontology
+          description: Name of the command in the ontology, or of an [extra](/docs/configuration/ontology#extra-items) one
           values: .+
         - name: Command Name
           required: true
@@ -119,7 +121,7 @@ IMPLEMENTS:
           parameters:
             - name: Ontology Parameter Name
               required: true
-              description: Name of the parameter in the ontology command
+              description: Name of the parameter in the ontology command, or of an [extra](/docs/configuration/ontology#extra-items) one
               values: .+
             - name: Parameter Name
               required: true

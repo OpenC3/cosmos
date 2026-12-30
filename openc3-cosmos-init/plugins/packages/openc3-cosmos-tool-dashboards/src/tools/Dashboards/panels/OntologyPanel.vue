@@ -116,6 +116,7 @@ import { panelProps } from './panelBase'
 import { useOntologyPanel } from './ontologyPanel'
 import { useOntologyCommands } from './ontologyCommands'
 import {
+  definitionFor,
   ontologyCommandForms,
   ontologySections,
   rangeFill,
@@ -135,7 +136,12 @@ const commands = useOntologyCommands(props, base)
 
 const tag = computed(() => (openDetails ? 'button' : 'div'))
 const buttonType = computed(() => (openDetails ? 'button' : undefined))
-const definition = computed(() => PANEL_TYPES[props.panel.type].definition)
+const definition = computed(() =>
+  definitionFor(
+    PANEL_TYPES[props.panel.type].definitions,
+    props.panel.instance,
+  ),
+)
 const layout = computed(() => ontologySections(definition.value, has))
 const forms = computed(() =>
   ontologyCommandForms(definition.value, props.panel.instance),

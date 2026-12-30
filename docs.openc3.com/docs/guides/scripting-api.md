@@ -6298,14 +6298,15 @@ An [ontology](/docs/configuration/ontology) is a standard set of commands and te
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since _Coming Soon_</span></span>
 
-Returns the definitions of all installed ontologies as a hash / dict keyed by name. See [get_ontology](#get_ontology) for the contents of a definition.
+Returns the definitions of all installed ontologies as a hash / dict keyed by name and then by version, from the oldest version to the newest. See [get_ontology](#get_ontology) for the contents of a definition.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
 
 ```python
-for name, ontology in get_ontologies().items():
-    print(f"{name} {ontology['version']}: {ontology['description']}")
+for name, versions in get_ontologies().items():
+    for version, ontology in versions.items():
+        print(f"{name} {version}: {ontology['description']}")
 # BATTERY 1.0: Battery
 # GAMEPAD 1.0: Two-stick gamepad
 ```
@@ -6315,8 +6316,10 @@ for name, ontology in get_ontologies().items():
 <TabItem value="ruby" label="Ruby Example">
 
 ```ruby
-get_ontologies().each do |name, ontology|
-  puts "#{name} #{ontology['version']}: #{ontology['description']}"
+get_ontologies().each do |name, versions|
+  versions.each do |version, ontology|
+    puts "#{name} #{version}: #{ontology['description']}"
+  end
 end
 # BATTERY 1.0: Battery
 # GAMEPAD 1.0: Two-stick gamepad
@@ -6329,13 +6332,13 @@ end
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since _Coming Soon_</span></span>
 
-Returns the definition of an ontology, or None / nil if it isn't installed. Its commands and telemetry packets are under `commands` and `telemetry`, keyed by name.
+Returns the newest definition of an ontology, or None / nil if it isn't installed. It has the `name`, `version`, `description` and `plugin`. Its commands and telemetry packets are under `commands` and `telemetry`, keyed by name.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
 
 ```python
-get_ontology("<Ontology Name>")
+get_ontology("<Ontology Name>", "<Version (optional)>")
 ```
 
 </TabItem>
@@ -6343,15 +6346,16 @@ get_ontology("<Ontology Name>")
 <TabItem value="ruby" label="Ruby Syntax">
 
 ```ruby
-get_ontology("<Ontology Name>")
+get_ontology("<Ontology Name>", "<Version (optional)>")
 ```
 
 </TabItem>
 </Tabs>
 
-| Parameter     | Description          |
-| ------------- | -------------------- |
-| Ontology Name | Name of the ontology |
+| Parameter     | Description                                                                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Ontology Name | Name of the ontology                                                                                               |
+| Version       | Version the definition must be compatible with, e.g. 1 or 1.2. Optional, defaults to the newest installed version. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
@@ -6388,7 +6392,7 @@ end
 
 <span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since _Coming Soon_</span></span>
 
-Returns the ontologies targets [implement](/docs/configuration/ontology#implementing-an-ontology) as an array / list of hashes / dicts, in target name order. Each has the `target_name`, `ontology`, `version`, `instance`, `label`, `commands` and `telemetry`. A target which implements an ontology [more than once](/docs/configuration/ontology#several-instances), such as a power supply with several channels, has one for each `instance`. `instance` and `label` are None / nil if the target doesn't give them. `commands` is keyed by the ontology's command names, and gives the `packet_name` to send and its `parameters`, with the `minimum` and `maximum` this target accepts, or None / nil for a parameter without a range. It leaves out commands and parameters the target doesn't support. `telemetry` is keyed by the ontology's packet names, and gives the `packet_name` in the target and its `items`. Each item has the packet and item names of the telemetry it's mapped from.
+Returns the ontologies targets [implement](/docs/configuration/ontology#implementing-an-ontology) as an array / list of hashes / dicts, in target name order. Each has the `target_name`, `ontology`, `versions`, `instance`, `label`, `commands` and `telemetry`. `versions` has every installed version the target [meets](/docs/configuration/ontology#several-versions), from the oldest to the newest. A target which implements an ontology [more than once](/docs/configuration/ontology#several-instances), such as a power supply with several channels, has one for each `instance`. `instance` and `label` are None / nil if the target doesn't give them. `commands` is keyed by the ontology's command names, and gives the `packet_name` to send and its `parameters`, with the `minimum` and `maximum` this target accepts, or None / nil for a parameter without a range. It leaves out commands and parameters the target doesn't support. `telemetry` is keyed by the ontology's packet names, and gives the `packet_name` in the target and its `items`. Each item has the packet and item names of the telemetry it's mapped from.
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Syntax">
@@ -6408,10 +6412,10 @@ get_ontology_instances("<Ontology Name (optional)>", "<Version (optional)>")
 </TabItem>
 </Tabs>
 
-| Parameter     | Description                                                                                            |
-| ------------- | ------------------------------------------------------------------------------------------------------ |
-| Ontology Name | Only return this ontology. Optional, defaults to all ontologies.                                       |
-| Version       | Only return ontologies compatible with this version, e.g. 1 or 1.2. Optional, defaults to any version. |
+| Parameter     | Description                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------- |
+| Ontology Name | Only return this ontology. Optional, defaults to all ontologies.                                |
+| Version       | Only return the ones which meet this version, e.g. 1 or 1.2. Optional, defaults to any version. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
@@ -6475,11 +6479,11 @@ target_implements("<Target Name>", "<Ontology Name>", "<Version (optional)>")
 </TabItem>
 </Tabs>
 
-| Parameter     | Description                                                                                     |
-| ------------- | ----------------------------------------------------------------------------------------------- |
-| Target Name   | Name of the target                                                                              |
-| Ontology Name | Name of the ontology                                                                            |
-| Version       | Version the ontology must be compatible with, e.g. 1 or 1.2. Optional, defaults to any version. |
+| Parameter     | Description                                                                     |
+| ------------- | ------------------------------------------------------------------------------- |
+| Target Name   | Name of the target                                                              |
+| Ontology Name | Name of the ontology                                                            |
+| Version       | Version the target must meet, e.g. 1 or 1.2. Optional, defaults to any version. |
 
 <Tabs groupId="script-language">
 <TabItem value="python" label="Python Example">
@@ -6540,7 +6544,7 @@ ontology_role("<Ontology Name>", "<Version (optional)>", name: "<Role Name>", ta
 | Parameter     | Description                                                                                                                                                          |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Ontology Name | Name of the ontology                                                                                                                                                 |
-| Version       | Version the target must be compatible with, e.g. 1 or 1.2. Optional, defaults to any version.                                                                        |
+| Version       | Version the target must meet, e.g. 1 or 1.2. Optional, defaults to any version.                                                                                      |
 | name          | Name of the role, without the `$`. Optional, defaults to the name of the ontology. Name the roles if a script uses the same ontology twice.                          |
 | target        | Name of the target to use. Optional.                                                                                                                                 |
 | instance      | Which one to use of a target that implements the ontology [several times](/docs/configuration/ontology#several-instances), such as a power supply's `CH2`. Optional. |
