@@ -187,7 +187,56 @@ if [[ "$2" == "--preview" ]]; then
   exit 0
 fi
 
-git diff -R $hash --binary -- . "${EXCLUDE_PATHSPECS[@]}" | git apply --whitespace=fix
+if [[ "$UPGRADING_TO_ENTERPRISE" == true ]]; then
+  acl="openc3-enterprise-redis/users.acl"
+else
+  acl="openc3-redis/users.acl"
+fi
+old_acl="$(cat "$acl" 2> /dev/null || cat openc3-redis/users.acl 2> /dev/null || true)"
+
+# 'git apply' fails on an empty patch, e.g. when repeating an upgrade to repair
+# users.acl
+if ! git diff --quiet $hash -- . "${EXCLUDE_PATHSPECS[@]}"; then
+  git diff -R $hash --binary -- . "${EXCLUDE_PATHSPECS[@]}" | git apply --whitespace=fix
+fi
+
+# The release's users.acl has the default Redis passwords. Put back the user's,
+# or Redis rejects the ones in .env.local (WRONGPASS). openc3_upgrade.bat does
+# the same.
+hash_password() {
+  bash scripts/linux/openc3_util.sh hash "$1" | tr -d '[:space:]'
+}
+sync_redis_password() {
+  local user="$1" key="$2" password old new want=""
+  new="$(sed -nE "s/^user $user on #([^ ]+).*/\1/p" "$acl")"
+  password="$(sed -nE "s/^(export +)?$key=//p" .env.local 2> /dev/null | tail -n 1 | tr -d '\r' | sed -E "s/^\"(.*)\"$/\1/; s/^'(.*)'$/\1/")"
+  old="$(printf '%s\n' "$old_acl" | tr -d '\r' | sed -nE "s/^user $user on ([#>][^ ]+).*/\1/p")"
+  case "$old" in
+    '>'*) old="$(hash_password "${old#>}")" ;;
+    *) old="${old#\#}" ;;
+  esac
+  if [[ -n "$password" ]]; then
+    want="$(hash_password "$password")"
+  elif [[ -n "$old" && "$old" != "$new" ]]; then
+    echo "$acl had your own password for Redis user '$user', but $key is not in .env.local."
+    echo "Keep it only if you set $key another way or will add it to .env.local."
+    read -p "Keep your password? No resets it to the default. (yes/no): " -r || echo
+    if [[ $REPLY =~ ^[Yy]([Ee][Ss])?$ ]]; then
+      want="$old"
+    fi
+  fi
+  if [[ -n "$new" && -n "$want" && "$want" != "$new" ]]; then
+    sed -E "s/^(user $user on )#[^ ]+/\1#$want/" "$acl" > "$acl.tmp"
+    cat "$acl.tmp" > "$acl"
+    rm "$acl.tmp"
+    echo "Set your password for Redis user '$user' in $acl."
+  fi
+}
+if [[ -f "$acl" ]]; then
+  sync_redis_password openc3 OPENC3_REDIS_PASSWORD
+  sync_redis_password scriptrunner OPENC3_SR_REDIS_PASSWORD
+fi
+
 echo "Applied changes from tag '$1'."
 echo "We recommend committing these changes to your local repository."
 echo "e.g. git commit -am 'Upgrade to $1'"

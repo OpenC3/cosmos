@@ -95,6 +95,12 @@ git config --add url.MIRROR_URL.insteadOf https://repos.openc3.com/OpenC3/cosmos
 
 The upgrade runs the upgrade script from the version you're installing, then makes every COSMOS file in your project match that release. It leaves your own files alone: `plugins/`, `custom/`, `compose.override.yaml` and `.env.local`. Any edits you made to COSMOS files such as `compose.yaml`, `.env` or `compose.override.example.yaml` are replaced, which is why customizations belong in [`compose.override.yaml`](/docs/configuration/compose) and [`.env.local`](/docs/configuration/environment#envlocal). Add `--preview` to see the changes without applying them.
 
+The Redis `users.acl` file is replaced too, but your Redis passwords are kept: the upgrade hashes `OPENC3_REDIS_PASSWORD` and `OPENC3_SR_REDIS_PASSWORD` from `.env.local` into the new file. If you changed a password in `users.acl` but it isn't in `.env.local`, the upgrade asks whether to keep it. Other edits, such as added users, changed permissions or the `admin` password, must be made again.
+
+:::warning[WRONGPASS errors after upgrading from 7.5.1 or earlier]
+The upgrade script in those releases resets the passwords in `users.acl`. COSMOS then fails to start with `WRONGPASS` errors in the container logs, and Enterprise shows "Keycloak Server Not Up Yet". If your passwords are in `.env.local`, commit the upgrade, run the same `upgrade` command again and restart COSMOS. The new script puts them back.
+:::
+
 :::warning[Upgrading from 7.3.0 through 7.5.1 deletes compose.override.yaml]
 Releases 7.3.0 through 7.5.1 shipped the example override as `compose.override.yaml` itself. Later releases ship it as `compose.override.example.yaml` so that `compose.override.yaml` is only ever yours. The upgrade script in those older releases doesn't skip `compose.override.yaml`, so the first upgrade past 7.5.1 deletes it. If you edited and committed it, restore it before committing the upgrade:
 

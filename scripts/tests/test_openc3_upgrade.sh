@@ -181,6 +181,62 @@ check_remote old-enterprise-mirror-kept "$OLD_ENT_URL" enterprise-v2 "$OLD_ENT_U
 OPENC3_UPGRADE_REEXEC=1 check_remote core-old-enterprise-handoff "$OLD_ENT_URL" enterprise-v2 "$ENT_URL" "$ENT_URL"
 OPENC3_UPGRADE_REEXEC=1 check_remote core-old-enterprise-mirror-handoff "$OLD_ENT_URL" enterprise-v2 "$OLD_ENT_URL" "file://$UPSTREAM"
 
+# --- Redis passwords in users.acl -----------------------------------------
+ACL=openc3-redis/users.acl
+cp "$SCRIPT" "$UPSTREAM/scripts/linux/openc3_upgrade.sh"
+cp "$ROOT/scripts/linux/openc3_util.sh" "$UPSTREAM/scripts/linux/openc3_util.sh"
+mkdir -p "$UPSTREAM/openc3-redis"
+printf 'user openc3 on #default1 allkeys +@read\nuser scriptrunner on #default2 +@read\nuser default off' > "$UPSTREAM/$ACL"
+git -C "$UPSTREAM" add -A
+git -C "$UPSTREAM" commit -q -m v3
+git -C "$UPSTREAM" tag v3
+# v4 changes the permissions and, like Enterprise, v4ent moves the file
+printf 'user openc3 on #default1 allkeys +@read -@dangerous\nuser scriptrunner on #default2 +@read\nuser default off' > "$UPSTREAM/$ACL"
+git -C "$UPSTREAM" commit -qam v4
+git -C "$UPSTREAM" tag v4
+mkdir "$UPSTREAM/openc3-enterprise-redis"
+git -C "$UPSTREAM" mv "$ACL" openc3-enterprise-redis/users.acl
+git -C "$UPSTREAM" commit -qm v4ent
+git -C "$UPSTREAM" tag v4ent
+
+# Usage: check_acl <label> <openc3 token in users.acl> <.env.local> <answers> <tag> <openc3 token after>
+check_acl() {
+  local label="acl-$1" token="$2" env_local="$3" answers="$4" tag="$5" want="$6" file="$ACL" project out
+  project="$WORK/$label"
+  git clone -q --branch v3 "$UPSTREAM" "$project" 2> /dev/null
+  git -C "$project" config url."file://$UPSTREAM".insteadOf "$CORE_URL"
+  git -C "$project" config --add url."file://$UPSTREAM".insteadOf "$ENT_URL"
+  printf 'user openc3 on %s allkeys +@read\nuser scriptrunner on #default2 +@read\nuser default off' "$token" > "$project/$ACL"
+  [[ -z "$env_local" ]] || printf '%s\n' "$env_local" > "$project/.env.local"
+  out="$(cd "$project" && ./scripts/linux/openc3_upgrade.sh "$tag" 2>&1 <<< "$answers")" ||
+    fail "$label: upgrade exited non-zero: $out"
+  [[ "$tag" != enterprise-* ]] || file=openc3-enterprise-redis/users.acl
+  [[ "$(cat "$project/$file")" == "user openc3 on $want allkeys +@read -@dangerous
+user scriptrunner on #default2 +@read
+user default off" ]] || fail "$label: users.acl is wrong: $(cat "$project/$file") $out"
+}
+sha() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
+PASSWORD='p$a%s"s/w&o!rd='
+
+check_acl unedited '#default1' "" "" v4 '#default1'
+check_acl env-local '#mine' "OPENC3_REDIS_PASSWORD=$PASSWORD" "" v4 "#$(sha "$PASSWORD")"
+check_acl quoted '#mine' 'OPENC3_REDIS_PASSWORD="my pass"' "" v4 "#$(sha "my pass")"
+# An older upgrade already reset users.acl: upgrading again repairs it
+check_acl repair '#default1' "OPENC3_REDIS_PASSWORD=mine" "" v4 "#$(sha mine)"
+# ...even when nothing else is left to upgrade
+git clone -q --branch v4 "$UPSTREAM" "$WORK/acl-again" 2> /dev/null
+git -C "$WORK/acl-again" config url."file://$UPSTREAM".insteadOf "$CORE_URL"
+echo "OPENC3_REDIS_PASSWORD=mine" > "$WORK/acl-again/.env.local"
+again_out="$(cd "$WORK/acl-again" && ./scripts/linux/openc3_upgrade.sh v4 2>&1)" ||
+  fail "acl-again: upgrade exited non-zero: $again_out"
+grep -q "^user openc3 on #$(sha mine) " "$WORK/acl-again/$ACL" || fail "acl-again: password not repaired"
+# Not in .env.local: ask
+check_acl keep '#mine' "OTHER=1" yes v4 '#mine'
+check_acl keep-plaintext '>mine' "" y v4 "#$(sha mine)"
+check_acl reset '#mine' "" no v4 '#default1'
+check_acl no-answer '#mine' "" "" v4 '#default1'
+check_acl to-enterprise '#mine' "OPENC3_REDIS_PASSWORD=mine" yes enterprise-v4ent "#$(sha mine)"
+
 if [[ "$FAILED" -ne 0 ]]; then
   exit 1
 fi
