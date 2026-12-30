@@ -38,10 +38,10 @@ gem 'down', '~> 5.4', '>= 5.4.2'
 group :development, :test do
   # Call 'byebug' anywhere in the code to stop execution and get a debugger console
   gem 'byebug', platforms: [:mri, :windows]
-  gem 'rspec-rails', '~> 8.0'
-  gem 'simplecov', '~> 1.1'
+  gem 'rspec-rails', '~> 8.1'
+  gem 'simplecov', '~> 1.4'
   gem 'simplecov-cobertura', '~> 4.0'
-  gem 'rexml', '~> 3.4'
+  gem 'rexml', '~> 3.5'
 end
 
 group :test do
