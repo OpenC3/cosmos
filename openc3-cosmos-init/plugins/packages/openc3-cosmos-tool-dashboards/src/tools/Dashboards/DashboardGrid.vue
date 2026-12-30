@@ -546,6 +546,10 @@ function problemText(panel) {
   if (!role) return shown.value[panel.uid].problem.message
   const needed = `${role.ontology} ${role.version}`
   if (role.missing) {
+    // Nothing to choose from until the ROLE asks for a version which is installed
+    if (role.otherVersion && !role.targets.length) {
+      return `${role.problem}. Change ${role.version} to ${role.otherVersion} for ROLE ${role.name} in the dashboard's code.`
+    }
     return changeableRoles(panel).includes(role)
       ? `${role.problem}.`
       : `${role.problem}. Edit the dashboard to choose another target.`

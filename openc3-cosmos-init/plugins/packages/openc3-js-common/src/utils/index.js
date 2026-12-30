@@ -20,6 +20,7 @@ export {
   instanceChoices,
   instanceId,
   isRole,
+  implementedVersion,
   missingInstanceText,
   ontologyVersionCompatible,
   resolveInstance,

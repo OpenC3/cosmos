@@ -176,6 +176,7 @@ import {
   whiteColors,
   whiteRange,
 } from './lightColor'
+import { stateName } from './stateName'
 import { useChange } from './useChange'
 import { useDraft } from './useDraft'
 
@@ -196,7 +197,7 @@ const number = (name) => base.item('STATUS', name)?.number ?? null
 
 // Only what the light reports, never what was last sent
 const reported = computed(() => base.item('STATUS', 'STATE'))
-const value = computed(() => reported.value?.value ?? 'UNKNOWN')
+const value = computed(() => stateName(reported.value))
 const { changing, sent } = useChange(
   computed(() => (reported.value ? value.value : null)),
   commands.sending,

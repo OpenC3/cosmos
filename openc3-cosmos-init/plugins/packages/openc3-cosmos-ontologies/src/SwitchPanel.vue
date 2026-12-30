@@ -68,6 +68,7 @@
 import { computed } from 'vue'
 import { sdk } from './panelSdk'
 import { flipCommand } from './flipCommand'
+import { stateName } from './stateName'
 import { useChange } from './useChange'
 
 const props = defineProps({
@@ -82,7 +83,7 @@ const KNOB = { OFF: 12, UNKNOWN: 22, ON: 32 }
 
 // Only what the device reports, never what was last sent
 const reported = computed(() => base.item('STATUS', 'STATE'))
-const value = computed(() => reported.value?.value ?? 'UNKNOWN')
+const value = computed(() => stateName(reported.value))
 const { changing, sent } = useChange(
   computed(() => (reported.value ? value.value : null)),
   commands.sending,

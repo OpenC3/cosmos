@@ -137,6 +137,25 @@ describe('choosing the target', () => {
     }
   })
 
+  it('says which version the named target has instead', () => {
+    const page = open({
+      saved: 'XBOX2',
+      instances: [instance('XBOX2', 'GAMEPAD', '2.0')],
+    })
+    expect(page.roles.value).toMatchObject([
+      {
+        missing: 'XBOX2',
+        problem: 'XBOX2 implements GAMEPAD 2.0, but 1 is needed',
+        otherVersion: '2.0',
+        targets: [],
+      },
+    ])
+    page.loaded.value = []
+    expect(page.roles.value).toMatchObject([
+      { missing: 'XBOX2', otherVersion: null },
+    ])
+  })
+
   it('only offers targets with the ontology and a compatible version', () => {
     const page = open({
       instances: [

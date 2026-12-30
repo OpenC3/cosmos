@@ -72,7 +72,7 @@
           data-test="dashboard-dialog-submit"
           @click="submit"
         >
-          {{ mode === 'duplicate' ? 'Duplicate' : 'Create' }}
+          {{ TEXT[mode].submit }}
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -87,8 +87,9 @@ import { GRID_COLUMNS } from '../layout'
 
 // Where a dashboard is saved: its target and file name, and for a new one its
 // grid (COLUMNS). Used to create a new dashboard ('new') or copy an existing
-// one ('duplicate'). The parent mounts a fresh dialog each time it opens (a
-// new :key), so the form starts from the props here.
+// one, to have ('duplicate') or to edit right away ('edit'). The parent mounts a
+// fresh dialog each time it opens (a new :key), so the form starts from the
+// props here.
 const props = defineProps({
   mode: { type: String, default: 'new' },
   // Target and name filled in when the dialog opens
@@ -99,6 +100,12 @@ const props = defineProps({
 })
 const emit = defineEmits(['submit'])
 const show = defineModel({ type: Boolean })
+
+const TEXT = {
+  new: { heading: 'New Dashboard', submit: 'Create' },
+  duplicate: { heading: 'Duplicate Dashboard', submit: 'Duplicate' },
+  edit: { heading: 'Edit a Copy', submit: 'Copy and Edit' },
+}
 
 const targets = ref([])
 const target = ref(props.initialTarget)
@@ -116,13 +123,13 @@ onMounted(async () => {
   }
 })
 
-const heading = computed(() =>
-  props.mode === 'duplicate' ? 'Duplicate Dashboard' : 'New Dashboard',
-)
+const heading = computed(() => TEXT[props.mode].heading)
 const error = computed(() => {
   if (!name.value) return ''
   if (!/^[A-Za-z0-9_-]+$/.test(name.value))
     return 'Use letters, numbers, - and _ only'
+  if (name.value.startsWith('_'))
+    return "Names which start with _ aren't listed"
   if (props.existing.includes(`${target.value}/${name.value.toUpperCase()}`)) {
     return 'A dashboard with this name already exists'
   }
