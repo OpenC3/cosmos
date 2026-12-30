@@ -116,7 +116,7 @@ export default {
 
           // Create the ASCII representation if printable
           if (byte >= 32 && byte <= 126) {
-            ascii += String.fromCharCode(byte)
+            ascii += String.fromCodePoint(byte)
           } else {
             ascii += ' '
           }

@@ -23,12 +23,13 @@
       v-model="drawer"
     >
       <img :src="logo" class="logo" alt="OpenC3" />
-      <img
-        :src="wordmark"
+      <button
+        type="button"
         class="cosmos-wordmark"
-        alt="COSMOS"
         @click="showUpgradeToEnterpriseDialog = true"
-      />
+      >
+        <img :src="wordmark" alt="COSMOS" />
+      </button>
       <div class="cosmos">
         {{ subtitle }}
       </div>
@@ -659,6 +660,10 @@ widens the clock rather than getting cut off */
   width: 50%;
   padding: 8px 0;
   cursor: pointer;
+}
+.cosmos-wordmark img {
+  display: block;
+  width: 100%;
 }
 div a {
   color: white;

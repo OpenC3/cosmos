@@ -22,13 +22,20 @@
       />
     </td>
     <td>
-      <div class="text-h6" @click="openDetails" v-text="displayTitle" />
+      <button
+        v-if="hasDetails"
+        type="button"
+        class="text-h6 d-block text-left"
+        @click="openDetails"
+        v-text="displayTitle"
+      />
+      <div v-else class="text-h6" v-text="displayTitle" />
       <div class="text-subtitle-2 v-list-item-subtitle pl-0">
         <!-- subtitle -->
         <template v-if="isModified"> * </template>
         {{ name }}
       </div>
-      <div v-if="targets?.length">
+      <div v-if="targets?.length" data-test="plugin-targets">
         <!-- sub-subtitle -->
         <span v-for="(target, index) in targets" :key="index" class="mr-2">
           <a

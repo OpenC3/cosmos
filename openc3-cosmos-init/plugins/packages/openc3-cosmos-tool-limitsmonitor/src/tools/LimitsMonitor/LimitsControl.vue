@@ -327,7 +327,7 @@ export default {
       return limitsCounts(this.items, this.ignored)
     },
     ignoredFormatted() {
-      return this.ignored.map((x) => x.split('__').join(' '))
+      return this.ignored.map((x) => x.replaceAll('__', ' '))
     },
     // The rows listed, whichever page they're on
     listedKeys() {
@@ -450,7 +450,7 @@ export default {
     // Escape brackets in item names so VWidget doesn't interpret them as array indexes
     escapeBrackets(itemName) {
       if (itemName.includes('[')) {
-        return itemName.replace(/\[/g, '[[').replace(/\]/g, ']]')
+        return itemName.replaceAll('[', '[[').replaceAll(']', ']]')
       }
       return itemName
     },

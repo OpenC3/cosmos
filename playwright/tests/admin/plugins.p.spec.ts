@@ -569,20 +569,17 @@ test.describe(() => {
       previousCompleteCount: completeCount,
     })
     // Ensure the target list is updated to show the new name
-    // TODO: replace .nth(2) with a more robust selector, this is not robust to layout changes of plugin-list-item
     await expect(
       page
         .locator('[data-test=plugin-list-item]')
         .filter({ hasText: plugin })
-        .locator('div')
-        .nth(2),
+        .locator('[data-test=plugin-targets]'),
     ).not.toContainText('PW_TEST')
     await expect(
       page
         .locator('[data-test=plugin-list-item]')
         .filter({ hasText: plugin })
-        .locator('div')
-        .nth(2),
+        .locator('[data-test=plugin-targets]'),
     ).toContainText('NEW_TGT')
     // Show the process output
     await page

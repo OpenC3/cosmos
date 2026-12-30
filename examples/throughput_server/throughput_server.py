@@ -189,22 +189,22 @@ class ClientHandler:
 
             # Dispatch based on PKTID
             if cmd.pktid == CMD_START_STREAM:
-                await self._handle_start_stream(cmd.payload)
+                self._handle_start_stream(cmd.payload)
             elif cmd.pktid == CMD_STOP_STREAM:
-                await self._handle_stop_stream()
+                self._handle_stop_stream()
             elif cmd.pktid == CMD_GET_STATS:
                 await self._handle_get_stats()
             elif cmd.pktid == CMD_GET_STATS_NO_MSG:
                 await self._handle_get_stats()
             elif cmd.pktid == CMD_RESET_STATS:
-                await self._handle_reset_stats()
+                self._handle_reset_stats()
             else:
                 logger.warning(f"[{self.port_name}] Unknown command PKTID: {cmd.pktid}")
 
         except Exception as e:
             logger.error(f"[{self.port_name}] Error handling packet: {e}")
 
-    async def _handle_start_stream(self, payload: bytes) -> None:
+    def _handle_start_stream(self, payload: bytes) -> None:
         """Handle START_STREAM command.
 
         Payload: RATE (32 UINT), PACKET_TYPES (32 UINT)
@@ -229,7 +229,7 @@ class ClientHandler:
             f"(packet_types=0x{packet_types:08X}, interval={self.stream_state.send_interval:.6f}s)"
         )
 
-    async def _handle_stop_stream(self) -> None:
+    def _handle_stop_stream(self) -> None:
         """Handle STOP_STREAM command."""
         self.stream_state.stop()
         self.metrics.target_rate = 0
@@ -239,7 +239,7 @@ class ClientHandler:
         """Handle GET_STATS command - send THROUGHPUT_STATUS packet."""
         await self._send_status_packet()
 
-    async def _handle_reset_stats(self) -> None:
+    def _handle_reset_stats(self) -> None:
         """Handle RESET_STATS command."""
         self.metrics.reset()
         self.status_builder.reset_sequence()
