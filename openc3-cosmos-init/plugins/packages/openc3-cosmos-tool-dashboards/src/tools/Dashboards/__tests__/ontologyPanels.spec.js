@@ -19,6 +19,7 @@ import {
   serializePanel,
 } from '../dashboardParser'
 import {
+  commandProblem,
   compatibleVersion,
   ontologyCommandForms,
   ontologySections,
@@ -367,6 +368,24 @@ describe('panels made from a definition', () => {
     })
     expect(forms[1].params[1].states).toEqual({ LOW: { value: 0 } })
     expect(ontologyCommandForms(definition('IMU'), {})).toEqual([])
+  })
+
+  it('check the numbers of a command, but not its states', () => {
+    const range = (command, name) => (name === 'NOTE' ? null : { max: 1 })
+    const problem = (command, name, value) =>
+      value <= 1 ? null : 'must be a number'
+    const params = [
+      { name: 'FAN', states: { OFF: { value: 0 }, ON: { value: 1 } } },
+      { name: 'SPEED', states: null },
+      { name: 'NOTE', states: null },
+    ]
+    const check = (values) =>
+      commandProblem({ name: 'SET', params }, values, { range, problem })
+    expect(check({ FAN: 'ON', SPEED: 1, NOTE: 'x' })).toBeNull()
+    expect(check({ FAN: 'ON' })).toBeNull()
+    expect(check({ FAN: 'ON', SPEED: 2, NOTE: 'x' })).toBe(
+      'SPEED must be a number',
+    )
   })
 
   it('show what the target has', () => {

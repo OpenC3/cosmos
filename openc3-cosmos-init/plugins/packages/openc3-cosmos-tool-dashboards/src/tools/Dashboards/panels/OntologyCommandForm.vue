@@ -55,6 +55,7 @@
 import { computed, ref, useId } from 'vue'
 import CommandButton from '../components/CommandButton.vue'
 import CommandParamField from './CommandParamField.vue'
+import { commandProblem } from './ontologyPanels'
 import { sentValues, startValues, unsetRequired } from './commandParams'
 
 // One command of an ontology with a field for each parameter, for OntologyPanel.
@@ -75,17 +76,10 @@ const toSend = computed(() =>
     ? null
     : sentValues(props.command.params, values.value),
 )
-const problem = computed(() => {
-  const { name: commandName, params } = props.command
-  const { range, problem: problemOf } = props.commands
-  for (const { name } of params) {
-    const value = toSend.value?.[name]
-    if (value === undefined || !range(commandName, name)) continue
-    const text = problemOf(commandName, name, value)
-    if (text) return `${name} ${text}`
-  }
-  return null
-})
+const problem = computed(
+  () =>
+    toSend.value && commandProblem(props.command, toSend.value, props.commands),
+)
 </script>
 
 <style scoped>

@@ -74,6 +74,24 @@ export function ontologyCommandForms(definition, { commands }) {
     }))
 }
 
+// Why the target wouldn't accept the values of a command from ontologyCommandForms,
+// or null. `commands` is from useOntologyCommands.
+export function commandProblem(
+  { name: commandName, params },
+  values,
+  commands,
+) {
+  for (const { name, states } of params) {
+    // Sent by name, and only the ones in the definition can be chosen
+    if (states || !commands.range(commandName, name)) continue
+    // Left empty, so the server uses its default
+    if (values[name] === undefined) continue
+    const text = commands.problem(commandName, name, values[name])
+    if (text) return `${name} ${text}`
+  }
+  return null
+}
+
 // What OntologyPanel draws, from the ontology's definition and what the target has
 // of it. Returns a section per packet: { name, rows, indicators } where indicators
 // are the items which are just on or off. Each entry is { name, description,
