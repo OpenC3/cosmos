@@ -33,7 +33,7 @@ module OpenC3
 
     def instance(target_name, ontology, name = nil, label = nil)
       prefix = [ontology, name].compact.join('_')
-      { 'target_name' => target_name, 'ontology' => ontology, 'version' => '1.0', 'instance' => name, 'label' => label,
+      { 'target_name' => target_name, 'ontology' => ontology, 'versions' => ['1.0'], 'instance' => name, 'label' => label,
         'commands' => { 'OFF' => { 'packet_name' => "#{prefix}_OFF" } }, 'telemetry' => { 'STATUS' => { 'packet_name' => "#{prefix}_STATUS" } } }
     end
 

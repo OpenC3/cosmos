@@ -111,7 +111,7 @@ module OpenC3
     attr_accessor :shared_resource
     # The ontologies the target implements, from OntologyGenerator
     attr_accessor :ontologies
-    # Definitions by name of the ontologies in the plugin being installed
+    # Definitions by name and version of the ontologies in the plugin being installed
     attr_writer :plugin_ontologies
 
     # NOTE: The following three class methods are used by the ModelController
@@ -502,7 +502,7 @@ module OpenC3
     end
 
     # @param ontology_name [String, nil] Only return this ontology
-    # @param version [String, nil] Only return ontologies compatible with this version
+    # @param version [String, nil] Only return the ones which meet this version
     # @return [Array<Hash>] Each ontology a target implements
     def self.ontology_instances(ontology_name: nil, version: nil, scope:)
       all(scope: scope).sort.flat_map do |target_name, target|
@@ -513,12 +513,12 @@ module OpenC3
 
     # @param instance [Hash] One of a target's ontologies
     # @param ontology_name [String, nil] Name it must have
-    # @param version [String, nil] Version it must be compatible with
+    # @param version [String, nil] Version it must meet
     # @return [Boolean]
     def self.implements?(instance, ontology_name, version)
       return false if ontology_name and instance['ontology'] != ontology_name
 
-      version.nil? or OntologyModel.version_compatible?(instance['version'], version)
+      version.nil? or instance['versions'].any? { |met| OntologyModel.version_compatible?(met, version) }
     end
 
     # @return [Hash{String => Array<Array<String, String, String>>}] Limits groups keyed
@@ -980,6 +980,7 @@ module OpenC3
         decom_groups: @target_microservices['DECOM'] || []
       )
       generator.generate(implementations, definitions)
+      generator.notes.each { |note| puts note }
       @ontologies = generator.instances
       return if generator.config.empty?
 
@@ -999,7 +1000,7 @@ module OpenC3
 
       begin
         # One lookup because each waits for several seconds if there's no store
-        definitions = OntologyModel.all(scope: @scope).slice(*missing).merge(definitions)
+        definitions = OntologyModel.definitions(scope: @scope).slice(*missing).merge(definitions)
       rescue StandardError => e
         raise unless validate_only
 

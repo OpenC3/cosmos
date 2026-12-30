@@ -21,7 +21,9 @@
 // with several channels, names each instance. "PS CH2" is instance CH2 of target
 // PS wherever a target can be chosen: dashboard files, page URLs and menus.
 //
-// `instances` below are what the get_ontology_instances API method returns.
+// `instances` below are what the get_ontology_instances API method returns. Each has
+// every version of the ontology it meets, from the oldest to the newest. What a role
+// or panel needs is { ontology, version }, where version is null if any will do.
 // `roles` is { PAD: { ontology: 'GAMEPAD', instance } } where instance is the
 // chosen target's entry from instances, or null.
 
@@ -69,13 +71,23 @@ export function ontologyVersionCompatible(version, requested) {
   return true
 }
 
-/** The instances which can fill a role: { ontology, version } */
-export function conformingInstances(instances, { ontology, version }) {
-  return instances.filter(
-    (instance) =>
-      instance.ontology === ontology &&
-      ontologyVersionCompatible(instance.version, version),
+/** Whether an entry of `instances` meets { ontology, version } */
+export function instanceMeets(instance, { ontology, version }) {
+  return (
+    instance.ontology === ontology &&
+    (!version ||
+      instance.versions.some((met) => ontologyVersionCompatible(met, version)))
   )
+}
+
+/** The instances which can fill a role: { ontology, version } */
+export function conformingInstances(instances, needed) {
+  return instances.filter((instance) => instanceMeets(instance, needed))
+}
+
+/** 'GAMEPAD 1', or 'GAMEPAD' for any version */
+export function neededOntologyText({ ontology, version }) {
+  return [ontology, version].filter(Boolean).join(' ')
 }
 
 /**
@@ -91,12 +103,19 @@ export function instanceChoices(conforming) {
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
 }
 
-/** The version of an ontology which `named`, such as 'PS CH2', implements, or null */
-export function implementedVersion(named, instances, ontology) {
+/** The versions of an ontology which `named`, such as 'PS CH2', meets */
+export function implementedVersions(named, instances, ontology) {
   const instance = instances.find(
     (each) => each.ontology === ontology && instanceId(each) === named,
   )
-  return instance?.version ?? null
+  return instance?.versions ?? []
+}
+
+// 'A, B and C'
+function listText(names) {
+  return [names.slice(0, -1).join(', '), names.at(-1)]
+    .filter(Boolean)
+    .join(' and ')
 }
 
 /**
@@ -104,23 +123,22 @@ export function implementedVersion(named, instances, ontology) {
  * ontology. 'PS' alone doesn't stand for its only channel, because it could get
  * another one.
  */
-export function missingInstanceText(named, instances, { ontology, version }) {
-  const implemented = implementedVersion(named, instances, ontology)
-  if (implemented) {
-    return `${named} implements ${ontology} ${implemented}, but ${version} is needed`
+export function missingInstanceText(named, instances, needed) {
+  const { ontology, version } = needed
+  const versions = implementedVersions(named, instances, ontology)
+  if (versions.length) {
+    return `${named} implements ${ontology} ${listText(versions)}, but ${version} is needed`
   }
   const [target] = named.split(' ')
-  const others = conformingInstances(instances, { ontology, version })
+  const others = conformingInstances(instances, needed)
     .filter(({ target_name }) => target_name === target)
     .map(instanceId)
-  if (!others.length) {
-    return `${named} isn't installed or doesn't implement ${ontology} ${version}`
+  const text = neededOntologyText(needed)
+  if (others.length) {
+    const verb = others.length > 1 ? 'do' : 'does'
+    return `${named} doesn't implement ${text}, but ${listText(others)} ${verb}`
   }
-  const last = others.pop()
-  const list = others.length
-    ? `${others.join(', ')} and ${last} do`
-    : `${last} does`
-  return `${named} doesn't implement ${ontology} ${version}, but ${list}`
+  return `${named} isn't installed or doesn't implement ${text}`
 }
 
 /**
@@ -187,36 +205,26 @@ export function resolvePacketName(
  * be a real target's, with the instance's if it has one, or a role's. `instances` is
  * null until they're known.
  */
-export function resolveInstance(
-  targetName,
-  { ontology, version },
-  roles,
-  instances,
-) {
-  const needed = `${ontology} ${version}`
+export function resolveInstance(targetName, needed, roles, instances) {
+  const text = neededOntologyText(needed)
   if (isRole(targetName)) {
     const role = assignedRole(targetName, roles)
     const { instance } = role
-    if (
-      role.ontology !== ontology ||
-      !ontologyVersionCompatible(instance.version, version)
-    ) {
+    if (!instanceMeets(instance, needed)) {
       throw new RoleError(
-        `${targetName} is ${role.ontology} ${instance.version}, not ${needed}`,
+        `${targetName} is ${role.ontology} ${listText(instance.versions)}, not ${text}`,
         { role: roleName(targetName) },
       )
     }
     return instance
   }
   if (!instances) {
-    throw new RoleError(`Waiting to find out which targets implement ${needed}`)
+    throw new RoleError(`Waiting to find out which targets implement ${text}`)
   }
-  const conforming = conformingInstances(instances, { ontology, version })
+  const conforming = conformingInstances(instances, needed)
   const instance = conforming.find((each) => instanceId(each) === targetName)
   if (!instance) {
-    throw new RoleError(
-      missingInstanceText(targetName, instances, { ontology, version }),
-    )
+    throw new RoleError(missingInstanceText(targetName, instances, needed))
   }
   return instance
 }

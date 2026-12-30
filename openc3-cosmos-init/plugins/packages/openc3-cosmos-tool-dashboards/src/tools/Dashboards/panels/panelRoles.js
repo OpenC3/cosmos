@@ -14,6 +14,7 @@
 import { toRaw } from 'vue'
 import {
   RoleError,
+  instanceMeets,
   isRole,
   resolveInstance,
   resolvePacketName,
@@ -46,6 +47,31 @@ export function unusedRoleName(ontology, roles) {
   let number = 2
   while (names.has(`${ontology}_${number}`)) number++
   return `${ontology}_${number}`
+}
+
+// The version to ask for so that every compatible version is accepted, whichever
+// one is installed now: 1 for 1.2, and 0.1 for 0.1.3 since any 0.x can differ
+export function compatibleVersion(version) {
+  const [major, minor = '0'] = version.split('.')
+  return major === '0' ? `0.${minor}` : major
+}
+
+// The version a panel's own role asks for. `type` is the panel's PANEL_TYPES entry,
+// `role` the one it has now or null, and `instances` the ones to choose from: only
+// the chosen target if there is one.
+export function ownRoleVersion({ ontology, definitions }, role, instances) {
+  if (
+    role &&
+    (!instances.length || instances.some((each) => instanceMeets(each, role)))
+  ) {
+    return role.version
+  }
+  if (ontology.version) return ontology.version
+  // The oldest, as targets made for a newer version can meet it too
+  const [oldest = definitions.at(-1).version] = instances
+    .map(({ versions }) => versions[0])
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  return compatibleVersion(oldest)
 }
 
 // The role of a panel for an ontology which no other panel uses, or null.

@@ -1297,7 +1297,7 @@ module OpenC3
         FileUtils.mkdir_p(cmd_tlm)
         @tlm_path = File.join(cmd_tlm, 'tlm.txt')
         File.write(@tlm_path, "TELEMETRY TGT RAW BIG_ENDIAN\n  APPEND_ITEM X 8 UINT\n  APPEND_ITEM TOP 8 UINT\n")
-        OntologyModel.new(name: 'PAD', version: '1.0', telemetry: pad_telemetry, plugin: 'STANDARD', scope: 'DEFAULT').create
+        OntologyModel.new(name: 'PAD', versions: { '1.0' => pad_definition }, plugin: 'STANDARD', scope: 'DEFAULT').create
         TargetModel.clear_packet_cache
       end
 
@@ -1306,14 +1306,13 @@ module OpenC3
         TargetModel.clear_packet_cache
       end
 
-      def pad_telemetry
-        definition = nil
-        Tempfile.create('ontology.txt') do |file|
-          file.write("ONTOLOGY PAD 1.0\nTELEMETRY PAD STATE BIG_ENDIAN\n  APPEND_ITEM X 32 FLOAT\n  APPEND_ITEM LEVEL 32 FLOAT\n")
+      # @param text [String] More of the definition
+      def pad_definition(version = '1.0', text = '')
+        Tempfile.create('1.0.txt') do |file|
+          file.write("ONTOLOGY PAD #{version}\nTELEMETRY PAD STATE BIG_ENDIAN\n  APPEND_ITEM X 32 FLOAT\n  APPEND_ITEM LEVEL 32 FLOAT\n#{text}")
           file.close
-          definition = OntologyParser.parse_file(file.path, 'PAD')
+          return OntologyParser.parse_file(file.path, 'PAD')
         end
-        definition['telemetry'] || definition[:telemetry]
       end
 
       def target_txt(text)
@@ -1336,7 +1335,7 @@ module OpenC3
         packet = TargetModel.packet('TGT', 'PAD_STATE', scope: 'DEFAULT')
         expect(packet['ontology']).to include('name' => 'PAD', 'version' => '1.0', 'packet' => 'STATE')
         expect(TargetModel.ontology_instances(scope: 'DEFAULT')).to eql [{
-          'target_name' => 'TGT', 'ontology' => 'PAD', 'version' => '1.0', 'instance' => nil, 'label' => nil,
+          'target_name' => 'TGT', 'ontology' => 'PAD', 'versions' => ['1.0'], 'instance' => nil, 'label' => nil,
           'commands' => {},
           'telemetry' => { 'STATE' => { 'packet_name' => 'PAD_STATE', 'items' => { 'X' => [['RAW', 'X']], 'LEVEL' => [['RAW', 'TOP']] } } },
         }]
@@ -1360,12 +1359,12 @@ module OpenC3
 
       it "adds the ontology commands to the target" do
         definition = nil
-        Tempfile.create('ontology.txt') do |file|
+        Tempfile.create('1.0.txt') do |file|
           file.write("ONTOLOGY LAMP 1.0\nCOMMAND LAMP DIM BIG_ENDIAN\n  APPEND_PARAMETER LEVEL 32 FLOAT 0.0 100.0 0.0\n")
           file.close
           definition = JSON.parse(JSON.generate(OntologyParser.parse_file(file.path, 'LAMP')), allow_nan: true)
         end
-        OntologyModel.new(name: 'LAMP', version: '1.0', commands: definition['commands'], plugin: 'STANDARD', scope: 'DEFAULT').create
+        OntologyModel.new(name: 'LAMP', versions: { '1.0' => definition }, plugin: 'STANDARD', scope: 'DEFAULT').create
         File.write(@tlm_path, "#{File.read(@tlm_path)}COMMAND TGT DIMMER BIG_ENDIAN\n  HAZARDOUS\n  APPEND_PARAMETER PERCENT 8 UINT 0 100 0\n")
         target_txt("IMPLEMENTS LAMP 1\n  MAP_CMD DIM DIMMER\n    MAP_PARAM LEVEL PERCENT\n")
         build_model.deploy(@gem_path, {})
@@ -1398,6 +1397,15 @@ module OpenC3
         expect(packet['ontology']).to eql({ 'name' => 'PAD', 'version' => '1.0', 'packet' => 'STATE', 'instance' => 'CH2', 'label' => 'Channel 2' })
         expect(Store.instance(db_shard: 0).hexists('DEFAULT__openc3tlm__TGT', 'PAD_CH2_STATE')).to be false
         expect { model.deploy(@gem_path, { 'num_channels' => '3' }) }.to raise_error(/target\.txt:\d+ \(PAD CH3\): Item TGT RAW NOPE does not exist/)
+      end
+
+      it "finds every version the target meets, and says what it has besides them" do
+        OntologyModel.new(name: 'PAD', versions: { '1.0' => pad_definition, '2.0' => pad_definition('2.0', "  APPEND_ITEM TOP 8 UINT\n") }, scope: 'DEFAULT').update
+        target_txt("#{IMPLEMENTS_PAD}    MAP_ITEM TOP TOP\n    MAP_ITEM MORE TOP\n")
+        model = build_model
+        expect { model.deploy(@gem_path, {}) }.to output(/Target TGT PAD also has STATE MORE, which PAD doesn't define\nTarget TGT PAD also meets 2\.0/).to_stdout
+        [nil, '1', '2'].each { |version| expect(TargetModel.ontology_instances(ontology_name: 'PAD', version: version, scope: 'DEFAULT').length).to eql 1 }
+        expect(TargetModel.packet('TGT', 'PAD_STATE', scope: 'DEFAULT')['items'].map { |item| item['name'] }).to include('X', 'LEVEL', 'TOP', 'MORE')
       end
 
       it "never resolves LATEST to the ontology packets" do
@@ -1467,7 +1475,7 @@ module OpenC3
       it "uses the ontologies of the plugin being installed" do
         target_txt(IMPLEMENTS_PAD.sub('PAD 1', 'NEW 1'))
         model = build_model
-        model.plugin_ontologies = { 'NEW' => { 'name' => 'NEW', 'version' => '1.0', 'commands' => {}, 'telemetry' => pad_telemetry } }
+        model.plugin_ontologies = { 'NEW' => { '1.0' => pad_definition } }
         model.deploy(@gem_path, {}, validate_only: true)
         expect(model.ontologies[0]['ontology']).to eql 'NEW'
         expect(@files).to be_empty

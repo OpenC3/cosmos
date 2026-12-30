@@ -23,10 +23,10 @@ import {
   targetDashboards,
 } from '../targetDashboards'
 
-const instance = (target_name, ontology, name = null, version = '1.0') => ({
+const instance = (target_name, ontology, name = null, ...versions) => ({
   target_name,
   ontology,
-  version,
+  versions: versions.length ? versions : ['1.0'],
   instance: name,
   telemetry: {},
   commands: {},
@@ -123,7 +123,7 @@ describe('targetDashboards', () => {
     it('keeps it when nothing else shown can switch it', () => {
       const readOnly = { ...supply, commands: {} }
       expect(types(readOnly, relay('OUTPUT_1'))).toContain('SWITCH')
-      const noPanel = { ...supply, version: '2.0' }
+      const noPanel = { ...supply, versions: ['2.0'] }
       expect(types(noPanel, relay('OUTPUT_1'))).toEqual(['SWITCH', 'LIMITS'])
     })
   })
@@ -138,6 +138,14 @@ describe('targetDashboards', () => {
       expect(model.panels).toHaveLength(count + 1)
       expect(coverage(model)).toEqual([1])
     }
+  })
+
+  it('has the panels which work with any version the target meets', () => {
+    const made = targetDashboards([
+      instance('NEWER', 'BATTERY', null, '1.0', '2.0'),
+      instance('NEWEST', 'BATTERY', null, '2.0'),
+    ])
+    expect(Object.keys(made)).toEqual(['NEWER/_STANDARD'])
   })
 
   it('is one dashboard per target, in order', () => {

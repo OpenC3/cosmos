@@ -15,9 +15,8 @@
   <div>
     <div class="text-subtitle-2 mb-1">Target</div>
     <div class="text-caption text-medium-emphasis mb-3">
-      Any target which implements {{ ontology.ontology }}
-      {{ ontology.version }}. While editing the dashboard, you can also change
-      it next to the panel's title.
+      Any target which implements {{ neededOntologyText(ontology) }}. While
+      editing the dashboard, you can also change it next to the panel's title.
     </div>
     <v-alert
       v-if="loadError"
@@ -75,11 +74,13 @@ import { computed, inject, onMounted, unref, watch } from 'vue'
 import {
   conformingInstances,
   instanceChoices,
+  instanceId,
   isRole,
+  neededOntologyText,
   ontologyVersionCompatible,
 } from '@openc3/js-common/utils'
 import { PANEL_TYPES } from '../registry'
-import { ownRole, unusedRoleName } from '../panelRoles'
+import { ownRole, ownRoleVersion, unusedRoleName } from '../panelRoles'
 
 // The target of a panel for an ontology. The panel has a role of its own, whose
 // target can also be changed in the panel's header, or shares the role of other
@@ -121,12 +122,14 @@ const sharedRoles = computed(() =>
     (role) =>
       role.name !== savedOwn.value?.name &&
       role.ontology === ontology.value.ontology &&
-      ontologyVersionCompatible(role.version, ontology.value.version),
+      (!ontology.value.version ||
+        ontologyVersionCompatible(role.version, ontology.value.version)),
   ),
 )
-const targets = computed(() =>
-  instanceChoices(conformingInstances(instances.value ?? [], ontology.value)),
+const conforming = computed(() =>
+  conformingInstances(instances.value ?? [], ontology.value),
 )
+const targets = computed(() => instanceChoices(conforming.value))
 const choices = computed(() => {
   const result = [
     {
@@ -171,11 +174,15 @@ function itemProps({ header, disabled }) {
 
 // Gives the panel a role of its own, with a target to start with or null
 function setOwn(startTarget) {
-  const role = own.value ?? {
-    ...ontology.value,
-    name: unusedRoleName(ontology.value.ontology, unref(roles)),
-  }
-  const { name, ontology: ontologyName, version } = role
+  const ontologyName = ontology.value.ontology
+  const name = own.value?.name ?? unusedRoleName(ontologyName, unref(roles))
+  const version = ownRoleVersion(
+    PANEL_TYPES[props.panel.type],
+    own.value,
+    conforming.value.filter(
+      (each) => !startTarget || instanceId(each) === startTarget,
+    ),
+  )
   emit('update', {
     targets: [`$${name}`],
     newRole: { name, ontology: ontologyName, version, target: startTarget },

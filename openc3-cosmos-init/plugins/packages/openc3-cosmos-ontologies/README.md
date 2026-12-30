@@ -2,13 +2,13 @@
 
 [Documentation](https://docs.openc3.com/docs/configuration/ontology)
 
-This plugin defines the standard COSMOS ontologies. COSMOS installs it by default. Each one is in its own folder under [ontologies](ontologies).
+This plugin defines the standard COSMOS ontologies. COSMOS installs it by default. Each one has its own folder under [ontologies](ontologies), with a file for each version.
 
 It also has a Dashboards panel for each of them, in [src](src). `rake build` needs them built first with `pnpm build`, which writes them to `tools/panels`. To add one, list it in [build.js](build.js) and [plugin.txt](plugin.txt). An ontology without one gets a panel which Dashboards makes from its definition.
 
 The map in the `EARTH_POSITION` panel is made with [Natural Earth](https://www.naturalearthdata.com), which is in the public domain.
 
-The COSMOS development team approves changes to these ontologies. Changes which existing targets don't meet, such as a new required item, need a new major version. Versions below 1.0 are drafts and can change in any release.
+The COSMOS development team approves changes to these ontologies. Changes which existing targets might not meet, such as a new required item, need a new major version in a file of its own. Keep the old one, so that what was written for it still works. Versions below 1.0 are drafts and can change in any release.
 
 ## Contributing
 

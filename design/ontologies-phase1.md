@@ -30,7 +30,7 @@ Draft the PR 3 mappings while building PR 2, so real devices test the syntax ear
 ### PR 1: definitions
 
 - **Plugin keyword:** `ONTOLOGY <Name>` in `plugin.txt`, reading
-  `ontologies/<Name>/ontology.txt`. Ontologies deploy before any target in the same
+  `ontologies/<Name>/ontology.txt` (a file per version since PR 14). Ontologies deploy before any target in the same
   plugin, whatever the line order.
 - **`OntologyModel`** (Ruby), stored per scope on db_shard 0.
 - **Parser:** `OntologyParser`, which reuses the packet, item and state parsers and

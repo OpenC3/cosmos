@@ -65,9 +65,13 @@ module OpenC3
     describe "deploy" do
       before(:each) do
         @gem_path = Dir.mktmpdir
-        dir = File.join(@gem_path, 'ontologies', 'PAD')
-        FileUtils.mkdir_p(dir)
-        File.write(File.join(dir, 'ontology.txt'), "ONTOLOGY PAD 1.0 \"Pad\"\nTELEMETRY PAD STATE BIG_ENDIAN\n  APPEND_ITEM X 8 UINT\nCOMMAND PAD STOP BIG_ENDIAN\n")
+        FileUtils.mkdir_p(File.join(@gem_path, 'ontologies', 'PAD'))
+        define('1.0')
+      end
+
+      def define(version, filename = "#{version}.txt")
+        text = "ONTOLOGY PAD #{version} \"Pad\"\nTELEMETRY PAD STATE BIG_ENDIAN\n  APPEND_ITEM X 8 UINT\nCOMMAND PAD STOP BIG_ENDIAN\n"
+        File.write(File.join(@gem_path, 'ontologies', 'PAD', filename), text)
       end
 
       after(:each) do
@@ -80,15 +84,40 @@ module OpenC3
         model.deploy(@gem_path, {})
         expect(OntologyModel.names(scope: 'DEFAULT')).to eql ['PAD']
         json = OntologyModel.get(name: 'PAD', scope: 'DEFAULT')
-        expect(json).to include('name' => 'PAD', 'version' => '1.0', 'description' => 'Pad', 'plugin' => 'plugin')
-        expect(json['telemetry']['STATE']['items'][0]['name']).to eql 'X'
-        expect(json['commands'].keys).to eql ['STOP']
+        expect(json).to include('name' => 'PAD', 'plugin' => 'plugin')
+        definition = json['versions']['1.0']
+        expect(definition).to include('version' => '1.0', 'description' => 'Pad')
+        expect(definition['telemetry']['STATE']['items'][0]['name']).to eql 'X'
+        expect(definition['commands'].keys).to eql ['STOP']
+      end
+
+      it "stores every version from the oldest to the newest" do
+        %w(1.10 2.0 0.1 1.9).each { |version| define(version) }
+        File.write(File.join(@gem_path, 'ontologies', 'PAD', 'README.md'), 'Not a definition')
+        model = OntologyModel.new(name: 'PAD', scope: 'DEFAULT')
+        model.create
+        model.deploy(@gem_path, {})
+        versions = OntologyModel.definitions(scope: 'DEFAULT')['PAD']
+        expect(versions.keys).to eql %w(0.1 1.0 1.9 1.10 2.0)
+        expect(versions.map { |version, definition| definition['version'] == version }).to all(be(true))
+        expect([nil, '1', '1.9', '0.1', '3'].map { |version| OntologyModel.newest(versions, version)&.fetch('version') }).to eql ['2.0', '1.10', '1.10', '0.1', nil]
+      end
+
+      it "names each file after its version" do
+        model = OntologyModel.new(name: 'PAD', scope: 'DEFAULT')
+        define('1.1', 'ontology.txt')
+        expect { model.deploy(@gem_path, {}) }.to raise_error("ontologies/PAD/ontology.txt defines version 1.1, so it must be named 1.1.txt")
+        FileUtils.rm(File.join(@gem_path, 'ontologies', 'PAD', 'ontology.txt'))
+        define('1.0.0')
+        expect { model.deploy(@gem_path, {}) }.to raise_error(/ONTOLOGY PAD 1\.0\S* and 1\.0\S* are the same version/)
+        FileUtils.rm(Dir[File.join(@gem_path, 'ontologies', 'PAD', '*.txt')])
+        expect { model.deploy(@gem_path, {}) }.to raise_error("ontologies/PAD must have a file for each version of the ontology, such as 1.0.txt")
       end
 
       it "only parses the definition when validating" do
         OntologyModel.new(name: 'PAD', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true)
         expect(OntologyModel.names(scope: 'DEFAULT')).to be_empty
-        File.write(File.join(@gem_path, 'ontologies', 'PAD', 'ontology.txt'), "ONTOLOGY PAD 1.0\n")
+        File.write(File.join(@gem_path, 'ontologies', 'PAD', '1.0.txt'), "ONTOLOGY PAD 1.0\n")
         expect { OntologyModel.new(name: 'PAD', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true) }.to raise_error(ConfigParser::Error)
       end
 

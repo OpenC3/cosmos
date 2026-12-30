@@ -28,7 +28,7 @@ def instance(target_name, ontology, name=None, label=None):
     return {
         "target_name": target_name,
         "ontology": ontology,
-        "version": "1.0",
+        "versions": ["1.0"],
         "instance": name,
         "label": label,
         "commands": {"OFF": {"packet_name": f"{prefix}_OFF"}},

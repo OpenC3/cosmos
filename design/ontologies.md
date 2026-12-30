@@ -38,7 +38,8 @@ Ontologies live in an `ontologies/` folder inside a plugin:
 
 ```
 ontologies/GAMEPAD/
-  ontology.txt        the contract
+  1.0.txt             the contract, one file per version
+  2.0.txt
   dashboards/         dashboards written against the ontology
   procedures/         scripts written against the ontology
   screens/            later phase
@@ -74,7 +75,7 @@ TELEMETRY GAMEPAD STATE BIG_ENDIAN "Current controller state"
 
 | Keyword | Meaning |
 | --- | --- |
-| `ONTOLOGY <Name> <Version> "<Description>"` | Starts a definition. A major version bump is a breaking change |
+| `ONTOLOGY <Name> <Version> "<Description>"` | Starts a definition. The version matches the file name. A major version can break existing targets |
 | `OPTIONAL` | A packet, command, item or parameter that implementations may leave out |
 | `RANGE <Min> <Max>` | Fixed range every implementation must meet, e.g. -1 to 1 |
 | `SEMANTIC "<Text>"` | Meaning, such as sign conventions |
@@ -88,6 +89,24 @@ parameter it maps to, and panels use that range for validation and scales.
 
 **Optional parameters** are always accepted at their default value, so a script
 that sends `VY 0` works on a robot that can't strafe.
+
+### Several versions
+
+Every version has a complete definition in its own file, and all of them are installed
+together. Things built for version 1 keep working after version 2 is added:
+
+- **A target has one set of packets**, whatever versions it meets. `IMPLEMENTS BATTERY 1`
+  names the version it must meet, or the install fails. COSMOS then checks the target
+  against every other installed version and records all that it meets.
+- **A new version can require more, or leave something out**, and a target can still meet
+  both. If it changes the units, range or states of an item, a target meets one or the other.
+- **Extra items are allowed.** `MAP_ITEM`, `MAP_PARAM`, `MAP_TLM` and `MAP_CMD` take names the
+  ontology doesn't have. If another version defines the name, that definition is used.
+  Otherwise it's copied from the target's own item. One which can't be copied is left out with
+  a note instead of failing the install, since the version which defines it may just not be
+  installed.
+- **Roles and panels ask for one version** and accept every target which meets it. Panels made
+  from a definition use the newest version the target meets.
 
 ## Implementing an ontology
 

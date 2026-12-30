@@ -83,10 +83,11 @@ module OpenC3
       config
     end
 
-    def definition(text = PAD, name = 'PAD')
-      parsed = with_file(text) { |path| OntologyParser.parse_file(path, name) }
+    # @param texts [Array<String>] Definitions from the oldest version to the newest
+    def versions(*texts, name: 'PAD')
+      definitions = texts.map { |text| with_file(text) { |path| OntologyParser.parse_file(path, name) } }
       # Definitions are read back from Redis
-      JSON.parse(JSON.generate(parsed), allow_nan: true)
+      JSON.parse(JSON.generate(definitions.to_h { |definition| [definition['version'], definition] }), allow_nan: true)
     end
 
     def generate(implements, native: NATIVE, ontology: PAD, definitions: nil, **options)
@@ -96,7 +97,7 @@ module OpenC3
         parser.parse_file(path) { |keyword, params| implements_parser.parse(parser, keyword, params) if keyword }
       end
       generator = OntologyGenerator.new('TGT', native_config(native).telemetry['TGT'], **options)
-      generator.generate(implements_parser.implementations, definitions || { 'PAD' => definition(ontology) })
+      generator.generate(implements_parser.implementations, definitions || { 'PAD' => versions(*ontology) })
       generator
     end
 
@@ -118,7 +119,7 @@ module OpenC3
     it "lists what the target implements" do
       implements = "#{GOOD}  MAP_TLM STATE ALT\n    MAP_ITEM X LEFT_X\n    MAP_ITEM BUTTON TOP\n  MAP_TLM EXTRA RAW\n    MAP_ITEM LEVEL LEFT_X\n"
       expect(generate(implements).instances).to eql [{
-        'ontology' => 'PAD', 'version' => '1.2', 'instance' => nil, 'label' => nil,
+        'ontology' => 'PAD', 'versions' => ['1.2'], 'instance' => nil, 'label' => nil,
         'commands' => {},
         'telemetry' => {
           'STATE' => { 'packet_name' => 'PAD_STATE', 'items' => { 'X' => [['RAW', 'LEFT_X'], ['ALT', 'LEFT_X']], 'BUTTON' => [['RAW', 'TOP'], ['ALT', 'TOP']] } },
@@ -177,10 +178,10 @@ module OpenC3
     {
       "an incompatible version" => [['PAD 1', 'PAD 2'], /:1: IMPLEMENTS PAD 2 isn't compatible with the installed version 1\.2/],
       "a newer version" => [['PAD 1', 'PAD 1.3'], /isn't compatible/],
-      "an unknown ontology packet" => [['MAP_TLM STATE', 'MAP_TLM NOPE'], /PAD has no telemetry packet NOPE/],
+      "a wrong name for a required packet" => [['MAP_TLM STATE', 'MAP_TLM NOPE'], /PAD requires telemetry packet STATE/],
       "an unknown native packet" => [['STATE RAW', 'STATE NOPE'], /:2: Telemetry packet TGT NOPE does not exist/],
       "the limits group packet" => [['STATE RAW', 'STATE LIMITS_GROUP'], /TGT LIMITS_GROUP does not exist/],
-      "an unknown ontology item" => [['BUTTON TOP', "BUTTON TOP\n    MAP_ITEM NOPE TOP"], /STATE has no item NOPE/],
+      "a wrong name for a required item" => [['BUTTON TOP', 'NOPE TOP'], /must map required item\(s\) BUTTON/],
       "an unknown native item" => [['X LEFT_X', 'X NOPE'], /:3: Item TGT RAW NOPE does not exist/],
       "a missing required item" => [['MAP_ITEM BUTTON TOP', ''], /MAP_TLM STATE RAW must map required item\(s\) BUTTON/],
       "text for a number" => [['BUTTON TOP', 'BUTTON LABEL'], /BUTTON can't be read from LABEL without a conversion because its value is a STRING, not a number/],
@@ -270,7 +271,7 @@ module OpenC3
 
       it "rejects ontologies and instances which would share a packet" do
         implements = "#{channels}#{GOOD.sub('IMPLEMENTS PAD', 'IMPLEMENTS PAD_LEFT')}"
-        definitions = { 'PAD' => definition, 'PAD_LEFT' => definition(PAD.gsub('PAD', 'PAD_LEFT'), 'PAD_LEFT') }
+        definitions = { 'PAD' => versions(PAD), 'PAD_LEFT' => versions(PAD.gsub('PAD', 'PAD_LEFT'), name: 'PAD_LEFT') }
         expect { generate(implements, definitions: definitions) }.to raise_error(
           /Telemetry packet TGT PAD_LEFT_STATE is already used for IMPLEMENTS PAD at \S+:1 \(PAD LEFT\)\. Give one of them another instance name with AS\./
         )
@@ -278,7 +279,7 @@ module OpenC3
       end
 
       it "allows a command and a telemetry packet with the same name" do
-        definitions = { 'PAD' => definition, 'PAD_LEFT' => definition("ONTOLOGY PAD_LEFT 1.0\nCOMMAND PAD_LEFT STATE BIG_ENDIAN\n", 'PAD_LEFT') }
+        definitions = { 'PAD' => versions(PAD), 'PAD_LEFT' => versions("ONTOLOGY PAD_LEFT 1.0\nCOMMAND PAD_LEFT STATE BIG_ENDIAN\n", name: 'PAD_LEFT') }
         commands = native_config("COMMAND TGT REPORT BIG_ENDIAN\n").commands['TGT']
         config = generate("#{channels}IMPLEMENTS PAD_LEFT 1\n  MAP_CMD STATE REPORT\n", definitions: definitions, commands: commands).config
         expect(config).to include('TELEMETRY TGT PAD_LEFT_STATE', 'COMMAND TGT PAD_LEFT_STATE')

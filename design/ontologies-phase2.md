@@ -26,6 +26,7 @@ Numbering continues from phase 1.
 | 11 | Script roles | 8 |
 | 12 | Generated target dashboards | 9 |
 | 13 | Shared HID code, and the Xbox controller plugin (new repo) | 7 |
+| 14 | Several versions of an ontology, and extra items | 12 |
 
 9, 10 and 11 can be built in parallel. 13 is built before 9.
 
@@ -304,6 +305,22 @@ to test with.
 - **No `BATTERY`**, because the controller's reports have no battery level.
 - **`RUMBLE`** sets the left and right motors. The ones in the triggers need the plugin's own
   `SET_RUMBLE` command.
+
+### PR 14: several versions
+
+What was built for version 1 keeps working when version 2 comes out. The design is in
+`ontologies.md` under "Several versions". It has to ship with the rest, because it changes the
+file names in plugins and what the API returns.
+
+- **Files:** `ontologies/<Name>/<Version>.txt`, and the name has to match the `ONTOLOGY` line.
+- **`get_ontology_instances`** has `versions`, from the oldest to the newest. `get_ontologies`
+  is keyed by name and version, and `get_ontology` takes an optional version.
+- **What makes two definitions the same:** type, array size, range, units, states and
+  `SEMANTIC`. Descriptions, formats and bit sizes can differ.
+- **Commands:** a target meets a version if commands written for it work. A parameter that
+  version doesn't have can't be `REQUIRED`, and leaving one out has to mean the same in both.
+- **Install notes** list the other versions a target meets, what's missing for the rest, and
+  its extra items, so a misspelled name shows up.
 
 ## Decided
 

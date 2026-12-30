@@ -31,9 +31,12 @@ module OpenC3
       # @param others [Array<Implementation>] The target's other implementations
       # @return [String, nil] Why the target can't have this one too
       def duplicate_problem(others)
-        return nil unless others.any? { |other| other.ontology_name == ontology_name and other.instance == instance }
+        same = others.find { |other| other.ontology_name == ontology_name and other.instance == instance }
+        return nil unless same
 
-        if instance
+        if same.version != version
+          "#{[ontology_name, instance].compact.join(' ')} already has an IMPLEMENTS line. One line covers every version the target meets."
+        elsif instance
           "#{ontology_name} already has an instance named #{instance}"
         else
           "#{ontology_name} is already implemented by this target. Use AS <Instance Name> to implement it more than once."

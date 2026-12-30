@@ -30,10 +30,10 @@ import {
   roleNativeItems,
 } from '../src/utils/ontologyRoles.js'
 
-const gamepad = (target_name, version = '1.0') => ({
+const gamepad = (target_name, ...versions) => ({
   target_name,
   ontology: 'GAMEPAD',
-  version,
+  versions: versions.length ? versions : ['1.0'],
   instance: null,
   label: null,
   telemetry: {
@@ -54,7 +54,7 @@ const XBOX2 = gamepad('XBOX2')
 const channel = (instance, target_name = 'PS') => ({
   target_name,
   ontology: 'POWER_SUPPLY',
-  version: '0.1',
+  versions: ['0.1'],
   instance,
   label: null,
   telemetry: {
@@ -114,6 +114,31 @@ describe('conformingInstances', () => {
       }),
       [XBOX1],
     )
+  })
+
+  test('accepts any of the versions a target meets', () => {
+    const [old, both, newer] = [
+      gamepad('OLD', '1.0', '1.4'),
+      gamepad('BOTH', '1.0', '2.1'),
+      gamepad('NEW', '2.1'),
+    ]
+    for (const [version, conforming] of [
+      ['1', [old, both]],
+      ['1.4', [old]],
+      ['2', [both, newer]],
+      ['2.2', []],
+      ['3', []],
+      [null, [old, both, newer]],
+    ]) {
+      assert.deepEqual(
+        conformingInstances([old, both, newer], {
+          ontology: 'GAMEPAD',
+          version,
+        }),
+        conforming,
+        version,
+      )
+    }
   })
 })
 
@@ -299,16 +324,28 @@ describe('resolveInstance', () => {
       'NEW implements GAMEPAD 2.0, but 1 is needed',
     )
     fails(
+      ['NEW', needed, {}, [gamepad('NEW', '2.0', '2.1', '3.0')]],
+      'NEW implements GAMEPAD 2.0, 2.1 and 3.0, but 1 is needed',
+    )
+    fails(
+      ['GONE', { ...needed, version: null }, {}, [XBOX1]],
+      "GONE isn't installed or doesn't implement GAMEPAD",
+    )
+    fails(
       ['XBOX1', needed, {}, null],
       'Waiting to find out which targets implement GAMEPAD 1',
     )
     fails(
-      ['$PAD', needed, roles(XBOX1, 'BATTERY'), null],
+      ['$PAD', needed, roles({ ...XBOX1, ontology: 'BATTERY' }, 'BATTERY')],
       '$PAD is BATTERY 1.0, not GAMEPAD 1',
     )
     fails(
       ['$PAD', { ...needed, version: '1.1' }, roles(XBOX1), null],
       '$PAD is GAMEPAD 1.0, not GAMEPAD 1.1',
+    )
+    fails(
+      ['$PAD', { ...needed, version: '3' }, roles(gamepad('A', '1.0', '2.0'))],
+      '$PAD is GAMEPAD 1.0 and 2.0, not GAMEPAD 3',
     )
     fails(['$PAD', needed, roles(null), null], 'No target is chosen for $PAD')
   })

@@ -1766,7 +1766,8 @@ module OpenC3
 
     # Create and deploy each ONTOLOGY in a plugin.txt
     #
-    # @return [Hash<String=>Hash>] The definitions by name. A dry run doesn't store them.
+    # @return [Hash<String=>Hash<String=>Hash>] The definitions by name and version. A dry
+    #   run doesn't store them.
     def self.install_ontologies(plugin_txt_path, gem_path:, plugin_name:, erb_variables:, dry_run:, scope:)
       ontologies = {}
       each_plugin_txt_keyword(plugin_txt_path, erb_variables) do |parser, keyword, params|
@@ -1775,7 +1776,7 @@ module OpenC3
         ontology = OntologyModel.handle_config(parser, keyword, params, plugin: plugin_name, scope: scope)
         ontology.create unless dry_run
         ontology.deploy(gem_path, erb_variables, validate_only: dry_run)
-        ontologies[ontology.name] = ontology.as_json
+        ontologies[ontology.name] = ontology.versions
       end
       ontologies
     end

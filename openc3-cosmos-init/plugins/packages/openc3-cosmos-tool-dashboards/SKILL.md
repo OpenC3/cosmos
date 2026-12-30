@@ -86,14 +86,16 @@ END
 
 - Use the ontology's packet and item names after a role (`STATE LEFT_X`), not
   the target's own. Get them from `get_ontology`, or the plugin's
-  `ontologies/<NAME>/ontology.txt`.
+  `ontologies/<NAME>/<VERSION>.txt`. A target can have extra items the
+  ontology doesn't define: other targets don't, so don't use them with a role.
 - `<Version>` is the oldest one with what the dashboard uses. `1` accepts any
-  1.x; before 1.0 the minor version must match.
+  target which meets a 1.x; before 1.0 the minor version must match. A target
+  can meet several versions: `versions` in `get_ontology_instances`.
 - Without `<Target>`, the user chooses one when viewing. Give one only when the
   dashboard is for that target.
 - A target can implement an ontology several times, e.g. once per channel of a
   power supply. Then add the instance after the target: `ROLE BUS POWER_SUPPLY
-  0.1 PS CH2`. `get_ontology_instances` has it as `instance`. The target alone
+  1 PS CH2`. `get_ontology_instances` has it as `instance`. The target alone
   doesn't work, even if it only has one.
 - Roles work in `ITEM`, in `TARGET` of LIMITS panels (which then list only the
   items mapped to the ontology) and in settings that name an item, such as

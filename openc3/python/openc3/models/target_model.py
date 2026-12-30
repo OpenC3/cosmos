@@ -316,7 +316,7 @@ class TargetModel(Model):
 
         Args:
             ontology_name: Only return this ontology.
-            version: Only return ontologies compatible with this version.
+            version: Only return the ones which meet this version.
             scope: Scope of the targets.
 
         Returns:
@@ -336,14 +336,14 @@ class TargetModel(Model):
         Args:
             instance: One of a target's ontologies.
             ontology_name: Name it must have, or None for any.
-            version: Version it must be compatible with, or None for any.
+            version: Version it must meet, or None for any.
 
         Returns:
             Whether it matches.
         """
         if ontology_name is not None and instance["ontology"] != ontology_name:
             return False
-        return version is None or OntologyModel.version_compatible(instance["version"], version)
+        return version is None or any(OntologyModel.version_compatible(met, version) for met in instance["versions"])
 
     # @return [Hash{String => Array<Array<String, String, String>>}]
     @classmethod

@@ -42,7 +42,7 @@ def ontology_role(
 
     Args:
         ontology_name: Ontology name.
-        version: Version the target must be compatible with. None allows any version.
+        version: Version the target must meet. None allows any version.
         name: Name of the role. The ontology's name if it isn't given.
         target: Target to use. Can include its instance: "PS CH2".
         instance: Instance of the target, if it implements the ontology more than once.

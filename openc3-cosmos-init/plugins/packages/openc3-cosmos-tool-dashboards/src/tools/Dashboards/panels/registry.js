@@ -35,7 +35,8 @@
 //                               any target implementing it. The panel has a
 //                               TARGET, and gets that target's ontology items
 //                               as its items (panelRoles.js). Plugins write
-//                               'GAMEPAD 1'.
+//                               'GAMEPAD 1'. The version is null for the ones
+//                               made from a definition, which show every version.
 //   itemOptions                 ITEM_SETTINGs each item understands, same
 //                               format as options (e.g. a graph line COLOR)
 //   options                     SETTINGs the panel understands, see options.js.
@@ -556,9 +557,10 @@ export function registerPanelType(type, definition) {
   if (!/^[A-Z][A-Z0-9_]*$/.test(name)) return `Invalid panel type '${type}'`
   if (PANEL_TYPES[name]) return `Panel type ${name} already exists`
   if (!definition?.component) return `Panel type ${name} has no component`
-  const ontology = definition.ontology
-    ? parseOntologyVersion(definition.ontology)
-    : null
+  const ontology =
+    typeof definition.ontology === 'string'
+      ? parseOntologyVersion(definition.ontology)
+      : definition.ontology
   if (definition.ontology && !ontology) {
     return `Panel type ${name} has an invalid ontology '${definition.ontology}'. Use a name and version, such as GAMEPAD 1`
   }
@@ -577,7 +579,7 @@ export function registerPanelType(type, definition) {
     itemOptions: [],
     ...(ontology && ONTOLOGY_PANEL),
     ...definition,
-    ontology,
+    ontology: ontology ?? null,
     label: definition.label || name,
     content: content ?? (ontology ? OntologyConfig : CONTENT_EDITORS.items),
   }

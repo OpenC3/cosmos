@@ -24,15 +24,18 @@ class TestOntologyApi(unittest.TestCase):
         mock_redis(self)
         telemetry = {"STATUS": {"packet_name": "STATUS", "items": [{"name": "LEVEL"}]}}
         commands = {"RESET": {"packet_name": "RESET", "items": []}}
-        OntologyModel(
-            name="BATTERY", version="1.0", commands=commands, telemetry=telemetry, plugin="PLUGIN", scope="DEFAULT"
-        ).create()
-        OntologyModel(name="GAMEPAD", version="2.1", scope="DEFAULT").create()
+        versions = {
+            version: {"version": version, "commands": commands, "telemetry": telemetry}
+            for version in ("1.0", "1.2", "2.0")
+        }
+        OntologyModel(name="BATTERY", versions=versions, plugin="PLUGIN", scope="DEFAULT").create()
+        OntologyModel(name="GAMEPAD", versions={"2.1": {"version": "2.1"}}, scope="DEFAULT").create()
 
-    def test_gets_all_ontologies_by_name(self):
+    def test_gets_every_version_by_name(self):
         ontologies = get_ontologies(scope="DEFAULT")
         self.assertEqual(sorted(ontologies), ["BATTERY", "GAMEPAD"])
-        self.assertEqual(ontologies["GAMEPAD"]["version"], "2.1")
+        self.assertEqual(list(ontologies["BATTERY"]), ["1.0", "1.2", "2.0"])
+        self.assertEqual(ontologies["BATTERY"]["1.2"]["version"], "1.2")
         self.assertEqual(get_ontologies(scope="OTHER"), {})
 
     def test_gets_an_ontology_whatever_the_case(self):
@@ -42,6 +45,13 @@ class TestOntologyApi(unittest.TestCase):
         self.assertEqual(ontology["plugin"], "PLUGIN")
         self.assertEqual(ontology["telemetry"]["STATUS"]["items"], [{"name": "LEVEL"}])
         self.assertEqual(ontology["commands"], {"RESET": {"packet_name": "RESET", "items": []}})
+
+    def test_gets_the_newest_version_or_the_newest_which_is_compatible(self):
+        for requested, version in [(None, "2.0"), ("1", "1.2"), ("1.0", "1.2"), ("1.2", "1.2"), ("2", "2.0")]:
+            ontology = get_ontology("BATTERY", requested, scope="DEFAULT")
+            assert ontology is not None
+            self.assertEqual(ontology["version"], version)
+        self.assertIsNone(get_ontology("BATTERY", "1.3", scope="DEFAULT"))
 
     def test_returns_none_if_the_ontology_isnt_installed(self):
         self.assertIsNone(get_ontology("NOPE", scope="DEFAULT"))
@@ -76,12 +86,12 @@ class TestTargetOntologies(unittest.TestCase):
         mock_redis(self)
         self.battery = {
             "ontology": "BATTERY",
-            "version": "1.2",
+            "versions": ["1.2"],
             "instance": None,
             "label": None,
             "telemetry": {"STATUS": {"packet_name": "BATTERY_STATUS", "items": {"LEVEL": [["HK", "BATT"]]}}},
         }
-        gamepad = {"ontology": "GAMEPAD", "version": "2.1", "instance": None, "label": None, "telemetry": {}}
+        gamepad = {"ontology": "GAMEPAD", "versions": ["1.3", "2.1"], "instance": None, "label": None, "telemetry": {}}
         # Ruby stores these when it installs a target
         for name, ontologies in {"ROVER": [self.battery, gamepad], "CAR": [self.battery], "INST": []}.items():
             Store.hset("DEFAULT__openc3_targets", name, json.dumps({"name": name, "ontologies": ontologies}))
@@ -101,6 +111,12 @@ class TestTargetOntologies(unittest.TestCase):
         self.assertEqual(len(get_ontology_instances("BATTERY", "1.1", scope="DEFAULT")), 2)
         self.assertEqual(get_ontology_instances("BATTERY", "2", scope="DEFAULT"), [])
         self.assertEqual(get_ontology_instances(scope="OTHER"), [])
+
+    def test_accepts_any_version_a_target_meets(self):
+        for version in ("1", "1.3", "2", "2.1"):
+            self.assertEqual(len(get_ontology_instances("GAMEPAD", version, scope="DEFAULT")), 1, version)
+        for version in ("1.4", "2.2", "3"):
+            self.assertFalse(target_implements("ROVER", "GAMEPAD", version, scope="DEFAULT"), version)
 
     def test_gets_each_instance_in_the_order_the_target_lists_them(self):
         channels = [

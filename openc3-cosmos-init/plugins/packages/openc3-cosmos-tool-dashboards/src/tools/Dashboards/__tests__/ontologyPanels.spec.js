@@ -19,7 +19,8 @@ import {
   serializePanel,
 } from '../dashboardParser'
 import {
-  compatibleVersion,
+  commandProblem,
+  definitionFor,
   ontologyCommandForms,
   ontologySections,
   rangeFill,
@@ -33,7 +34,11 @@ import {
   panelTitle,
   registerPanelType,
 } from '../panels/registry'
-import { createPanelResolver, needsInstances } from '../panels/panelRoles'
+import {
+  compatibleVersion,
+  createPanelResolver,
+  needsInstances,
+} from '../panels/panelRoles'
 
 vi.mock('../panels/tlmPanel', () => ({
   useTlmPanel: (props) => ({
@@ -76,7 +81,7 @@ const definition = (name, extra = {}) => ({
 const instance = (target_name, ontology, version = '1.2') => ({
   target_name,
   ontology,
-  version,
+  versions: [version],
   telemetry: {
     STATE: {
       packet_name: `${ontology}_STATE`,
@@ -303,18 +308,24 @@ describe('panels made from a definition', () => {
   it('are only for ontologies without a panel by that name', () => {
     registerPanelType('GAMEPAD', { component, ontology: 'GAMEPAD 1' })
     registerOntologyPanels({
-      GAMEPAD: definition('GAMEPAD'),
-      IMU: definition('IMU', { version: '0.1' }),
-      LAMP: definition('LAMP', { commands: { ON: { packet_name: 'ON' } } }),
+      GAMEPAD: { 1.2: definition('GAMEPAD') },
+      IMU: {
+        0.1: definition('IMU', { version: '0.1', description: 'Old' }),
+        1.2: definition('IMU'),
+      },
+      LAMP: {
+        0.1: definition('LAMP', { commands: { ON: { packet_name: 'ON' } } }),
+        1.2: definition('LAMP'),
+      },
       // Named like a built-in type, which stays
-      STAT: definition('STAT'),
+      STAT: { 1.2: definition('STAT') },
     })
-    expect(PANEL_TYPES.GAMEPAD.definition).toBeUndefined()
+    expect(PANEL_TYPES.GAMEPAD.definitions).toBeUndefined()
     expect(PANEL_TYPES.STAT.ontology).toBeFalsy()
     expect(PANEL_TYPES.IMU).toMatchObject({
       label: 'IMU',
       description: 'IMU things',
-      ontology: { ontology: 'IMU', version: '0.1' },
+      ontology: { ontology: 'IMU', version: null },
       options: [],
       virtual: true,
     })
@@ -324,6 +335,44 @@ describe('panels made from a definition', () => {
     })
     for (const type of ['IMU', 'LAMP']) {
       expect(PANEL_TYPES[type].hidden).toBeFalsy()
+    }
+  })
+
+  it('show any version of the ontology', () => {
+    registerOntologyPanels({
+      GAMEPAD: {
+        1.2: definition('GAMEPAD'),
+        '2.0': definition('GAMEPAD', { version: '2.0' }),
+      },
+    })
+    const panel = { uid: 1, type: 'GAMEPAD', targets: ['A'], items: [] }
+    for (const version of ['1.0', '2.0', '3.0']) {
+      const instances = [instance('A', 'GAMEPAD', version)]
+      const { panel: shown } = createPanelResolver()(panel, {}, instances)
+      expect(shown.instance).toEqual(instances[0])
+    }
+    expect(createPanelResolver()(panel, {}, []).problem.message).toBe(
+      "A isn't installed or doesn't implement GAMEPAD",
+    )
+    const { errors } = parseDashboard(
+      'DASHBOARD "A"\n  ROLE X BATTERY 1\nPANEL GAMEPAD 0 0 4 4\n  TARGET $X\nEND',
+    )
+    expect(errors[0].message).toContain(
+      '$X is for BATTERY, but this panel needs GAMEPAD',
+    )
+  })
+
+  it('are drawn from the newest version the target meets', () => {
+    const definitions = ['1.0', '1.3', '2.0'].map((version) => ({ version }))
+    for (const [versions, version] of [
+      [['1.0'], '1.3'],
+      [['1.0', '1.3', '2.0'], '2.0'],
+      [['1.3'], '1.3'],
+      // The ontology's plugin was changed since
+      [['1.4'], '2.0'],
+      [['3.0'], '2.0'],
+    ]) {
+      expect(definitionFor(definitions, { versions }).version).toBe(version)
     }
   })
 
@@ -367,6 +416,24 @@ describe('panels made from a definition', () => {
     })
     expect(forms[1].params[1].states).toEqual({ LOW: { value: 0 } })
     expect(ontologyCommandForms(definition('IMU'), {})).toEqual([])
+  })
+
+  it('check the numbers of a command, but not its states', () => {
+    const range = (command, name) => (name === 'NOTE' ? null : { max: 1 })
+    const problem = (command, name, value) =>
+      value <= 1 ? null : 'must be a number'
+    const params = [
+      { name: 'FAN', states: { OFF: { value: 0 }, ON: { value: 1 } } },
+      { name: 'SPEED', states: null },
+      { name: 'NOTE', states: null },
+    ]
+    const check = (values) =>
+      commandProblem({ name: 'SET', params }, values, { range, problem })
+    expect(check({ FAN: 'ON', SPEED: 1, NOTE: 'x' })).toBeNull()
+    expect(check({ FAN: 'ON' })).toBeNull()
+    expect(check({ FAN: 'ON', SPEED: 2, NOTE: 'x' })).toBe(
+      'SPEED must be a number',
+    )
   })
 
   it('show what the target has', () => {

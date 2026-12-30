@@ -28,6 +28,7 @@ import { shownEntries } from '../panels/limitsEntries'
 import {
   createPanelResolver,
   ownRole,
+  ownRoleVersion,
   panelRoleNames,
   rolesStillUsed,
   separateRole,
@@ -66,7 +67,7 @@ END
 const instance = (target_name, ontology, packets, native) => ({
   target_name,
   ontology,
-  version: '1.0',
+  versions: ['1.0'],
   telemetry: { STATE: { packet_name: `${ontology}_STATE`, items: native } },
   commands: packets,
 })
@@ -332,6 +333,30 @@ describe("a panel's own role", () => {
     expect(unusedRoleName('GAMEPAD', [])).toBe('GAMEPAD')
     const roles = [pad('GAMEPAD'), pad('GAMEPAD_2'), pad('PAD')]
     expect(unusedRoleName('GAMEPAD', roles)).toBe('GAMEPAD_3')
+  })
+
+  it('asks for a version the most targets have', () => {
+    const met = (...versions) => ({ ontology: 'GAMEPAD', versions })
+    const type = (version, ...definitions) => ({
+      ontology: { ontology: 'GAMEPAD', version },
+      definitions: definitions.map((each) => ({ version: each })),
+    })
+    const role = { ontology: 'GAMEPAD', version: '1' }
+
+    // What the panel needs, or anything if it's made from the definitions
+    expect(ownRoleVersion(type('2'), null, [met('1.0', '2.1')])).toBe('2')
+    const any = type(null, '1.3', '2.1')
+    expect(ownRoleVersion(any, null, [met('2.1'), met('1.3', '2.1')])).toBe('1')
+    expect(ownRoleVersion(any, null, [met('2.1')])).toBe('2')
+    expect(ownRoleVersion(any, null, [met('0.10'), met('0.9')])).toBe('0.9')
+    expect(ownRoleVersion(any, null, [])).toBe('2')
+
+    // The role stays as it is while the chosen target meets it
+    expect(ownRoleVersion(any, role, [met('1.0', '2.1')])).toBe('1')
+    expect(ownRoleVersion(any, role, [])).toBe('1')
+    expect(ownRoleVersion(any, role, [met('2.1')])).toBe('2')
+    const old = { ...role, version: '0.1' }
+    expect(ownRoleVersion(type('1'), old, [met('1.0')])).toBe('1')
   })
 
   it("isn't one which other panels use", () => {

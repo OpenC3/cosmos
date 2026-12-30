@@ -639,7 +639,7 @@ ONTOLOGY:
   since: _Coming Soon_
   parameters:
     - name: Name
-      description: Name of the ontology, which is also the name of its folder. For example, `ONTOLOGY GAMEPAD` is defined by the file ontologies/GAMEPAD/ontology.txt. Must start with a letter and only contain letters, numbers, and single underscores. See [Ontologies](ontology.md) for more details.
+      description: Name of the ontology, which is also the name of its folder. For example, `ONTOLOGY GAMEPAD` is defined by a file for each of its versions, such as ontologies/GAMEPAD/1.0.txt. Must start with a letter and only contain letters, numbers, and single underscores. See [Ontologies](ontology.md) for more details.
       required: true
       values: .+
 SCRIPT_ENGINE:
