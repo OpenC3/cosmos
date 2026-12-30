@@ -21,6 +21,7 @@ Click **Dashboards** in the header (or press **Ctrl+O**, **⌘O** on a Mac) to o
 
 - **Starred** lists the dashboards you've starred. Star a dashboard with the star next to its name in the header or in the list. Stars are saved in your browser only.
 - **Folders** has one folder per target. Each dashboard is saved in a target, as `TARGET/dashboards/NAME.txt`.
+- A target without dashboards which implements an [ontology](../configuration/ontology.md) has a [generated dashboard](#generated-dashboards).
 - **Ontologies** has one folder per [ontology](../configuration/ontology.md) that comes with dashboards. They work with any target which implements the ontology: see [Choosing Targets](#choosing-targets). It's left out when there are none.
 - **Search** covers every folder by name and title; pick a folder to narrow the results.
 - Each row shows the dashboard's icon, title, file and number of panels. The dashboard you have open is tagged **Open**. Use the copy icon to duplicate a dashboard into another target or name.
@@ -304,6 +305,14 @@ The panels have a few options, which are `SETTING` lines in the dashboard file:
 The map is built in, so it also works without an internet connection. It only has coastlines, so at the scale of a city it shows the track on a grid.
 
 The demo plugin's INST and INST2 targets implement all of those without commands. Open the **INST Gamepad and Battery** and **INST Position and Sensors** dashboards to try them without any hardware.
+
+### Generated Dashboards
+
+Every target which implements an ontology has a dashboard called **Standard Panels**, such as **PS Standard Panels**, without anybody writing one. It has a panel for each ontology the target implements, one for each instance if there are several, and the target's items which are out of limits. Ontologies without a panel in the panel type picker are left out, and so is a `SWITCH` which another panel already turns on and off, such as the output of a power supply.
+
+It's made when you open it, so it always matches the installed version of the plugin. That also means it can't be changed. **Edit a copy** saves a normal dashboard with the same panels, which you can change and which doesn't follow the plugin anymore. To ship one with your plugin, copy the file it saves to the target's `dashboards` folder.
+
+It's only listed while the target has no dashboards of its own, whether from the plugin or saved by a user. Its link always works: `/tools/dashboards/PS/_STANDARD`.
 
 ## Custom Panels
 

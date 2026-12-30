@@ -22,6 +22,7 @@ import {
   remember,
 } from '../navigator/navigatorStore'
 import { clearCommandCache } from '../panels/commandParams'
+import { isTargetDashboard, listedDashboards } from '../targetDashboards'
 import {
   emptyDashboard,
   parseDashboard,
@@ -48,7 +49,9 @@ function post(target, dashboard, body) {
 // reopen-on-launch on the dashboard that's showing. model and editing are
 // the page's; history is useDashboardHistory, told when the model matches
 // the saved file. confirmDiscard() resolves false when unsaved edits should
-// stay; startEditing() is called on a new dashboard.
+// stay; startEditing() is called on a new dashboard. generated is from
+// useTargetDashboards: dashboards which are opened like the saved ones but can
+// only be copied.
 export function useDashboardFile({
   model,
   editing,
@@ -57,6 +60,7 @@ export function useDashboardFile({
   ask,
   confirmDiscard,
   startEditing,
+  generated,
   // Optional: resolves when everything a dashboard needs before it's shown,
   // given its model, is loaded
   prepare = () => Promise.resolve(),
@@ -66,7 +70,10 @@ export function useDashboardFile({
   const route = useRoute()
   const router = useRouter()
 
-  const dashboards = ref([])
+  const saved = ref([])
+  const dashboards = computed(() =>
+    listedDashboards(saved.value, generated.keys.value),
+  )
   // The name of the dashboard being opened, for the loading screen; null
   // once it's showing
   const opening = ref(null)
@@ -91,7 +98,7 @@ export function useDashboardFile({
   async function loadList() {
     try {
       const response = await Api.get('/openc3-api/dashboards')
-      dashboards.value = response.data.map((path) => {
+      saved.value = response.data.map((path) => {
         const [target, , file] = path.split('/')
         return `${target}/${file.replace(/\.txt$/, '').toUpperCase()}`
       })
@@ -103,10 +110,8 @@ export function useDashboardFile({
   // else the first
   function initialKey() {
     const last = readString(LAST_KEY)
-    return (
-      routeKey(route.params) ||
-      (dashboards.value.includes(last) ? last : dashboards.value[0])
-    )
+    const exists = [...saved.value, ...generated.keys.value].includes(last)
+    return routeKey(route.params) || (exists ? last : dashboards.value[0])
   }
   async function selectDashboard(key) {
     if (!key || key === currentKey.value) return
@@ -119,20 +124,18 @@ export function useDashboardFile({
     clearCommandCache()
     const [target, name] = key.split('/')
     const request = ++openRequest
-    opening.value = name
-    let fetched
+    opening.value = isTargetDashboard(key) ? target : name
+    let opened
     try {
-      fetched = await fetchDashboardText(key)
-    } catch {
-      notify.caution({ title: 'Unknown dashboard', body: key })
+      opened = await read(key)
+    } catch (error) {
+      notify.caution({ title: 'Unknown dashboard', body: error.message })
       if (request === openRequest) opening.value = null
       return
     }
-    const parsed = parseDashboard(fetched)
-    await prepare(parsed.model)
     // Another dashboard was picked while this one loaded
     if (request !== openRequest) return
-    load({ target, name }, parsed.model, parsed.errors, fetched)
+    load({ target, name }, opened.model, opened.errors, opened.text)
     rememberCurrent({ syncUrl })
     // Keep the loading screen up until the new grid has rendered, laid its
     // panels out and has values (or 1.5 s, whichever is first), so neither
@@ -146,6 +149,20 @@ export function useDashboardFile({
       requestAnimationFrame(() => requestAnimationFrame(resolve)),
     )
     if (request === openRequest) opening.value = null
+  }
+  // { model, errors, text }, ready to show. Throws an error with what to tell the
+  // user.
+  async function read(key) {
+    if (isTargetDashboard(key)) return { model: await generated.make(key) }
+    let text
+    try {
+      text = await fetchDashboardText(key)
+    } catch {
+      throw new Error(key)
+    }
+    const { model: parsed, errors: problems } = parseDashboard(text)
+    await prepare(parsed)
+    return { model: parsed, errors: problems, text }
   }
   function load(dashboard, newModel, newErrors = [], newFileText = null) {
     current.value = dashboard
@@ -196,10 +213,13 @@ export function useDashboardFile({
       saving.value = false
     }
   }
-  // Copy a saved dashboard to a new target / name and open the copy
+  // Copy a dashboard to a new target / name and open the copy
   async function duplicate(key, { target, name }) {
     try {
-      await post(target, name, await fetchDashboardText(key))
+      const text = isTargetDashboard(key)
+        ? serializeDashboard(await generated.make(key))
+        : await fetchDashboardText(key)
+      await post(target, name, text)
     } catch (error) {
       notify.serious({
         title: 'Error duplicating dashboard',
@@ -246,7 +266,7 @@ export function useDashboardFile({
     const deleted = currentKey.value
     history.markSaved() // nothing left to discard
     await loadList()
-    if (dashboards.value.includes(deleted)) {
+    if (saved.value.includes(deleted)) {
       await open(deleted) // plugin version restored
     } else {
       forget(deleted)

@@ -53,7 +53,14 @@
           @click.stop="$emit('folder')"
         >
           {{ ontologyFolder(target) ?? target }}/</button
-        >{{ file }}
+        >{{ generated ? '' : file }}
+      </span>
+      <span
+        v-if="generated"
+        class="text-truncate"
+        data-test="navigator-generated"
+      >
+        {{ showFolder ? '&nbsp;· ' : '' }}Generated from its ontologies
       </span>
       <span v-if="info" class="flex-shrink-0 text-no-wrap">
         &nbsp;· {{ info.panels }} panel{{ info.panels === 1 ? '' : 's' }}
@@ -94,6 +101,7 @@
 <script setup>
 import { computed } from 'vue'
 import DashboardAvatar from '../components/DashboardAvatar.vue'
+import { isTargetDashboard } from '../targetDashboards'
 import { navigator, ontologyFolder } from './navigatorStore'
 
 // One dashboard in the navigator: its title, and where it's saved
@@ -113,6 +121,7 @@ defineEmits(['open', 'star', 'duplicate', 'folder'])
 const target = computed(() => props.dashboardKey.split('/')[0])
 const name = computed(() => props.dashboardKey.split('/')[1])
 const file = computed(() => `${name.value.toLowerCase()}.txt`)
+const generated = computed(() => isTargetDashboard(props.dashboardKey))
 const info = computed(() => navigator.info[props.dashboardKey])
 </script>
 

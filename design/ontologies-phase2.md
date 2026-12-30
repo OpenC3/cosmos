@@ -269,8 +269,16 @@ wait_check("$BUS STATUS MEAS_VOLTAGE < 0.5", 10)
 
 Each target which implements an ontology gets a dashboard with one panel per instance and
 a LIMITS panel. It's built in the browser from `get_ontology_instances`, so nothing is
-stored and it's always current. Saving it makes a normal dashboard. A target's own
-dashboards are listed first.
+stored and it's always current. It's only listed for targets without dashboards of their
+own, but its link works for all of them.
+
+- It's called `<Target>/_STANDARD`. The server doesn't list files which start with an
+  underscore, so it can't hide a dashboard of a plugin, whatever that one is called.
+- It can't be changed. **Edit a copy** saves a normal dashboard and opens it for editing.
+- Hidden panel types (`MOBILE_BASE`) and ontologies whose version doesn't fit the installed
+  panel are left out.
+- So is a `SWITCH` whose state comes from the same item as another panel with ON and OFF,
+  such as a channel of a power supply.
 
 ### PR 13: Xbox controller plugin
 

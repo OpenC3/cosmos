@@ -199,6 +199,36 @@ test('finds and opens dashboards from the navigator', async ({
   await expect(page).toHaveURL(/\/tools\/dashboards\/INST2?\/MAPANDORBIT$/)
 })
 
+test('makes a dashboard of standard panels for a target', async ({
+  page,
+  utils,
+}) => {
+  await openDashboard(page, 'INST2/_STANDARD')
+  await expect(page.locator('[data-test="dashboard-generated"]')).toBeVisible()
+  const titles = page.locator('[data-test="panel-title"]')
+  await expect(titles.filter({ hasText: 'Power supply' })).toHaveCount(2)
+  await expect(titles.filter({ hasText: 'Limits' })).toHaveCount(1)
+
+  // Not listed, as INST2 has dashboards of its own
+  await page.keyboard.press('Control+o')
+  const listed = page.locator('[data-test="navigator-item"]')
+  await expect(listed.filter({ hasText: 'INST2 Overview' })).toBeVisible()
+  await expect(listed.filter({ hasText: 'Standard Panels' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+
+  // Changing it takes a copy, which is a normal dashboard
+  await page.locator('[data-test="dashboard-edit"]').click()
+  const name = uniqueName('PW_STANDARD')
+  await page.locator('[data-test="dashboard-dialog-name"] input').fill(name)
+  await page.locator('[data-test="dashboard-dialog-submit"]').click()
+  await expect(page.locator('[data-test="editor-header"]')).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`/INST2/${name}$`))
+  await expect(titles.filter({ hasText: 'Power supply' })).toHaveCount(2)
+  await page.locator('[data-test="dashboard-cancel"]').click()
+  await expect(page.locator('[data-test="dashboard-generated"]')).toHaveCount(0)
+  await deleteDashboard(page, name)
+})
+
 test('changes the time range and enters playback', async ({ page, utils }) => {
   await openDashboard(page, 'INST/OVERVIEW')
 

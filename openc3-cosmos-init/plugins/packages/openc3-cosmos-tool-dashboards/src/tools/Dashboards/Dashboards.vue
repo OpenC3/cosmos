@@ -82,7 +82,29 @@
               </span>
               <v-icon v-if="isPhone" icon="mdi-chevron-down" size="20" />
             </component>
-            <v-tooltip v-if="!isPhone" location="bottom" :text="starHelp">
+            <v-tooltip
+              v-if="isGenerated && !isPhone"
+              location="bottom"
+              text="Made from the ontologies this target implements, and always up to date with them. To change it, edit a copy."
+            >
+              <template #activator="{ props: tooltipProps }">
+                <v-chip
+                  v-bind="tooltipProps"
+                  size="small"
+                  label
+                  tabindex="0"
+                  class="flex-shrink-0"
+                  data-test="dashboard-generated"
+                >
+                  Generated
+                </v-chip>
+              </template>
+            </v-tooltip>
+            <v-tooltip
+              v-if="!isPhone && canStar"
+              location="bottom"
+              :text="starHelp"
+            >
               <template #activator="{ props }">
                 <v-btn
                   v-bind="props"
@@ -146,7 +168,7 @@
         </v-btn>
       </template>
       <v-btn
-        v-if="editing || !isPhone"
+        v-if="editing || !(isPhone || isGenerated)"
         variant="outlined"
         prepend-icon="mdi-code-tags"
         :disabled="!current"
@@ -163,9 +185,9 @@
           prepend-icon="mdi-pencil"
           :disabled="!current"
           data-test="dashboard-edit"
-          @click="startEditing()"
+          @click="edit"
         >
-          Edit
+          {{ isGenerated ? 'Edit a copy' : 'Edit' }}
         </v-btn>
         <time-range-picker
           v-if="current"
@@ -526,6 +548,7 @@ import { routeKey, useDashboardFile } from './composables/useDashboardFile'
 import { useDashboardRoles } from './composables/useDashboardRoles'
 import { useOntologyInstances } from './composables/useOntologyInstances'
 import { usePlayback } from './composables/usePlayback'
+import { useTargetDashboards } from './composables/useTargetDashboards'
 import { cloneData } from './composables/clone'
 import { loadPanelPlugins } from './composables/panelPlugins'
 import { PANEL_TYPES, defaultPanelType } from './panels/registry'
@@ -544,6 +567,7 @@ import {
   serializeDashboard,
 } from './dashboardParser'
 import { describeDashboardChange } from './dashboardChanges'
+import { isTargetDashboard } from './targetDashboards'
 import { GRID_COLUMNS, breakpointFor, firstFit, resolveLayout } from './layout'
 
 // Monaco-based, so only loaded when opened
@@ -629,6 +653,11 @@ const {
   loadError: rolesError,
   load: loadInstances,
 } = useOntologyInstances()
+const generated = useTargetDashboards({
+  instances,
+  loadError: rolesError,
+  load: loadInstances,
+})
 
 // Undo / redo and unsaved changes, over snapshots taken after each edit
 const history = useDashboardHistory(model, { apply: replaceModel })
@@ -659,6 +688,7 @@ const {
   ask,
   confirmDiscard,
   startEditing,
+  generated,
   // Each time, as targets come and go with plugins
   prepare: async (opened) => {
     if (needsInstances(opened)) await loadInstances()
@@ -713,8 +743,16 @@ const dashboardDialogTarget = computed(() => {
   const target = (duplicateKey.value || currentKey.value)?.split('/')[0]
   return target && !ontologyFolder(target) ? target : null
 })
-const dashboardDialogName = computed(() =>
-  duplicateKey.value ? `${duplicateKey.value.split('/')[1]}_COPY` : '',
+const dashboardDialogName = computed(() => {
+  if (!duplicateKey.value) return ''
+  return isTargetDashboard(duplicateKey.value)
+    ? 'STANDARD'
+    : `${duplicateKey.value.split('/')[1]}_COPY`
+})
+const isGenerated = computed(() => isTargetDashboard(currentKey.value))
+// Stars are for the list
+const canStar = computed(
+  () => !isGenerated.value || dashboards.value.includes(currentKey.value),
 )
 const dirty = computed(() => !!current.value && history.changed.value)
 // The code dialog shows the file as written, comments and lines with
@@ -825,7 +863,7 @@ const menus = computed(() => {
               {
                 label: 'Version History',
                 icon: 'mdi-history',
-                disabled: !current.value || editing.value,
+                disabled: !current.value || isGenerated.value || editing.value,
                 command: () => (historyOpen.value = true),
               },
             ]
@@ -833,7 +871,7 @@ const menus = computed(() => {
         {
           label: 'Delete Dashboard',
           icon: 'mdi-delete',
-          disabled: !current.value,
+          disabled: !current.value || isGenerated.value,
           command: () => deleteDashboard(),
         },
       ],
@@ -907,7 +945,12 @@ async function init() {
     })
     .catch(() => {})
   // Plugin panel types must be registered before any dashboard is parsed
-  const [problems] = await Promise.all([loadPanelPlugins(), loadList()])
+  const plugins = loadPanelPlugins()
+  const [problems] = await Promise.all([
+    plugins,
+    loadList(),
+    generated.start(plugins),
+  ])
   if (problems.length) {
     notify.caution({
       title: 'Some plugin panels did not load',
@@ -1012,12 +1055,14 @@ function openDashboardDialog(mode, key = null) {
   dashboardDialogOpens.value++
   dashboardDialog.value = true
 }
-function onDashboardDialog(location) {
-  if (dashboardDialogMode.value === 'duplicate') {
-    void duplicate(duplicateKey.value, location)
-  } else {
-    void createDashboard(location)
+async function onDashboardDialog(location) {
+  if (dashboardDialogMode.value === 'new') {
+    await createDashboard(location)
+    return
   }
+  await duplicate(duplicateKey.value, location)
+  const copied = currentKey.value === `${location.target}/${location.name}`
+  if (dashboardDialogMode.value === 'edit' && copied) startEditing()
 }
 
 // Tapping a value opens its details sheet (not while editing, when taps
@@ -1033,6 +1078,10 @@ function openDetails(item) {
 }
 
 // Editor
+function edit() {
+  if (isGenerated.value) openDashboardDialog('edit', currentKey.value)
+  else startEditing()
+}
 function startEditing() {
   goLive()
   history.reset()
