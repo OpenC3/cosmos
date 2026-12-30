@@ -60,8 +60,8 @@ Then check open PRs against every bug and candidate. Fetch the PRs that touch
 the roots and their counterpart into the scratchpad (from the repo root):
 
 ```bash
-python3 .claude/skills/reuse-review/open_prs.py fetch "$SCRATCH/prs" <roots> <counterpart roots>
-python3 .claude/skills/reuse-review/open_prs.py grep "$SCRATCH/prs" "<method or function>" ...
+python3 .agents/skills/reuse-review/open_prs.py fetch "$SCRATCH/prs" <roots> <counterpart roots>
+python3 .agents/skills/reuse-review/open_prs.py grep "$SCRATCH/prs" "<method or function>" ...
 ```
 
 Grep for each bug's method and each candidate's functions, then read every

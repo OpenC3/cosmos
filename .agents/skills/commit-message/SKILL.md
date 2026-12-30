@@ -1,3 +1,8 @@
+---
+name: commit-message
+description: Generate a commit message in Conventional Commits format for the staged changes. Use when asked to write or suggest a commit message.
+---
+
 Generate a commit message in Conventional Commits format for the staged changes.
 
 Spec: https://www.conventionalcommits.org/en/v1.0.0/
@@ -169,7 +174,7 @@ Co-Authored-By: Claude <noreply@anthropic.com>
 
 ## Repo conventions win
 
-If the repo's CLAUDE.md, CONTRIBUTING file, or commit history specifies
+If the repo's AGENTS.md, CONTRIBUTING file, or commit history specifies
 something different — a required scope, a body length limit, a different
 attribution footer, a changelog trailer — follow that over the guidance above.
 

@@ -1,0 +1,1 @@
+This is a Ruby C extension. When behavior changes, follow the `ruby-python-parity` skill (`.agents/skills/ruby-python-parity/SKILL.md`): its Python equivalent is plain Python (see the skill for the mapping), and both change together, including tests.

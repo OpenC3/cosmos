@@ -144,19 +144,6 @@ def setup_system(targets=None, db_shards=None):
         System.clear_limits_set_cache()
 
 
-def set_target_db_shard(target_name, db_shard, scope="DEFAULT"):
-    """Install a target on a db_shard by writing its target JSON to db_shard 0,
-    which is where Store.db_shard_for_target looks it up"""
-    Store.instance(db_shard=0).hset(
-        f"{scope}__openc3_targets",
-        target_name,
-        json.dumps({"name": target_name, "folder_name": target_name, "db_shard": db_shard, "scope": scope}),
-    )
-    DbShardResolver.clear_cache()
-    LimitsEventTopic.clear_active_db_shards_cache()
-    System.clear_limits_set_cache()
-
-
 def shard_redis(db_shard):
     """Return the FakeValkey mock_redis built for db_shard"""
     return Store.instance(db_shard=db_shard).build_redis()
@@ -263,9 +250,9 @@ def mock_redis(self):
 
 
 def mock_redis_db_shards(self):
-    """Like mock_redis but every db_shard gets its own FakeValkey (mock_redis shares
-    one between all db_shards) so a test can verify which db_shard data is written to
-    and read from. The Store and EphemeralStore hostnames get SHARDNUM like a
+    """Like mock_redis but Store and EphemeralStore also get separate FakeValkeys
+    (mock_redis shares one between them for each db_shard) so a test can verify which
+    store data is written to and read from. The hostnames get SHARDNUM like a
     db_sharded deployment so each db_shard connects to its own host. Use
     Store.instance(db_shard=N) and EphemeralStore.instance(db_shard=N) to inspect
     a db_shard. Returns a dict of host => FakeValkey.
