@@ -323,13 +323,12 @@ module OpenC3
       # Recalculate bit offsets after this item
       if adjustment != 0 and item.bit_offset >= 0
         @packet.sorted_items.each do |sitem|
-          if sitem.data_type == :DERIVED or sitem.bit_offset < item.bit_offset
-            # Skip items before this item and derived items and items with negative bit offsets
-            next
-          end
-          if sitem != item
-            sitem.bit_offset += adjustment
-          end
+          # Negative bit offsets are relative to the end of the packet
+          next if sitem.data_type == :DERIVED or sitem.bit_offset < item.bit_offset or sitem == item
+          # An empty variable sized item before this one shares its bit offset but must not move
+          next if sitem.variable_bit_size and (sitem <=> item) < 0
+
+          sitem.bit_offset += adjustment
         end
       end
     end

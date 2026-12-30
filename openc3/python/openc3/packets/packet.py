@@ -838,12 +838,24 @@ class Packet(Structure):
             buffer = self._buffer
         return super().formatted(value_type, indent, buffer, ignored)
 
-    # Restore all items in the packet to their default value
-    #
-    # self.param buffer [String] Raw buffer of binary data
-    # self.param skip_item_names [Array] Array of item names to skip
-    # self.param use_templase [Boolean] Apply template before setting defaults (or not)
-    def restore_defaults(self, buffer=None, skip_item_names=None, use_template=True):
+    def restore_defaults(
+        self,
+        buffer: bytearray | None = None,
+        skip_item_names: list[str] | None = None,
+        use_template: bool = True,
+    ) -> None:
+        """Writes the default value of each item to the buffer.
+
+        Args:
+            buffer: The buffer to write to. The packet's own if not given.
+            skip_item_names: Names of this packet's items to leave as they are.
+                Skipping a structure skips its items, but they can't be skipped
+                individually.
+            use_template: Whether to start from the packet's template if it has one.
+
+        Raises:
+            ValueError: If a default value can't be written.
+        """
         if buffer is None:
             buffer = self._buffer
         if buffer is None:
@@ -860,7 +872,8 @@ class Packet(Structure):
 
             if item.structure is not None:
                 if not (skip_item_names and item.name in upcase_skip_item_names):
-                    item.structure.restore_defaults(skip_item_names=skip_item_names, use_template=use_template)
+                    # The skipped names are this packet's, so they don't apply to the structure's items
+                    item.structure.restore_defaults(use_template=use_template)
                     self.write_item(item, item.structure.buffer, "RAW", buffer)
             elif item.default is not None and item.parent_item is None:
                 # Skip writing default for accessor-based items when template is used
