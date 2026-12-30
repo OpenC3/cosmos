@@ -134,9 +134,11 @@ export function missingInstanceText(named, instances, needed) {
     .filter(({ target_name }) => target_name === target)
     .map(instanceId)
   const text = neededOntologyText(needed)
-  return others.length
-    ? `${named} doesn't implement ${text}, but ${listText(others)} ${others.length > 1 ? 'do' : 'does'}`
-    : `${named} isn't installed or doesn't implement ${text}`
+  if (others.length) {
+    const verb = others.length > 1 ? 'do' : 'does'
+    return `${named} doesn't implement ${text}, but ${listText(others)} ${verb}`
+  }
+  return `${named} isn't installed or doesn't implement ${text}`
 }
 
 /**
