@@ -246,6 +246,13 @@ check_acl reset '#mine' "" no v4 "$DEFAULT"
 check_acl no-answer '#mine' "" "" v4 "$DEFAULT"
 check_acl to-enterprise '#mine' "OPENC3_REDIS_PASSWORD=mine" yes enterprise-v4ent "#$(sha mine)"
 
+# A line in .env.local that bash can't read is reported, not hidden
+git clone -q --branch v3 "$UPSTREAM" "$WORK/acl-bad-env" 2> /dev/null
+git -C "$WORK/acl-bad-env" config url."file://$UPSTREAM".insteadOf "$CORE_URL"
+echo 'OPENC3_REDIS_PASSWORD="mine' > "$WORK/acl-bad-env/.env.local"
+bad_env_out="$(cd "$WORK/acl-bad-env" && ./scripts/linux/openc3_upgrade.sh v4 2>&1 < /dev/null)" || true
+[[ "$bad_env_out" == *".env.local: line"* ]] || fail "acl-bad-env: did not report the error: $bad_env_out"
+
 # Without a working hash tool the upgrade stops before changing anything
 git clone -q --branch v3 "$UPSTREAM" "$WORK/acl-no-hash" 2> /dev/null
 git -C "$WORK/acl-no-hash" config url."file://$UPSTREAM".insteadOf "$CORE_URL"

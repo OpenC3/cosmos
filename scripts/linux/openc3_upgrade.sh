@@ -231,10 +231,10 @@ sync_redis_password() {
     password="$(
       set +e
       # shellcheck source=/dev/null
-      . ./.env > /dev/null 2>&1
+      . ./.env > /dev/null
       unset "$key"
       # shellcheck source=/dev/null
-      . ./.env.local > /dev/null 2>&1
+      . ./.env.local > /dev/null
       printf '%s' "${!key}"
     )"
   fi
