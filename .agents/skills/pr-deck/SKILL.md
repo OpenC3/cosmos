@@ -23,7 +23,7 @@ it never replaces it.
 Use the scratchpad directory (or `$RUNNER_TEMP` in CI) as `$WORK`:
 
 ```bash
-.claude/skills/pr-deck/gather.sh <pr> "$WORK" [owner/repo]
+.agents/skills/pr-deck/gather.sh <pr> "$WORK" [owner/repo]
 ```
 
 This writes `meta.json`, `files.tsv`, `commits.md`, `src.diff`, `test.diff`,
@@ -91,8 +91,8 @@ Group related changes onto one slide rather than dropping them. Use this arc:
 Write only the `<section class="slide">` elements to `$WORK/slides.html`, then:
 
 ```bash
-.claude/skills/pr-deck/build.sh "$WORK/slides.html" "PR #<n> <short name>" "$WORK/deck.html"            # Artifact fragment
-.claude/skills/pr-deck/build.sh "$WORK/slides.html" "PR #<n> <short name>" "<out>.html" --standalone     # CI / browser
+.agents/skills/pr-deck/build.sh "$WORK/slides.html" "PR #<n> <short name>" "$WORK/deck.html"            # Artifact fragment
+.agents/skills/pr-deck/build.sh "$WORK/slides.html" "PR #<n> <short name>" "<out>.html" --standalone     # CI / browser
 ```
 
 `build.sh` runs `check_deck.py`, which fails when a content slide has no visual
@@ -142,7 +142,7 @@ light and dark themes. Never hard-code colors.
 ## 6. Render slide images
 
 ```bash
-.claude/skills/pr-deck/render.sh "$WORK/deck-standalone.html" "$WORK/png"
+.agents/skills/pr-deck/render.sh "$WORK/deck-standalone.html" "$WORK/png"
 ```
 
 Headless Chrome writes `slide-<n>-light.png` and `slide-<n>-dark.png` at
@@ -158,7 +158,7 @@ the window so nothing is cut off. Look at each image once and fix overlaps
 - **PR comment** (when asked, or `--post` in CI): render the images (step 6), then
 
   ```bash
-  .claude/skills/pr-deck/post_slides.sh <pr> "$WORK/deck-standalone.html" "$WORK/png" [--repo owner/repo] [--deck-repo owner/name] [--dry-run]
+  .agents/skills/pr-deck/post_slides.sh <pr> "$WORK/deck-standalone.html" "$WORK/png" [--repo owner/repo] [--deck-repo owner/name] [--dry-run]
   ```
 
   It commits the deck (as `index.html`) and the PNGs to the GitHub Pages deck repo

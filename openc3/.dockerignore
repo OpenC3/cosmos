@@ -1,6 +1,7 @@
 Dockerfile
 .git
 .gitignore
+.agents/
 .claude/
 **/node_modules
 openc3/

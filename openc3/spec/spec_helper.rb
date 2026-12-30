@@ -282,9 +282,9 @@ def mock_redis
   redis
 end
 
-# Like mock_redis but every db_shard gets its own MockRedis (mock_redis shares one
-# between all db_shards) so a test can verify which db_shard data is written to and
-# read from. The Store and EphemeralStore hostnames get SHARDNUM like a db_sharded
+# Like mock_redis but Store and EphemeralStore also get separate MockRedis instances
+# (mock_redis shares one between them for each db_shard) so a test can verify which
+# store data is written to and read from. The hostnames get SHARDNUM like a db_sharded
 # deployment so each db_shard connects to its own url. Use Store.instance(db_shard: N)
 # and EphemeralStore.instance(db_shard: N) to inspect a db_shard.
 def mock_redis_db_shards

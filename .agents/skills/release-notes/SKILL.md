@@ -36,7 +36,7 @@ Work in a scratch directory (`$OUT` below), not in the repo.
 ### Collect
 
 ```bash
-python3 .claude/skills/release-notes/scripts/collect_prs.py \
+python3 .agents/skills/release-notes/scripts/collect_prs.py \
   --repo OpenC3/cosmos --tag v7.6.0 --previous v7.5.1 --out "$OUT" [--target main]
 ```
 
@@ -162,7 +162,7 @@ your local file doesn't.
 
 ```bash
 gh release view v7.6.0 -R OpenC3/cosmos --json body --jq .body > "$OUT/core-final.md"   # or use the approved local file
-python3 .claude/skills/release-notes/scripts/enterprise_base.py "$OUT/core-final.md" > "$OUT/ent-base.md"
+python3 .agents/skills/release-notes/scripts/enterprise_base.py "$OUT/core-final.md" > "$OUT/ent-base.md"
 ```
 
 The script removes every Core PR number such as `(#4015)` from the curated
@@ -177,7 +177,7 @@ Check whether the tag exists in `OpenC3/cosmos-enterprise` first (see **Target**
 above). Don't reuse the Core answer.
 
 ```bash
-python3 .claude/skills/release-notes/scripts/collect_prs.py \
+python3 .agents/skills/release-notes/scripts/collect_prs.py \
   --repo OpenC3/cosmos-enterprise --tag v7.6.0 --previous v7.5.1 --out "$OUT" [--target main]
 ```
 

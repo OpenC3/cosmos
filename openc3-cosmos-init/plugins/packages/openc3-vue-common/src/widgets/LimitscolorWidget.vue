@@ -76,7 +76,7 @@
       v-model="viewDetails"
       :target-name="parameters[0]"
       :packet-name="parameters[1]"
-      :item-name="parameters[2]"
+      :item-name="itemName"
     />
   </div>
 </template>
@@ -116,7 +116,7 @@ export default {
                 '/' +
                 encodeURIComponent(this.parameters[1]) +
                 '/' +
-                encodeURIComponent(this.parameters[2]) +
+                encodeURIComponent(this.itemName) +
                 '/',
               '_blank',
             )
@@ -131,20 +131,14 @@ export default {
       // so create an array with the label text in the first position
       if (this.fullLabelDisplay) {
         return [
-          this.parameters[0] +
-            ' ' +
-            this.parameters[1] +
-            ' ' +
-            this.parameters[2],
+          this.parameters[0] + ' ' + this.parameters[1] + ' ' + this.itemName,
         ]
       } else {
-        return [this.parameters[2]]
+        return [this.itemName]
       }
     },
     fullName() {
-      return (
-        this.parameters[0] + ' ' + this.parameters[1] + ' ' + this.parameters[2]
-      )
+      return this.parameters[0] + ' ' + this.parameters[1] + ' ' + this.itemName
     },
     ledClass() {
       let result = `led align-self-center ${this.limitsColor}`

@@ -39,6 +39,8 @@ export default {
       lowEdgeColor: LIMITS_COLORS.red,
       highEdgeColor: LIMITS_COLORS.red,
       api: null,
+      // The item to look up, parsed from parameters[2] in created (see VWidget)
+      itemName: null,
       limitsSettings: {
         DEFAULT: [],
       },
@@ -104,7 +106,7 @@ export default {
     this.api = new OpenC3Api()
 
     const parsed = this.parseItemName(this.parameters[2])
-    this.parameters[2] = parsed.name
+    this.itemName = parsed.name
 
     // get_item has both the numeric and the custom limits sets. If it fails
     // no limits are drawn.
@@ -127,7 +129,7 @@ export default {
     this.width = this.setWidth(this.parameters[4], 'px', this.width)
     this.height = this.setHeight(this.parameters[5], 'px', this.height)
     // Always pass CONVERTED so we can calculate the value against the limits (in converted units)
-    this.valueId = `${this.parameters[0]}__${this.parameters[1]}__${this.parameters[2]}__CONVERTED`
+    this.valueId = `${this.parameters[0]}__${this.parameters[1]}__${this.itemName}__CONVERTED`
 
     this.$emit('addItem', this.valueId)
   },
