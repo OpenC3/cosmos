@@ -47,7 +47,8 @@ export function targetDashboards(instances) {
     const { type, w, h } = sizedPanel(instance.ontology)
     const panel = newPanel(type, 0, 0, w, h)
     panel.targets = [instanceId(instance)]
-    ;(panels[instance.target_name] ??= []).push(panel)
+    panels[instance.target_name] ??= []
+    panels[instance.target_name].push(panel)
   }
   return Object.fromEntries(
     Object.keys(panels)
@@ -141,6 +142,11 @@ function spare(row) {
   return GRID_COLUMNS - row.reduce((width, panel) => width + panel.w, 0)
 }
 
+// Shares the spare columns out from the left
 function widen(row) {
-  for (let i = 0; spare(row) > 0; i++) row[i % row.length].w++
+  const columns = spare(row)
+  row.forEach((panel, i) => {
+    const extra = i < columns % row.length ? 1 : 0
+    panel.w += Math.floor(columns / row.length) + extra
+  })
 }
