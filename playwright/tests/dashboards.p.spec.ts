@@ -719,6 +719,8 @@ test('drops a value typed for another channel', async ({ page, utils }) => {
   const input = panel.locator('[data-test="supply-SET_VOLTAGE-input"]')
   const set = panel.locator('[data-test="command-SET_VOLTAGE"]')
   await chooseTarget(page, panel, 'INST CH1')
+  // A first value which arrives during fill() would be left in front of the text
+  await expect(input).toHaveValue(/^\d+\.\d{3}$/)
   await input.fill('7.77')
   await expect(set).toBeEnabled()
   // Or Set would send it to this one
