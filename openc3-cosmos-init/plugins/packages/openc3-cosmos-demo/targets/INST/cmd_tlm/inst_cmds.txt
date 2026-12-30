@@ -294,6 +294,18 @@ COMMAND <%= target_name %> MEMDUMP BIG_ENDIAN "Dump a block of simulated memory"
     WRITE_CONVERSION memdump_cmd_crc_conversion.rb
   RELATED_ITEM <%= target_name %> MEMDUMP DATA
 
+COMMAND <%= target_name %> LENGTH_OFFSET_CMD BIG_ENDIAN "Data sized by a length field with a negative offset"
+  <%= render "_ccsds_cmd.txt", locals: {id: 18} %>
+  APPEND_PARAMETER PKT_LENGTH 16 UINT 0 65535 5 "Length of PKT_LENGTH and DATA in bytes minus one"
+  APPEND_PARAMETER DATA 32 BLOCK 0x00000000 "Variable length data"
+    VARIABLE_BIT_SIZE PKT_LENGTH 8 -8
+
+COMMAND <%= target_name %> NONEMPTY_DEFAULT_CMD BIG_ENDIAN "Variable length data with a non-empty default"
+  <%= render "_ccsds_cmd.txt", locals: {id: 19} %>
+  APPEND_PARAMETER DATA_LENGTH 16 UINT 0 65535 4 "Data length in bytes"
+  APPEND_PARAMETER DATA 32 BLOCK 0x00000000 "Variable length data"
+    VARIABLE_BIT_SIZE DATA_LENGTH
+
 # Throughput Testing Commands (for use with external throughput server)
 COMMAND <%= target_name %> START_STREAM BIG_ENDIAN "Start telemetry streaming from throughput server"
   <%= render "_ccsds_cmd.txt", locals: {id: 200} %>
