@@ -1,0 +1,36 @@
+ONTOLOGY POWER_SUPPLY 0.1 "One channel of a power supply"
+
+COMMAND POWER_SUPPLY ON BIG_ENDIAN "Turn the output on"
+
+COMMAND POWER_SUPPLY OFF BIG_ENDIAN "Turn the output off"
+
+COMMAND POWER_SUPPLY SET_VOLTAGE BIG_ENDIAN "Set the output voltage"
+  APPEND_PARAMETER VOLTAGE 32 FLOAT nil nil nil "Voltage"
+    UNITS Volts V
+    REQUIRED
+
+COMMAND POWER_SUPPLY SET_CURRENT BIG_ENDIAN "Set the current limit"
+  APPEND_PARAMETER CURRENT 32 FLOAT nil nil nil "Current"
+    UNITS Amps A
+    REQUIRED
+
+TELEMETRY POWER_SUPPLY STATUS BIG_ENDIAN "Channel status"
+  APPEND_ITEM OUTPUT 8 UINT "Reported output state"
+    STATE OFF 0
+    STATE ON 1
+  APPEND_ITEM SET_VOLTAGE 32 FLOAT "Voltage setting"
+    UNITS Volts V
+    FORMAT_STRING "%0.3f"
+  APPEND_ITEM SET_CURRENT 32 FLOAT "Current limit setting"
+    UNITS Amps A
+    FORMAT_STRING "%0.3f"
+  APPEND_ITEM MEAS_VOLTAGE 32 FLOAT "Measured voltage"
+    UNITS Volts V
+    FORMAT_STRING "%0.3f"
+  APPEND_ITEM MEAS_CURRENT 32 FLOAT "Measured current"
+    UNITS Amps A
+    FORMAT_STRING "%0.3f"
+  APPEND_ITEM MEAS_POWER 32 FLOAT "Measured power"
+    UNITS Watts W
+    FORMAT_STRING "%0.3f"
+    OPTIONAL

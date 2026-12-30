@@ -1,0 +1,7 @@
+ONTOLOGY HUMIDITY_SENSOR 0.1 "One relative humidity measurement"
+
+TELEMETRY HUMIDITY_SENSOR STATUS BIG_ENDIAN "Humidity sensor status"
+  APPEND_ITEM HUMIDITY 32 FLOAT "Relative humidity"
+    RANGE 0.0 100.0
+    UNITS Percent %
+    FORMAT_STRING "%0.0f"

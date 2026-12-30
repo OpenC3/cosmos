@@ -1,0 +1,57 @@
+# encoding: ascii-8bit
+
+# Copyright 2026 OpenC3, Inc.
+# All Rights Reserved.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE.md for more details.
+#
+# This file may also be used under the terms of a commercial license
+# if purchased from OpenC3, Inc.
+
+require 'spec_helper'
+require 'openc3/api/ontology_api'
+require 'openc3/script/extract'
+require 'openc3/utilities/authorization'
+
+module OpenC3
+  describe Api do
+    class OntologyApiTest
+      include Extract
+      include Api
+      include Authorization
+    end
+
+    before(:each) do
+      mock_redis()
+      telemetry = { 'STATUS' => { 'packet_name' => 'STATUS', 'items' => [{ 'name' => 'LEVEL' }] } }
+      OntologyModel.new(name: 'BATTERY', version: '1.0', telemetry: telemetry, plugin: 'PLUGIN', scope: 'DEFAULT').create
+      OntologyModel.new(name: 'GAMEPAD', version: '2.1', scope: 'DEFAULT').create
+      @api = OntologyApiTest.new
+    end
+
+    describe "get_ontologies" do
+      it "gets all ontologies by name" do
+        ontologies = @api.get_ontologies(scope: 'DEFAULT')
+        expect(ontologies.keys).to contain_exactly('BATTERY', 'GAMEPAD')
+        expect(ontologies['GAMEPAD']['version']).to eql '2.1'
+        expect(@api.get_ontologies(scope: 'OTHER')).to eql({})
+      end
+    end
+
+    describe "get_ontology" do
+      it "gets an ontology whatever the case" do
+        ontology = @api.get_ontology('battery', scope: 'DEFAULT')
+        expect(ontology).to include('name' => 'BATTERY', 'plugin' => 'PLUGIN')
+        expect(ontology['telemetry']['STATUS']['items']).to eql [{ 'name' => 'LEVEL' }]
+      end
+
+      it "returns nil if the ontology isn't installed" do
+        expect(@api.get_ontology('NOPE', scope: 'DEFAULT')).to be_nil
+        expect(@api.get_ontology('BATTERY', scope: 'OTHER')).to be_nil
+      end
+    end
+  end
+end

@@ -1,0 +1,35 @@
+ONTOLOGY EARTH_POSITION 0.1 "Position on or above the Earth"
+
+TELEMETRY EARTH_POSITION STATUS BIG_ENDIAN "Position status"
+  APPEND_ITEM LATITUDE 64 FLOAT "Latitude"
+    RANGE -90.0 90.0
+    UNITS Degrees deg
+    FORMAT_STRING "%0.6f"
+    SEMANTIC "WGS 84, north is positive"
+  APPEND_ITEM LONGITUDE 64 FLOAT "Longitude"
+    RANGE -180.0 180.0
+    UNITS Degrees deg
+    FORMAT_STRING "%0.6f"
+    SEMANTIC "WGS 84, east is positive"
+  APPEND_ITEM ALTITUDE 64 FLOAT "Altitude"
+    UNITS Meters m
+    FORMAT_STRING "%0.1f"
+    SEMANTIC "Above mean sea level"
+    OPTIONAL
+  APPEND_ITEM SPEED 32 FLOAT "Speed over ground"
+    UNITS "Meters per Second" m/s
+    FORMAT_STRING "%0.1f"
+    OPTIONAL
+  APPEND_ITEM COURSE 32 FLOAT "Direction of travel"
+    RANGE 0.0 360.0
+    UNITS Degrees deg
+    FORMAT_STRING "%0.0f"
+    SEMANTIC "Clockwise from true north"
+    OPTIONAL
+  APPEND_ITEM VALID 8 UINT "Whether the position is current"
+    STATE FALSE 0
+    STATE TRUE 1
+    SEMANTIC "FALSE when a GPS receiver has no fix"
+    OPTIONAL
+  APPEND_ITEM SATELLITES 8 UINT "Number of GPS satellites used"
+    OPTIONAL

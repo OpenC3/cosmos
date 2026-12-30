@@ -15,6 +15,7 @@
 # This is the single source of truth: OpenC3::DefaultPlugins reads it and
 # GET /openc3-api/plugins/all flags each plugin with 'default' for the
 # frontend and script APIs.
+- openc3-cosmos-ontologies
 - openc3-cosmos-tool-admin
 - openc3-cosmos-tool-bucketexplorer
 - openc3-cosmos-tool-cmdsender

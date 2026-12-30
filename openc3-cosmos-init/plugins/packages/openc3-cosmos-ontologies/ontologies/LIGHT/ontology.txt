@@ -1,0 +1,52 @@
+ONTOLOGY LIGHT 0.1 "Light with optional brightness and color"
+
+COMMAND LIGHT ON BIG_ENDIAN "Turn on"
+
+COMMAND LIGHT OFF BIG_ENDIAN "Turn off"
+
+COMMAND LIGHT SET_BRIGHTNESS BIG_ENDIAN "Set the brightness"
+  OPTIONAL
+  APPEND_PARAMETER BRIGHTNESS 32 FLOAT 0.0 100.0 nil "Brightness"
+    UNITS Percent %
+    REQUIRED
+
+COMMAND LIGHT SET_COLOR BIG_ENDIAN "Set the color"
+  OPTIONAL
+  APPEND_PARAMETER RED 8 UINT 0 255 nil "Red"
+    REQUIRED
+  APPEND_PARAMETER GREEN 8 UINT 0 255 nil "Green"
+    REQUIRED
+  APPEND_PARAMETER BLUE 8 UINT 0 255 nil "Blue"
+    REQUIRED
+
+COMMAND LIGHT SET_COLOR_TEMPERATURE BIG_ENDIAN "Set the light to white with the given color temperature"
+  OPTIONAL
+  APPEND_PARAMETER COLOR_TEMPERATURE 32 FLOAT nil nil nil "Color temperature"
+    UNITS Kelvin K
+    REQUIRED
+
+TELEMETRY LIGHT STATUS BIG_ENDIAN "Light status"
+  OPTIONAL
+  APPEND_ITEM STATE 8 UINT "Reported state"
+    STATE OFF 0
+    STATE ON 1
+    SEMANTIC "As reported by the device, not as last commanded"
+  APPEND_ITEM BRIGHTNESS 32 FLOAT "Brightness"
+    RANGE 0.0 100.0
+    UNITS Percent %
+    FORMAT_STRING "%0.0f"
+    OPTIONAL
+  APPEND_ITEM RED 8 UINT "Red"
+    RANGE 0 255
+    OPTIONAL
+  APPEND_ITEM GREEN 8 UINT "Green"
+    RANGE 0 255
+    OPTIONAL
+  APPEND_ITEM BLUE 8 UINT "Blue"
+    RANGE 0 255
+    OPTIONAL
+  APPEND_ITEM COLOR_TEMPERATURE 32 FLOAT "Color temperature"
+    UNITS Kelvin K
+    FORMAT_STRING "%0.0f"
+    SEMANTIC "0 while showing a color"
+    OPTIONAL

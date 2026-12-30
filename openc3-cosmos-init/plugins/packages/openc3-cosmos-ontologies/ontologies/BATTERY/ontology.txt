@@ -1,0 +1,21 @@
+ONTOLOGY BATTERY 1.0 "Battery"
+
+TELEMETRY BATTERY STATUS BIG_ENDIAN "Battery status"
+  APPEND_ITEM LEVEL 32 FLOAT "Charge remaining"
+    RANGE 0.0 100.0
+    UNITS Percent %
+    FORMAT_STRING "%0.0f"
+  APPEND_ITEM VOLTAGE 32 FLOAT "Voltage"
+    UNITS Volts V
+    FORMAT_STRING "%0.2f"
+    OPTIONAL
+  APPEND_ITEM CURRENT 32 FLOAT "Current"
+    UNITS Amps A
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "Positive while charging and negative while discharging"
+    OPTIONAL
+  APPEND_ITEM CHARGING 8 UINT "Whether the battery is charging"
+    STATE FALSE 0
+    STATE TRUE 1
+    SEMANTIC "FALSE when connected to power but fully charged"
+    OPTIONAL

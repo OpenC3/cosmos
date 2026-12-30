@@ -1,0 +1,39 @@
+ONTOLOGY IMU 0.1 "Inertial measurement unit"
+
+TELEMETRY IMU STATUS BIG_ENDIAN "Inertial measurements in the axes of the sensor"
+  APPEND_ITEM GYRO_X 32 FLOAT "Angular velocity around X"
+    UNITS "Degrees per Second" deg/s
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "Right-handed: counterclockwise is positive when the axis points at you"
+  APPEND_ITEM GYRO_Y 32 FLOAT "Angular velocity around Y"
+    UNITS "Degrees per Second" deg/s
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "Right-handed: counterclockwise is positive when the axis points at you"
+  APPEND_ITEM GYRO_Z 32 FLOAT "Angular velocity around Z"
+    UNITS "Degrees per Second" deg/s
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "Right-handed: counterclockwise is positive when the axis points at you"
+  APPEND_ITEM ACCEL_X 32 FLOAT "Acceleration along X"
+    UNITS "Meters per Second Squared" m/s^2
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "Includes gravity: about 9.8 at rest when the axis points up"
+  APPEND_ITEM ACCEL_Y 32 FLOAT "Acceleration along Y"
+    UNITS "Meters per Second Squared" m/s^2
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "Includes gravity: about 9.8 at rest when the axis points up"
+  APPEND_ITEM ACCEL_Z 32 FLOAT "Acceleration along Z"
+    UNITS "Meters per Second Squared" m/s^2
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "Includes gravity: about 9.8 at rest when the axis points up"
+  APPEND_ITEM MAG_X 32 FLOAT "Magnetic field along X"
+    UNITS Microteslas uT
+    FORMAT_STRING "%0.2f"
+    OPTIONAL
+  APPEND_ITEM MAG_Y 32 FLOAT "Magnetic field along Y"
+    UNITS Microteslas uT
+    FORMAT_STRING "%0.2f"
+    OPTIONAL
+  APPEND_ITEM MAG_Z 32 FLOAT "Magnetic field along Z"
+    UNITS Microteslas uT
+    FORMAT_STRING "%0.2f"
+    OPTIONAL

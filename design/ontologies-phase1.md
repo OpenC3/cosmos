@@ -1,0 +1,141 @@
+# Ontologies phase 1: implementation plan
+
+Status: draft for review. Design: [ontologies.md](ontologies.md).
+
+## Goal
+
+Install the DualSense plugin, open a dashboard, and see a live `GAMEPAD` panel and
+a `BATTERY` panel without the plugin containing any UI. Switch the dashboard to a
+DualShock 4 with the header picker.
+
+**Not in this phase:** commands (including `RUMBLE`), `AS` instances, script roles,
+screens, bindings, and generated target dashboards.
+
+`AS` is deferred, but metadata and APIs carry an `instance` field (null for now) so
+adding it later doesn't change them.
+
+## Pull requests
+
+| PR | Contents | Depends on |
+| --- | --- | --- |
+| 1 | Ontology definitions and the standard plugin | |
+| 2 | Telemetry mappings | 1 |
+| 3 | DualSense and DualShock 4 mappings (`openc3-cosmos-dualsense`) | 2 |
+| 4 | Dashboard roles | 2 |
+| 5 | Panels and the panel SDK | 4 |
+
+Draft the PR 3 mappings while building PR 2, so real devices test the syntax early.
+
+### PR 1: definitions
+
+- **Plugin keyword:** `ONTOLOGY <Name>` in `plugin.txt`, reading
+  `ontologies/<Name>/ontology.txt`. Ontologies deploy before any target in the same
+  plugin, whatever the line order.
+- **`OntologyModel`** (Ruby), stored per scope on db_shard 0.
+- **Parser:** `OntologyParser`, which reuses the packet, item and state parsers and
+  adds `RANGE`, `SEMANTIC` and `OPTIONAL`. It only accepts keywords that describe
+  meaning, so limits, conversions and state colors are errors. ERB isn't run.
+  It also parses `COMMAND`, so command ontologies can be reviewed early. Targets
+  can't map commands until phase 2.
+- **Standard plugin:** new package `openc3-cosmos-ontologies` with `GAMEPAD` and
+  `BATTERY` at 1.0 and eight drafts at 0.1, loaded by `init.sh` before local mode plugins and the demo. It has no
+  `OPENC3_NO_*` flag, because device plugins need to rely on it.
+- **API:** `get_ontologies`, `get_ontology`.
+- **Names:** one plugin per scope can define a given ontology. A second one fails to
+  install with an error naming the first.
+- **Uninstall:** removes the definition. Targets keep their own copy.
+
+Tests: valid and invalid definitions, the standard ontologies, deploy order, dry
+run, name clash, uninstall.
+
+### PR 2: telemetry mappings
+
+- **Install (Ruby):** `TargetModel#deploy` reads `IMPLEMENTS`, `MAP_TLM` and
+  `MAP_ITEM`, validates them, and writes a generated file into the target's
+  `cmd_tlm` folder. This has to happen before `System.new`, so the packets land in
+  the archive, Redis and topic lists the normal way. The file must also load when
+  `target.txt` lists its `TELEMETRY` files explicitly.
+- **Parsing (both languages):** `Target` must accept the new `target.txt` keywords,
+  since it raises on unknown ones. `PacketConfig` needs the keywords that link a
+  generated packet and item to their source. Generated packets are virtual, so they
+  are never used to identify data, but stay visible like `LIMITS_GROUP`.
+- **Runtime (both languages):** after publishing a source packet, build and publish
+  its ontology packets. Copy times, `stored` and `extra` from the source, and count
+  them as subpackets are counted.
+  - Ruby: `DecomCommon.decom_and_publish`, shared with reingest.
+  - Python: `decom_microservice.py` has its own copy of that logic, so put the new
+    code in a shared module.
+- **Limits:** don't call `check_limits` on ontology packets. Copy each source item's
+  limits state, which `Packet#decom` already writes out.
+- **`LATEST`:** skip ontology packets everywhere `LIMITS_GROUP` is skipped, in both
+  languages.
+- **API:** `get_ontology_instances` and `target_implements`, including which
+  optional parts exist and each item's native source.
+
+Tests, in both languages where the code exists in both: which source value is read,
+conversions, two source
+packets for one ontology packet, limits state without a second event, stored
+packets, `LATEST`, and every validation error. Writes for a target on a non-zero
+`db_shard` must assert the shard used.
+
+### PR 3: DualSense and DualShock 4
+
+- `GAMEPAD` from `STATE` and `BTSTATE`; `BATTERY` from `STATE` only.
+- `BATTERY LEVEL`: the DualSense item already converts to percent, so it maps
+  directly. The DualShock 4 reports 0-10, or up to 11 when plugged in, so it needs
+  scaling and clamping to 100.
+- `BATTERY CHARGING` from the DualSense's six `POWER_STATE` values, which needs a
+  small conversion.
+- Set the plugin's minimum COSMOS version. Older versions reject `IMPLEMENTS` as an
+  unknown keyword.
+
+### PR 4: dashboard roles
+
+- `ROLE` lines in `dashboardParser.js`, kept on save.
+- The `$ROLE` resolver in `@openc3/js-common`, so screens can use it later.
+- `DashboardGrid` resolves copies for panel components and for polling panels that
+  are scrolled off screen. Edit events keep passing the original panel.
+- Header picker, `?PAD=` in the URL, saved target, and the missing-target prompt.
+- LIMITS panels with a role list only native items mapped into it.
+- Ontology dashboards listed under their ontology.
+
+Tests: roles survive load and save, Duplicate and Configure keep `$PAD`, target
+selection order, and dashboards without roles are unchanged.
+
+### PR 5: panels
+
+- **SDK:** access by ontology name, `has()` for optional parts, and live values
+  faster than the one second poll.
+- **Panel dialog:** a Target dropdown with conforming targets, existing roles and
+  "Choose when viewing".
+- **Fallback panel** first, since it exercises the SDK on every ontology.
+- **`GAMEPAD` and `BATTERY` panels**, shipped in `openc3-cosmos-ontologies`.
+- Add `BATTERY` and `GAMEPAD` to a simulated demo target so Playwright and users
+  without a controller can try them.
+- Change the `BATTERY` example in the custom panel guide, which would now clash.
+
+## Checks for every PR
+
+- YAML in `openc3/data/config` for new keywords, and `scripting-api.md` for new API
+  methods.
+- Release notes. Reserved names (`$` targets, the `BATTERY` and `GAMEPAD` panel
+  types) can affect existing plugins.
+- **Enterprise:** its `init.sh` has its own list of plugins to load, so it needs
+  `openc3-cosmos-ontologies` too. Its MCP server lists the API methods it exposes, so
+  each new method has to be added there.
+
+## Risks
+
+| Risk | Plan |
+| --- | --- |
+| Each mapped packet adds decom, CVT and TSDB work, and controllers report quickly | Measure with a real DualSense in PR 2 before merging |
+| Stick movement looks laggy, since interface and decom writes batch every 100 ms by default | Measure in PR 5. The intervals can already be lowered per target |
+| A generated name matches a native packet | Rejected at install |
+| `cli validate` can't look up an ontology | Report it as a warning, not a failure |
+
+## Done when
+
+1. Both controllers drive the same `GAMEPAD` and `BATTERY` panels.
+2. One dashboard switches between them without being edited.
+3. A plugin with a new ontology and no panel gets a usable fallback panel.
+4. The DualSense's native packets, limits and `LATEST` results are unchanged.

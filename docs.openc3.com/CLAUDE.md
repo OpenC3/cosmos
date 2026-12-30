@@ -24,6 +24,7 @@ The YAML → markdown mappings (from `scripts/generate_docs_from_yaml.rb`):
 | `telemetry.yaml`                       | `telemetry.md`                             |
 | `conversions.yaml`                     | `conversions.md`                           |
 | `processors.yaml`                      | `processors.md`                            |
+| `ontology.yaml`                        | `ontology.md`                              |
 
 Static image files live in the `static` directory and are referenced in the docs.
 

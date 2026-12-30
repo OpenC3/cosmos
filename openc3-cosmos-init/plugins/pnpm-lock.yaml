@@ -71,6 +71,8 @@ importers:
         specifier: 3.5.47
         version: 3.5.47(typescript@6.0.3)
 
+  packages/openc3-cosmos-ontologies: {}
+
   packages/openc3-cosmos-tool-admin:
     dependencies:
       '@openc3/js-common':

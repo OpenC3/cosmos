@@ -16,6 +16,7 @@ USER root
 COPY ./plugins/*.json ./
 COPY ./plugins/*.yaml ./
 COPY ./plugins/packages/openc3-tool-base/*.json packages/openc3-tool-base/
+COPY ./plugins/packages/openc3-cosmos-ontologies/*.json packages/openc3-cosmos-ontologies/
 COPY ./plugins/packages/openc3-cosmos-tool-admin/*.json packages/openc3-cosmos-tool-admin/
 COPY ./plugins/packages/openc3-cosmos-tool-bucketexplorer/*.json packages/openc3-cosmos-tool-bucketexplorer/
 COPY ./plugins/packages/openc3-cosmos-tool-cmdsender/*.json packages/openc3-cosmos-tool-cmdsender/
@@ -74,6 +75,10 @@ RUN chmod +x ./docker-package-build.sh
 FROM openc3-frontend-tmp AS openc3-tmp1
 COPY ./plugins/packages/openc3-tool-base/ packages/openc3-tool-base/
 RUN ["/openc3/plugins/docker-package-build.sh", "openc3-tool-base"]
+
+# Build standard ontologies
+COPY ./plugins/packages/openc3-cosmos-ontologies/ packages/openc3-cosmos-ontologies/
+RUN ["/openc3/plugins/docker-package-build.sh", "openc3-cosmos-ontologies"]
 
 # Build admin tool
 COPY ./plugins/packages/openc3-cosmos-tool-admin/ packages/openc3-cosmos-tool-admin/

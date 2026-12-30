@@ -1,0 +1,134 @@
+ONTOLOGY GAMEPAD 1.0 "Two-stick gamepad"
+
+TELEMETRY GAMEPAD STATE BIG_ENDIAN "Current state of the controls"
+  APPEND_ITEM LEFT_X 32 FLOAT "Left stick X"
+    RANGE -1.0 1.0
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "Right is positive"
+  APPEND_ITEM LEFT_Y 32 FLOAT "Left stick Y"
+    RANGE -1.0 1.0
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "Up is positive"
+  APPEND_ITEM RIGHT_X 32 FLOAT "Right stick X"
+    RANGE -1.0 1.0
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "Right is positive"
+  APPEND_ITEM RIGHT_Y 32 FLOAT "Right stick Y"
+    RANGE -1.0 1.0
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "Up is positive"
+  APPEND_ITEM LEFT_TRIGGER 32 FLOAT "Left trigger position (LT on Xbox, L2 on PlayStation, ZL on Switch)"
+    RANGE 0.0 1.0
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "0 is released and 1 is fully pressed. A digital trigger only reports 0 and 1."
+  APPEND_ITEM RIGHT_TRIGGER 32 FLOAT "Right trigger position (RT on Xbox, R2 on PlayStation, ZR on Switch)"
+    RANGE 0.0 1.0
+    FORMAT_STRING "%0.2f"
+    SEMANTIC "0 is released and 1 is fully pressed. A digital trigger only reports 0 and 1."
+  APPEND_ITEM BUTTON_TOP 8 UINT "Top face button (Y on Xbox, Triangle on PlayStation, X on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+  APPEND_ITEM BUTTON_LEFT 8 UINT "Left face button (X on Xbox, Square on PlayStation, Y on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+  APPEND_ITEM BUTTON_BOTTOM 8 UINT "Bottom face button (A on Xbox, Cross on PlayStation, B on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+  APPEND_ITEM BUTTON_RIGHT 8 UINT "Right face button (B on Xbox, Circle on PlayStation, A on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+  APPEND_ITEM BUTTON_LEFT_SHOULDER 8 UINT "Left shoulder button (LB on Xbox, L1 on PlayStation, L on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+  APPEND_ITEM BUTTON_RIGHT_SHOULDER 8 UINT "Right shoulder button (RB on Xbox, R1 on PlayStation, R on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+  APPEND_ITEM BUTTON_LEFT_TRIGGER 8 UINT "Left trigger pressed (LT on Xbox, L2 on PlayStation, ZL on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    SEMANTIC "Use the press the controller reports. If it only reports an analog value, PRESSED is above 0.1."
+  APPEND_ITEM BUTTON_RIGHT_TRIGGER 8 UINT "Right trigger pressed (RT on Xbox, R2 on PlayStation, ZR on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    SEMANTIC "Use the press the controller reports. If it only reports an analog value, PRESSED is above 0.1."
+  APPEND_ITEM BUTTON_START 8 UINT "Right center button (Menu on Xbox, Options on PlayStation, Plus on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+  APPEND_ITEM BUTTON_SELECT 8 UINT "Left center button (View on Xbox, Create or Share on PlayStation, Minus on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+  APPEND_ITEM DPAD_UP 8 UINT "Directional pad up"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    SEMANTIC "Diagonals press two directions"
+  APPEND_ITEM DPAD_DOWN 8 UINT "Directional pad down"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    SEMANTIC "Diagonals press two directions"
+  APPEND_ITEM DPAD_LEFT 8 UINT "Directional pad left"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    SEMANTIC "Diagonals press two directions"
+  APPEND_ITEM DPAD_RIGHT 8 UINT "Directional pad right"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    SEMANTIC "Diagonals press two directions"
+  APPEND_ITEM BUTTON_LEFT_STICK 8 UINT "Left stick pressed in (LS on Xbox, L3 on PlayStation)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_RIGHT_STICK 8 UINT "Right stick pressed in (RS on Xbox, R3 on PlayStation)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_HOME 8 UINT "Home button (Xbox logo, PS logo, Home on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_CAPTURE 8 UINT "Screen capture button (Share on Xbox, Capture on Switch)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_TOUCHPAD 8 UINT "Touchpad pressed in (PlayStation)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_MUTE 8 UINT "Microphone mute button (PS5)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_CHAT 8 UINT "Chat button (C on Switch 2)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_LEFT_PADDLE 8 UINT "Left rear button, or the upper one of two (P3 on Xbox Elite, LB on DualSense Edge, GL on Switch 2 Pro, left SL on Joy-Con)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_RIGHT_PADDLE 8 UINT "Right rear button, or the upper one of two (P1 on Xbox Elite, RB on DualSense Edge, GR on Switch 2 Pro, right SR on Joy-Con)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_LEFT_LOWER_PADDLE 8 UINT "Lower left rear button (P4 on Xbox Elite, left SR on Joy-Con)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_RIGHT_LOWER_PADDLE 8 UINT "Lower right rear button (P2 on Xbox Elite, right SL on Joy-Con)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_LEFT_FUNCTION 8 UINT "Left function button (Fn on DualSense Edge)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+  APPEND_ITEM BUTTON_RIGHT_FUNCTION 8 UINT "Right function button (Fn on DualSense Edge)"
+    STATE RELEASED 0
+    STATE PRESSED 1
+    OPTIONAL
+
+COMMAND GAMEPAD RUMBLE BIG_ENDIAN "Set the rumble motors until the next RUMBLE"
+  OPTIONAL
+  APPEND_PARAMETER STRONG 32 FLOAT 0.0 1.0 0.0 "Low frequency motor, usually on the left"
+    SEMANTIC "0 is off and 1 is full strength"
+  APPEND_PARAMETER WEAK 32 FLOAT 0.0 1.0 0.0 "High frequency motor, usually on the right"
+    SEMANTIC "0 is off and 1 is full strength"

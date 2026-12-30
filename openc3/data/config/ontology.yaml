@@ -1,0 +1,278 @@
+---
+ONTOLOGY:
+  summary: Names and versions the ontology
+  description: Must be the first keyword in ontology.txt.
+  example: ONTOLOGY BATTERY 1.0 "Battery"
+  since: _Coming Soon_
+  parameters:
+    - name: Name
+      required: true
+      description: Name of the ontology. Must match the ONTOLOGY line in plugin.txt.
+      values: .+
+    - name: Version
+      required: true
+      description:
+        Version of the ontology as `<Major>.<Minor>` or `<Major>.<Minor>.<Patch>`. Increase the major version
+        for changes which existing targets don't meet, such as a new required item or a different range. Increase the
+        minor version for additions which they do, such as a new optional item.
+      values: \d+\.\d+(\.\d+)?
+    - name: Description
+      required: false
+      description: Description of the ontology which must be enclosed with quotes
+      values: '[''"].*[''"]'
+TELEMETRY:
+  summary: Defines a telemetry packet of the ontology
+  description:
+    Uses the same syntax as a [target's telemetry packet](/docs/configuration/telemetry#telemetry), but describes
+    what the data means instead of how a device sends it. LIMITS and conversions aren't allowed because they
+    belong to the target.
+  example: TELEMETRY BATTERY STATUS BIG_ENDIAN "Battery status"
+  since: _Coming Soon_
+  parameters:
+    - name: Ontology
+      required: true
+      description: Name of the ontology
+      values: .+
+    - name: Packet
+      required: true
+      description: Name of the packet. Must be unique in the ontology.
+      values: \D\S*
+    - name: Endianness
+      required: true
+      description: Endianness used to store the packet
+      values: ["BIG_ENDIAN", "LITTLE_ENDIAN"]
+    - name: Description
+      required: false
+      description: Description of the packet which must be enclosed with quotes
+      values: '[''"].*[''"]'
+  modifiers:
+    OPTIONAL:
+      summary: Allows a target to leave out the packet or item
+      description:
+        Applies to the packet when used before its first item, and otherwise to the item above it.
+        Everything not marked OPTIONAL is required.
+      example: |
+        TELEMETRY BATTERY STATUS BIG_ENDIAN "Battery status"
+          APPEND_ITEM VOLTAGE 32 FLOAT "Voltage"
+            OPTIONAL
+      since: _Coming Soon_
+    APPEND_ITEM:
+      summary: Defines an item of the packet
+      example: APPEND_ITEM LEVEL 32 FLOAT "Charge remaining"
+      since: _Coming Soon_
+      parameters:
+        - name: Name
+          required: true
+          description: Name of the item. Must be unique in the packet.
+          values: \S+
+        - name: Bit Size
+          required: true
+          description: Size of the item in bits
+          values: \d+
+        - name: Data Type
+          required: true
+          description: Data type of the item. DERIVED isn't allowed.
+          values: ["INT", "UINT", "FLOAT", "STRING", "BLOCK", "BOOL", "ARRAY", "OBJECT", "ANY"]
+        - name: Description
+          required: false
+          description: Description of the item which must be enclosed with quotes
+          values: '[''"].*[''"]'
+      modifiers: &item_modifiers
+        RANGE:
+          summary: Sets the values the item can have
+          description:
+            Every target must scale its data to this range, so displays and scripts can rely on it.
+            Leave it out if the range depends on the device.
+          example: RANGE -1.0 1.0
+          since: _Coming Soon_
+          parameters:
+            - name: Minimum Value
+              required: true
+              description: Smallest value of the item
+              values: .+
+            - name: Maximum Value
+              required: true
+              description: Largest value of the item
+              values: .+
+        SEMANTIC: &semantic
+          summary: Explains how to interpret the item
+          description: Use it for what a target has to get right that the name and units don't say, such as sign conventions.
+          example: SEMANTIC "Up is positive"
+          since: _Coming Soon_
+          parameters:
+            - name: Text
+              required: true
+              description: Explanation which must be enclosed with quotes
+              values: '[''"].*[''"]'
+        STATE: &state
+          summary: Defines a state every target must use for the item
+          description: Colors aren't allowed because limits belong to the target.
+          example: |
+            APPEND_ITEM CHARGING 8 UINT "Whether the battery is charging"
+              STATE FALSE 0
+              STATE TRUE 1
+          since: _Coming Soon_
+          parameters:
+            - name: Key
+              required: true
+              description: The string state name
+              values: .*
+            - name: Value
+              required: true
+              description: The state value
+              values: .*
+        UNITS: &units
+          summary: Sets the units every target must use for the item
+          example: UNITS Volts V
+          since: _Coming Soon_
+          parameters:
+            - name: Full Name
+              required: true
+              description: Full name of the units type, e.g. Volts
+              values: .*
+            - name: Abbreviated
+              required: true
+              description: Abbreviation for the units, e.g. V
+              values: .*
+        FORMAT_STRING: &format_string
+          summary: Sets the printf style format used to display the item
+          example: FORMAT_STRING "%0.2f"
+          since: _Coming Soon_
+          parameters:
+            - name: Format
+              required: true
+              description: How to format using printf syntax. For example, '%0.2f' shows two digits after the decimal point.
+              values: .*
+    APPEND_ARRAY_ITEM:
+      summary: Defines an array item of the packet
+      example: APPEND_ARRAY_ITEM CELL_VOLTAGES 32 FLOAT 128 "Voltage of each cell"
+      since: _Coming Soon_
+      parameters:
+        - name: Name
+          required: true
+          description: Name of the item. Must be unique in the packet.
+          values: \S+
+        - name: Item Bit Size
+          required: true
+          description: Size of each array element in bits
+          values: \d+
+        - name: Item Data Type
+          required: true
+          description: Data type of each array element
+          values: ["INT", "UINT", "FLOAT", "STRING", "BLOCK"]
+        - name: Array Bit Size
+          required: true
+          description: Total size of the array in bits
+          values: \d+
+        - name: Description
+          required: false
+          description: Description of the item which must be enclosed with quotes
+          values: '[''"].*[''"]'
+      modifiers: *item_modifiers
+COMMAND:
+  summary: Defines a command of the ontology
+  description:
+    Uses the same syntax as a [target's command](/docs/configuration/command#command), but describes what the
+    command does instead of how a device receives it. HAZARDOUS and conversions aren't allowed because they belong
+    to the target. A command doesn't need any parameters.
+  example: COMMAND SWITCH ON BIG_ENDIAN "Turn on"
+  since: _Coming Soon_
+  parameters:
+    - name: Ontology
+      required: true
+      description: Name of the ontology
+      values: .+
+    - name: Command
+      required: true
+      description: Name of the command. Must be unique in the ontology's commands.
+      values: \D\S*
+    - name: Endianness
+      required: true
+      description: Endianness used to store the command
+      values: ["BIG_ENDIAN", "LITTLE_ENDIAN"]
+    - name: Description
+      required: false
+      description: Description of the command which must be enclosed with quotes
+      values: '[''"].*[''"]'
+  modifiers:
+    OPTIONAL:
+      summary: Allows a target to leave out the command or parameter
+      description:
+        Applies to the command when used before its first parameter, and otherwise to the parameter above it.
+        A target which leaves out a parameter must still accept its default value, so an OPTIONAL parameter can't
+        be REQUIRED.
+      example: |
+        COMMAND LIGHT SET_BRIGHTNESS BIG_ENDIAN "Set the brightness"
+          OPTIONAL
+      since: _Coming Soon_
+    APPEND_PARAMETER:
+      summary: Defines a parameter of the command
+      description:
+        INT, UINT and FLOAT parameters have a minimum, a maximum and a default value. The other types only have a default value.
+      example: |
+        APPEND_PARAMETER VX 32 FLOAT -1.0 1.0 0.0 "Forward speed"
+        APPEND_PARAMETER VOLTAGE 32 FLOAT nil nil nil "Voltage"
+          REQUIRED
+      since: _Coming Soon_
+      parameters:
+        - name: Name
+          required: true
+          description: Name of the parameter. Must be unique in the command.
+          values: \S+
+        - name: Bit Size
+          required: true
+          description: Size of the parameter in bits
+          values: \d+
+        - name: Data Type
+          required: true
+          description: Data type of the parameter. DERIVED isn't allowed.
+          values:
+            INT: &numeric_parameters
+              parameters:
+                - name: Minimum Value
+                  required: true
+                  description:
+                    Smallest value every target must accept. Use nil for both the minimum and maximum if they
+                    depend on the device.
+                  values: .+
+                - name: Maximum Value
+                  required: true
+                  description: Largest value every target must accept
+                  values: .+
+                - name: Default Value
+                  required: true
+                  description: Default value, which must be in the range. Can only be nil if the parameter is REQUIRED.
+                  values: .+
+                - name: Description
+                  required: false
+                  description: Description of the parameter which must be enclosed with quotes
+                  values: '[''"].*[''"]'
+            UINT: *numeric_parameters
+            FLOAT: *numeric_parameters
+            STRING: &default_parameter
+              parameters:
+                - name: Default Value
+                  required: true
+                  description: Default value. Can only be nil if the parameter is REQUIRED.
+                  values: .+
+                - name: Description
+                  required: false
+                  description: Description of the parameter which must be enclosed with quotes
+                  values: '[''"].*[''"]'
+            BLOCK: *default_parameter
+            BOOL: *default_parameter
+            ARRAY: *default_parameter
+            OBJECT: *default_parameter
+            ANY: *default_parameter
+      modifiers:
+        REQUIRED:
+          summary: Makes scripts and operators give a value every time
+          description: Use it when no default value is safe or useful, such as for a voltage.
+          example: |
+            APPEND_PARAMETER VOLTAGE 32 FLOAT nil nil nil "Voltage"
+              REQUIRED
+          since: _Coming Soon_
+        SEMANTIC: *semantic
+        STATE: *state
+        UNITS: *units
+        FORMAT_STRING: *format_string

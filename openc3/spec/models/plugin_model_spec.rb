@@ -61,6 +61,25 @@ module OpenC3
       spec
     end
 
+    # Install a plugin whose gem contains the given files ({ path => body })
+    def install(plugin_txt_lines, files, **options)
+      stub_s3_client
+      allow(GemModel).to receive(:get).and_return("my_plugin.gem")
+      allow(GemModel).to receive(:install)
+      allow(GemModel).to receive(:destroy_all_other_versions)
+      gem = double("gem")
+      allow(gem).to receive(:extract_files) do |path|
+        files.each do |name, body|
+          FileUtils.mkdir_p(File.dirname(File.join(path, name)))
+          File.write(File.join(path, name), body)
+        end
+      end
+      allow(Gem::Package).to receive(:new).and_return(gem)
+      allow(gem).to receive(:spec).and_return(gem_spec_double)
+      variables = { "folder" => { "value" => "INST" } }
+      PluginModel.install_phase2({ "name" => "name", "variables" => variables, "plugin_txt_lines" => plugin_txt_lines }, scope: "DEFAULT", **options)
+    end
+
     # These examples are about what install_phase2 records, not about what
     # deploying a tool or a target does.
     def expect_tool_and_target_deploy(variables = {"scope" => 'DEFAULT'})
@@ -1251,26 +1270,46 @@ module OpenC3
       end
     end
 
-    describe "PRE_INSTALL_SCRIPT and POST_INSTALL_SCRIPT" do
+    describe "ONTOLOGY" do
       isolate_plugin_venvs_dir
 
-      def install(plugin_txt_lines, scripts, **options)
-        stub_s3_client
-        allow(GemModel).to receive(:get).and_return("my_plugin.gem")
-        allow(GemModel).to receive(:install)
-        allow(GemModel).to receive(:destroy_all_other_versions)
-        gem = double("gem")
-        allow(gem).to receive(:extract_files) do |path|
-          scripts.each do |name, body|
-            FileUtils.mkdir_p(File.dirname(File.join(path, name)))
-            File.write(File.join(path, name), body)
-          end
-        end
-        allow(Gem::Package).to receive(:new).and_return(gem)
-        allow(gem).to receive(:spec).and_return(gem_spec_double)
-        variables = { "folder" => { "value" => "INST" } }
-        PluginModel.install_phase2({ "name" => "name", "variables" => variables, "plugin_txt_lines" => plugin_txt_lines }, scope: "DEFAULT", **options)
+      let(:files) { { 'ontologies/PAD/ontology.txt' => "ONTOLOGY PAD 1.0\nTELEMETRY PAD STATE BIG_ENDIAN\n  APPEND_ITEM X 8 UINT\n" } }
+
+      it "installs ontologies before the targets above them" do
+        installed = nil
+        allow_any_instance_of(TargetModel).to receive(:deploy) { installed = OntologyModel.get(name: 'PAD', scope: 'DEFAULT') }
+        lines = ["PLUGIN_TEXT_START", "ONTOLOGY TEXT", "PLUGIN_TEXT_END", "TARGET <%= folder %> <%= folder %>", "<% if folder == 'INST' %>", "ONTOLOGY PAD", "<% else %>", "ONTOLOGY OTHER", "<% end %>"]
+        install(lines, files)
+        expect(installed['telemetry'].keys).to eql ['STATE']
+        expect(OntologyModel.names(scope: 'DEFAULT')).to eql ['PAD']
+        expect(OntologyModel.get(name: 'PAD', scope: 'DEFAULT')['plugin']).to eql 'name__0'
       end
+
+      it "validates the definition without storing it in a dry run" do
+        install(["ONTOLOGY PAD"], files, validate_only: true)
+        expect(OntologyModel.names(scope: 'DEFAULT')).to be_empty
+        expect { install(["ONTOLOGY PAD"], { 'ontologies/PAD/ontology.txt' => "ONTOLOGY PAD 1.0\n" }, validate_only: true) }.to raise_error(/must define at least one COMMAND or TELEMETRY packet/)
+      end
+
+      it "doesn't apply the keywords after it to the previous model" do
+        allow_any_instance_of(TargetModel).to receive(:deploy)
+        expect { install(["TARGET INST INST", "ONTOLOGY PAD", "  TLM_BUFFER_DEPTH 10"], files) }.to raise_error(/Unknown keyword and parameters for Ontology: TLM_BUFFER_DEPTH 10/)
+      end
+
+      it "removes the ontologies of a plugin which fails to install" do
+        expect { install(["ONTOLOGY PAD", "NOPE"], files) }.to raise_error(/Unknown keyword and parameters for Ontology: NOPE/)
+        expect(OntologyModel.names(scope: 'DEFAULT')).to be_empty
+      end
+
+      it "leaves another plugin's ontology alone when the names clash" do
+        OntologyModel.new(name: 'PAD', version: '3.0', plugin: 'other', scope: 'DEFAULT').create
+        expect { install(["ONTOLOGY PAD"], files) }.to raise_error(/ONTOLOGY PAD is already installed by plugin other/)
+        expect(OntologyModel.get(name: 'PAD', scope: 'DEFAULT')).to include('plugin' => 'other', 'version' => '3.0')
+      end
+    end
+
+    describe "PRE_INSTALL_SCRIPT and POST_INSTALL_SCRIPT" do
+      isolate_plugin_venvs_dir
 
       it "runs the scripts before and after installing, in the plugin" do
         Dir.mktmpdir do |dir|

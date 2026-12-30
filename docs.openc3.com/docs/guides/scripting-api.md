@@ -6290,6 +6290,100 @@ end
 </TabItem>
 </Tabs>
 
+## Ontologies
+
+An [ontology](/docs/configuration/ontology) is a standard set of commands and telemetry which targets can implement. These methods return the definitions of the installed ontologies.
+
+### get_ontologies
+
+<span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since _Coming Soon_</span></span>
+
+Returns the definitions of all installed ontologies as a hash / dict keyed by name. See [get_ontology](#get_ontology) for the contents of a definition.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Example">
+
+```python
+for name, ontology in get_ontologies().items():
+    print(f"{name} {ontology['version']}: {ontology['description']}")
+# BATTERY 1.0: Battery
+# GAMEPAD 1.0: Two-stick gamepad
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Example">
+
+```ruby
+get_ontologies().each do |name, ontology|
+  puts "#{name} #{ontology['version']}: #{ontology['description']}"
+end
+# BATTERY 1.0: Battery
+# GAMEPAD 1.0: Two-stick gamepad
+```
+
+</TabItem>
+</Tabs>
+
+### get_ontology
+
+<span class="since-heading"><span class="badge badge--primary">openc3.api</span> <span class="badge badge--success">openc3.script</span> <span class="badge badge--secondary">Since _Coming Soon_</span></span>
+
+Returns the definition of an ontology, or None / nil if it isn't installed. Its commands and telemetry packets are under `commands` and `telemetry`, keyed by name.
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Syntax">
+
+```python
+get_ontology("<Ontology Name>")
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Syntax">
+
+```ruby
+get_ontology("<Ontology Name>")
+```
+
+</TabItem>
+</Tabs>
+
+| Parameter     | Description          |
+| ------------- | -------------------- |
+| Ontology Name | Name of the ontology |
+
+<Tabs groupId="script-language">
+<TabItem value="python" label="Python Example">
+
+```python
+ontology = get_ontology("BATTERY")
+for item in ontology["telemetry"]["STATUS"]["items"]:
+    print(f"{item['name']} optional: {item['optional']}")
+# LEVEL optional: False
+# VOLTAGE optional: True
+# CURRENT optional: True
+# CHARGING optional: True
+```
+
+</TabItem>
+
+<TabItem value="ruby" label="Ruby Example">
+
+```ruby
+ontology = get_ontology("BATTERY")
+ontology['telemetry']['STATUS']['items'].each do |item|
+  puts "#{item['name']} optional: #{item['optional']}"
+end
+# LEVEL optional: false
+# VOLTAGE optional: true
+# CURRENT optional: true
+# CHARGING optional: true
+```
+
+</TabItem>
+</Tabs>
+
 ## Interfaces
 
 These methods allow the user to manipulate COSMOS interfaces.

@@ -33,6 +33,7 @@ require 'openc3/models/script_engine_model'
 require 'openc3/models/tool_model'
 require 'openc3/models/widget_model'
 require 'openc3/models/panel_model'
+require 'openc3/models/ontology_model'
 require 'openc3/models/microservice_model'
 require 'openc3/models/microservice_group'
 require 'openc3/api/api'
@@ -807,6 +808,9 @@ module OpenC3
           tf.close
           plugin_txt_path = tf.path
           if File.exist?(plugin_txt_path)
+            # Before everything else so targets in the same plugin can implement them
+            install_ontologies(plugin_txt_path, gem_path: gem_path, plugin_name: plugin_model.name, erb_variables: erb_variables, dry_run: dry_run, scope: scope)
+
             parser = OpenC3::ConfigParser.new("https://openc3.com")
 
             current_model = nil
@@ -828,9 +832,10 @@ module OpenC3
                 # Ignore during phase 2
               when 'PRE_INSTALL_SCRIPT', 'POST_INSTALL_SCRIPT'
                 # Run before and after the install
-              when 'TARGET', 'INTERFACE', 'ROUTER', 'MICROSERVICE', 'TOOL', 'WIDGET', 'PANEL', 'SCRIPT_ENGINE'
+              when 'TARGET', 'INTERFACE', 'ROUTER', 'MICROSERVICE', 'TOOL', 'WIDGET', 'PANEL', 'SCRIPT_ENGINE', 'ONTOLOGY'
                 begin
-                  if current_model
+                  # Ontologies were deployed by install_ontologies
+                  if current_model and !current_model.is_a?(OpenC3::OntologyModel)
                     current_model.create unless dry_run
                     if current_model.is_a?(OpenC3::TargetModel)
                       current_model.deploy(gem_path, erb_variables, validate_only: dry_run, upgrade_context: upgrade_context)
@@ -854,7 +859,7 @@ module OpenC3
                 end
               end
             end
-            if current_model
+            if current_model and !current_model.is_a?(OpenC3::OntologyModel)
               current_model.create unless dry_run
               if current_model.is_a?(OpenC3::TargetModel)
                 current_model.deploy(gem_path, erb_variables, validate_only: dry_run, upgrade_context: upgrade_context)
@@ -1353,7 +1358,7 @@ module OpenC3
       sleep 15 if microservice_count > 0 # Cycle time 5s times 2 plus 5s wait for soft stop and then hard stop
       # Remove all the other models now that the processes have stopped
       # Save TargetModel for last as it has the most to cleanup
-      [InterfaceModel, RouterModel, ToolModel, WidgetModel, PanelModel, TargetModel, ScriptEngineModel].each do |model|
+      [InterfaceModel, RouterModel, ToolModel, WidgetModel, PanelModel, OntologyModel, TargetModel, ScriptEngineModel].each do |model|
         model.find_all_by_plugin(plugin: @name, scope: @scope).each do |_name, model_instance|
           begin
             model_instance.destroy
@@ -1403,7 +1408,7 @@ module OpenC3
     ensure
       # Double check everything is gone
       found = []
-      [MicroserviceModel, InterfaceModel, RouterModel, ToolModel, WidgetModel, PanelModel, TargetModel, ScriptEngineModel].each do |model|
+      [MicroserviceModel, InterfaceModel, RouterModel, ToolModel, WidgetModel, PanelModel, OntologyModel, TargetModel, ScriptEngineModel].each do |model|
         model.find_all_by_plugin(plugin: @name, scope: @scope).each do |_name, model_instance|
           found << model_instance
         end
@@ -1715,10 +1720,9 @@ module OpenC3
       Logger.warn("Could not remove uploaded plugin files: #{e.message}", scope: scope)
     end
 
-    # The PRE_INSTALL_SCRIPT and POST_INSTALL_SCRIPT lines of a plugin.txt, in
-    # order, as { 'PRE_INSTALL_SCRIPT' => [[path, args]], ... }
-    def self.install_scripts(plugin_txt_path, erb_variables)
-      scripts = INSTALL_SCRIPT_KEYWORDS.to_h { |keyword| [keyword, []] }
+    # Yields each keyword line of a plugin.txt, skipping the contents of
+    # PLUGIN_TEXT and VARIABLE_TEXT blocks
+    def self.each_plugin_txt_keyword(plugin_txt_path, erb_variables)
       parser = OpenC3::ConfigParser.new("https://openc3.com")
       text_end = nil
       parser.parse_file(plugin_txt_path, false, true, true, erb_variables) do |keyword, params|
@@ -1732,18 +1736,41 @@ module OpenC3
         if keyword == 'PLUGIN_TEXT_START' or keyword == 'VARIABLE_TEXT_START'
           parser.set_preserve_lines(true)
           text_end = keyword.sub('_START', '_END')
-        elsif INSTALL_SCRIPT_KEYWORDS.include?(keyword)
-          parser.verify_num_parameters(1, nil, "#{keyword} <Script Path> <Arguments (optional)>")
-          unless safe_relative_path?(params[0])
-            raise "#{keyword} '#{params[0]}' must be a path inside the plugin"
-          end
-          unless ['.rb', '.py'].include?(File.extname(params[0]).downcase)
-            raise "#{keyword} '#{params[0]}' must be a Ruby (.rb) or Python (.py) script"
-          end
-          scripts[keyword] << [params[0], params[1..]]
+        else
+          yield(parser, keyword, params)
         end
       end
+    end
+
+    # The PRE_INSTALL_SCRIPT and POST_INSTALL_SCRIPT lines of a plugin.txt, in
+    # order, as { 'PRE_INSTALL_SCRIPT' => [[path, args]], ... }
+    def self.install_scripts(plugin_txt_path, erb_variables)
+      scripts = INSTALL_SCRIPT_KEYWORDS.to_h { |keyword| [keyword, []] }
+      each_plugin_txt_keyword(plugin_txt_path, erb_variables) do |parser, keyword, params|
+        next unless INSTALL_SCRIPT_KEYWORDS.include?(keyword)
+
+        parser.verify_num_parameters(1, nil, "#{keyword} <Script Path> <Arguments (optional)>")
+        unless safe_relative_path?(params[0])
+          raise "#{keyword} '#{params[0]}' must be a path inside the plugin"
+        end
+        unless ['.rb', '.py'].include?(File.extname(params[0]).downcase)
+          raise "#{keyword} '#{params[0]}' must be a Ruby (.rb) or Python (.py) script"
+        end
+
+        scripts[keyword] << [params[0], params[1..]]
+      end
       scripts
+    end
+
+    # Create and deploy each ONTOLOGY in a plugin.txt
+    def self.install_ontologies(plugin_txt_path, gem_path:, plugin_name:, erb_variables:, dry_run:, scope:)
+      each_plugin_txt_keyword(plugin_txt_path, erb_variables) do |parser, keyword, params|
+        next unless keyword == 'ONTOLOGY'
+
+        ontology = OntologyModel.handle_config(parser, keyword, params, plugin: plugin_name, scope: scope)
+        ontology.create unless dry_run
+        ontology.deploy(gem_path, erb_variables, validate_only: dry_run)
+      end
     end
 
     # Run a PRE_INSTALL_SCRIPT or POST_INSTALL_SCRIPT from the extracted plugin
