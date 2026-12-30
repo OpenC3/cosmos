@@ -194,6 +194,24 @@ else
 fi
 old_acl="$(cat "$acl" 2> /dev/null || cat openc3-redis/users.acl 2> /dev/null || true)"
 
+# Not 'openc3_util.sh hash', which treats a password like -h as an option
+hash_password() {
+  local password="$1" digest
+  if command -v shasum &> /dev/null; then
+    digest="$(printf '%s' "$password" | shasum -a 256)"
+  else
+    digest="$(printf '%s' "$password" | sha256sum)"
+  fi
+  digest="${digest%% *}"
+  if [[ ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "Error: could not hash a password. Install shasum or sha256sum." >&2
+    return 1
+  fi
+  printf '%s' "$digest"
+}
+# Find out before anything changes
+hash_password test > /dev/null
+
 # 'git apply' fails on an empty patch, e.g. when repeating an upgrade to repair
 # users.acl
 if ! git diff --quiet $hash -- . "${EXCLUDE_PATHSPECS[@]}"; then
@@ -203,13 +221,23 @@ fi
 # The release's users.acl has the default Redis passwords. Put back the user's,
 # or Redis rejects the ones in .env.local (WRONGPASS). openc3_upgrade.bat does
 # the same.
-hash_password() {
-  bash scripts/linux/openc3_util.sh hash "$1" | tr -d '[:space:]'
-}
 sync_redis_password() {
   local user="$1" key="$2" password old new want=""
   new="$(sed -nE "s/^user $user on #([^ ]+).*/\1/p" "$acl")"
-  password="$(sed -nE "s/^(export +)?$key=//p" .env.local 2> /dev/null | tail -n 1 | tr -d '\r' | sed -E "s/^\"(.*)\"$/\1/; s/^'(.*)'$/\1/")"
+  # Must be the value the containers get, so read it like source_env_files in
+  # openc3.sh: the shell environment wins, then the sourced .env.local
+  password="${!key}"
+  if [[ -z "$password" && -f .env.local ]]; then
+    password="$(
+      set +e
+      # shellcheck source=/dev/null
+      . ./.env > /dev/null 2>&1
+      unset "$key"
+      # shellcheck source=/dev/null
+      . ./.env.local > /dev/null 2>&1
+      printf '%s' "${!key}"
+    )"
+  fi
   old="$(printf '%s\n' "$old_acl" | tr -d '\r' | sed -nE "s/^user $user on ([#>][^ ]+).*/\1/p")"
   case "$old" in
     '>'*) old="$(hash_password "${old#>}")" ;;

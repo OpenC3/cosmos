@@ -37,7 +37,7 @@ export GIT_CONFIG_GLOBAL="$WORK/gitconfig"
 : > "$GIT_CONFIG_GLOBAL"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
-unset OPENC3_UPGRADE_REEXEC
+unset OPENC3_UPGRADE_REEXEC OPENC3_REDIS_PASSWORD OPENC3_SR_REDIS_PASSWORD
 
 FAILED=0
 fail() {
@@ -184,7 +184,7 @@ OPENC3_UPGRADE_REEXEC=1 check_remote core-old-enterprise-mirror-handoff "$OLD_EN
 # --- Redis passwords in users.acl -----------------------------------------
 ACL=openc3-redis/users.acl
 cp "$SCRIPT" "$UPSTREAM/scripts/linux/openc3_upgrade.sh"
-cp "$ROOT/scripts/linux/openc3_util.sh" "$UPSTREAM/scripts/linux/openc3_util.sh"
+printf 'OPENC3_REDIS_PASSWORD=default1\nDOMAIN=example\n' > "$UPSTREAM/.env"
 mkdir -p "$UPSTREAM/openc3-redis"
 printf 'user openc3 on #default1 allkeys +@read\nuser scriptrunner on #default2 +@read\nuser default off' > "$UPSTREAM/$ACL"
 git -C "$UPSTREAM" add -A
@@ -199,9 +199,9 @@ git -C "$UPSTREAM" mv "$ACL" openc3-enterprise-redis/users.acl
 git -C "$UPSTREAM" commit -qm v4ent
 git -C "$UPSTREAM" tag v4ent
 
-# Usage: check_acl <label> <openc3 token in users.acl> <.env.local> <answers> <tag> <openc3 token after>
+# Usage: check_acl <label> <openc3 token in users.acl> <.env.local> <answers> <tag> <openc3 token after> [scriptrunner token after]
 check_acl() {
-  local label="acl-$1" token="$2" env_local="$3" answers="$4" tag="$5" want="$6" file="$ACL" project out
+  local label="acl-$1" token="$2" env_local="$3" answers="$4" tag="$5" want="$6" want_sr="${7:-#default2}" file="$ACL" project out
   project="$WORK/$label"
   git clone -q --branch v3 "$UPSTREAM" "$project" 2> /dev/null
   git -C "$project" config url."file://$UPSTREAM".insteadOf "$CORE_URL"
@@ -212,17 +212,26 @@ check_acl() {
     fail "$label: upgrade exited non-zero: $out"
   [[ "$tag" != enterprise-* ]] || file=openc3-enterprise-redis/users.acl
   [[ "$(cat "$project/$file")" == "user openc3 on $want allkeys +@read -@dangerous
-user scriptrunner on #default2 +@read
+user scriptrunner on $want_sr +@read
 user default off" ]] || fail "$label: users.acl is wrong: $(cat "$project/$file") $out"
 }
-sha() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
+sha() { local text="$1"; printf '%s' "$text" | shasum -a 256 | cut -d' ' -f1; }
 PASSWORD='p$a%s"s/w&o!rd='
 
-check_acl unedited '#default1' "" "" v4 '#default1'
-check_acl env-local '#mine' "OPENC3_REDIS_PASSWORD=$PASSWORD" "" v4 "#$(sha "$PASSWORD")"
+DEFAULT='#default1'
+check_acl unedited "$DEFAULT" "" "" v4 "$DEFAULT"
+check_acl env-local '#mine' "OPENC3_REDIS_PASSWORD='$PASSWORD'" "" v4 "#$(sha "$PASSWORD")"
+check_acl scriptrunner "$DEFAULT" "OPENC3_SR_REDIS_PASSWORD=mine2" "" v4 "$DEFAULT" "#$(sha mine2)"
+check_acl option-like '#mine' "OPENC3_REDIS_PASSWORD=-h" "" v4 "#$(sha -h)"
+# The hash must match what openc3.sh loads: comments, nested quotes, variables
+# from .env, and a shell variable over .env.local
+check_acl comment '#mine' "export OPENC3_REDIS_PASSWORD=mine  # comment" "" v4 "#$(sha mine)"
+check_acl nested-quotes '#mine' "OPENC3_REDIS_PASSWORD=\"'mine'\"" "" v4 "#$(sha "'mine'")"
+check_acl variable '#mine' 'OPENC3_REDIS_PASSWORD=mine-$DOMAIN' "" v4 "#$(sha mine-example)"
+OPENC3_REDIS_PASSWORD=shell check_acl shell-env '#mine' "OPENC3_REDIS_PASSWORD=mine" "" v4 "#$(sha shell)"
 check_acl quoted '#mine' 'OPENC3_REDIS_PASSWORD="my pass"' "" v4 "#$(sha "my pass")"
 # An older upgrade already reset users.acl: upgrading again repairs it
-check_acl repair '#default1' "OPENC3_REDIS_PASSWORD=mine" "" v4 "#$(sha mine)"
+check_acl repair "$DEFAULT" "OPENC3_REDIS_PASSWORD=mine" "" v4 "#$(sha mine)"
 # ...even when nothing else is left to upgrade
 git clone -q --branch v4 "$UPSTREAM" "$WORK/acl-again" 2> /dev/null
 git -C "$WORK/acl-again" config url."file://$UPSTREAM".insteadOf "$CORE_URL"
@@ -233,9 +242,20 @@ grep -q "^user openc3 on #$(sha mine) " "$WORK/acl-again/$ACL" || fail "acl-agai
 # Not in .env.local: ask
 check_acl keep '#mine' "OTHER=1" yes v4 '#mine'
 check_acl keep-plaintext '>mine' "" y v4 "#$(sha mine)"
-check_acl reset '#mine' "" no v4 '#default1'
-check_acl no-answer '#mine' "" "" v4 '#default1'
+check_acl reset '#mine' "" no v4 "$DEFAULT"
+check_acl no-answer '#mine' "" "" v4 "$DEFAULT"
 check_acl to-enterprise '#mine' "OPENC3_REDIS_PASSWORD=mine" yes enterprise-v4ent "#$(sha mine)"
+
+# Without a working hash tool the upgrade stops before changing anything
+git clone -q --branch v3 "$UPSTREAM" "$WORK/acl-no-hash" 2> /dev/null
+git -C "$WORK/acl-no-hash" config url."file://$UPSTREAM".insteadOf "$CORE_URL"
+mkdir "$WORK/bin"
+printf '#!/bin/sh\nexit 1\n' > "$WORK/bin/shasum"
+chmod +x "$WORK/bin/shasum"
+if (cd "$WORK/acl-no-hash" && PATH="$WORK/bin:$PATH" ./scripts/linux/openc3_upgrade.sh v4 > /dev/null 2>&1); then
+  fail "acl-no-hash: upgrade reported success"
+fi
+git -C "$WORK/acl-no-hash" diff --quiet HEAD || fail "acl-no-hash: changed files"
 
 if [[ "$FAILED" -ne 0 ]]; then
   exit 1

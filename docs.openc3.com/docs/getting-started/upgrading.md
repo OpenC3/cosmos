@@ -98,7 +98,11 @@ The upgrade runs the upgrade script from the version you're installing, then mak
 The Redis `users.acl` file is replaced too, but your Redis passwords are kept: the upgrade hashes `OPENC3_REDIS_PASSWORD` and `OPENC3_SR_REDIS_PASSWORD` from `.env.local` into the new file. If you changed a password in `users.acl` but it isn't in `.env.local`, the upgrade asks whether to keep it. Other edits, such as added users, changed permissions or the `admin` password, must be made again.
 
 :::warning[WRONGPASS errors after upgrading from 7.5.1 or earlier]
-The upgrade script in those releases resets the passwords in `users.acl`. COSMOS then fails to start with `WRONGPASS` errors in the container logs, and Enterprise shows "Keycloak Server Not Up Yet". If your passwords are in `.env.local`, commit the upgrade, run the same `upgrade` command again and restart COSMOS. The new script puts them back.
+The upgrade script in those releases resets the passwords in `users.acl`. COSMOS then fails to start with `WRONGPASS` errors in the container logs, and Enterprise shows "Keycloak Server Not Up Yet". If your passwords are in `.env.local`, the new script can put them back:
+
+1. If you edited `compose.override.yaml`, restore it first (see the next warning).
+2. Commit the upgrade, including the new files it added. `git commit -a` skips those, so check `git status` and `git add` them.
+3. Run the same `upgrade` command again and restart COSMOS.
 :::
 
 :::warning[Upgrading from 7.3.0 through 7.5.1 deletes compose.override.yaml]
