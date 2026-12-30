@@ -91,14 +91,26 @@ export function instanceChoices(conforming) {
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
 }
 
+/** The version of an ontology which `named`, such as 'PS CH2', implements, or null */
+export function implementedVersion(named, instances, ontology) {
+  const instance = instances.find(
+    (each) => each.ontology === ontology && instanceId(each) === named,
+  )
+  return instance?.version ?? null
+}
+
 /**
- * Why `named`, such as 'PS CH2', isn't one of the `conforming` instances of an
+ * Why `named`, such as 'PS CH2', isn't one of the `instances` which conform to an
  * ontology. 'PS' alone doesn't stand for its only channel, because it could get
  * another one.
  */
-export function missingInstanceText(named, conforming, { ontology, version }) {
+export function missingInstanceText(named, instances, { ontology, version }) {
+  const implemented = implementedVersion(named, instances, ontology)
+  if (implemented) {
+    return `${named} implements ${ontology} ${implemented}, but ${version} is needed`
+  }
   const [target] = named.split(' ')
-  const others = conforming
+  const others = conformingInstances(instances, { ontology, version })
     .filter(({ target_name }) => target_name === target)
     .map(instanceId)
   if (!others.length) {
@@ -203,7 +215,7 @@ export function resolveInstance(
   const instance = conforming.find((each) => instanceId(each) === targetName)
   if (!instance) {
     throw new RoleError(
-      missingInstanceText(targetName, conforming, { ontology, version }),
+      missingInstanceText(targetName, instances, { ontology, version }),
     )
   }
   return instance

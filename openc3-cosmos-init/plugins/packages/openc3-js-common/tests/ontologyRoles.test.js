@@ -191,8 +191,8 @@ describe('several instances of a target', () => {
   })
 
   test('are listed when another one is missing', () => {
-    const missing = (named, conforming = all) =>
-      missingInstanceText(named, conforming, supply)
+    const missing = (named, instances = all) =>
+      missingInstanceText(named, instances, supply)
     assert.equal(
       missing('PS'),
       "PS doesn't implement POWER_SUPPLY 0.1, but PS CH1 and PS CH2 do",
@@ -296,7 +296,7 @@ describe('resolveInstance', () => {
       )
     fails(
       ['NEW', needed, {}, [gamepad('NEW', '2.0')]],
-      "NEW isn't installed or doesn't implement GAMEPAD 1",
+      'NEW implements GAMEPAD 2.0, but 1 is needed',
     )
     fails(
       ['XBOX1', needed, {}, null],
