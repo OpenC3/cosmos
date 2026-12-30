@@ -74,15 +74,15 @@ class OntologyTestCase(unittest.TestCase):
         # Without its constructor, which connects to the server
         proxy: Any = object.__new__(ApiServerProxy)
         proxy.json_drb = self.server
-        for patcher in (
-            patch.object(openc3.script, "API_SERVER", proxy),
-            patch.dict(os.environ, {"OPENC3_SCRIPT_INTERACTIVE": "false"}),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        self.enterContext(patch.object(openc3.script, "API_SERVER", proxy))
+        self.set_env("OPENC3_SCRIPT_INTERACTIVE", "false")
         os.environ.pop("ROLE_BUS", None)
         ontology_roles.clear()
         self.addCleanup(ontology_roles.clear)
+
+    def set_env(self, name, value):
+        # Restores the whole environment afterwards
+        self.enterContext(patch.dict(os.environ, {name: value}))
 
     def output(self, method, *args, **kwargs):
         for stdout in capture_io():
@@ -107,7 +107,7 @@ class TestOntologyRole(OntologyTestCase):
         self.assertEqual(self.server.versions, ["1", "1.0"])
 
     def test_uses_the_target_of_the_call_before_the_environment(self):
-        os.environ["ROLE_BUS"] = "PS CH1"
+        self.set_env("ROLE_BUS", "PS CH1")
         self.assertEqual(
             self.output(ontology_role, "POWER_SUPPLY", name="bus", target="ps", instance="ch2"),
             "$BUS is PS CH2 (Payload)\n",
@@ -127,7 +127,7 @@ class TestOntologyRole(OntologyTestCase):
             ontology_role("SWITCH")
 
     def test_asks_the_user(self):
-        os.environ["OPENC3_SCRIPT_INTERACTIVE"] = "true"
+        self.set_env("OPENC3_SCRIPT_INTERACTIVE", "true")
         with patch.object(openc3.script, "combo_box", side_effect=["something else", "PS CH2 (Payload)"]) as combo_box:
             self.assertEqual(
                 self.output(ontology_role, "POWER_SUPPLY", name="BUS"), "$BUS is PS CH2 (Payload), chosen by the user\n"
@@ -143,13 +143,13 @@ class TestOntologyRole(OntologyTestCase):
             RuntimeError, "no user to ask. Set the environment variable ROLE_SWITCH to one of: RELAY$"
         ):
             ontology_role("SWITCH")
-        os.environ["OPENC3_SCRIPT_INTERACTIVE"] = "true"
+        self.set_env("OPENC3_SCRIPT_INTERACTIVE", "true")
         with patch.object(openc3.script, "combo_box", return_value="RELAY") as combo_box:
             self.assertEqual(self.output(ontology_role, "SWITCH"), "$SWITCH is RELAY, chosen by the user\n")
             combo_box.assert_called_once_with("Which SWITCH should $SWITCH be?", "RELAY")
 
     def test_asks_again_if_the_target_is_gone(self):
-        os.environ["OPENC3_SCRIPT_INTERACTIVE"] = "true"
+        self.set_env("OPENC3_SCRIPT_INTERACTIVE", "true")
         ontology_role("POWER_SUPPLY", name="BUS", target="PS CH2")
         self.server.instances = [self.server.instances[0], instance("PS2", "POWER_SUPPLY")]
         with patch.object(openc3.script, "combo_box", return_value="ps2"):
@@ -165,7 +165,7 @@ class TestOntologyRole(OntologyTestCase):
                 r"Set the environment variable ROLE_BUS to one of: PS CH1, PS CH2$",
             ):
                 ontology_role("POWER_SUPPLY", name="BUS")
-            del os.environ["OPENC3_SCRIPT_INTERACTIVE"]
+            os.environ.pop("OPENC3_SCRIPT_INTERACTIVE")
             with (
                 patch("sys.stdin", MagicMock(isatty=lambda: False)),
                 self.assertRaisesRegex(RuntimeError, "no user to ask"),
