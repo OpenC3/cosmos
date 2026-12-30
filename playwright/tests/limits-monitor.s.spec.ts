@@ -162,9 +162,17 @@ for (const { language, filename, target, group } of [
     // The procedure re-enables the group when it finishes. Limits Monitor loads
     // the newest 1000 limits events, so the flood is no longer in the way.
     await page.goto('/tools/limitsmonitor')
-    await expect(page.locator('[data-test=limits-events]')).toContainText(
-      `Enabling Limits Group: ${group}`,
-    )
+    // The table only renders the rows in view and new events push older ones
+    // down, so search for the message to keep its row rendered.
+    const message = `Enabling Limits Group: ${group}`
+    const events = page.locator('[data-test=limits-events]')
+    await page
+      .locator('.v-card')
+      .filter({ has: events })
+      .getByLabel('Search', { exact: true })
+      .fill(message)
+    // Loading the page and its events can take most of the default 10s in CI
+    await expect(events).toContainText(message, { timeout: 30000 })
   })
 }
 
