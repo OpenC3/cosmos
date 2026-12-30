@@ -16,7 +16,6 @@
 -->
 
 <template>
-  <top-bar :title="title" :menus="menus" />
   <playback-banner v-if="playbackMode === 'playback'" class="mb-1" />
   <v-expansion-panels v-model="panel" class="mb-1">
     <v-expansion-panel>
@@ -79,7 +78,7 @@
       </v-expansion-panel-text>
     </v-expansion-panel>
   </v-expansion-panels>
-  <div class="grid">
+  <div ref="gridEl" class="grid">
     <div
       v-for="def in definitions"
       :id="screenId(def.id)"
@@ -153,15 +152,14 @@ import {
   PlaybackBanner,
   PlaybackControls,
   SaveConfigDialog,
-  TopBar,
 } from '@openc3/vue-common/components'
 import { useStore } from '@openc3/vue-common/plugins'
+import { useToolHeader } from '@openc3/vue-common/composables'
 import NewScreenDialog from './NewScreenDialog'
 import ConvertDashboardDialog from './ConvertDashboardDialog.vue'
 
 export default {
   components: {
-    TopBar,
     Openc3Screen,
     PlaybackBanner,
     PlaybackControls,
@@ -286,6 +284,7 @@ export default {
     playbackStep: 'updatePlayback',
   },
   async created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     // Ensure Offline Access Is Setup For the Current User
     this.api = new OpenC3Api()
     this.api.ensure_offline_access()
@@ -347,7 +346,7 @@ export default {
       })
   },
   mounted() {
-    this.grid = new Muuri('.grid', {
+    this.grid = new Muuri(this.$refs.gridEl, {
       dragEnabled: true,
       // Only allow drags starting from the v-toolbar title
       dragHandle: '.v-toolbar',
@@ -480,9 +479,7 @@ export default {
       }
     },
     closeScreen(id) {
-      let items = this.grid.getItems([
-        document.getElementById(this.screenId(id)),
-      ])
+      let items = this.grid.getItems([this.screenElement(id)])
       this.grid.remove(items)
       this.grid.refreshItems().layout()
       this.definitions = this.definitions.filter((value, index, arr) => {
@@ -505,9 +502,7 @@ export default {
       definition.left = left
       definition.zIndex = zIndex
       definition.width = width
-      let items = this.grid.getItems([
-        document.getElementById(this.screenId(definition.id)),
-      ])
+      let items = this.grid.getItems([this.screenElement(definition.id)])
       this.grid.remove(items)
       this.grid.refreshItems().layout()
     },
@@ -517,7 +512,7 @@ export default {
       definition.left = left
       definition.zIndex = zIndex
       definition.width = width
-      let items = [document.getElementById(this.screenId(definition.id))]
+      let items = [this.screenElement(definition.id)]
       this.grid.add(items)
       this.grid.refreshItems().layout()
     },
@@ -535,6 +530,10 @@ export default {
     },
     screenId(id) {
       return 'tlmViewerScreen' + id
+    },
+    // Not getElementById, Telemetry Viewer can be on the page twice
+    screenElement(id) {
+      return this.$refs.gridItem.find((el) => el.id === this.screenId(id))
     },
     loadAll(config, promises) {
       // Wait until they're all loaded

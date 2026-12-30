@@ -13,7 +13,6 @@
 
 <template>
   <div>
-    <top-bar :title="title" />
     <div
       v-if="url"
       style="
@@ -32,7 +31,7 @@
           border: none;
           margin: 0;
           padding: 0;
-          height: calc(100vh - 118px);
+          height: var(--openc3-tool-height, calc(100vh - 118px));
         "
       ></iframe>
     </div>
@@ -41,25 +40,22 @@
 
 <script>
 import { sanitizeUrl } from '@braintree/sanitize-url'
-import { TopBar } from '@openc3/vue-common/components'
+import { useToolHeader } from '@openc3/vue-common/composables'
 
 export default {
-  components: {
-    TopBar,
-  },
-  data() {
-    return {
-      title: 'Iframe',
-      url: null,
-    }
+  computed: {
+    // From the route each time, since the nav can open another page in an
+    // Iframe tool that's already running
+    title: function () {
+      return this.$route.query.title || 'Iframe'
+    },
+    url: function () {
+      const { url } = this.$route.query
+      return url ? sanitizeUrl(url) : null
+    },
   },
   created() {
-    if (this.$route.query && this.$route.query.title) {
-      this.title = this.$route.query.title
-    }
-    if (this.$route.query && this.$route.query.url) {
-      this.url = sanitizeUrl(this.$route.query.url)
-    }
+    useToolHeader({ title: () => this.title })
   },
 }
 </script>

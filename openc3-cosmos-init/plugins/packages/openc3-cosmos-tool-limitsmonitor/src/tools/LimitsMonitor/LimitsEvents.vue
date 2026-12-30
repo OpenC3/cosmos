@@ -51,7 +51,7 @@
       multi-sort
       fixed-header
       density="compact"
-      :height="calcTableHeight()"
+      height="calc(var(--openc3-tool-height, calc(100vh - 150px)) - 100px)"
       hover
       data-test="limits-events"
     >
@@ -192,10 +192,6 @@ export default {
       }
       return 'openc3-white'
     },
-    calcTableHeight() {
-      // TODO: 250 is a magic number but seems to work well
-      return window.innerHeight - 250
-    },
   },
 }
 </script>
@@ -204,6 +200,6 @@ export default {
 .card-height {
   // TODO: 150 is a magic number but seems to work well
   // Can this be calculated by the size of the table search box?
-  height: calc(100vh - 150px);
+  height: var(--openc3-tool-height, calc(100vh - 150px));
 }
 </style>

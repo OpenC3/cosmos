@@ -5,6 +5,7 @@
         v-bind="props"
         variant="outlined"
         class="mx-1 menu-button"
+        :size="compact ? 'small' : undefined"
         :text="menu.label"
         :data-test="formatDT(`${title} ${menu.label}`)"
       >
@@ -143,6 +144,7 @@ import { formatShortcut } from '@/util/formatShortcut'
 defineProps({
   menu: { type: Object, required: true },
   title: { type: String, required: true },
+  compact: { type: Boolean, default: false },
 })
 const emits = defineEmits(['submenu-click'])
 

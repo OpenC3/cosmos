@@ -15,7 +15,7 @@
 # if purchased from OpenC3, Inc.
 */
 
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter } from 'vue-router'
 import { prependBasePath } from '@openc3/js-common/utils'
 import { NotFound } from '@openc3/vue-common/components'
 
@@ -33,7 +33,4 @@ const routes = [
 ]
 routes.forEach((route) => prependBasePath(route, __BASE_URL__))
 
-export default createRouter({
-  history: createWebHistory(),
-  routes,
-})
+export default (history) => createRouter({ history, routes })

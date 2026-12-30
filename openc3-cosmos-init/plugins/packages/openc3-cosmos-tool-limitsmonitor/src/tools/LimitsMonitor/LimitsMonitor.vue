@@ -17,7 +17,6 @@
 
 <template>
   <div>
-    <top-bar :menus="menus" :title="title" />
     <limits-control
       ref="control"
       :key="renderKey"
@@ -91,8 +90,8 @@ import {
   Config,
   OpenConfigDialog,
   SaveConfigDialog,
-  TopBar,
 } from '@openc3/vue-common/components'
+import { useToolHeader } from '@openc3/vue-common/composables'
 import LimitsControl from './LimitsControl'
 import LimitsEvents from './LimitsEvents'
 
@@ -100,7 +99,6 @@ export default {
   components: {
     LimitsControl,
     LimitsEvents,
-    TopBar,
     OpenConfigDialog,
     SaveConfigDialog,
   },
@@ -169,6 +167,7 @@ export default {
     }
   },
   created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     this.api.get_limits_sets().then((sets) => {
       this.limitsSets = sets
     })

@@ -17,7 +17,6 @@
 
 <template>
   <div>
-    <top-bar :menus="menus" :title="title" />
     <v-card>
       <v-container>
         <v-row>
@@ -339,9 +338,9 @@ import {
   OpenConfigDialog,
   SaveConfigDialog,
   TargetPacketItemChooser,
-  TopBar,
 } from '@openc3/vue-common/components'
 import { TimeFilters } from '@openc3/vue-common/util'
+import { useToolHeader } from '@openc3/vue-common/composables'
 
 export default {
   components: {
@@ -349,7 +348,6 @@ export default {
     OpenConfigDialog,
     SaveConfigDialog,
     TargetPacketItemChooser,
-    TopBar,
   },
   mixins: [Config, TimeFilters],
   data() {
@@ -599,6 +597,7 @@ export default {
     },
   },
   async created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     this.api = new OpenC3Api()
     await this.api
       .get_setting('time_zone')

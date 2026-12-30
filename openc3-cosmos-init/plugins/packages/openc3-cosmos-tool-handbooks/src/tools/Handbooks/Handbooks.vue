@@ -17,7 +17,6 @@
 
 <template>
   <div>
-    <top-bar :menus="menus" :title="title" />
     <v-card>
       <v-container class="d-print-none">
         <v-row dense>
@@ -79,12 +78,11 @@
 
 <script>
 import { OpenC3Api } from '@openc3/js-common/services'
-import { TopBar } from '@openc3/vue-common/components'
 import Target from './Target'
+import { useToolHeader } from '@openc3/vue-common/composables'
 
 export default {
   components: {
-    TopBar,
     Target,
   },
   data() {
@@ -142,6 +140,7 @@ export default {
     },
   },
   created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     this.api = new OpenC3Api()
     this.api
       .get_target_names({ params: { scope: window.openc3Scope } })

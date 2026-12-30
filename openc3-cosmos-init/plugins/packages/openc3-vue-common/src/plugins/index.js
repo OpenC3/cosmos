@@ -15,6 +15,15 @@ import cosmosThemeDark from './cosmosThemeDark'
 import Dialog from './dialog'
 import Notify from './notify'
 import store, { useStore } from './store'
+import { createToolLifecycles } from './toolLifecycles'
 import vuetify from './vuetify'
 
-export { cosmosThemeDark, Dialog, Notify, store, useStore, vuetify }
+export {
+  cosmosThemeDark,
+  createToolLifecycles,
+  Dialog,
+  Notify,
+  store,
+  useStore,
+  vuetify,
+}

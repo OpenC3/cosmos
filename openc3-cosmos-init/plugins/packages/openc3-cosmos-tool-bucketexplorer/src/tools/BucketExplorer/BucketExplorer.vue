@@ -13,7 +13,6 @@
 
 <template>
   <div>
-    <top-bar :title="title" :menus="menus" />
     <v-card width="100%">
       <div style="padding-left: 5px; padding-top: 5px">
         <span class="ma-2 font-size">Buckets:</span>
@@ -337,7 +336,8 @@
 <script>
 import { Api } from '@openc3/js-common/services'
 import { formatBytesToString } from '@openc3/js-common/utils'
-import { OutputDialog, TopBar } from '@openc3/vue-common/components'
+import { OutputDialog } from '@openc3/vue-common/components'
+import { useToolHeader } from '@openc3/vue-common/composables'
 import axios from 'axios'
 import DeleteProgressDialog from './DeleteProgressDialog.vue'
 import {
@@ -349,7 +349,6 @@ import {
 
 export default {
   components: {
-    TopBar,
     OutputDialog,
     DeleteProgressDialog,
   },
@@ -467,6 +466,7 @@ export default {
     },
   },
   created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     Api.get('/openc3-api/storage/buckets').then((response) => {
       this.buckets = response.data
     })

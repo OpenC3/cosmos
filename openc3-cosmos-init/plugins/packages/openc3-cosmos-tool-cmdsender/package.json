@@ -14,8 +14,7 @@
     "@fontsource/ibm-plex-mono": "5.3.2",
     "@fontsource/ibm-plex-sans": "5.3.1",
     "@openc3/js-common": "workspace:*",
-    "@openc3/vue-common": "workspace:*",
-    "single-spa-vue": "3.0.1"
+    "@openc3/vue-common": "workspace:*"
   },
   "devDependencies": {
     "@rushstack/eslint-patch": "1.16.1",

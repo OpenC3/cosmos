@@ -17,7 +17,6 @@
 
 <template>
   <div>
-    <top-bar :menus="menus" :title="title" />
     <v-file-input
       ref="fileInput"
       v-model="fileInput"
@@ -252,13 +251,12 @@ import { Api, OpenC3Api } from '@openc3/js-common/services'
 import {
   FileOpenSaveDialog,
   SimpleTextDialog,
-  TopBar,
 } from '@openc3/vue-common/components'
+import { useToolHeader } from '@openc3/vue-common/composables'
 import TableRow from './TableRow'
 
 export default {
   components: {
-    TopBar,
     TableRow,
     FileOpenSaveDialog,
     SimpleTextDialog,
@@ -376,6 +374,7 @@ export default {
     },
   },
   created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     // Ensure Offline Access Is Setup For the Current User
     this.api = new OpenC3Api()
     this.api.ensure_offline_access()

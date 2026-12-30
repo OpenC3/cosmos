@@ -12,8 +12,7 @@
 -->
 
 <template>
-  <top-bar :title="title" :menus="menus" />
-  <div class="dashboards-root" :style="rootVars">
+  <div ref="root" class="dashboards-root" :style="rootVars">
     <!-- Same header viewing and editing; the Code button is shared -->
     <header
       :class="[
@@ -482,12 +481,9 @@ import {
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import { Api, Cable } from '@openc3/js-common/services'
-import {
-  PlaybackBanner,
-  PlaybackControls,
-  TopBar,
-} from '@openc3/vue-common/components'
+import { PlaybackBanner, PlaybackControls } from '@openc3/vue-common/components'
 import { formatShortcut, isMac } from '@openc3/vue-common/util'
+import { useToolHeader, useToolPane } from '@openc3/vue-common/composables'
 import '@fontsource/ibm-plex-sans/400.css'
 import '@fontsource/ibm-plex-sans/500.css'
 import '@fontsource/ibm-plex-sans/600.css'
@@ -537,6 +533,8 @@ const VersionHistoryDialog = defineAsyncComponent(() =>
 const display = useDisplay()
 const notify = inject('notify')
 const dialog = inject('dialog')
+const toolPane = useToolPane()
+const rootRef = useTemplateRef('root')
 const gridRef = useTemplateRef('grid')
 const healthStripRef = useTemplateRef('healthStrip')
 
@@ -581,12 +579,16 @@ const showBeta = ref(true)
 // health banner's height, as CSS variables for everything that sticks to
 // the top or covers the page: the health banner, the grid's attention bars
 // and full screen panels
-const chrome = useChromeInsets()
+const chrome = useChromeInsets(rootRef)
 const healthHeight = ref(0)
 const rootVars = computed(() => ({
   '--chrome-top': `${chrome.top}px`,
   '--chrome-bottom': `${chrome.bottom}px`,
-  '--sticky-top': `${chrome.top + healthHeight.value}px`,
+  '--chrome-left': chrome.left === null ? undefined : `${chrome.left}px`,
+  '--chrome-right': chrome.right === null ? undefined : `${chrome.right}px`,
+  '--health-top': `${chrome.stickyTop}px`,
+  '--sticky-top': `${chrome.stickyTop + healthHeight.value}px`,
+  '--sticky-bottom': `${chrome.stickyBottom}px`,
 }))
 let healthObserver = null
 watch(healthStripRef, (el) => {
@@ -790,6 +792,7 @@ const menus = computed(() => {
     help,
   ]
 })
+useToolHeader({ title, menus })
 
 provide('poller', poller)
 provide('itemInfo', itemInfo)
@@ -855,20 +858,27 @@ async function init() {
   loading.value = false
 }
 
-// The tool base mounts tools in #openc3-tool, which has overflow: auto
-// but never scrolls itself (the window does). That makes it the sticky
-// container, so nothing could stay pinned while the page scrolls: let it
-// overflow while Dashboards is open.
-const toolHost = document.getElementById('openc3-tool')
-const toolHostOverflow = toolHost?.style.overflow
+// The tool base mounts tools in an element with overflow: auto, which never
+// scrolls itself while there's only one tool (the window does). That makes it
+// the sticky container, so nothing could stay pinned while the page scrolls:
+// let it overflow while Dashboards is open. With more tools on the page it
+// does scroll, and ignores this.
+let toolHost = null
+let toolHostOverflow = ''
 onMounted(() => {
-  if (toolHost) toolHost.style.overflow = 'visible'
+  toolHost =
+    rootRef.value.closest('.tool-pane-body') ??
+    document.getElementById('openc3-tool')
+  if (toolHost) {
+    toolHostOverflow = toolHost.style.overflow
+    toolHost.style.overflow = 'visible'
+  }
   void init()
   window.addEventListener('beforeunload', beforeUnload)
   window.addEventListener('keydown', onKeydown)
 })
 onUnmounted(() => {
-  if (toolHost) toolHost.style.overflow = toolHostOverflow ?? ''
+  if (toolHost) toolHost.style.overflow = toolHostOverflow
   healthObserver?.disconnect()
   window.removeEventListener('beforeunload', beforeUnload)
   window.removeEventListener('keydown', onKeydown)
@@ -904,6 +914,7 @@ function beforeUnload(event) {
 // Ctrl/Cmd+Shift+Z or Ctrl+Y redoes, outside text fields. The single key
 // panel shortcuts (V, E) are in DashboardGrid.
 function onKeydown(event) {
+  if (!toolPane.isActive()) return
   if (!(event.ctrlKey || event.metaKey)) return
   if (event.key.toLowerCase() === 'o' && !event.shiftKey && !event.altKey) {
     event.preventDefault()
@@ -1081,10 +1092,10 @@ function deletePanel(panel) {
 .health-banner {
   /* --status comes from st-<level> (dashboards.scss) */
   --health: var(--status, rgb(var(--v-theme-on-surface)));
-  /* Pinned under the app bar while the dashboard scrolls (--chrome-top,
+  /* Pinned under the app bar while the dashboard scrolls (--health-top,
      see rootVars), over the panels: opaque, with the tint on top */
   position: sticky;
-  top: var(--chrome-top, 0px);
+  top: var(--health-top, 0px);
   z-index: 4;
   display: grid;
   /* Equal side columns keep the text centered on the whole banner */

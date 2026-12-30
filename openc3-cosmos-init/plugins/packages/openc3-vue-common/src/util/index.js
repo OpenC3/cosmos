@@ -55,3 +55,4 @@ export {
   LIMITS_COLORS,
   limitsDescription,
 } from './limitsDisplay'
+export { toolScroller } from './toolArea'

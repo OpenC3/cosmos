@@ -22,14 +22,15 @@
         data-test="nav-drawer-toggle"
         @click="$emit('toggle-drawer')"
       ></rux-icon>
-      <!-- Tools teleport their title and menus here (TopBar.vue). Takes the
-           room left by the icons, so a long title truncates instead of
-           pushing them off screen -->
+      <!-- The tool's title and menus. Takes the room left by the icons, so a
+           long title truncates instead of pushing them off screen -->
       <span
         id="openc3-menu"
         class="flex-grow-1 overflow-hidden"
         style="min-width: 0"
-      />
+      >
+        <app-bar-tool-header />
+      </span>
       <context-tag />
       <notifications compact data-test="notifications" />
       <user-menu compact />
@@ -41,6 +42,7 @@
 import ContextTag from './ContextTag.vue'
 import Notifications from './Notifications.vue'
 import UserMenu from './UserMenu.vue'
+import AppBarToolHeader from './workspace/AppBarToolHeader.vue'
 
 // The app bar on mobile devices: the nav drawer button, the tool's title
 // and menus, and icon-only notifications and user menu. No clock; the scope

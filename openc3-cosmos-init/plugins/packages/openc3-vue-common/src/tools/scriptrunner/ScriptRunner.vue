@@ -23,7 +23,6 @@
       height: containerHeight,
     }"
   >
-    <top-bar :menus="menus" :title="title" />
     <v-snackbar
       v-model="showAlert"
       absolute
@@ -916,6 +915,8 @@ import 'splitpanes/dist/splitpanes.css'
 
 import { Api, Cable, OpenC3Api } from '@openc3/js-common/services'
 import { useContainerHeight } from '@/composables/useContainerHeight'
+import { useToolHeader } from '@/composables/useToolHeader'
+import { useToolPane } from '@/composables/useToolPane'
 import {
   AceEditorModes,
   AceEditorUtils,
@@ -924,7 +925,6 @@ import {
   FileOpenSaveDialog,
   Openc3Screen,
   SimpleTextDialog,
-  TopBar,
 } from '@/components'
 import { ClassificationBanners } from '@/tools/base'
 import { fileIcon } from '@/util'
@@ -1117,7 +1117,6 @@ export default {
     EnvironmentDialog,
     Splitpanes,
     Pane,
-    TopBar,
     AskDialog,
     BucketDialog,
     FileDialog,
@@ -1167,11 +1166,17 @@ export default {
   setup() {
     const containerHeight = useContainerHeight()
 
-    return { containerHeight, ...useScriptLifecycle(), ...useScriptLock() }
+    return {
+      containerHeight,
+      toolPane: useToolPane(),
+      ...useScriptLifecycle(),
+      ...useScriptLock(),
+    }
   },
   data() {
     return {
       title: 'Script Runner',
+      documentTitle: null,
       suiteRunner: false, // Whether to display the SuiteRunner GUI
       disableSuiteButtons: false,
       suiteMap: {
@@ -1998,6 +2003,13 @@ export default {
     },
   },
   created: async function () {
+    if (!this.inline) {
+      useToolHeader({
+        title: () => this.title,
+        menus: () => this.menus,
+        documentTitle: () => this.documentTitle,
+      })
+    }
     // Websocket event queue drained by the processReceived interval.
     // Deliberately NOT in data(): nothing renders from it, and reactive
     // proxying would tax the hottest data path (per line event)
@@ -2726,6 +2738,7 @@ export default {
       }
     },
     async keydown(event) {
+      if (!this.toolPane.isActive()) return
       if (
         !this.inline &&
         (event.metaKey || event.ctrlKey) &&
@@ -3906,7 +3919,7 @@ export default {
           })
           // catch the error in case we route to where we already are
           .catch((err) => {})
-        document.title = 'Script Runner'
+        this.documentTitle = null
       }
       this.doResize()
     },
@@ -4064,7 +4077,7 @@ export default {
         // of the path for context. Target name will be first which
         // is probably the most useful part of the path.
         let parts = this.filename.split('/')
-        document.title = `${parts.pop()} (${parts.join('/')})`
+        this.documentTitle = `${parts.pop()} (${parts.join('/')})`
       }
 
       if (this.filename.split('.').pop() === 'py') {

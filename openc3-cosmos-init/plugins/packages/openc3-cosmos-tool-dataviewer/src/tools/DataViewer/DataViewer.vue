@@ -16,7 +16,6 @@
 -->
 
 <template>
-  <top-bar :menus="menus" :title="title" />
   <v-card>
     <v-expansion-panels v-model="panel" style="margin-bottom: 5px">
       <v-expansion-panel>
@@ -281,9 +280,9 @@ import {
   OpenC3TimePicker,
   OpenConfigDialog,
   SaveConfigDialog,
-  TopBar,
 } from '@openc3/vue-common/components'
 import { TimeFilters } from '@openc3/vue-common/util'
+import { useToolHeader } from '@openc3/vue-common/composables'
 
 import AddComponentDialog from '@/tools/DataViewer/AddComponentDialog'
 // DynamicComponent is how we load custom user components
@@ -305,7 +304,6 @@ export default {
     EventMessageComponent,
     ItemTableComponent,
     ValueComponent,
-    TopBar,
   },
   mixins: [Config, TimeFilters],
   data() {
@@ -456,6 +454,7 @@ export default {
     },
   },
   async created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     this.api = new OpenC3Api()
     try {
       const response = await this.api.get_setting('time_zone')

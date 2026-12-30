@@ -18,12 +18,20 @@ import ClockFooter from './ClockFooter.vue'
 import Login from './Login.vue'
 import Notifications from './Notifications.vue'
 import ScopeSelector from './ScopeSelector.vue'
+import { isChromeless, isToolFrame } from './shellMode'
 import ThemeSwitcher from './ThemeSwitcher.vue'
 import TimeCheck from './TimeCheck.vue'
 import UserMenu from './UserMenu.vue'
 import ContextTag from './ContextTag.vue'
+import {
+  AppBarToolHeader,
+  startWorkspace,
+  ToolWorkspace,
+  workspace,
+} from './workspace'
 
 export {
+  AppBarToolHeader,
   AppFooter,
   AppNav,
   ClassificationBanners,
@@ -35,4 +43,9 @@ export {
   TimeCheck,
   UserMenu,
   ContextTag,
+  isChromeless,
+  isToolFrame,
+  startWorkspace,
+  ToolWorkspace,
+  workspace,
 }

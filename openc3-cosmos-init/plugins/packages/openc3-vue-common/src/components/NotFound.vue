@@ -31,7 +31,12 @@ import { getMountedApps } from 'single-spa'
 
 const POLL_INTERVAL_MS = 50
 const NOT_FOUND_TIMEOUT_MS = 2000
-const SINGLE_SPA_APP_CHANGE_EVENT = 'single-spa:app-change'
+const TOOL_CHANGE_EVENTS = ['single-spa:app-change', 'openc3-tools-changed']
+
+// Tools are single-spa apps in base tools from before tool panes
+const isToolShown = () =>
+  getMountedApps().length > 0 ||
+  document.querySelector('[data-tool-pane]') !== null
 
 // This component is actually always loaded for every route other than /login
 // because of the catch-all path in tool-base's router, so we need logic to
@@ -51,7 +56,9 @@ export default {
     },
   },
   created() {
-    window.addEventListener(SINGLE_SPA_APP_CHANGE_EVENT, this.handleAppChange)
+    for (const event of TOOL_CHANGE_EVENTS) {
+      window.addEventListener(event, this.handleToolChange)
+    }
   },
   mounted() {
     this.pollForMountedApps()
@@ -66,25 +73,25 @@ export default {
     }, NOT_FOUND_TIMEOUT_MS)
   },
   unmounted() {
-    window.removeEventListener(
-      SINGLE_SPA_APP_CHANGE_EVENT,
-      this.handleAppChange,
-    )
+    for (const event of TOOL_CHANGE_EVENTS) {
+      window.removeEventListener(event, this.handleToolChange)
+    }
     if (this.pollInterval) {
       clearInterval(this.pollInterval)
     }
   },
   methods: {
-    handleAppChange: function (event) {
-      this.show = !event.detail.appsByNewStatus.MOUNTED
+    handleToolChange: async function () {
+      await this.$nextTick()
+      this.show = !isToolShown()
       this.hideSpinner = true
     },
     pollForMountedApps: function () {
-      // Check to see if there are single-spa apps that matched the route.
-      // The app-change event doesn't cover this case...
+      // Check to see if there are tools that matched the route.
+      // The change events don't cover this case...
       this.pollInterval = setInterval(() => {
-        this.appsMounted = getMountedApps().length > 0
-        if (getMountedApps().length > 0) {
+        this.appsMounted = isToolShown()
+        if (this.appsMounted) {
           this.hideSpinner = true
           clearInterval(this.pollInterval)
         }
