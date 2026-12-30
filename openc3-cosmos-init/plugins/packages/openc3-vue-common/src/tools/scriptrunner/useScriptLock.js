@@ -51,6 +51,9 @@ export function useScriptLock() {
   // Saved contents (and their breakpoints) that differ from what this tab had
   // open when it took the lock, until takeSavedContents returns them
   let savedContents = null
+  // Unlock requests in flight. Leaving the page cancels them, which would
+  // leave the script locked, so releaseLock sends them again with keepalive.
+  const unlocking = new Set()
 
   function postUnlock(filename, keepalive = false) {
     const url = `/script-api/scripts/${filename}/unlock`
@@ -69,7 +72,11 @@ export function useScriptLock() {
         body: JSON.stringify({ lock_id: lockId }),
       }).catch(() => {})
     } else {
-      Api.post(url, { data: { lock_id: lockId } }).catch(console.error)
+      const request = { filename }
+      unlocking.add(request)
+      Api.post(url, { data: { lock_id: lockId } })
+        .catch(console.error)
+        .finally(() => unlocking.delete(request))
     }
   }
 
@@ -82,9 +89,11 @@ export function useScriptLock() {
     savedContents = null
     const filename = heldLock.value
     heldLock.value = null
-    if (filename) {
-      postUnlock(filename, keepalive)
+    const filenames = new Set(filename ? [filename] : [])
+    if (keepalive) {
+      unlocking.forEach((request) => filenames.add(request.filename))
     }
+    filenames.forEach((name) => postUnlock(name, keepalive))
   }
 
   // Releases the lock if it was taken to run the script
