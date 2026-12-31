@@ -30,28 +30,27 @@ test.use({
 // the tool is ready. Allow for the slower startup with all tabs on a CI runner.
 const TOOL_READY_TIMEOUT = 30000
 
-// Collects the log messages CmdTlmServer receives over the cable. The log
-// table only keeps the newest 200 rows, so a message can scroll out of the
-// table before the test checks it.
+// Collects the log messages sent to CmdTlmServer over the cable, without passing
+// them on to the page. Rendering the thousands that follow the flood pins the
+// page, which then receives messages more than 30s late or not at all.
 // The subscription starts with up to 200 history messages, sent in several
 // batches, which can include a previous attempt's messages. Skip anything
 // logged before `since` (the attempt start, in ms since the epoch).
 async function openCmdTlmServer(page: Page, since: number) {
   const server = await page.context().newPage()
   const messages: string[] = []
-  server.on('websocket', (ws) => {
-    ws.on('framereceived', ({ payload }) => {
-      if (typeof payload !== 'string') return
-      let frame
-      try {
-        frame = JSON.parse(payload)
-      } catch {
+  let subscribed = false
+  await server.routeWebSocket(/\/cable/, (ws) => {
+    ws.connectToServer().onMessage((payload) => {
+      const entries = logEntries(payload)
+      if (!entries) {
+        ws.send(payload)
         return
       }
-      if (!Array.isArray(frame?.message)) return
-      for (const entry of frame.message) {
+      subscribed = true
+      for (const entry of entries) {
         if (
-          typeof entry?.message === 'string' &&
+          typeof entry.message === 'string' &&
           Date.parse(entry['@timestamp']) >= since
         ) {
           messages.push(entry.message)
@@ -60,11 +59,21 @@ async function openCmdTlmServer(page: Page, since: number) {
     })
   })
   await server.goto('/tools/cmdtlmserver')
-  await expect(server.locator('[data-test=log-messages]')).toContainText(
-    'INFO',
-    { timeout: TOOL_READY_TIMEOUT },
-  )
+  await expect
+    .poll(() => subscribed, { timeout: TOOL_READY_TIMEOUT })
+    .toBe(true)
   return messages
+}
+
+// The log messages in a cable frame, or null if it's any other frame
+function logEntries(payload: string | Buffer) {
+  if (typeof payload !== 'string') return null
+  try {
+    const { message } = JSON.parse(payload)
+    return Array.isArray(message) && message[0]?.['@timestamp'] ? message : null
+  } catch {
+    return null
+  }
 }
 
 async function runProcedure(page: Page, filename: string) {
@@ -163,10 +172,13 @@ for (const { language, filename, target, group } of [
     // The procedure re-enables the group when it finishes. Limits Monitor loads
     // the newest 1000 limits events, so the flood is no longer in the way.
     await page.goto('/tools/limitsmonitor')
-    await expect(page.locator('[data-test=limits-events]')).toContainText(
-      `Enabling Limits Group: ${group}`,
-      { timeout: TOOL_READY_TIMEOUT },
-    )
+    const limitsEvents = page.locator('[data-test=limits-events]')
+    // Events show once any sign in redirect is over, which would clear the search
+    await expect(limitsEvents).toContainText('HEALTH_STATUS', {
+      timeout: TOOL_READY_TIMEOUT,
+    })
+    await searchLimitsEvents(page, `Enabling Limits Group: ${group}`)
+    await expect(limitsEvents).toContainText(`Enabling Limits Group: ${group}`)
   })
 }
 
