@@ -26,7 +26,7 @@ test('creates a secret', async ({ page, utils }) => {
   // button matches multiple. The per-row v-list-item isolates this secret.
   await page
     .locator('[data-test="secretList"]')
-    .locator('.v-list-item')
+    .getByRole('listitem')
     .filter({ hasText: 'HIDDEN' })
     .getByRole('button')
     .click()
@@ -34,7 +34,7 @@ test('creates a secret', async ({ page, utils }) => {
   await expect(page.locator('[data-test="secretList"]')).toContainText('HIDDEN')
   await page
     .locator('[data-test="secretList"]')
-    .locator('.v-list-item')
+    .getByRole('listitem')
     .filter({ hasText: 'HIDDEN' })
     .getByRole('button')
     .click()

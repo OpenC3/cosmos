@@ -19,6 +19,7 @@ import type { Page } from '@playwright/test'
 import type { Utilities } from '../utilities'
 import { test, expect } from './fixture'
 import { expectMessage } from './script-runner/helpers'
+import { toggleMenu } from '../utilities'
 
 test.use({
   toolPath: '/tools/limitsmonitor',
@@ -69,17 +70,17 @@ async function openCmdTlmServer(page: Page, since: number) {
 async function runProcedure(page: Page, filename: string) {
   const scriptRunner = await page.context().newPage()
   await scriptRunner.goto('/tools/scriptrunner')
-  await scriptRunner.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(scriptRunner.locator('[data-test=script-runner-file]'))
   await scriptRunner.locator('text=Open File').click()
   await expect(
-    scriptRunner.locator('.v-dialog').getByText('INST2', { exact: true }),
+    scriptRunner.locator('[role=dialog]').getByText('INST2', { exact: true }),
   ).toBeVisible()
   await scriptRunner
     .locator('[data-test=file-open-save-search] input')
     .fill(filename)
-  await scriptRunner.locator(`.v-dialog >> text=${filename}`).click()
+  await scriptRunner.locator(`[role=dialog] >> text=${filename}`).click()
   await scriptRunner.locator('[data-test=file-open-save-submit-btn]').click()
-  await expect(scriptRunner.locator('.v-dialog')).not.toBeVisible()
+  await expect(scriptRunner.locator('[role=dialog]')).not.toBeVisible()
   // Check for potential "<User> is editing this script" from a retry
   // Both the read-only banner and the lock button's tooltip say this
   const someone = scriptRunner.getByText('is editing this script').first()
@@ -169,7 +170,7 @@ for (const { language, filename, target, group } of [
 }
 
 async function changeLimitsSet(page: Page, limitsSet: string) {
-  await page.locator('[data-test="limits-monitor-file"]').click()
+  await toggleMenu(page.locator('[data-test="limits-monitor-file"]'))
   await page
     .locator('[data-test="limits-monitor-file-change-limits-set"]')
     .click()
@@ -203,9 +204,7 @@ async function changeLimitsSet(page: Page, limitsSet: string) {
 // The limits events table is virtual so only the visible rows are rendered.
 // Search to show the events for an item.
 async function searchLimitsEvents(page: Page, text: string) {
-  await page
-    .locator('.v-card:has([data-test=limits-events]) .search input')
-    .fill(text)
+  await page.locator('[data-test=search-limits-events] input').fill(text)
 }
 
 const LIMITS_COLOR = /openc3-(green|yellow|red|blue)/
@@ -216,9 +215,12 @@ const TVAC_ITEMS = ['TVAC_ONLY', 'TVAC_HIGH_ONLY']
 async function openPacketViewer(page: Page, utils: Utilities, target: string) {
   const viewer = await page.context().newPage()
   await viewer.goto(`/tools/packetviewer/${target}/HEALTH_STATUS/`)
-  await expect(viewer.locator('.v-app-bar')).toContainText('Packet Viewer', {
-    timeout: TOOL_READY_TIMEOUT,
-  })
+  await expect(viewer.locator('#openc3-app-toolbar')).toContainText(
+    'Packet Viewer',
+    {
+      timeout: TOOL_READY_TIMEOUT,
+    },
+  )
   await utils.dropdownSelectedValue(
     viewer,
     '[data-test=select-target]',
@@ -245,7 +247,7 @@ async function openLimitsScreen(page: Page) {
   const viewer = await page.context().newPage()
   await viewer.goto('/tools/tlmviewer/INST/LIMITS')
   await expect(
-    viewer.locator('.v-toolbar:has-text("INST LIMITS")'),
+    viewer.locator('[data-test=screen-toolbar]:has-text("INST LIMITS")'),
   ).toBeVisible({ timeout: TOOL_READY_TIMEOUT })
   return viewer
 }

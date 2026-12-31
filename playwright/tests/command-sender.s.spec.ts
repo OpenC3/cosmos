@@ -13,6 +13,7 @@
 */
 
 import { test, expect } from './fixture'
+import { toggleMenu } from '../utilities'
 
 test.use({
   toolPath: '/tools/cmdsender',
@@ -42,9 +43,9 @@ function setparamsBuffer(page) {
 }
 
 async function toggleMode(page, mode) {
-  await page.locator('[data-test=command-sender-mode]').click()
+  await toggleMenu(page.locator('[data-test=command-sender-mode]'))
   await page.getByText(mode).click()
-  await page.locator('[data-test=command-sender-mode]').click()
+  await toggleMenu(page.locator('[data-test=command-sender-mode]'))
 }
 
 // In order to test parameter conversions we have to look at the raw buffer.

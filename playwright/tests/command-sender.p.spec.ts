@@ -13,6 +13,8 @@
 */
 
 import { test, expect } from './fixture'
+import { toggleMenu } from '../utilities'
+import { SELECTED_TEXT } from '../locators'
 
 test.use({
   toolPath: '/tools/cmdsender',
@@ -54,13 +56,13 @@ async function checkValue(page, param, value) {
 
 // Helper function to toggle a Command Sender mode menu option
 async function toggleMode(page, mode) {
-  await page.locator('[data-test=command-sender-mode]').click()
+  await toggleMenu(page.locator('[data-test=command-sender-mode]'))
   // The menu's items, as the status can name a mode too
   await page
     .locator('[data-test^=command-sender-mode-]')
     .getByText(mode)
     .click()
-  await page.locator('[data-test=command-sender-mode]').click()
+  await toggleMenu(page.locator('[data-test=command-sender-mode]'))
 }
 
 // Helper function to send the command and confirm the hazardous dialog,
@@ -164,7 +166,9 @@ test('selects a target and packet', async ({ page, utils }) => {
 
 test('displays INST COLLECT using the route', async ({ page, utils }) => {
   await page.goto('/tools/cmdsender/INST/COLLECT/')
-  await expect(page.locator('.v-app-bar')).toContainText('Command Sender')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Command Sender',
+  )
   await utils.dropdownSelectedValue(page, '[data-test="select-target"]', 'INST')
   await utils.dropdownSelectedValue(
     page,
@@ -224,7 +228,7 @@ test('disables command validation', async ({ page, utils }) => {
 test('searches state parameter drop downs', async ({ page, utils }) => {
   await utils.selectTargetPacketItem('INST', 'COLLECT')
   const row = page.locator('tr:has(td:text-is("TYPE"))')
-  const input = row.locator('[data-test=cmd-param-select] input')
+  const input = row.locator('[data-test=cmd-param-select] [role=combobox]')
   // Typing filters the states and Enter picks the first match
   await input.click()
   await input.fill('spec')
@@ -237,9 +241,7 @@ test('searches state parameter drop downs', async ({ page, utils }) => {
   await input.fill('')
   await input.press('Tab')
   await checkValue(page, 'TYPE', '1')
-  await expect(row.locator('.v-autocomplete__selection-text')).toHaveText(
-    'SPECIAL',
-  )
+  await expect(row.locator(SELECTED_TEXT)).toHaveText('SPECIAL')
 })
 
 test('displays parameter units, ranges and description', async ({
@@ -316,9 +318,9 @@ test('warns for required parameters', async ({ page, utils }) => {
   )
   await page.locator('[data-test="select-send"]').click()
   // Break apart the checks so we have output flexibility in the future
-  await expect(page.locator('.v-dialog')).toContainText('Error sending')
-  await expect(page.locator('.v-dialog')).toContainText('INST COLLECT TYPE')
-  await expect(page.locator('.v-dialog')).toContainText('not given')
+  await expect(page.locator('[role=dialog]')).toContainText('Error sending')
+  await expect(page.locator('[role=dialog]')).toContainText('INST COLLECT TYPE')
+  await expect(page.locator('[role=dialog]')).toContainText('not given')
   await page.locator('button:has-text("Ok")').click()
 })
 
@@ -338,10 +340,10 @@ test('reports required string parameters as not given', async ({
   await expect(username).toHaveAttribute('placeholder', 'Required')
 
   await page.locator('[data-test="select-send"]').click()
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
     "Required command parameter 'INST SET_PASSWORD USERNAME' not given",
   )
-  await expect(page.locator('.v-dialog')).not.toContainText('does not fit')
+  await expect(page.locator('[role=dialog]')).not.toContainText('does not fit')
   await page.locator('button:has-text("Ok")').click()
 
   await setValue(page, 'USERNAME', 'operator')
@@ -361,9 +363,7 @@ test('warns for hazardous parameters', async ({ page, utils }) => {
   await selectValue(page, 'TYPE', 'SPECIAL')
   // Hazardous states are highlighted in yellow
   await expect(
-    page
-      .locator('tr:has(td:text-is("TYPE"))')
-      .locator('.v-autocomplete__selection-text'),
+    page.locator('tr:has(td:text-is("TYPE"))').locator(SELECTED_TEXT),
   ).toHaveCSS('color', 'rgb(255, 220, 0)')
   // The hazardous indicator is shown even without a hazardous description,
   // and the command panel is outlined without moving the table
@@ -414,7 +414,9 @@ test('handles NaN and Infinite values', async ({ page, utils }) => {
   await setValue(page, 'FLOAT64', 'nan')
   await page.locator('[data-test="select-send"]').click()
   // Dialog should pop up with error
-  await expect(page.locator('.v-dialog')).toContainText('not in valid range')
+  await expect(page.locator('[role=dialog]')).toContainText(
+    'not in valid range',
+  )
   await page.locator('button:has-text("Ok")').click()
   // Disable range checks
   await toggleMode(page, 'Ignore Range Checks')
@@ -495,7 +497,7 @@ test('handles array values', async ({ page, utils }) => {
   )
   await setValue(page, 'ARRAY', '10')
   await page.locator('[data-test="select-send"]').click()
-  await expect(page.locator('.v-dialog')).toContainText('must be an Array')
+  await expect(page.locator('[role=dialog]')).toContainText('must be an Array')
   await page.locator('button:has-text("Ok")').click()
   await setValue(page, 'ARRAY', '[1,2,3,4]')
   await page.locator('[data-test="select-send"]').click()
@@ -534,10 +536,10 @@ test('gets details with right click', async ({ page, utils }) => {
   )
   await page.locator('text=Collect type').click({ button: 'right' })
   await page.locator('text=Details').click()
-  await expect(page.locator('.v-dialog')).toContainText('INST COLLECT TYPE')
+  await expect(page.locator('[role=dialog]')).toContainText('INST COLLECT TYPE')
   await utils.sleep(500) // Or we might miss the escape press
-  await page.locator('.v-dialog').press('Escape')
-  await expect(page.locator('.v-dialog')).not.toBeVisible()
+  await page.locator('[role=dialog]').press('Escape')
+  await expect(page.locator('[role=dialog]')).not.toBeVisible()
 })
 
 test('loads commands from history without sending', async ({ page, utils }) => {
@@ -592,7 +594,9 @@ test('loads commands from history without sending', async ({ page, utils }) => {
 
   // Reload page and verify history still exists
   await page.reload()
-  await expect(page.locator('.v-app-bar')).toContainText('Command Sender')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Command Sender',
+  )
   await expect(historyEntries(page)).toHaveCount(4)
   // Clear history and verify cleared
   await page.locator('[data-test="clear-history"]').click()
@@ -678,7 +682,7 @@ test('pastes a command into the form', async ({ page, utils }) => {
 
   // File > Paste Command selects the line, so a paste replaces it. The Mode
   // menu decides how it's sent, so a different method is noted.
-  await page.locator('[data-test=command-sender-file]').click()
+  await toggleMenu(page.locator('[data-test=command-sender-file]'))
   await page.getByText('Paste Command').click()
   await expect(commandLine(page)).toBeFocused()
   await pasteOnPage(
@@ -707,7 +711,7 @@ test('pastes values that are not states', async ({ page, utils }) => {
   await expect(commandLine(page)).toHaveValue('cmd("INST ABORT")')
   const pasted = `cmd("INST ASCIICMD with STRING 'BLAH', BINARY 0xDEADBEEF, ASCII '0xDEADBEEF'")`
   const row = page.locator('tr:has(td:text-is("STRING"))')
-  const selection = row.locator('.v-autocomplete__selection-text')
+  const selection = row.locator(SELECTED_TEXT)
 
   // With range checks, BLAH isn't one of STRING's states, so it's listed in
   // a warning and STRING keeps its default rather than showing a state it
@@ -997,13 +1001,13 @@ test('edits the script line', async ({ page, utils }) => {
 })
 
 test('opens the help dialogs', async ({ page, utils }) => {
-  await page.locator('[data-test=command-sender-help]').click()
+  await toggleMenu(page.locator('[data-test=command-sender-help]'))
   await page.getByText('Keyboard Shortcuts').click()
   await expect(page.locator('[data-test=help-dialog-shortcuts]')).toContainText(
     'Load a command from the clipboard into the form',
   )
   await page.locator('[data-test=help-dialog-ok]').click()
-  await page.locator('[data-test=command-sender-help]').click()
+  await toggleMenu(page.locator('[data-test=command-sender-help]'))
   await page.getByText('Using Command Sender').click()
   await expect(page.locator('[data-test=help-dialog-guide]')).toContainText(
     'Hazardous commands',
@@ -1140,7 +1144,9 @@ test('loads the queue a history command was sent with', async ({
   try {
     // The queue list loads with the page
     await page.reload()
-    await expect(page.locator('.v-app-bar')).toContainText('Command Sender')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Command Sender',
+    )
     await page.locator('[data-test="clear-history"]').click()
 
     // Send one command to the queue and one directly
@@ -1192,7 +1198,7 @@ test('asks for obfuscated values loaded from the history', async ({
   await loadFromHistory(page, 'SET_PASSWORD', 'INST SET_PASSWORD')
   await checkValue(page, 'PASSWORD_STR', '')
   await page.locator('[data-test="select-send"]').click()
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
     'Enter PASSWORD_STR, PASSWORD_UINT',
   )
   await page.locator('[data-test=error-dialog-ok]').click()
@@ -1206,7 +1212,9 @@ test('asks for obfuscated values loaded from the history', async ({
   await checkValue(page, 'USERNAME', 'admin')
   await checkValue(page, 'PASSWORD_STR', '')
   await page.locator('[data-test="select-send"]').click()
-  await expect(page.locator('.v-dialog')).toContainText('Enter PASSWORD_STR')
+  await expect(page.locator('[role=dialog]')).toContainText(
+    'Enter PASSWORD_STR',
+  )
   await page.locator('[data-test=error-dialog-ok]').click()
   await toggleMode(page, 'Show Ignored')
   await expect(historyEntries(page)).toHaveCount(1)
@@ -1266,7 +1274,7 @@ test('copies and clears the history', async ({ page, utils }) => {
     'cmd("INST ABORT")',
   )
   // File > Clear History empties it
-  await page.locator('[data-test=command-sender-file]').click()
+  await toggleMenu(page.locator('[data-test=command-sender-file]'))
   await page.getByText('Clear History').click()
   await expect(historyEntries(page)).toHaveCount(0)
 })
@@ -1303,7 +1311,9 @@ test('migrates the old history', async ({ page, utils }) => {
     )
   })
   await page.reload()
-  await expect(page.locator('.v-app-bar')).toContainText('Command Sender')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Command Sender',
+  )
   await expect(historyEntries(page)).toHaveText([
     'cmd("INST ABORT")',
     'cmd("INST CLEAR")',
@@ -1329,7 +1339,7 @@ test('ignores normal range checks', async ({ page, utils }) => {
   await setValue(page, 'TEMP', '100')
   await page.locator('[data-test="select-send"]').click()
   // Dialog should pop up with error
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
     "Error sending INST COLLECT due to RuntimeError: Command parameter 'INST COLLECT TEMP' = 100 not in valid range of 0.0 to 25.0",
   )
   await page.locator('button:has-text("Ok")').click()
@@ -1360,7 +1370,7 @@ test('ignores normal range checks', async ({ page, utils }) => {
   await setValue(page, 'TEMP', '50')
   await page.locator('[data-test="select-send"]').click()
   // Dialog should pop up with error
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
     "Error sending INST COLLECT due to RuntimeError: Command parameter 'INST COLLECT TEMP' = 50 not in valid range of 0.0 to 25.0",
   )
   await page.locator('button:has-text("Ok")').click()
@@ -1373,7 +1383,7 @@ test('ignores hazardous range checks', async ({ page, utils }) => {
   await setValue(page, 'TEMP', '100')
   await sendHazardousCmd(page)
   // Dialog should pop up with error
-  await expect(page.locator('.v-dialog:has-text("Error")')).toContainText(
+  await expect(page.locator('[role=dialog]:has-text("Error")')).toContainText(
     'not in valid range',
   )
   await page.locator('button:has-text("Ok")').click()
@@ -1499,8 +1509,12 @@ for (const target of ['INST', 'INST2']) {
     // Open Packet Viewer to verify the telemetry
     await page.locator('[data-test="nav-drawer-toggle"]').click()
     await page.locator('text=Packet Viewer').click()
-    await expect(page.locator('.v-app-bar')).toContainText('Packet Viewer')
-    await expect(page.locator('.v-table')).toContainText('PACKET_TIMESECONDS *')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Packet Viewer',
+    )
+    await expect(page.locator('[data-test=packet-items]')).toContainText(
+      'PACKET_TIMESECONDS *',
+    )
 
     // Navigate to the VARIABLE_ARRAYS telemetry packet
     await utils.selectTargetPacketItem(target, 'VARIABLE_ARRAYS')
@@ -1564,7 +1578,7 @@ test('sends manually entered state values', async ({ page, utils }) => {
   await row.locator('[data-test=cmd-param-select]').click({ force: true })
   await page.getByRole('option', { name: 'MANUALLY_ENTERED' }).click()
   // Manual entry is hazardous so it's highlighted in yellow
-  await expect(row.locator('.v-autocomplete__selection-text')).toHaveCSS(
+  await expect(row.locator(SELECTED_TEXT)).toHaveCSS(
     'color',
     'rgb(255, 220, 0)',
   )

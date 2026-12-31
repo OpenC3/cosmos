@@ -11,6 +11,7 @@
 import type { Browser, Page } from '@playwright/test'
 import { STORAGE_STATE } from './../playwright.config'
 import { expect, test } from './fixture'
+import { toggleMenu } from '../utilities'
 
 // Run inside Script Runner so we can emit log messages from a script. The
 // Notifications toolbar (which shows the toast) is present in every tool.
@@ -24,7 +25,7 @@ test.use({
 
 // Emit a single log message from a running script.
 async function runLog(page: Page, ruby: string) {
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=New File').click()
   // Wait for the Ace editor to mount before filling so its async init doesn't
   // clobber the text.
@@ -47,9 +48,12 @@ async function setQuiet(
   await page.goto(`${baseURL}/tools/scriptrunner`, {
     waitUntil: 'domcontentloaded',
   })
-  await expect(page.locator('.v-app-bar')).toContainText('Script Runner', {
-    timeout: 20000,
-  })
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Script Runner',
+    {
+      timeout: 20000,
+    },
+  )
   await runLog(
     page,
     `cmd("INST QUIET with STATE ${state}")\ncmd("INST2 QUIET with STATE ${state}")`,
@@ -92,13 +96,8 @@ async function closeNotifications(page: Page) {
 async function setSetting(page: Page, dataTest: string, enable: boolean) {
   await page.locator('[data-test=notifications]').click()
   await page.locator('[data-test=notification-settings]').click()
-  const input = page.locator(`[data-test=${dataTest}] input`)
-  if ((await input.isChecked()) !== enable) {
-    // Click the toggle control itself, not the full-width switch row.
-    await page
-      .locator(`[data-test=${dataTest}] .v-selection-control__input`)
-      .click()
-  }
+  const input = page.locator(`[data-test=${dataTest}] input[type=checkbox]`)
+  await input.setChecked(enable)
   await expect(input).toBeChecked({ checked: enable })
   await page.locator('button:has-text("Close")').click()
   // Close the notifications menu so its overlay stops intercepting clicks.
@@ -111,13 +110,10 @@ async function setToastPosition(page: Page, position: 'top' | 'bottom') {
   await page.locator('[data-test=notifications]').click()
   await page.locator('[data-test=notification-settings]').click()
   const label = position === 'bottom' ? 'Bottom' : 'Top'
-  // Click the radio's selection control (the circle), not the label text, so
-  // the value actually toggles.
-  const radio = page.locator('[data-test=toast-position] .v-radio', {
-    hasText: label,
-  })
-  await radio.locator('.v-selection-control__input').click()
-  await expect(radio.locator('input')).toBeChecked()
+  await page
+    .locator('[data-test=toast-position]')
+    .getByRole('radio', { name: label })
+    .check()
   await page.locator('button:has-text("Close")').click()
   await closeNotifications(page)
 }
@@ -193,14 +189,17 @@ test('yellow limit changes never toast, only show in the menu', async ({
 // element never found). Absorbing it here keeps it out of the toast timeouts.
 async function reloadAndWaitForApp(page: Page) {
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(page.locator('.v-app-bar')).toContainText('Script Runner', {
-    timeout: 60000,
-  })
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Script Runner',
+    {
+      timeout: 60000,
+    },
+  )
 }
 
-// A menu row (v-list-item) for the alert carrying the given text.
+// A menu row for the alert carrying the given text.
 function menuRow(page: Page, text: string) {
-  return page.locator('[data-test=notification-list] .v-list-item', {
+  return page.locator('[data-test=notification-list] [role=listitem]', {
     hasText: text,
   })
 }
@@ -241,9 +240,12 @@ test('acking a toast marks the same alert read in the menu (event round trip)', 
 async function openSecondTab(page: Page) {
   const second = await page.context().newPage()
   await second.goto(page.url(), { waitUntil: 'domcontentloaded' })
-  await expect(second.locator('.v-app-bar')).toContainText('Script Runner', {
-    timeout: 60000,
-  })
+  await expect(second.locator('#openc3-app-toolbar')).toContainText(
+    'Script Runner',
+    {
+      timeout: 60000,
+    },
+  )
   return second
 }
 

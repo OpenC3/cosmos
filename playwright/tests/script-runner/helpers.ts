@@ -14,19 +14,20 @@
 import type { Page } from '@playwright/test'
 import type { Utilities } from '../../utilities'
 import { expect } from '../fixture'
+import { toggleMenu } from '../../utilities'
 
 // Open a target procedure in Script Runner from File > Open File
 export async function openFile(page: Page, utils: Utilities, filename: string) {
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Open File').click()
   await utils.sleep(500) // Allow background data to fetch
   await expect(
-    page.locator('.v-dialog').getByText('INST2', { exact: true }),
+    page.locator('[role=dialog]').getByText('INST2', { exact: true }),
   ).toBeVisible()
   await page.locator('[data-test=file-open-save-search] input').fill(filename)
-  await page.locator(`.v-dialog >> text=${filename}`).click()
+  await page.locator(`[role=dialog] >> text=${filename}`).click()
   await page.locator('[data-test=file-open-save-submit-btn]').click()
-  await expect(page.locator('.v-dialog')).not.toBeVisible()
+  await expect(page.locator('[role=dialog]')).not.toBeVisible()
 
   // Check for potential "<User> is editing this script"
   // This can happen if we had to do a retry on this test

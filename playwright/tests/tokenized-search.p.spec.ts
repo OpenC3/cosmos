@@ -12,6 +12,7 @@
 */
 
 import { test, expect } from './fixture'
+import { toggleMenu } from '../utilities'
 
 // TargetPacketItemChooser is shared by Packet Viewer, Command Sender, Data
 // Extractor, Data Viewer and others. Telemetry Grapher is used as the host
@@ -24,9 +25,9 @@ test.use({
 
 // Open a chooser dropdown and type a query into it
 async function searchDropdown(page, field: string, query: string) {
-  await expect(page.locator(`[data-test="${field}"] input`)).toBeEnabled()
+  await expect(page.locator(`[data-test="${field}"] [role=combobox]`)).toBeEnabled()
   await page.locator(`[data-test=${field}]`).click()
-  await page.locator(`[data-test="${field}"] input`).fill(query)
+  await page.locator(`[data-test="${field}"] [role=combobox]`).fill(query)
 }
 
 test('finds a packet with tokens typed in any order', async ({
@@ -46,9 +47,13 @@ test('finds a packet with tokens typed in any order', async ({
   ).toBeVisible()
 
   // Adding a second token narrows it down, in either order
-  await page.locator('[data-test="select-packet"] input').fill('heal stat')
+  await page
+    .locator('[data-test="select-packet"] [role=combobox]')
+    .fill('heal stat')
   await expect(page.getByRole('option')).toHaveText(['HEALTH_STATUS'])
-  await page.locator('[data-test="select-packet"] input').fill('stat heal')
+  await page
+    .locator('[data-test="select-packet"] [role=combobox]')
+    .fill('stat heal')
   await expect(page.getByRole('option')).toHaveText(['HEALTH_STATUS'])
 
   await page.getByRole('option', { name: 'HEALTH_STATUS', exact: true }).click()
@@ -65,11 +70,15 @@ test('finds a packet despite typos', async ({ page, utils }) => {
   await expect(page.getByRole('option')).toHaveText(['HEALTH_STATUS'])
 
   // A dropped character
-  await page.locator('[data-test="select-packet"] input').fill('heal sat')
+  await page
+    .locator('[data-test="select-packet"] [role=combobox]')
+    .fill('heal sat')
   await expect(page.getByRole('option')).toHaveText(['HEALTH_STATUS'])
 
   // Both tokens mistyped at once
-  await page.locator('[data-test="select-packet"] input').fill('healht statsu')
+  await page
+    .locator('[data-test="select-packet"] [role=combobox]')
+    .fill('healht statsu')
   await expect(page.getByRole('option')).toHaveText(['HEALTH_STATUS'])
 })
 
@@ -81,7 +90,9 @@ test('shows everything for a query of only spaces', async ({ page, utils }) => {
   // rather than emptying it
   await searchDropdown(page, 'select-packet', 'heal')
   await expect(page.getByRole('option')).toHaveText(['HEALTH_STATUS'])
-  await page.locator('[data-test="select-packet"] input').fill('  ')
+  await page
+    .locator('[data-test="select-packet"] [role=combobox]')
+    .fill('  ')
   await expect(
     page.getByRole('option', { name: 'HEALTH_STATUS', exact: true }),
   ).toBeVisible()
@@ -114,7 +125,9 @@ test('ranks exact matches above typo matches', async ({ page, utils }) => {
   ).toBeVisible()
   await expect(page.getByRole('option').first()).toHaveText('GROUND2STATUS')
 
-  await page.locator('[data-test="select-item"] input').press('Enter')
+  await page
+    .locator('[data-test="select-item"] [role=combobox]')
+    .press('Enter')
   await expect(page.locator('[data-test=select-item]')).toContainText(
     'GROUND2STATUS',
   )
@@ -131,8 +144,8 @@ test.describe('with wildcards enabled', () => {
   })
 
   async function enableWildcards(page, utils) {
-    await expect(page.locator('.v-app-bar')).toContainText('Data Extractor')
-    await page.locator('[data-test=data-extractor-mode]').click()
+    await expect(page.locator('#openc3-app-toolbar')).toContainText('Data Extractor')
+    await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
     await page.getByText('Allow Wildcards').click()
     await page.keyboard.press('Escape')
     await utils.selectTargetPacketItem('INST')
@@ -146,11 +159,11 @@ test.describe('with wildcards enabled', () => {
     // whenever the model changes, and a fill() is discarded. Typing is also
     // what catches a guard that reacts to the space between tokens.
     await page
-      .locator('[data-test="select-packet"] input')
+      .locator('[data-test="select-packet"] [role=combobox]')
       .pressSequentially('heal stat')
-    await expect(page.locator('[data-test="select-packet"] input')).toHaveValue(
-      'heal stat',
-    )
+    await expect(
+      page.locator('[data-test="select-packet"] [role=combobox]'),
+    ).toHaveValue('heal stat')
     await expect(page.getByRole('option')).toHaveText(['HEALTH_STATUS'])
   })
 
@@ -160,40 +173,46 @@ test.describe('with wildcards enabled', () => {
   }) => {
     // Pick the packet while the dropdowns are still autocompletes, so the
     // item list is populated before glob mode turns them into comboboxes
-    await expect(page.locator('.v-app-bar')).toContainText('Data Extractor')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText('Data Extractor')
     await utils.selectTargetPacketItem('INST', 'HEALTH_STATUS')
-    await page.locator('[data-test=data-extractor-mode]').click()
+    await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
     await page.getByText('Allow Wildcards').click()
     await page.keyboard.press('Escape')
 
-    await expect(page.locator('[data-test="select-item"] input')).toBeEnabled()
+    await expect(
+      page.locator('[data-test="select-item"] [role=combobox]'),
+    ).toBeEnabled()
     await page.locator('[data-test=select-item]').click()
     await page
-      .locator('[data-test="select-item"] input')
+      .locator('[data-test="select-item"] [role=combobox]')
       .pressSequentially('temp mega')
-    await expect(page.locator('[data-test="select-item"] input')).toHaveValue(
-      'temp mega',
-    )
+    await expect(
+      page.locator('[data-test="select-item"] [role=combobox]'),
+    ).toHaveValue('temp mega')
 
     // Blurring without picking an option must not leave the query behind as
     // though it were an item name
-    await page.locator('[data-test=select-target] input').click()
+    await page
+      .locator('[data-test=select-target] [role=combobox]')
+      .click()
     await expect(
-      page.locator('[data-test="select-item"] input'),
+      page.locator('[data-test="select-item"] [role=combobox]'),
     ).not.toHaveValue('temp mega')
   })
 
   test('does not keep a query as the selection', async ({ page, utils }) => {
     await enableWildcards(page, utils)
     await page
-      .locator('[data-test="select-packet"] input')
+      .locator('[data-test="select-packet"] [role=combobox]')
       .pressSequentially('heal stat')
 
     // Moving focus away without picking an option must not leave the query
     // behind as though it were a packet name
-    await page.locator('[data-test=select-target] input').click()
+    await page
+      .locator('[data-test=select-target] [role=combobox]')
+      .click()
     await expect(
-      page.locator('[data-test="select-packet"] input'),
+      page.locator('[data-test="select-packet"] [role=combobox]'),
     ).not.toHaveValue('heal stat')
   })
 })

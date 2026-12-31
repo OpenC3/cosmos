@@ -12,8 +12,30 @@
 # All Rights Reserved
 */
 
-import { type Page, type Response, expect } from '@playwright/test'
+import {
+  type Locator,
+  type Page,
+  type Response,
+  expect,
+} from '@playwright/test'
 import * as fs from 'node:fs'
+import { SELECTED_TEXT } from './locators'
+// Open a menu that's closed or close one that's open. Right after a menu closes,
+// Vuetify ignores clicks on its button, so check that the click worked.
+export async function toggleMenu(button: Locator) {
+  const expanded = String(
+    (await button.getAttribute('aria-expanded')) !== 'true',
+  )
+  await expect(async () => {
+    if ((await button.getAttribute('aria-expanded')) !== expanded) {
+      await button.click()
+    }
+    await expect(button).toHaveAttribute('aria-expanded', expanded, {
+      timeout: 500,
+    })
+  }).toPass()
+}
+
 export class Utilities {
   readonly page: Page
   constructor(page: Page) {
@@ -72,7 +94,7 @@ export class Utilities {
     await this.page.locator('input[name="username"]').fill(username)
     await this.page.locator('input[name="password"]').fill(password)
     await this.page.getByRole('button', { name: 'Sign In' }).click()
-    await expect(this.page.locator('.v-app-bar')).toBeVisible({
+    await expect(this.page.locator('#openc3-app-toolbar')).toBeVisible({
       timeout: 20000,
     })
     await expect
@@ -148,7 +170,7 @@ export class Utilities {
     // after both target names and initial packet names load from the API.
     // This disables the actual <input> elements inside each v-autocomplete.
     await expect(
-      this.page.locator('[data-test="select-target"] input'),
+      this.page.locator('[data-test="select-target"] [role=combobox]'),
     ).toBeEnabled()
 
     await this.page.locator('[data-test=select-target]').click()
@@ -159,7 +181,7 @@ export class Utilities {
 
     // Wait for packets to load after target change (internalDisabled cycle)
     await expect(
-      this.page.locator('[data-test="select-packet"] input'),
+      this.page.locator('[data-test="select-packet"] [role=combobox]'),
     ).toBeEnabled()
     await this.sleep(100) // Give the menu a little more time to load
 
@@ -175,7 +197,9 @@ export class Utilities {
       // Scope label instead of its own: the a11y tree reports
       // `combobox "Scope": ABORT` with "Select Packet" left as an unassociated
       // generic node, so the by-name lookup matches nothing and fill() times out.
-      await this.page.locator('[data-test="select-packet"] input').fill(packet)
+      await this.page
+        .locator('[data-test="select-packet"] [role=combobox]')
+        .fill(packet)
       await this.page.getByRole('option', { name: packet, exact: true }).click()
       await expect(
         this.page.locator('[data-test="select-packet"]'),
@@ -184,7 +208,7 @@ export class Utilities {
       if (item) {
         // Wait for items to load after packet change
         await expect(
-          this.page.locator('[data-test="select-item"] input'),
+          this.page.locator('[data-test="select-item"] [role=combobox]'),
         ).toBeEnabled()
         await this.sleep(100) // Give the menu a little more time to load
 
@@ -192,7 +216,9 @@ export class Utilities {
         // Fill to filter since the item list can be long. data-test rather than
         // by accessible name, for the same id-collision reason as the packet
         // input above.
-        await this.page.locator('[data-test="select-item"] input').fill(item)
+        await this.page
+          .locator('[data-test="select-item"] [role=combobox]')
+          .fill(item)
         await this.page.getByRole('option', { name: item, exact: true }).click()
         await expect(
           this.page.locator('[data-test="select-item"]'),
@@ -284,9 +310,7 @@ export class Utilities {
   async dropdownSelectedValue(page: Page, locator: string, regex: RegExp) {
     await expect
       .poll(async () => {
-        return await page
-          .locator(locator + ' .v-autocomplete__selection-text')
-          .innerText()
+        return await page.locator(`${locator} ${SELECTED_TEXT}`).innerText()
       })
       .toMatch(regex)
   }

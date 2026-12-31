@@ -78,9 +78,12 @@ test('links to packet viewer', async ({ page, utils }) => {
     page.context().waitForEvent('page'),
     await page.locator('text=INSTHEALTH_STATUS >> td >> nth=4').click(),
   ])
-  await expect(newPage.locator('.v-app-bar')).toContainText('Packet Viewer', {
-    timeout: 30000,
-  })
+  await expect(newPage.locator('#openc3-app-toolbar')).toContainText(
+    'Packet Viewer',
+    {
+      timeout: 30000,
+    },
+  )
   await expect(newPage.locator('id=openc3-tool')).toContainText(
     'Health and status from the INST target',
   )

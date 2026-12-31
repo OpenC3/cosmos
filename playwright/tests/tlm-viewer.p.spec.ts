@@ -14,6 +14,8 @@
 
 import { test, expect } from './fixture'
 import { format, sub } from 'date-fns'
+import { toggleMenu } from '../utilities'
+import { dropdown } from '../locators'
 
 test.use({
   toolPath: '/tools/tlmviewer',
@@ -38,38 +40,46 @@ async function showScreen(
   await page.locator('[data-test="select-target"]').click()
   await page.getByRole('option', { name: target, exact: true }).click()
   await page.locator('[data-test="select-screen"]').click()
+  // The list only renders the options near the ones in view, so filter it
+  await page.locator('[data-test="select-screen"] [role=combobox]').fill(screen)
   await page.getByRole('option', { name: screen, exact: true }).click()
   // Navigating to a screen displays it automatically unless already selected
   // In that case we need to click the Show button
   try {
     await expect(
-      page.locator(`.v-toolbar:has-text("${target} ${screen}")`),
+      page.locator(
+        `[data-test=screen-toolbar]:has-text("${target} ${screen}")`,
+      ),
     ).toBeVisible({ timeout: 3000 })
   } catch {
     await page.locator('[data-test="show-screen"]').click()
     await expect(
-      page.locator(`.v-toolbar:has-text("${target} ${screen}")`),
+      page.locator(
+        `[data-test=screen-toolbar]:has-text("${target} ${screen}")`,
+      ),
     ).toBeVisible()
   }
   await callback()
   if (close) {
     await page.locator('[data-test=close-screen-icon]').click()
     await expect(
-      page.locator(`.v-toolbar:has-text("${target} ${screen}")`),
+      page.locator(
+        `[data-test=screen-toolbar]:has-text("${target} ${screen}")`,
+      ),
     ).not.toBeVisible()
   }
 }
 
 async function deleteScreen(page, utils, target, screen) {
   await expect(
-    page.locator(`.v-toolbar:has-text("${target} ${screen}")`),
+    page.locator(`[data-test=screen-toolbar]:has-text("${target} ${screen}")`),
   ).toBeVisible()
   await page.locator('[data-test=edit-screen-icon]').click()
   await page.locator('[data-test=delete-screen-icon]').click()
   await page.locator('button:has-text("Delete")').click()
   await page.locator('[data-test="select-screen"]').click()
   await expect(
-    page.locator(`.v-list-item__title:text-is("${screen}")`),
+    page.getByRole('option', { name: screen, exact: true }),
   ).not.toBeVisible()
 }
 
@@ -98,7 +108,7 @@ test('displays INST COMMANDING', async ({ page, utils }) => {
     // This is the expansion panel button
     await page.locator('#innerapp button').first().click()
 
-    await page.getByRole('combobox').filter({ hasText: 'NORMAL' }).click()
+    await dropdown(page, 'NORMAL').click()
     await page.getByRole('option', { name: 'NORMAL' }).click()
     // Wait for the select menu to fully close before clicking the buttons
     // beneath it, otherwise the closing overlay swallows the next click and the
@@ -112,7 +122,7 @@ test('displays INST COMMANDING', async ({ page, utils }) => {
     ).toBeVisible()
     await page.getByRole('dialog').getByRole('button', { name: 'Send' }).click()
 
-    await page.getByRole('combobox').filter({ hasText: 'collect.rb' }).click()
+    await dropdown(page, 'collect.rb').click()
     await page.getByText('checks.rb').click()
     const page1Promise = page.waitForEvent('popup')
     await page.getByRole('button', { name: 'Run Script' }).click()
@@ -203,7 +213,9 @@ test('ignores forged sandbox bridge messages', async ({ page, utils }) => {
       .getByRole('button', { name: 'Cancel' })
       .click()
     await expect(page.locator('iframe[src="/sandbox.html"]')).toHaveCount(0)
-    await expect(page.locator('.v-toolbar:has-text("INST HS")')).toHaveCount(0)
+    await expect(
+      page.locator('[data-test=screen-toolbar]:has-text("INST HS")'),
+    ).toHaveCount(0)
     expect(dialogCount).toBe(0)
   })
 })
@@ -237,31 +249,41 @@ test('displays INST LATEST', async ({ page, utils }) => {
 test('displays INST LAUNCHER', async ({ page, utils }) => {
   await page.locator('[data-test="select-target"]').click()
   await page.getByRole('option', { name: 'INST', exact: true }).click()
-  await page.locator('[data-test="select-screen"]').click()
+  await page
+    .locator('[data-test="select-screen"] [role=combobox]')
+    .fill('LAUNCHER')
   await page.getByRole('option', { name: 'LAUNCHER', exact: true }).click()
   await expect(
-    page.locator('.v-toolbar:has-text("INST LAUNCHER")'),
+    page.locator('[data-test=screen-toolbar]:has-text("INST LAUNCHER")'),
   ).toBeVisible()
   await page.getByRole('button', { name: 'HS', exact: true }).click()
-  await expect(page.locator('.v-toolbar:has-text("INST HS")')).toBeVisible()
+  await expect(
+    page.locator('[data-test=screen-toolbar]:has-text("INST HS")'),
+  ).toBeVisible()
   await page.getByRole('button', { name: 'CMD', exact: true }).click()
   await expect(
-    page.locator('.v-toolbar:has-text("INST COMMANDING")'),
+    page.locator('[data-test=screen-toolbar]:has-text("INST COMMANDING")'),
   ).toBeVisible()
   await page.getByRole('button', { name: 'GROUND', exact: true }).click()
-  await expect(page.locator('.v-toolbar:has-text("INST GROUND")')).toBeVisible()
-  await page.getByRole('button', { name: 'Close HS & CMD' }).click()
-  await expect(page.locator('.v-toolbar:has-text("INST HS")')).not.toBeVisible()
   await expect(
-    page.locator('.v-toolbar:has-text("INST COMMANDING")'),
+    page.locator('[data-test=screen-toolbar]:has-text("INST GROUND")'),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Close HS & CMD' }).click()
+  await expect(
+    page.locator('[data-test=screen-toolbar]:has-text("INST HS")'),
   ).not.toBeVisible()
-  await expect(page.locator('.v-toolbar:has-text("INST GROUND")')).toBeVisible()
+  await expect(
+    page.locator('[data-test=screen-toolbar]:has-text("INST COMMANDING")'),
+  ).not.toBeVisible()
+  await expect(
+    page.locator('[data-test=screen-toolbar]:has-text("INST GROUND")'),
+  ).toBeVisible()
   await page.getByRole('button', { name: 'Close All' }).click()
   await expect(
-    page.locator('.v-toolbar:has-text("INST GROUND")'),
+    page.locator('[data-test=screen-toolbar]:has-text("INST GROUND")'),
   ).not.toBeVisible()
   await expect(
-    page.locator('.v-toolbar:has-text("INST LAUNCHER")'),
+    page.locator('[data-test=screen-toolbar]:has-text("INST LAUNCHER")'),
   ).not.toBeVisible()
 })
 
@@ -270,9 +292,9 @@ test('displays INST LIMITS', async ({ page, utils }) => {
     // The second limits bar is LIMITSBAR INST LATEST TEMP1. Its limits come
     // from get_item, which renders 'undefined' in the tooltip if it fails.
     await page.locator('.limitsbar').nth(1).hover()
-    await expect(
-      page.locator('.v-tooltip .v-overlay__content').filter({ visible: true }),
-    ).toHaveText('RL/-80 YL/-70 YH/60 RH/80 GL/-20 GH/20')
+    await expect(page.getByRole('tooltip')).toHaveText(
+      'RL/-80 YL/-70 YH/60 RH/80 GL/-20 GH/20',
+    )
   })
 })
 
@@ -317,7 +339,7 @@ BIG INST HEALTH_STATUS TEMP2`)
     await expect(page.locator(`text=${text}`)).toBeVisible()
     await page.locator('[data-test=edit-screen-icon]').click()
     await expect(
-      page.locator(`.v-toolbar:has-text("Edit Screen")`),
+      page.locator(`[role=dialog]:has-text("Edit Screen")`),
     ).toBeVisible()
     await utils.download(
       page,
@@ -329,7 +351,7 @@ BIG INST HEALTH_STATUS TEMP2`)
     )
     await page.locator('button:has-text("Cancel")').click()
     await expect(
-      page.locator(`.v-toolbar:has-text("Edit Screen")`),
+      page.locator(`[role=dialog]:has-text("Edit Screen")`),
     ).not.toBeVisible()
   })
 })
@@ -344,7 +366,7 @@ test('autocompletes screen keywords and their parameters', async ({
   await showScreen(page, utils, 'INST', 'ADCS', true, async function () {
     await page.locator('[data-test=edit-screen-icon]').click()
     await expect(
-      page.locator('.v-toolbar:has-text("Edit Screen")'),
+      page.locator('[role=dialog]:has-text("Edit Screen")'),
     ).toBeVisible()
     // Complete on a clean line at the end of the screen. fill() inserts at the
     // cursor rather than replacing the document, and drops the newline, which
@@ -398,7 +420,7 @@ test('autocompletes screen keywords and their parameters', async ({
       .locator('[data-test="confirm-dialog-close without saving"]')
       .click()
     await expect(
-      page.locator('.v-toolbar:has-text("Edit Screen")'),
+      page.locator('[role=dialog]:has-text("Edit Screen")'),
     ).not.toBeVisible()
   })
 })
@@ -445,7 +467,9 @@ test('displays INST WEB', async ({ page, utils }) => {
 
 test('creates new blank screen', async ({ page, utils }) => {
   await page.locator('[data-test="new-screen"]').click()
-  await expect(page.locator(`.v-toolbar:has-text("New Screen")`)).toBeVisible()
+  await expect(
+    page.locator(`[role=dialog]:has-text("New Screen")`),
+  ).toBeVisible()
   await page.locator('[data-test="new-screen-target"]').click()
   await page.getByRole('option', { name: 'INST2' }).click()
   // Wait for the dropdown to close before interacting with other fields
@@ -455,12 +479,12 @@ test('creates new blank screen', async ({ page, utils }) => {
   )
   // Check trying to create an existing screen
   await page.locator('[data-test="new-screen-name"] input').fill('adcs')
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
     'Screen ADCS already exists!',
   )
   // Check a name ending in '*' is rejected since '*' marks a modified file
   await page.locator('[data-test="new-screen-name"] input').fill('adcs2*')
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
     "adcs2* is not a valid filename. Must not end in '*'.",
   )
   await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled()
@@ -469,7 +493,7 @@ test('creates new blank screen', async ({ page, utils }) => {
   await page.locator('[data-test="new-screen-name"] input').fill(screen)
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(
-    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+    page.locator(`[data-test=screen-toolbar]:has-text("INST2 ${screen}")`),
   ).toBeVisible()
   await deleteScreen(page, utils, 'INST2', screen)
 })
@@ -486,11 +510,11 @@ test('reports why an unknown widget failed to load', async ({
   await page.locator('[data-test="new-screen-name"] input').fill(screen)
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(
-    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+    page.locator(`[data-test=screen-toolbar]:has-text("INST2 ${screen}")`),
   ).toBeVisible()
 
   await page.locator('[data-test=edit-screen-icon]').click()
-  const editor = page.locator('.v-dialog textarea').first()
+  const editor = page.locator('[role=dialog] textarea').first()
   await editor.press('ControlOrMeta+a')
   await editor.fill(`SCREEN AUTO AUTO 1.0
 LABEL "Unknown widget"
@@ -502,13 +526,13 @@ NONEXISTENTWIDGET`)
   // Soft so the screen is still deleted below if this fails.
   await page.locator('[data-test=edit-screen-icon]').click()
   await expect
-    .soft(page.locator('.v-dialog'))
+    .soft(page.locator('[role=dialog]'))
     .toContainText(
       'At 3: (NONEXISTENTWIDGET) Unknown widget: NonexistentwidgetWidget: ',
     )
   await page.locator('[data-test="edit-screen-cancel"]').click()
   await expect(
-    page.locator('.v-toolbar:has-text("Edit Screen")'),
+    page.locator('[role=dialog]:has-text("Edit Screen")'),
   ).not.toBeVisible()
   await deleteScreen(page, utils, 'INST2', screen)
 })
@@ -520,7 +544,9 @@ test('creates new screen based on packet', async ({ page, utils }) => {
     'INST',
   )
   await page.locator('[data-test="new-screen"]').click()
-  await expect(page.locator(`.v-toolbar:has-text("New Screen")`)).toBeVisible()
+  await expect(
+    page.locator(`[role=dialog]:has-text("New Screen")`),
+  ).toBeVisible()
   await page.locator('[data-test="new-screen-packet"]').click()
   await page.getByRole('option', { name: 'HEALTH_STATUS' }).click()
   expect(await page.inputValue('[data-test=new-screen-name] input')).toMatch(
@@ -528,7 +554,7 @@ test('creates new screen based on packet', async ({ page, utils }) => {
   )
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(
-    page.locator(`.v-toolbar:has-text("INST HEALTH_STATUS")`),
+    page.locator(`[data-test=screen-toolbar]:has-text("INST HEALTH_STATUS")`),
   ).toBeVisible()
   await deleteScreen(page, utils, 'INST', 'HEALTH_STATUS')
 })
@@ -568,7 +594,9 @@ test('opens a screen in a subdirectory from the URL', async ({
 }) => {
   await page.goto('/tools/tlmviewer/INST/SUBSYSTEMS/THERMAL')
   await expect(
-    page.locator('.v-toolbar:has-text("INST SUBSYSTEMS/THERMAL")'),
+    page.locator(
+      '[data-test=screen-toolbar]:has-text("INST SUBSYSTEMS/THERMAL")',
+    ),
   ).toBeVisible()
   await expect(page.getByText('INST Thermal Subsystem')).toBeVisible()
 })
@@ -578,7 +606,9 @@ test('creates and deletes a screen in a subdirectory', async ({
   utils,
 }) => {
   await page.locator('[data-test="new-screen"]').click()
-  await expect(page.locator(`.v-toolbar:has-text("New Screen")`)).toBeVisible()
+  await expect(
+    page.locator(`[role=dialog]:has-text("New Screen")`),
+  ).toBeVisible()
   await page.locator('[data-test="new-screen-target"]').click()
   await page.getByRole('option', { name: 'INST2' }).click()
   await expect(page.getByRole('listbox')).not.toBeVisible()
@@ -588,7 +618,7 @@ test('creates and deletes a screen in a subdirectory', async ({
   // A '/' is only allowed between subdirectory and screen names
   for (const name of ['sub/', '/sub', 'sub//screen', '../screen', 'a/./b']) {
     await page.locator('[data-test="new-screen-name"] input').fill(name)
-    await expect(page.locator('.v-dialog')).toContainText(
+    await expect(page.locator('[role=dialog]')).toContainText(
       `${name} is not a valid filename. Use '/' only between subdirectory and screen names.`,
     )
     await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled()
@@ -601,11 +631,11 @@ test('creates and deletes a screen in a subdirectory', async ({
   await page.locator('[data-test="new-screen-name"] input').fill(typed)
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(
-    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+    page.locator(`[data-test=screen-toolbar]:has-text("INST2 ${screen}")`),
   ).toBeVisible()
   await page.locator('[data-test=close-screen-icon]').click()
   await expect(
-    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+    page.locator(`[data-test=screen-toolbar]:has-text("INST2 ${screen}")`),
   ).not.toBeVisible()
 
   // Reload so the screen comes from the server's list rather than the one
@@ -616,7 +646,7 @@ test('creates and deletes a screen in a subdirectory', async ({
   await page.locator('[data-test=delete-screen-icon]').click()
   await page.locator('button:has-text("Delete")').click()
   await expect(
-    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+    page.locator(`[data-test=screen-toolbar]:has-text("INST2 ${screen}")`),
   ).not.toBeVisible()
 
   // Deleted on the server, not just closed
@@ -640,7 +670,9 @@ test('displays and deletes a mixed case screen', async ({ page, utils }) => {
   await page.goto(
     '/tools/bucketexplorer/config%2FDEFAULT%2Ftargets_modified%2F',
   )
-  await expect(page.locator('.v-app-bar')).toContainText('Bucket Explorer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Bucket Explorer',
+  )
   await expect(page.getByLabel('prepended action')).toBeVisible()
   const [fileChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -661,7 +693,9 @@ test('displays and deletes a mixed case screen', async ({ page, utils }) => {
 
   // Shown in uppercase and found without regard to case
   await page.goto('/tools/tlmviewer')
-  await expect(page.locator('.v-app-bar')).toContainText('Telemetry Viewer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Telemetry Viewer',
+  )
   const screen = `MYDIR${id}/SCREEN`
   await showScreen(page, utils, 'INST2', screen, false)
   await expect(page.getByText(label)).toBeVisible()
@@ -669,7 +703,7 @@ test('displays and deletes a mixed case screen', async ({ page, utils }) => {
   await page.locator('[data-test=delete-screen-icon]').click()
   await page.locator('button:has-text("Delete")').click()
   await expect(
-    page.locator(`.v-toolbar:has-text("INST2 ${screen}")`),
+    page.locator(`[data-test=screen-toolbar]:has-text("INST2 ${screen}")`),
   ).not.toBeVisible()
 
   // Deleted the mixed case file on the server
@@ -692,7 +726,7 @@ test('opens SCREEN documentation from context menu', async ({
   await showScreen(page, utils, 'INST', 'ADCS', true, async function () {
     await page.locator('[data-test=edit-screen-icon]').click()
     await expect(
-      page.locator(`.v-toolbar:has-text("Edit Screen")`),
+      page.locator(`[role=dialog]:has-text("Edit Screen")`),
     ).toBeVisible()
     await page
       .locator('pre div')
@@ -729,7 +763,7 @@ test('plays back to a screen', async ({ page, utils }) => {
     /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/,
   )
 
-  await page.locator('[data-test="telemetry-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="telemetry-viewer-file"]'))
   await page.getByRole('checkbox', { name: 'Playback Mode' }).check()
   await page.keyboard.press('Escape') // Close the file menu
 
@@ -820,19 +854,19 @@ test('prompts before closing dirty edit screen on ESC', async ({
     // Open the edit screen dialog
     await page.locator('[data-test=edit-screen-icon]').click()
     await expect(
-      page.locator('.v-toolbar:has-text("Edit Screen")'),
+      page.locator('[role=dialog]:has-text("Edit Screen")'),
     ).toBeVisible()
 
     // Press ESC without making changes - dialog should close immediately
     await page.keyboard.press('Escape')
     await expect(
-      page.locator('.v-toolbar:has-text("Edit Screen")'),
+      page.locator('[role=dialog]:has-text("Edit Screen")'),
     ).not.toBeVisible()
 
     // Reopen the edit screen dialog
     await page.locator('[data-test=edit-screen-icon]').click()
     await expect(
-      page.locator('.v-toolbar:has-text("Edit Screen")'),
+      page.locator('[role=dialog]:has-text("Edit Screen")'),
     ).toBeVisible()
 
     // Type something into the Ace editor to make it dirty
@@ -850,7 +884,7 @@ test('prompts before closing dirty edit screen on ESC', async ({
     await page.locator('[data-test="confirm-dialog-cancel"]').click()
     // The edit dialog should still be open
     await expect(
-      page.locator('.v-toolbar:has-text("Edit Screen")'),
+      page.locator('[role=dialog]:has-text("Edit Screen")'),
     ).toBeVisible()
     // Wait for the confirmation dialog to fully close before re-triggering it.
     // Otherwise the reopened dialog overlaps the closing one and the overlay
@@ -867,7 +901,7 @@ test('prompts before closing dirty edit screen on ESC', async ({
       .click()
     // The edit dialog should now be closed
     await expect(
-      page.locator('.v-toolbar:has-text("Edit Screen")'),
+      page.locator('[role=dialog]:has-text("Edit Screen")'),
     ).not.toBeVisible()
   })
 })
@@ -895,7 +929,7 @@ test('links array item to TlmGrapher', async ({ page, utils }) => {
 
 test('shows packet and received time in details', async ({ page, utils }) => {
   const timeRegex = /\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}/
-  const detailsDialog = page.locator('.v-overlay--active.v-dialog')
+  const detailsDialog = page.locator('[role=dialog]')
   await showScreen(page, utils, 'INST', 'HS', true, async function () {
     await page
       .locator('[data-test="label"]:has-text("TEMP1:")')

@@ -36,6 +36,25 @@ export default defineConfig([
     },
   },
   {
+    // Vuetify renames its classes and rearranges its markup between majors
+    files: ['utilities.ts', 'tests/**/*.ts'],
+    ignores: ['tests/enterprise/**'],
+
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          'Literal[value=/\\.v-[a-z]/]',
+          'TemplateElement[value.raw=/\\.v-[a-z]/]',
+        ].map((selector) => ({
+          selector,
+          message:
+            "Select by role, label or data-test instead of a Vuetify class. If there's none, add the selector to locators.ts.",
+        })),
+      ],
+    },
+  },
+  {
     // Type-aware rules for the TypeScript specs. Requires the TS program, so a
     // tsconfig (and the files it references, e.g. fixture.ts) must be present.
     files: ['*.ts'],

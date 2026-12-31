@@ -17,6 +17,7 @@ import { Utilities } from '../../utilities'
 import { test, expect } from './../fixture'
 import { expectMessage, openFile } from './helpers'
 import { ADMIN_STORAGE_STATE } from './../../playwright.config'
+import { toggleMenu } from '../../utilities'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -124,7 +125,7 @@ test('runs a script', async ({ page, utils }) => {
     'no running disconnect.rb script found via /script-api/running-script',
   ).toMatch(/^\d+$/)
 
-  await page.locator('[data-test="script-runner-script"]').click()
+  await toggleMenu(page.locator('[data-test="script-runner-script"]'))
   await page.getByText('Execution Status').click()
   await utils.sleep(1000)
   await page.getByRole('tab', { name: 'Running Scripts' }).click()
@@ -239,7 +240,7 @@ async function testMetadataApis(
   await page.goto('/tools/scriptrunner')
 
   await openFile(page, utils, filename)
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('[data-test="script-runner-script-metadata"]').click()
   await utils.sleep(500)
   await expect(page.locator('[data-test="new-event"]')).toBeVisible()

@@ -15,6 +15,7 @@
 import type { Browser, Page } from '@playwright/test'
 import { test, expect } from './../fixture'
 import type { Utilities } from '../../utilities'
+import { toggleMenu } from '../../utilities'
 
 const ADMIN_STORAGE_STATE = 'adminStorageState.json'
 
@@ -59,9 +60,12 @@ async function openSettings(browser: Browser, baseURL: string | undefined) {
   await page.goto(`${baseURL}/tools/admin/settings`, {
     waitUntil: 'domcontentloaded',
   })
-  await expect(page.locator('.v-app-bar')).toContainText('Administrator', {
-    timeout: 20000,
-  })
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Administrator',
+    {
+      timeout: 20000,
+    },
+  )
   // Wait for the settings forms to populate before reading or writing them
   await waitForSettingsLoaded(page)
   return { context, page }
@@ -139,9 +143,7 @@ async function restoreSettings(page: Page, want: OriginalSettings) {
     (await vim.isChecked()) !== want.vimMode
   ) {
     await page.locator('[data-test=default-language]').click()
-    await page
-      .locator(`.v-list-item-title:has-text("${want.language}")`)
-      .click()
+    await page.locator(`[role=option]:has-text("${want.language}")`).click()
     await vim.setChecked(want.vimMode)
     await save(page, 'save-editor-settings')
   }
@@ -176,13 +178,17 @@ test('resets clock sync warning suppression', async ({ page, utils }) => {
 test('clears default configs', async ({ page, utils }) => {
   // Visit PacketViewer and change a setting
   await page.goto('/tools/packetviewer')
-  await expect(page.locator('.v-app-bar')).toContainText('Packet Viewer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Packet Viewer',
+  )
   await page.locator('[data-test="nav-drawer-toggle"]').click()
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await page.locator('text=Show Ignored').click()
   await utils.sleep(100)
   await page.goto('/tools/admin/settings')
-  await expect(page.locator('.v-app-bar')).toContainText('Administrator')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Administrator',
+  )
   await expect(page.locator('id=openc3-tool')).toContainText('Packet viewer')
   await page.getByText('Select All Configs').click()
   await page.locator('[data-test=clear-default-configs]').click()
@@ -213,8 +219,10 @@ test('hides the astro clock', async ({ page, utils }) => {
 // items like PACKET_TIMESECONDS are labeled 'PACKET_TIMESECONDS *'.
 async function selectItemClockItem(page: Page, utils: Utilities, item: string) {
   await utils.selectTargetPacketItem('INST', 'HEALTH_STATUS')
-  await expect(page.locator('[data-test="select-item"] input')).toBeEnabled()
-  await page.locator('[data-test="select-item"] input').fill(item)
+  await expect(
+    page.locator('[data-test="select-item"] [role=combobox]'),
+  ).toBeEnabled()
+  await page.locator('[data-test="select-item"] [role=combobox]').fill(item)
   await page
     .getByRole('option', { name: new RegExp(`^${item}( \\*)?$`) })
     .click()
@@ -331,19 +339,17 @@ test('sets a classification banner', async ({ page, utils }) => {
     .click()
   // Not sure why this didn't work:
   // await page.getByRole('option', { name: 'Custom' }).click()
-  await page.locator('.v-list-item-title:has-text("Custom")').click()
+  await page.locator('[role=option]:has-text("Custom")').click()
   // Wait for the menu to collapse so the next menu doesn't select it
   await expect(
-    page.locator('.v-list-item-title:has-text("Custom")'),
+    page.locator('[role=option]:has-text("Custom")'),
   ).not.toBeVisible()
   await page
     .locator('[data-test="classification-banner-custom-background-color"]')
     .locator('input')
     .fill(bannerBackgroundColor)
   await page.locator('[data-test="classification-banner-font-color"]').click()
-  await page
-    .locator(`.v-list-item-title:has-text("${bannerTextColor}")`)
-    .click()
+  await page.locator(`[role=option]:has-text("${bannerTextColor}")`).click()
   await page.locator('[data-test=save-classification-banner]').click()
   await expect(page.getByText('Saved!').first()).toBeVisible()
   await page.reload()
@@ -362,7 +368,7 @@ test('sets a classification banner', async ({ page, utils }) => {
   ).toHaveValue(bannerHeight)
   // Saving an unrelated change must not clobber the stored height
   await page.locator('[data-test="classification-banner-font-color"]').click()
-  await page.locator('.v-list-item-title:has-text("Green")').click()
+  await page.locator('[role=option]:has-text("Green")').click()
   await page.locator('[data-test=save-classification-banner]').click()
   await expect(page.getByText('Saved!').first()).toBeVisible()
   await page.reload()
@@ -439,7 +445,7 @@ test('changes scripting settings', async ({ page, utils }) => {
 
   // Change the default to Ruby
   await page.locator('[data-test=default-language]').click()
-  await page.locator('.v-list-item-title:has-text("Ruby")').click()
+  await page.locator('[role=option]:has-text("Ruby")').click()
   // Enable Vim mode
   await page.getByRole('checkbox', { name: 'Vim mode' }).check()
   await page.locator('[data-test=save-editor-settings]').click()
@@ -457,8 +463,10 @@ test('changes scripting settings', async ({ page, utils }) => {
 
   // Navigate to Script Runner to verify it uses Ruby
   await page.goto('/tools/scriptrunner')
-  await expect(page.locator('.v-app-bar')).toContainText('Script Runner')
-  await page.locator('[data-test=script-runner-file]').click()
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Script Runner',
+  )
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=New File').click()
   await expect(page.locator('textarea')).toHaveText('')
 
@@ -482,12 +490,14 @@ test('changes scripting settings', async ({ page, utils }) => {
       timeout: 20000,
     },
   )
-  let filename = await page.locator('[data-test=filename] input').inputValue()
+  let filename = await page
+    .locator('[data-test=filename] [role=combobox]')
+    .inputValue()
   await expect(filename).toContain('.rb') // Should be Ruby
 
   // Verify the setting affects the validate parameter in Command Sender
   await page.goto('/tools/cmdsender/INST/ABORT/')
-  await page.locator('[data-test="command-sender-mode"]').click()
+  await toggleMenu(page.locator('[data-test="command-sender-mode"]'))
   await page
     .getByRole('checkbox', { name: 'Disable Command Validation' })
     .check()
@@ -499,7 +509,7 @@ test('changes scripting settings', async ({ page, utils }) => {
   // Reset to Python as default
   await page.goto('/tools/admin/settings')
   await page.locator('[data-test=default-language]').click()
-  await page.locator('.v-list-item-title:has-text("Python")').click()
+  await page.locator('[role=option]:has-text("Python")').click()
   await page.locator('[data-test=save-editor-settings]').click()
   // Disable Vim mode
   await page.getByRole('checkbox', { name: 'Vim mode' }).uncheck()
@@ -507,8 +517,10 @@ test('changes scripting settings', async ({ page, utils }) => {
 
   // Navigate to Script Runner to verify it uses Python
   await page.goto('/tools/scriptrunner')
-  await expect(page.locator('.v-app-bar')).toContainText('Script Runner')
-  await page.locator('[data-test=script-runner-file]').click()
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Script Runner',
+  )
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=New File').click()
   await expect(page.locator('textarea')).toHaveText('')
 
@@ -531,12 +543,14 @@ test('changes scripting settings', async ({ page, utils }) => {
     },
   )
   // Get the name of the running script
-  filename = await page.locator('[data-test=filename] input').inputValue()
+  filename = await page
+    .locator('[data-test=filename] [role=combobox]')
+    .inputValue()
   await expect(filename).toContain('.py') // Should be Python
 
   // Verify the setting affects the validate parameter in Command Sender
   await page.goto('/tools/cmdsender/INST/ABORT/')
-  await page.locator('[data-test="command-sender-mode"]').click()
+  await toggleMenu(page.locator('[data-test="command-sender-mode"]'))
   await page
     .getByRole('checkbox', { name: 'Disable Command Validation' })
     .check()

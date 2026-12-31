@@ -14,6 +14,7 @@
 
 import type { Page, Request } from '@playwright/test'
 import { test, expect } from './fixture'
+import { toggleMenu } from '../utilities'
 
 test.use({
   toolPath: '/tools/packetviewer',
@@ -36,7 +37,9 @@ test('displays INST HEALTH_STATUS and polls the api', async ({
 }) => {
   // Verify we can hit it using the route
   await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
-  await expect(page.locator('.v-app-bar')).toContainText('Packet Viewer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Packet Viewer',
+  )
   await utils.dropdownSelectedValue(page, '[data-test=select-target]', 'INST')
   await utils.dropdownSelectedValue(
     page,
@@ -61,7 +64,9 @@ test('routes to a packet with a period in the name', async ({
   utils,
 }) => {
   await page.goto('/tools/packetviewer/INST2/PARAMS.PKT/')
-  await expect(page.locator('.v-app-bar')).toContainText('Packet Viewer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Packet Viewer',
+  )
   await utils.dropdownSelectedValue(page, '[data-test=select-target]', 'INST2')
   await utils.dropdownSelectedValue(
     page,
@@ -114,10 +119,7 @@ test('gets details with right click', async ({ page, utils }) => {
       button: 'right',
     })
   await page.getByText('Details', { exact: true }).click()
-  // Scope to the dialog overlay specifically: a lingering Vuetify tooltip is
-  // also a `.v-overlay--active`, which made the bare selector match 2 elements
-  // and fail strict mode. The details popup is a `.v-dialog`.
-  const detailsDialog = page.locator('.v-overlay--active.v-dialog')
+  const detailsDialog = page.locator('[role=dialog]')
   await expect(detailsDialog).toBeVisible()
   await expect(detailsDialog).toContainText('INST HEALTH_STATUS TEMP1')
   // Check that a few of the details are there ... that proves the API request
@@ -154,9 +156,9 @@ test('gets details with right click', async ({ page, utils }) => {
 
   // CCSDSSEQCNT has SEQUENCE change limits but is an ignored item. It comes
   // after the derived items so search for it like PACKET_TIMESECONDS above.
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await page.locator('text=Show Ignored').click()
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await page.locator('[data-test="search"] input').fill('CCSDSSEQCNT')
   await page
     .getByRole('cell', { name: 'CCSDSSEQCNT', exact: true })
@@ -192,10 +194,7 @@ test('gets details with right click', async ({ page, utils }) => {
       button: 'right',
     })
   // The closed details dialog can linger in the DOM so scope to the menu item
-  await page
-    .locator('.v-list-item-title')
-    .getByText('Details', { exact: true })
-    .click()
+  await page.getByRole('listitem').getByText('Details', { exact: true }).click()
   await expect(detailsDialog).toBeVisible()
   await expect(detailsDialog).toContainText('SEQUENCE RED STEP -1')
   await page.keyboard.press('Escape')
@@ -211,10 +210,7 @@ test('gets details with right click', async ({ page, utils }) => {
     .click({
       button: 'right',
     })
-  await page
-    .locator('.v-list-item-title')
-    .getByText('Details', { exact: true })
-    .click()
+  await page.getByRole('listitem').getByText('Details', { exact: true }).click()
   await expect(detailsDialog).toBeVisible()
   await expect(detailsDialog).toContainText('RL/-80 YL/-70 YH/60 RH/80')
   await expect(detailsDialog).toContainText('CUSTOM TempRiseLimits 1.5 2.0 60')
@@ -222,9 +218,9 @@ test('gets details with right click', async ({ page, utils }) => {
   await expect(detailsDialog).not.toBeVisible()
 
   await page.locator('[data-test="search"] input').clear()
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await page.locator('text=Show Ignored').click()
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
 })
 
 test('stops polling the previous packet after switching', async ({
@@ -412,6 +408,8 @@ test('keeps waiting when reloading a returned target fails', async ({
   page,
   utils,
 }) => {
+  // The table only renders the rows in view, so make room for all of them
+  await page.setViewportSize({ width: 1600, height: 2000 })
   // One route whose behavior changes by phase, so no request slips through
   // unrouted between phases
   let phase = 'live'
@@ -518,7 +516,7 @@ test('lists a small LATEST without a search', async ({ page }) => {
   const requested = availableRequests(page)
   await page.goto('/tools/packetviewer/INST/LATEST/')
   const search = page.locator('[data-test=search]')
-  const table = page.locator('.v-data-table')
+  const table = page.locator('[data-test=packet-items]')
   await expect(
     table.locator('tbody tr [data-test=value]').first(),
   ).toBeVisible()
@@ -555,7 +553,7 @@ test('lists a large LATEST once the search has 3 characters', async ({
   const requested = availableRequests(page)
   await page.goto('/tools/packetviewer/INST/LATEST/')
   const search = page.locator('[data-test=search]')
-  const table = page.locator('.v-data-table')
+  const table = page.locator('[data-test=packet-items]')
   await expect(search).toContainText(
     'Type at least 3 characters to list LATEST items',
   )
@@ -617,7 +615,7 @@ test('handles a failed load after browser navigation', async ({
 // about waiting for changes and detecting changes
 test('changes the polling rate', async ({ page, utils }) => {
   await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
-  await page.locator('[data-test=packet-viewer-file]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-file]'))
   await page.locator('[data-test=packet-viewer-file-options]').click()
   // Verify the dialog opens with default value of 1 second
   await expect(page.locator('[data-test=refresh-interval] input')).toHaveValue(
@@ -627,9 +625,9 @@ test('changes the polling rate', async ({ page, utils }) => {
   await page.locator('[data-test=refresh-interval] input').fill('5')
   // Test Cancel button - should NOT save changes
   await page.locator('[data-test=options-cancel-btn]').click()
-  await expect(page.locator('.v-dialog')).not.toBeVisible()
+  await expect(page.locator('[role=dialog]')).not.toBeVisible()
   // Re-open and verify value is still 1 (cancel didn't save)
-  await page.locator('[data-test=packet-viewer-file]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-file]'))
   await page.locator('[data-test=packet-viewer-file-options]').click()
   await expect(page.locator('[data-test=refresh-interval] input')).toHaveValue(
     '1',
@@ -637,7 +635,7 @@ test('changes the polling rate', async ({ page, utils }) => {
   // Now change to 5 seconds and Save
   await page.locator('[data-test=refresh-interval] input').fill('5')
   await page.locator('[data-test=options-save-btn]').click()
-  await expect(page.locator('.v-dialog')).not.toBeVisible()
+  await expect(page.locator('[role=dialog]')).not.toBeVisible()
   // Verify the change took effect by checking RECEIVED_COUNT
   const received = parseInt(
     await page.inputValue('tr:has-text("RECEIVED_COUNT") input'),
@@ -649,7 +647,7 @@ test('changes the polling rate', async ({ page, utils }) => {
   expect(received2 - received).toBeLessThanOrEqual(6) // Allow slop
   expect(received2 - received).toBeGreaterThanOrEqual(4) // Allow slop
   // Verify the saved value persists
-  await page.locator('[data-test=packet-viewer-file]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-file]'))
   await page.locator('[data-test=packet-viewer-file-options]').click()
   await expect(page.locator('[data-test=refresh-interval] input')).toHaveValue(
     '5',
@@ -657,7 +655,7 @@ test('changes the polling rate', async ({ page, utils }) => {
   // Set it back to 1 second
   await page.locator('[data-test=refresh-interval] input').fill('1')
   await page.locator('[data-test=options-save-btn]').click()
-  await expect(page.locator('.v-dialog')).not.toBeVisible()
+  await expect(page.locator('[role=dialog]')).not.toBeVisible()
 })
 
 //
@@ -674,7 +672,7 @@ test('searches on packets without data', async ({ page, utils }) => {
 test('displays raw items', async ({ page, utils }) => {
   await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
   await page.locator('[data-test="search"] input').fill('TEMP1')
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await page.locator('text=Raw').click()
   // // Check for a raw number 1 to 99999
   await matchItem(page, 'TEMP1', /^\d{1,5}$/)
@@ -683,7 +681,7 @@ test('displays raw items', async ({ page, utils }) => {
 test('displays converted items', async ({ page, utils }) => {
   await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
   await page.locator('[data-test="search"] input').fill('TEMP1')
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await page.locator('text=Converted').click()
   // Check for unformatted decimal points (4+)
   await matchItem(page, 'TEMP1', /^-?\d+\.\d{4,}$/)
@@ -692,7 +690,7 @@ test('displays converted items', async ({ page, utils }) => {
 test('displays formatted items', async ({ page, utils }) => {
   await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
   await page.locator('[data-test="search"] input').fill('TEMP1')
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await page.locator('text=Formatted').click()
   // Check for exactly 3 decimal points followed by units
   await matchItem(page, 'TEMP1', /^-?\d+\.\d{3}\s\S$/)
@@ -700,17 +698,17 @@ test('displays formatted items', async ({ page, utils }) => {
 
 test('shows ignored items', async ({ page, utils }) => {
   await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await page.locator('text=Display Derived').click()
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await expect(page.getByRole('cell', { name: 'CCSDSVER' })).not.toBeVisible()
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await page.locator('text=Show Ignored').click()
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await expect(page.getByRole('cell', { name: 'CCSDSVER' })).toBeVisible()
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await page.locator('text=Show Ignored').click()
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await expect(page.getByRole('cell', { name: 'CCSDSVER' })).not.toBeVisible()
 })
 
@@ -719,9 +717,9 @@ test('displays derived first', async ({ page, utils }) => {
   await expect(page.locator('tr:has(td:nth-child(2))').nth(0)).toContainText(
     'PACKET_TIMESECONDS',
   )
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await page.locator('text=Display Derived').click()
-  await page.locator('[data-test=packet-viewer-view]').click()
+  await toggleMenu(page.locator('[data-test=packet-viewer-view]'))
   await expect(page.locator('tr:has(td:nth-child(2))').nth(0)).toContainText(
     'TIMESEC',
   )
@@ -800,7 +798,7 @@ test('pins items to the top of the list', async ({ page, utils }) => {
     page.locator('tr:has(td:nth-child(2))').nth(1),
   ).not.toContainText('GROUND1STATUS')
 
-  await page.locator('[data-test="packet-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="packet-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
   // Return to default sort order
   await expect(page.locator('tr:has(td:nth-child(2))').nth(0)).toContainText(
@@ -885,6 +883,8 @@ test('allows typos only when nothing matches as typed', async ({ page }) => {
 })
 
 test('searches item names rather than values', async ({ page }) => {
+  // The table only renders the rows in view, so make room for all of them
+  await page.setViewportSize({ width: 1600, height: 2000 })
   await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
   const row = page.locator('tr:has(td div:text-is("GROUND1STATUS"))')
   await expect(row).toBeVisible()

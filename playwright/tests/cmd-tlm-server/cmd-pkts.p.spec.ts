@@ -45,11 +45,7 @@ test('displays the command count', async ({ page, utils }) => {
       page.locator('[data-test=cmd-packets-table] >> tbody > tr').count(),
     )
     .toBeGreaterThan(3)
-  await page
-    .locator(
-      'div.v-card-title:has-text("Command Packets") >> input[type="text"]',
-    )
-    .fill('fltcmd')
+  await page.locator('[data-test=search-cmd-packets] input').fill('fltcmd')
   await expect
     .poll(() =>
       page.locator('[data-test=cmd-packets-table] >> tbody > tr').count(),
@@ -67,7 +63,9 @@ test('displays the command count', async ({ page, utils }) => {
   await page.goto('/tools/cmdsender/INST/FLTCMD/', {
     waitUntil: 'domcontentloaded',
   })
-  await expect(page.locator('.v-app-bar')).toContainText('Command Sender')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Command Sender',
+  )
   await utils.selectTargetPacketItem('INST', 'FLTCMD')
   await page.locator('[data-test=select-send]').click()
   await expect(page.locator('main')).toContainText(
@@ -77,18 +75,16 @@ test('displays the command count', async ({ page, utils }) => {
   await page.goto('/tools/cmdtlmserver/cmd-packets', {
     waitUntil: 'domcontentloaded',
   })
-  await expect(page.locator('.v-app-bar')).toContainText('CmdTlmServer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'CmdTlmServer',
+  )
   await expect
     .poll(() =>
       page.locator('[data-test=cmd-packets-table] >> tbody > tr').count(),
     )
     .toBeGreaterThan(3)
   await utils.sleep(2000) // Allow API to fetch counts
-  await page
-    .locator(
-      'div.v-card-title:has-text("Command Packets") >> input[type="text"]',
-    )
-    .fill('fltcmd')
+  await page.locator('[data-test=search-cmd-packets] input').fill('fltcmd')
   await expect
     .poll(() =>
       page.locator('[data-test=cmd-packets-table] >> tbody > tr').count(),
@@ -107,7 +103,9 @@ test('displays the command count', async ({ page, utils }) => {
 test('displays a raw command', async ({ page, utils }) => {
   // Preload an ABORT command
   await page.goto('/tools/cmdsender/INST/ABORT/')
-  await expect(page.locator('.v-app-bar')).toContainText('Command Sender')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Command Sender',
+  )
   await utils.selectTargetPacketItem('INST', 'ABORT')
   await page.locator('[data-test=select-send]').click()
   await expect(page.locator('text=cmd("INST ABORT") sent')).toBeVisible()
@@ -130,9 +128,12 @@ test('links to command sender', async ({ page, utils }) => {
     page.context().waitForEvent('page'),
     await page.locator('text=INSTCOLLECT >> td >> nth=4').click(),
   ])
-  await expect(newPage.locator('.v-app-bar')).toContainText('Command Sender', {
-    timeout: 30000,
-  })
+  await expect(newPage.locator('#openc3-app-toolbar')).toContainText(
+    'Command Sender',
+    {
+      timeout: 30000,
+    },
+  )
   await expect(newPage.locator('id=openc3-tool')).toContainText(
     'Starts a collect on the INST target',
   )

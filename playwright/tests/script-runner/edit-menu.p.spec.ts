@@ -13,6 +13,7 @@
 */
 
 import { test, expect } from './../fixture'
+import { toggleMenu } from '../../utilities'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -25,13 +26,13 @@ test('finds text on page', async ({ page, utils }) => {
 openc3 can send commands and execute scripts
 openc3 is everything I thought it could be`
   await page.locator('textarea').fill(string)
-  await page.locator('[data-test=script-runner-edit]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-edit]'))
   await page.locator('[data-test=script-runner-edit-find] >> text=Find').click()
   await page.locator('[placeholder="Search for"]').fill('openc3')
   await expect(page.locator('text=1 of 3')).toBeVisible()
   await page.locator('textarea').press('Escape')
 
-  await page.locator('[data-test=script-runner-edit]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-edit]'))
   await page
     .locator('[data-test=script-runner-edit-replace] >> text=Replace')
     .click()
