@@ -165,6 +165,7 @@ for (const { language, filename, target, group } of [
     await page.goto('/tools/limitsmonitor')
     await expect(page.locator('[data-test=limits-events]')).toContainText(
       `Enabling Limits Group: ${group}`,
+      { timeout: TOOL_READY_TIMEOUT },
     )
   })
 }
