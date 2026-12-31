@@ -40,9 +40,9 @@
 
       vuetify belongs to a runtime, js/runtime/<name>/. The runtimes of one vue
       major share vue, vue-router, pinia and js-common in js/runtime/vue<major>/.
-      The build links each runtime's CSS at the RUNTIME CSS comments below, and
-      vuetify is served along with the js-common and vue-common the tool-base build adds to it and
-      to the import map (see viteRuntimePlugin.mjs in @openc3/js-common).
+      The build adds js-common and vue-common to those folders and to the import
+      map, and links each runtime's CSS at the RUNTIME CSS comments in this file
+      (see viteRuntimePlugin.mjs in @openc3/js-common).
       Changes within a runtime must not break the plugins built against it.
     -->
     <!-- Import maps are external (rather than inline) so the

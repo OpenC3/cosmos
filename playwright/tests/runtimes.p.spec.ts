@@ -12,6 +12,9 @@
 */
 
 import type { Browser, Page } from '@playwright/test'
+import * as fs from 'node:fs'
+import * as http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { toggleMenu } from '../utilities'
 import { expect, test } from './fixture'
 
@@ -281,4 +284,96 @@ test('a Vuetify 3 panel shows on a dashboard', async ({ page, utils }) => {
   await page.getByText('Delete Dashboard', { exact: true }).click()
   await page.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(page.locator('[data-test="dashboard-title"]')).toHaveCount(0)
+})
+
+// Local development (custom tools guide): an import map override makes COSMOS
+// load a plugin from the developer's own server
+async function withServer(
+  handler: http.RequestListener,
+  callback: (url: string) => Promise<void>,
+) {
+  const server = http.createServer(handler)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  try {
+    await callback(
+      `http://localhost:${(server.address() as AddressInfo).port}`,
+    )
+  } finally {
+    server.closeAllConnections()
+    server.close()
+  }
+}
+
+async function override(page: Page, name: string, url: string) {
+  await page.evaluate(
+    ([key, value]) => localStorage.setItem(key!, value!),
+    [`import-map-override:${name}`, url],
+  )
+}
+
+test('a local build of a Vuetify 3 tool and widget gets Vuetify 3', async ({
+  page,
+  utils,
+}) => {
+  const requests: string[] = []
+  const serve: http.RequestListener = (request, response) => {
+    requests.push(request.url!)
+    const file = `./${plugin}${request.url}`
+    response.setHeader('Access-Control-Allow-Origin', '*')
+    if (!fs.existsSync(file)) {
+      response.writeHead(404).end()
+      return
+    }
+    response.setHeader(
+      'Content-Type',
+      file.endsWith('.json') ? 'application/json' : 'text/javascript',
+    )
+    response.end(fs.readFileSync(file))
+  }
+  await withServer(serve, async (url) => {
+    const tool = '/tools/pwvuetify3/main.js'
+    const widget = '/tools/widgets/Pwvuetify3Widget/Pwvuetify3Widget.js'
+    await override(page, '@openc3/tool-pwvuetify3', url + tool)
+    await override(page, widget, url + widget)
+
+    await page.goto('/tools/pwvuetify3')
+    await expect(
+      page.getByRole('button', { name: 'Send Command' }),
+    ).toHaveCSS('letter-spacing', '1.25px')
+    expect(requests).toContain(tool)
+
+    await page.goto('/tools/tlmviewer')
+    await newScreen(page, `RUNTIME${Date.now() % 100000}`, [
+      'SCREEN AUTO AUTO 1.0',
+      'PWVUETIFY3 INST HEALTH_STATUS TEMP1',
+    ])
+    const value = page.locator('[data-test=value]')
+    await expect(value).toBeVisible()
+    expect(requests).toContain(widget)
+    expect(
+      await value.evaluate((element) => element.closest('.o3rt')?.className),
+    ).toContain('o3rt-vue3-vuetify3-v1')
+    await deleteScreen(page)
+  })
+})
+
+test("COSMOS loads when an override's server doesn't answer", async ({
+  page,
+  utils,
+}) => {
+  const warnings: string[] = []
+  page.on('console', (message) => {
+    if (message.type() === 'warning') warnings.push(message.text())
+  })
+  const hang = () => {}
+  await withServer(hang, async (url) => {
+    await override(page, '@openc3/tool-pwvuetify3', `${url}/main.js`)
+    await page.goto('/tools/cmdsender')
+    await expect(page.locator('[data-test="select-send"]')).toBeVisible({
+      timeout: 8000,
+    })
+  })
+  expect(
+    warnings.filter((text) => text.includes('@openc3/tool-pwvuetify3')),
+  ).toHaveLength(1)
 })

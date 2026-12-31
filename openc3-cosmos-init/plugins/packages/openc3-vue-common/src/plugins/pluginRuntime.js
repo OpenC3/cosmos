@@ -23,7 +23,10 @@ export function importPlugin(url) {
 // component, which came from the plugin module at url, wrapped so it runs in
 // the runtime it was built against. Returned as is when that's this runtime.
 export async function inPluginRuntime(url, component) {
-  const parent = new URL(url, window.location.origin).href
+  // Through the import map, so that an override (local development) counts
+  const parent = window.importShim.resolve(
+    new URL(url, window.location.origin).href,
+  )
   // Resolved as the plugin would, so this is the plugin's vue-common
   const theirs = await window.importShim('@openc3/vue-common/plugins', parent)
   const boundary = theirs.RuntimeBoundary
