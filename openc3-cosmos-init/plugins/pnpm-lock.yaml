@@ -48,6 +48,9 @@ importers:
       '@openc3/vue-common':
         specifier: workspace:*
         version: link:../openc3-vue-common
+      '@openc3/vue-common-vuetify3':
+        specifier: workspace:*
+        version: link:../openc3-vue-common-vuetify3
     devDependencies:
       '@rushstack/eslint-patch':
         specifier: 1.16.1

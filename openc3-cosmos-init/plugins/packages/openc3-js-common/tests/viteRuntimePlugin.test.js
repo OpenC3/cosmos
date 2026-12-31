@@ -87,6 +87,21 @@ test("runtimeManifestPlugin rejects another runtime's vue-common", (t) => {
   })
 })
 
+test("runtimeManifestPlugin accepts the workspace's copy for an old runtime", (t) => {
+  const root = projectWith(t, '4.4.2')
+  const configure = (runtime) => () =>
+    runtimeManifestPlugin({ runtime }).configResolved({ root })
+  assert.throws(configure('vue3-vuetify3-v1'), /Vuetify 4/)
+  const old = path.join(root, 'node_modules', OLD_RUNTIMES['vue3-vuetify3-v1'])
+  fs.mkdirSync(old, { recursive: true })
+  fs.writeFileSync(
+    path.join(old, 'package.json'),
+    JSON.stringify({ version: '8.0.0', dependencies: { vuetify: '3.13.8' } }),
+  )
+  assert.doesNotThrow(configure('vue3-vuetify3-v1'))
+  assert.doesNotThrow(configure('vue3-vuetify4-v1'))
+})
+
 test('runtimeManifestPlugin finds a vue-common installed above the project', (t) => {
   const root = path.join(projectWith(t, '4.4.2'), 'packages', 'tool')
   fs.mkdirSync(root, { recursive: true })

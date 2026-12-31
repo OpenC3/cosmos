@@ -102,10 +102,10 @@ export async function loadMinify(root) {
   return (await loadVite(root)).minify
 }
 
-// The package.json of the vue-common a project has installed, if any
-function installedVueCommon(root) {
+// The package.json of a package the project has installed, if any
+function installedPackage(root, name) {
   for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
-    const file = path.join(dir, 'node_modules', RUNTIME_PACKAGE, 'package.json')
+    const file = path.join(dir, 'node_modules', name, 'package.json')
     if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'))
     if (dir === path.dirname(dir)) return undefined
   }
@@ -114,13 +114,15 @@ function installedVueCommon(root) {
 // ^8.0.0-vuetify3 also matches 8.0.0, so a version range can silently install
 // the vue-common of another runtime
 function checkVueCommon(root, runtime) {
-  const installed = installedVueCommon(root)
+  // In this workspace a package can have the old runtime's vue-common beside
+  // the current one, to build some of its widgets against each
+  const old = OLD_RUNTIMES[runtime]
+  if (old && installedPackage(root, old)) return
+  const installed = installedPackage(root, RUNTIME_PACKAGE)
   const actual = /\d+/.exec(installed?.dependencies?.vuetify)?.[0]
   const expected = /-vuetify(\d+)-/.exec(runtime)[1]
   if (!actual || actual === expected) return
-  const suffix = (OLD_RUNTIMES[runtime] ?? RUNTIME_PACKAGE).slice(
-    RUNTIME_PACKAGE.length,
-  )
+  const suffix = (old ?? RUNTIME_PACKAGE).slice(RUNTIME_PACKAGE.length)
   throw new Error(
     `The runtime ${runtime} needs the ${RUNTIME_PACKAGE} for Vuetify ${expected}, but ${installed.version} is for Vuetify ${actual}. In package.json, set "${RUNTIME_PACKAGE}": "${jsCommonVersion()}${suffix}" (an exact version, without ^).`,
   )
