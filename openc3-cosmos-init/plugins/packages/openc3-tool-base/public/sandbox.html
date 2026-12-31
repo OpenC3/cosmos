@@ -13,7 +13,7 @@
       connect-src or img-src) blocks ALL network access so author script cannot
       exfiltrate anything, and the opaque origin means there is no token, cookie
       or DOM to steal. All privileged work is proxied to the parent window over
-      postMessage; the parent holds the token and performs the real operations.
+      a MessagePort; the parent holds the token and performs the real operations.
       See buttonScriptSandbox.js.
 
       Traefik serves this path without the app Content-Security-Policy header
@@ -31,7 +31,8 @@
         'use strict'
         var pending = new Map()
         var msgId = 0
-        var parentOrigin = '*'
+        var channel = new MessageChannel()
+        var port = channel.port1
         var started = false
 
         // Send a privileged operation to the parent and resolve when it replies.
@@ -40,7 +41,7 @@
             var id = ++msgId
             pending.set(id, { resolve: resolve, reject: reject })
             payload.id = id
-            window.parent.postMessage(payload, parentOrigin)
+            port.postMessage(payload)
           })
         }
 
@@ -185,19 +186,16 @@
             screenTimeZone,
             message.code,
           ).finally(function () {
-            window.parent.postMessage({ type: 'done' }, parentOrigin)
+            port.postMessage({ type: 'done' })
           })
         }
 
-        window.addEventListener('message', function (event) {
-          // Only trust the embedding parent window.
-          if (event.source !== window.parent) return
+        port.onmessage = function (event) {
           var message = event.data
           if (!message || typeof message !== 'object') return
           if (message.type === 'init') {
             if (started) return // run a given sandbox document only once
             started = true
-            parentOrigin = event.origin
             execute(message)
           } else if (message.type === 'result') {
             var entry = pending.get(message.id)
@@ -215,11 +213,12 @@
               entry.reject(error)
             }
           }
-        })
+        }
 
-        // Tell the parent we are ready for the init message. We don't know the
-        // parent origin yet, so use '*'; this message carries no data.
-        window.parent.postMessage({ type: 'ready' }, '*')
+        // Tell the parent we are ready for the init message, and give it the
+        // port for all the other messages. We don't know the parent origin, so
+        // use '*'. frame-ancestors (above) only lets COSMOS embed this page.
+        window.parent.postMessage({ type: 'ready' }, '*', [channel.port2])
       })()
     </script>
   </body>

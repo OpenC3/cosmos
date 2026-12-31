@@ -16,7 +16,7 @@
 // window. The sandbox cannot read localStorage (the session token), cookies, or
 // the parent DOM, and its own CSP blocks all network access. Privileged
 // operations (api.*, screen.open/close/closeAll, runScript, alert, and named
-// widget value writes) are proxied back here over postMessage, where they run
+// widget value writes) are proxied back here over a MessagePort, where they run
 // with the real, token-bearing objects. This is the fix for the stored,
 // cross-user XSS in screen BUTTON widgets (the token can no longer be reached or
 // exfiltrated by author JavaScript).
@@ -95,6 +95,7 @@ export function runButtonScript(options) {
 
     let settled = false
     let watchdog = null
+    let port = null
 
     const clearWatchdog = () => {
       if (watchdog) {
@@ -116,6 +117,7 @@ export function runButtonScript(options) {
       window.removeEventListener('message', onMessage)
       signal?.removeEventListener('abort', onAbort)
       clearWatchdog()
+      port?.close()
       iframe.remove()
     }
 
@@ -126,12 +128,10 @@ export function runButtonScript(options) {
       fn(value)
     }
 
-    const post = (message) => {
-      // The frame is opaque-origin so targetOrigin must be '*'. This is safe:
-      // only telemetry/command data flows inward - the session token is never
-      // passed into the sandbox.
-      iframe.contentWindow?.postMessage(message, '*')
-    }
+    // The frame's origin is opaque, so window.postMessage could only address it
+    // as '*', which is whatever page is in the frame by then. The port reaches
+    // only the document that sent it.
+    const post = (message) => port.postMessage(message)
 
     // Call an api method, handling the hazardous / critical command flows
     // entirely here in the parent so the rich CriticalCmdError object never has
@@ -214,6 +214,7 @@ export function runButtonScript(options) {
       }
     }
 
+    // The frame's first message brings the port for all the others
     const onMessage = (event) => {
       // Our frame is sandboxed without 'allow-same-origin', so it has an opaque
       // origin and always reports event.origin === 'null' (some engines report '').
@@ -223,21 +224,26 @@ export function runButtonScript(options) {
       // event.origin === 'null', so reference equality is the only reliable way
       // to know a message came from our frame.
       if (event.source !== iframe.contentWindow) return
+      if (port || event.data?.type !== 'ready' || !event.ports[0]) return
+      port = event.ports[0]
+      port.onmessage = onPortMessage
+      armWatchdog()
+      post({
+        type: 'init',
+        code,
+        // Guard against reactive proxies / non-cloneable values so the
+        // init postMessage never throws a DataCloneError.
+        snapshot: toCloneable(snapshot) ?? {},
+        screenValues: toCloneable(screenValues) ?? {},
+        screenTimeZone,
+      })
+    }
+
+    const onPortMessage = (event) => {
       const message = event.data
       if (!message || typeof message !== 'object') return
       armWatchdog() // any activity from the sandbox resets the inactivity timer
       switch (message.type) {
-        case 'ready':
-          post({
-            type: 'init',
-            code,
-            // Guard against reactive proxies / non-cloneable values so the
-            // init postMessage never throws a DataCloneError.
-            snapshot: toCloneable(snapshot) ?? {},
-            screenValues: toCloneable(screenValues) ?? {},
-            screenTimeZone,
-          })
-          break
         case 'call':
           dispatch(message).catch(console.error)
           break
