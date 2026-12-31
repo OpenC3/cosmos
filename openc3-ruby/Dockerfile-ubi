@@ -84,7 +84,7 @@ RUN CFLAGS="-DPR_SET_CHILD_SUBREAPER=36 -DPR_GET_CHILD_SUBREAPER=37" && \
     rm -rf /usr/src/tini-0.19.0
 
 WORKDIR /
-RUN gem update --system 4.1.2 && \
+RUN gem update --system 4.1.4 && \
     # rake, grpc and google-protobuf come from each image's Gemfile.lock
     # through bundle install, not from global installs here.
     # resolv 0.7.2 fixes CVE-2026-80212. Ruby ships resolv as a default gem
@@ -139,7 +139,7 @@ ENV OPENC3_PYTHON_BIN=/openc3/python/.venv/bin/python
 # rbspy - https://github.com/rbspy/rbspy
 # Same ARG as the Debian Dockerfile so scripts/release/package_audit.rb bumps
 # both. UBI builds are amd64 only (openc3_build_ubi.sh) so only x86_64 is used.
-ARG RBSPY_VERSION=0.56.0
+ARG RBSPY_VERSION=0.57.0
 COPY rbspy-x86_64-unknown-linux-gnu-${RBSPY_VERSION}.tar.gz /opt/
 WORKDIR /opt
 RUN tar -xzf "rbspy-x86_64-unknown-linux-gnu-${RBSPY_VERSION}.tar.gz" && \
