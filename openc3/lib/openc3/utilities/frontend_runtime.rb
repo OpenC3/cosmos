@@ -55,8 +55,10 @@ module OpenC3
         match = RUNTIME_FOLDER.match(scope)
         runtimes[match[1]] = imports if match
       end
-      vue = importmap.dig('imports', 'vue').to_s
-      default = runtimes.keys.find { |name| vue.start_with?("/js/runtime/#{name}/") }
+      # Runtimes can share packages (vue), so the default is the one whose
+      # every package is the top-level one
+      imports = importmap['imports'] || {}
+      default = runtimes.keys.find { |name| runtimes[name].all? { |package, url| imports[package] == url } }
       return runtimes, default
     end
 

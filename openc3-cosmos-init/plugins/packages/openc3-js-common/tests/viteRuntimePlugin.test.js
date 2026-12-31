@@ -20,6 +20,7 @@ import { pathToFileURL } from 'node:url'
 import { parseSync } from 'vite'
 import {
   RUNTIME,
+  OLD_RUNTIMES,
   RUNTIME_MANIFEST,
   rewriteSpecifiers,
   runtimeManifestPlugin,
@@ -40,6 +41,16 @@ test('the manifest names the runtime and the js-common version', () => {
   assert.equal(emitted[0].fileName, RUNTIME_MANIFEST)
   const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'))
   assert.deepEqual(JSON.parse(emitted[0].source), { runtime: RUNTIME, version })
+})
+
+test('runtimeManifestPlugin builds against an older runtime, but only a served one', () => {
+  for (const runtime of Object.keys(OLD_RUNTIMES)) {
+    assert.doesNotThrow(() => runtimeManifestPlugin({ runtime }).buildStart())
+  }
+  assert.throws(
+    () => runtimeManifestPlugin({ runtime: 'vue3-vuetify2-v1' }).buildStart(),
+    /no runtime vue3-vuetify2-v1/,
+  )
 })
 
 test('runtimePlugin defaults to RUNTIME and rejects badly named runtimes', () => {
@@ -65,6 +76,7 @@ test('loads vite from the project root, not from where js-common sits', async (t
     'viteRuntimePlugin.mjs',
     path.join(dir, 'viteRuntimePlugin.mjs'),
   )
+  fs.copyFileSync('scopeRuntimeCss.mjs', path.join(dir, 'scopeRuntimeCss.mjs'))
   fs.copyFileSync('package.json', path.join(dir, 'package.json'))
   const { loadMinify } = await import(
     pathToFileURL(path.join(dir, 'viteRuntimePlugin.mjs')).href

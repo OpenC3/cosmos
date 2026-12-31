@@ -19,6 +19,7 @@
   "type": "module",
   "files": [
     "dist",
+    "scopeRuntimeCss.mjs",
     "viteDevServerPlugin.mjs",
     "viteEntryCssPlugin.mjs",
     "viteRuntimePlugin.mjs"
