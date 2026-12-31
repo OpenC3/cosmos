@@ -16,8 +16,9 @@ import * as fs from 'node:fs'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import * as path from 'node:path'
-import { toggleMenu } from '../utilities'
-import { expect, test } from './fixture'
+import { toggleMenu, Utilities } from '../utilities'
+import { ADMIN_STORAGE_STATE } from '../playwright.config'
+import { expect, saveAuthState, test } from './fixture'
 
 // A plugin built against Vuetify 3 keeps working in COSMOS on Vuetify 4. The
 // gem is built by `./playwright.sh build-plugin` from the stock generators.
@@ -39,15 +40,22 @@ async function withPluginsPage(
 ) {
   const context = await browser.newContext({
     ...(baseURL && { baseURL }),
-    storageState: 'adminStorageState.json',
+    storageState: ADMIN_STORAGE_STATE,
   })
   const page = await context.newPage()
   const known = processes(page)
   await page.goto('/tools/admin/plugins', { waitUntil: 'domcontentloaded' })
+  const plugins = page.locator('[data-test=plugin-list]')
+  // Enterprise ends a session after 30 idle minutes, and the utils fixture only
+  // renews the one its own page uses
+  const signin = page.getByText('Sign in to your account')
+  await expect(signin.or(plugins)).toBeVisible({ timeout: 20000 })
+  if (await signin.isVisible()) {
+    await new Utilities(page).signIn('admin', 'admin')
+    await saveAuthState(context, ADMIN_STORAGE_STATE)
+  }
   // The demo is always installed, so its row means that the list has loaded
-  await expect(page.locator('[data-test=plugin-list]')).toContainText(
-    'openc3-cosmos-demo',
-  )
+  await expect(plugins).toContainText('openc3-cosmos-demo')
   await callback(page, await known)
   await context.close()
 }
@@ -394,6 +402,10 @@ test("COSMOS loads when an override's server doesn't answer", async ({
 })
 
 test('Safari 17.1 is told to update', async ({ browser }) => {
+  test.skip(
+    process.env.ENTERPRISE === '1',
+    "Enterprise's shell has no browser check",
+  )
   const context = await browser.newContext({
     userAgent:
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15',
