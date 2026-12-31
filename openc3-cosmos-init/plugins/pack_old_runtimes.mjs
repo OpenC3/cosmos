@@ -11,9 +11,7 @@
 # if purchased from OpenC3, Inc.
 */
 
-// Usage: node pack_old_runtimes.mjs <folder>
-//
-// Packs each older runtime's vue-common (OLD_RUNTIMES) into a .tgz in <folder>,
+// Packs each older runtime's vue-common (OLD_RUNTIMES) into a .tgz in old-runtimes/,
 // ready to publish. In this workspace every package needs its own name, but on
 // npm they're all @openc3/vue-common: 8.0.0 is the current runtime's and
 // 8.0.0-vuetify3-v1 is the one for vue3-vuetify3-v1. Build the packages first.
@@ -67,11 +65,10 @@ function pack(name, runtime, destination) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (!process.argv[2]) {
-    throw new Error('Usage: node pack_old_runtimes.mjs <folder>')
-  }
-  const destination = path.resolve(process.argv[2])
-  fs.mkdirSync(destination, { recursive: true })
+  // The release publishes everything in here, so leave nothing from before
+  const destination = path.join(import.meta.dirname, 'old-runtimes')
+  fs.rmSync(destination, { recursive: true, force: true })
+  fs.mkdirSync(destination)
   for (const [runtime, name] of Object.entries(OLD_RUNTIMES)) {
     pack(name, runtime, destination)
   }

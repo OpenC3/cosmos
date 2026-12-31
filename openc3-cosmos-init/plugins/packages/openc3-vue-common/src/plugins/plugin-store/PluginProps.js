@@ -104,7 +104,7 @@ export default {
         // values; TextEncoder would UTF-8 encode bytes >= 0x80 into two bytes
         const fileHead = Array.from(
           globalThis.atob(this.imageContents.slice(0, 8)),
-          (char) => char.charCodeAt(0),
+          (char) => char.codePointAt(0),
         )
         const found = Object.entries(magicNumbers).find(([_, magicNumber]) => {
           return magicNumber.every((byte, i) => byte === fileHead[i])

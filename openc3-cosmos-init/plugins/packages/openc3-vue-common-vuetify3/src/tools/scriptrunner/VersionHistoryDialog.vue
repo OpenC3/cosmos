@@ -238,7 +238,7 @@ import EditorWorker from 'monaco-editor/editor/editor.worker?worker&inline'
 // Wire workers on both self and window — Monaco checks self in some code
 // paths and window in others. Defining once at module load is fine; Monaco
 // only reads MonacoEnvironment when it needs a worker.
-if (globalThis.self !== undefined && !globalThis.self.MonacoEnvironment) {
+if (globalThis.self && !globalThis.self.MonacoEnvironment) {
   globalThis.self.MonacoEnvironment = {
     getWorker(_workerId, _label) {
       return new EditorWorker()

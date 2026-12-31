@@ -146,16 +146,9 @@ export function searchProcedures(items, query, limit = Infinity) {
   const tokens = query.toLowerCase().split(/\s+/).filter(Boolean)
   const scored = []
   for (const item of items) {
-    let total = 0
-    for (const token of tokens) {
-      const score = scoreToken(item, token)
-      if (score === null) {
-        total = null
-        break
-      }
-      total += score
-    }
-    if (total !== null) scored.push({ item, total })
+    const scores = tokens.map((token) => scoreToken(item, token))
+    if (scores.includes(null)) continue
+    scored.push({ item, total: scores.reduce((sum, score) => sum + score, 0) })
   }
   return scored
     .toSorted(

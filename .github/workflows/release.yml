@@ -197,8 +197,8 @@ jobs:
       #   pnpm build:common
       #   npm login
       #   pnpm -F "@openc3/*-common" publish --no-git-checks --access public
-      #   node pack_old_runtimes.mjs /tmp/old-runtimes
-      #   pnpm publish /tmp/old-runtimes/<package>.tgz --no-git-checks --tag vuetify3-v1 --access public
+      #   node pack_old_runtimes.mjs
+      #   pnpm publish old-runtimes/<package>.tgz --no-git-checks --tag vuetify3-v1 --access public
       - name: publish common npm packages
         if: ${{ github.event.inputs.update_latest == 'true' }}
         continue-on-error: true
@@ -214,8 +214,8 @@ jobs:
       - name: publish older runtimes' vue-common npm packages
         continue-on-error: true
         run: |
-          node pack_old_runtimes.mjs "$RUNNER_TEMP/old-runtimes"
-          for package in "$RUNNER_TEMP"/old-runtimes/*.tgz; do
+          node pack_old_runtimes.mjs
+          for package in ./old-runtimes/*.tgz; do
             tag="vuetify$(basename "${package##*-vuetify}" .tgz)$TAG_SUFFIX"
             pnpm publish "$package" --no-git-checks --tag "$tag" --access public --provenance
           done

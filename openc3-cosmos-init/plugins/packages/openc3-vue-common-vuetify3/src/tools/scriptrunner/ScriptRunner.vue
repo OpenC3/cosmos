@@ -1400,7 +1400,7 @@ export default {
       return !this.liveScriptId
     },
     gotoDisabled: function () {
-      return this.gotoDisabledReason !== null
+      return !!this.gotoDisabledReason
     },
     // Why Goto can't run right now, or null if it can
     gotoDisabledReason: function () {

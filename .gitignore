@@ -78,3 +78,6 @@ openc3/test/integration/topics/bench_results.jsonl
 
 # Claude Code agent worktrees (full repo checkouts)
 .claude/worktrees/
+
+# pack_old_runtimes.mjs output
+openc3-cosmos-init/plugins/old-runtimes/

@@ -35,6 +35,23 @@ import { Api, OpenC3Api } from '@openc3/js-common/services'
 //   },
 // ]
 
+// Split on spaces, except those inside a <bracketed parameter>
+export function splitParameters(line) {
+  const parameters = []
+  let end = line.length
+  let bracketed = false
+  for (let i = line.length - 1; i >= 0; i--) {
+    if (line[i] === '>') bracketed = true
+    else if (line[i] === '<') bracketed = false
+    else if (line[i] === ' ' && !bracketed) {
+      parameters.push(line.slice(i + 1, end))
+      end = i
+    }
+  }
+  parameters.push(line.slice(0, end))
+  return parameters.reverse()
+}
+
 export default class ScreenCompleter {
   constructor() {
     // See openc3-cosmos-cmd-tlm-api/app/controllers/script_autocomplete_controller.rb
@@ -52,8 +69,7 @@ export default class ScreenCompleter {
     if (!this.autocompleteData) return callback(null, [])
     let line = session.getLine(pos.row)
     let lineBefore = line.slice(0, pos.column)
-    // Split on spaces, except those inside a <bracketed parameter>
-    let parsedLine = lineBefore.trimStart().split(/ (?![^<>]*>)/)
+    let parsedLine = splitParameters(lineBefore.trimStart())
     let suggestions = this.autocompleteData
     // If we have more than 1 we've selected a keyword
     if (parsedLine.length > 1) {

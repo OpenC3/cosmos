@@ -410,7 +410,7 @@ export default {
         this.internalDisabled ||
         this.selectedTargetName === null ||
         this.selectedPacketName === null ||
-        this.selectedItemNameWIndex === null
+        this.selectedItemName === null
       )
     },
     colSize: function () {

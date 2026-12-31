@@ -31,7 +31,8 @@ mv vite.config.js vite-widget.config.js
 ../../openc3.sh cli generate panel Pwvuetify3Panel --ruby
 cp ../fixtures/pw-vuetify3/package.json package.json
 (cd "$packages/packages/openc3-js-common" && pnpm pack --pack-destination "$OLDPWD")
-node "$packages/pack_old_runtimes.mjs" .
+node "$packages/pack_old_runtimes.mjs"
+cp "$packages"/old-runtimes/*.tgz .
 {
     echo "overrides:"
     echo "  '@openc3/js-common': file:$(ls openc3-js-common-*.tgz)"
