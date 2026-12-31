@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 
 # Modified by OpenC3, Inc.
-# All changes Copyright 2024, OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
 # All Rights Reserved
 #
 # This file may also be used under the terms of a commercial license
@@ -49,5 +49,8 @@ export default {
 <style scoped>
 rux-icon {
   color: var(--iconColor);
+  /* Astro hides the icon unless it has the class "hydrated", which Vue drops when
+     it writes a new class, such as the theme's */
+  visibility: inherit;
 }
 </style>

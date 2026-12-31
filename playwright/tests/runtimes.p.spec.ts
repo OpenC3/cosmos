@@ -254,6 +254,19 @@ test('changing the theme changes both runtimes', async ({ page, utils }) => {
   await deleteScreen(page)
 })
 
+test('the navigation icons stay when the theme changes', async ({
+  page,
+  utils,
+}) => {
+  const icon = page.locator('nav rux-icon').first()
+  await expect(icon).toBeVisible()
+  await page.evaluate(() => {
+    document.documentElement.dataset.openc3Theme = 'cosmosDarkEmerald'
+  })
+  await expect(icon).toHaveClass(/cosmosDarkEmerald/)
+  await expect(icon).toBeVisible()
+})
+
 test('a Vuetify 3 panel shows on a dashboard', async ({ page, utils }) => {
   await page.goto('/tools/dashboards')
   const name = `RUNTIME${Date.now() % 100000}`
