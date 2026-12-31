@@ -1,6 +1,5 @@
 {
   "name": "@openc3/vue-common-vuetify3",
-  "private": true,
   "description": "The Vuetify 3 version of @openc3/vue-common, for plugins built against Vuetify 3",
   "version": "7.7.1-beta0",
   "license": "SEE LICENSE IN LICENSE.md",

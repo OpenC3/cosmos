@@ -14,6 +14,7 @@ minimumReleaseAgeExclude:
   # we control these packages, so we don't need to wait to consume them
   - '@openc3/js-common'
   - '@openc3/vue-common'
+  - '@openc3/vue-common-vuetify3'
 
 # pnpm 11 fails the install on ignored build scripts. Neither of these needs
 # its build script: the platform-specific optional dependencies already ship

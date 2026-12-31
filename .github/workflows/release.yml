@@ -200,12 +200,12 @@ jobs:
       - name: publish common npm packages
         if: ${{ github.event.inputs.update_latest == 'true' }}
         continue-on-error: true
-        run: pnpm -F "@openc3/*-common" publish --no-git-checks --access public --provenance
+        run: pnpm -F "@openc3/*-common" -F "@openc3/vue-common-vuetify3" publish --no-git-checks --access public --provenance
         working-directory: openc3-cosmos-init/plugins
       - name: publish common npm packages pre
         if: ${{ github.event.inputs.update_latest != 'true' }}
         continue-on-error: true
-        run: pnpm -F "@openc3/*-common" publish --no-git-checks --tag pre --access public --provenance
+        run: pnpm -F "@openc3/*-common" -F "@openc3/vue-common-vuetify3" publish --no-git-checks --tag pre --access public --provenance
         working-directory: openc3-cosmos-init/plugins
       # The build steps above take ~30 minutes, during which people can push
       # to the release branch. Rebase so the next version commit is a fast

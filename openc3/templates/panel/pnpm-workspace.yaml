@@ -14,6 +14,7 @@ minimumReleaseAgeExclude:
   # we control these packages, so we don't need to wait to consume them
   - '@openc3/js-common'
   - '@openc3/vue-common'
+  - '@openc3/vue-common-vuetify3'
 
 # Build scripts these dependencies don't need (same as COSMOS itself)
 allowBuilds:
