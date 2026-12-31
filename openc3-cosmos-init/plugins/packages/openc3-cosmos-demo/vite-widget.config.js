@@ -1,13 +1,16 @@
 import { defineConfig } from 'vite'
 import VitePluginStyleInject from 'vite-plugin-style-inject'
 import vue from '@vitejs/plugin-vue'
-import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'
+import {
+  RUNTIME,
+  runtimeManifestPlugin,
+} from '@openc3/js-common/viteRuntimePlugin'
 
 const DEFAULT_EXTENSIONS = ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json']
 
 // The build config for one of the demo's widgets: src/<name>.vue builds to
 // tools/widgets/<name>/<name>.js. Each vite-<name>.config.js calls this.
-export function widgetConfig(name, runtime) {
+export function widgetConfig(name, runtime = RUNTIME) {
   return defineConfig({
     build: {
       outDir: `tools/widgets/${name}`,
@@ -37,7 +40,11 @@ export function widgetConfig(name, runtime) {
       },
     },
     // runtimeManifestPlugin records the COSMOS runtime this is built against
-    plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin({ runtime })],
+    plugins: [
+      vue(),
+      VitePluginStyleInject(),
+      runtimeManifestPlugin({ runtime }),
+    ],
     resolve: {
       extensions: [...DEFAULT_EXTENSIONS, '.vue'], // not recommended but saves us from having to change every SFC import
     },

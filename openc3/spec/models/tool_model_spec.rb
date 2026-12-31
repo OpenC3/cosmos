@@ -301,6 +301,7 @@ module OpenC3
         Dir.mktmpdir do |dir|
           FileUtils.mkdir_p(File.join(dir, 'tools', 'DEMO'))
           File.write(File.join(dir, 'tools', 'DEMO', 'main.js'), js)
+          File.write(File.join(dir, 'tools', 'DEMO', 'openc3-runtime.json'), '{ "runtime": "vue3-vuetify3-v1" }')
           File.write(File.join(dir, 'tools', 'DEMO', 'index.html'), '<%= tool_name %>')
 
           model = ToolModel.new(folder_name: 'DEMO', name: 'DEMO', scope: 'DEFAULT', plugin: 'PLUGIN')
@@ -366,8 +367,8 @@ module OpenC3
           end
         end
 
-        def deploy(name, folder, validate_only: false)
-          model = ToolModel.new(folder_name: folder, name: name, scope: 'DEFAULT')
+        def deploy(name, folder, validate_only: false, **)
+          model = ToolModel.new(folder_name: folder, name: name, scope: 'DEFAULT', **)
           model.create unless validate_only
           model.deploy(@dir, {}, validate_only: validate_only)
         end
@@ -398,7 +399,30 @@ module OpenC3
           write_tool('base', { 'js/importmap.json' => importmap })
           deploy('Base', 'base')
           write_tool('demo', { 'main.js' => 'export {}', 'openc3-runtime.json' => '{ "runtime": "vue3-vuetify4-v1" }' })
-          expect { deploy('Demo', 'demo', validate_only: true) }.to raise_error(/Tool Demo was built against the vue3-vuetify4-v1 frontend runtime/)
+          expect { deploy('Demo', 'demo', validate_only: true) }.to raise_error(/Tool Demo was built against vue3-vuetify4-v1/)
+        end
+
+        it "refuses an inline tool that doesn't name its runtime" do
+          write_tool('demo', { 'main.js' => 'export {}' })
+          expect { deploy('Demo', 'demo', validate_only: true) }.to raise_error(/Tool Demo doesn't name a frontend runtime/)
+          # Hidden tools are loaded the same way
+          expect { deploy('Demo', 'demo', shown: false, validate_only: true) }.to raise_error(/Tool Demo doesn't name a frontend runtime/)
+        end
+
+        it "finds the module of an inline tool with its own INLINE_URL" do
+          write_tool('demo', { 'js/app.js' => 'export {}' })
+          expect { deploy('Demo', 'demo', inline_url: 'js/app.js', validate_only: true) }.to raise_error(/Tool Demo doesn't name a frontend runtime/)
+        end
+
+        it "needs no runtime for a tool that has its own page or is a link" do
+          write_tool('demo', { 'main.js' => 'export {}', 'index.html' => '<html></html>' })
+          expect { deploy('Demo', 'demo', window: 'IFRAME', validate_only: true) }.not_to raise_error
+          expect { deploy('Link', 'link', url: 'https://example.com', validate_only: true) }.not_to raise_error
+        end
+
+        it "needs no runtime for tool-base, which provides them" do
+          write_tool('base', { 'main.js' => 'export {}', 'js/importmap.json' => importmap })
+          expect { deploy('Base', 'base', validate_only: true) }.not_to raise_error
         end
       end
     end

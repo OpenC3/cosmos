@@ -236,8 +236,6 @@ module OpenC3
     # Record the frontend runtime the tool was built against, and for
     # tool-base the runtimes it serves (see FrontendRuntime)
     def deploy_runtime(tool_path, validate_only)
-      @runtime = FrontendRuntime.read_manifest(tool_path)
-      FrontendRuntime.verify_served(@runtime, "Tool #{@name}", self.class.all)
       importmap = File.join(tool_path, 'js', 'importmap.json')
       if File.exist?(importmap)
         runtimes, default_runtime = FrontendRuntime.read_importmap(importmap)
@@ -245,6 +243,10 @@ module OpenC3
           @runtimes = runtimes
           @default_runtime = default_runtime
         end
+      elsif @window == 'INLINE' && File.exist?(File.join(tool_path, @inline_url || 'main.js'))
+        # Only a tool that COSMOS loads as a module shares its libraries. One
+        # with its own page, or a link, needs no runtime.
+        @runtime = FrontendRuntime.read_supported(tool_path, "Tool #{@name}", self.class.all)
       end
       update if !validate_only and (@runtime or @runtimes)
     end

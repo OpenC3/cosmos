@@ -33,7 +33,7 @@ test('RUNTIME follows vue<major>-vuetify<major>-v<n>', () => {
 
 test('the manifest names the runtime and the js-common version', () => {
   const emitted = []
-  runtimeManifestPlugin().generateBundle.call({
+  runtimeManifestPlugin({ runtime: RUNTIME }).generateBundle.call({
     emitFile: (file) => emitted.push(file),
   })
   assert.equal(emitted.length, 1)
@@ -43,14 +43,19 @@ test('the manifest names the runtime and the js-common version', () => {
   assert.deepEqual(JSON.parse(emitted[0].source), { runtime: RUNTIME, version })
 })
 
-test('runtimeManifestPlugin builds against an older runtime, but only a served one', () => {
-  for (const runtime of Object.keys(OLD_RUNTIMES)) {
-    assert.doesNotThrow(() => runtimeManifestPlugin({ runtime }).buildStart())
+test('runtimeManifestPlugin builds against any served runtime', () => {
+  for (const runtime of [RUNTIME, ...Object.keys(OLD_RUNTIMES)]) {
+    assert.doesNotThrow(() => runtimeManifestPlugin({ runtime }))
   }
-  assert.throws(
-    () => runtimeManifestPlugin({ runtime: 'vue3-vuetify2-v1' }).buildStart(),
-    /no runtime vue3-vuetify2-v1/,
-  )
+})
+
+test('runtimeManifestPlugin needs a runtime COSMOS serves, and lists them', () => {
+  const served = /vue3-vuetify4-v1, vue3-vuetify3-v1/
+  assert.throws(() => runtimeManifestPlugin(), /needs a runtime/)
+  assert.throws(() => runtimeManifestPlugin(), served)
+  const old = () => runtimeManifestPlugin({ runtime: 'vue3-vuetify2-v1' })
+  assert.throws(old, /no runtime vue3-vuetify2-v1/)
+  assert.throws(old, served)
 })
 
 test('runtimePlugin defaults to RUNTIME and rejects badly named runtimes', () => {

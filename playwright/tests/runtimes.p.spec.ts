@@ -34,7 +34,7 @@ async function withPluginsPage(
   callback: (page: Page, known: Process[]) => Promise<void>,
 ) {
   const context = await browser.newContext({
-    baseURL,
+    ...(baseURL && { baseURL }),
     storageState: 'adminStorageState.json',
   })
   const page = await context.newPage()

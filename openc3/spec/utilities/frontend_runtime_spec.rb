@@ -61,17 +61,45 @@ module OpenC3
           expect(default).to eql 'vue3-vuetify3-v2'
         end
       end
+
+      it "finds the default when every runtime shares vue" do
+        Dir.mktmpdir do |dir|
+          path = File.join(dir, 'importmap.json')
+          vue = { 'vue' => '/js/runtime/vue3/vue.js' }
+          old = vue.merge('vuetify' => '/js/runtime/vue3-vuetify3-v1/vuetify.js')
+          new = vue.merge('vuetify' => '/js/runtime/vue3-vuetify4-v1/vuetify.js')
+          File.write(path, JSON.generate({ 'imports' => new, 'scopes' => { '/js/runtime/vue3-vuetify3-v1/' => old, '/js/runtime/vue3-vuetify4-v1/' => new } }))
+          expect(FrontendRuntime.read_importmap(path)[1]).to eql 'vue3-vuetify4-v1'
+        end
+      end
     end
 
-    describe "verify_served" do
-      it "accepts a served runtime, no runtime, or a COSMOS that doesn't record runtimes" do
-        expect { FrontendRuntime.verify_served('vue3-vuetify3-v1', 'Tool DEMO', { 'Base' => base }) }.not_to raise_error
-        expect { FrontendRuntime.verify_served(nil, 'Tool DEMO', { 'Base' => base }) }.not_to raise_error
-        expect { FrontendRuntime.verify_served('vue3-vuetify9-v1', 'Tool DEMO', {}) }.not_to raise_error
+    describe "read_supported" do
+      def read(tools, manifest: nil)
+        Dir.mktmpdir do |dir|
+          File.write(File.join(dir, 'openc3-runtime.json'), JSON.generate({ 'runtime' => manifest })) if manifest
+          return FrontendRuntime.read_supported(dir, 'Widget BIG', tools)
+        end
       end
 
-      it "rejects a runtime COSMOS doesn't serve" do
-        expect { FrontendRuntime.verify_served('vue3-vuetify4-v1', 'Widget BIG', { 'Base' => base }) }.to raise_error(/Widget BIG was built against the vue3-vuetify4-v1 frontend runtime.*vue3-vuetify3-v1, vue3-vuetify3-v2/)
+      it "returns a supported runtime" do
+        expect(read({ 'Base' => base }, manifest: 'vue3-vuetify3-v1')).to eql 'vue3-vuetify3-v1'
+      end
+
+      it "returns any runtime when COSMOS doesn't record the ones it supports" do
+        expect(read({}, manifest: 'vue3-vuetify9-v1')).to eql 'vue3-vuetify9-v1'
+      end
+
+      it "refuses a build with no manifest and says what to add" do
+        expect { read({ 'Base' => base }) }.to raise_error(/Widget BIG doesn't name a frontend runtime.*runtimeManifestPlugin.*vue3-vuetify3-v1, vue3-vuetify3-v2/m)
+      end
+
+      it "still requires a manifest when COSMOS hasn't recorded its runtimes" do
+        expect { read({}) }.to raise_error(/Widget BIG doesn't name a frontend runtime/)
+      end
+
+      it "refuses an unsupported runtime and lists the supported ones" do
+        expect { read({ 'Base' => base }, manifest: 'vue3-vuetify2-v1') }.to raise_error(/Widget BIG was built against vue3-vuetify2-v1.*supports vue3-vuetify3-v1, vue3-vuetify3-v2/m)
       end
     end
 

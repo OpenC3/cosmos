@@ -25,7 +25,8 @@ module OpenC3
   #   the runtimes it serves when tool-base is installed.
   # - A tool, widget or panel build writes openc3-runtime.json (MANIFEST)
   #   naming the runtime it was built against, and its model records it when
-  #   the plugin is installed. A build without one uses the default runtime.
+  #   the plugin is installed. One that names no runtime, or one COSMOS
+  #   doesn't support, isn't installed.
   # - /openc3-api/map.json scopes the folder of everything built against a
   #   runtime other than the default to that runtime's packages (scopes).
   module FrontendRuntime
@@ -68,18 +69,28 @@ module OpenC3
       tools.each_value.find { |tool| tool['runtimes'] }
     end
 
-    # Raises if COSMOS records the runtimes it serves and runtime isn't one
-    # of them. description names what is being installed, e.g. "Tool DEMO".
-    def self.verify_served(runtime, description, tools)
-      return unless runtime
+    # The runtime a tool, widget or panel was built against. Raises if its
+    # build doesn't name one, or if COSMOS records the runtimes it supports and
+    # this isn't one of them. description names what is being installed, e.g.
+    # "Tool DEMO".
+    def self.read_supported(dir, description, tools)
+      runtime = read_manifest(dir)
+      supported = served(tools)&.dig('runtimes')&.keys
+      return runtime if runtime && (supported.nil? || supported.include?(runtime))
 
-      base = served(tools)
-      return unless base
-      return if base['runtimes'].key?(runtime)
-
-      raise "#{description} was built against the #{runtime} frontend runtime, which this COSMOS doesn't serve " \
-            "(it serves #{base['runtimes'].keys.join(', ')}). Install it on a COSMOS that serves #{runtime}, " \
-            "or rebuild it against this COSMOS's @openc3/js-common and @openc3/vue-common."
+      list = "This COSMOS supports #{supported.join(', ')}." if supported
+      problem =
+        if runtime
+          "#{description} was built against #{runtime}, a frontend runtime that this COSMOS doesn't support."
+        else
+          "#{description} doesn't name a frontend runtime."
+        end
+      raise [
+        problem,
+        "Add runtimeManifestPlugin({ runtime: '<name>' }) from @openc3/js-common/viteRuntimePlugin to its vite config and rebuild it.",
+        list,
+        'See https://docs.openc3.com/docs/guides/frontend-architecture',
+      ].compact.join(' ')
     end
 
     # Import map scopes that resolve the shared packages of everything built

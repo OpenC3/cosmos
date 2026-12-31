@@ -50,12 +50,11 @@ import { scopeRuntimeCss } from './scopeRuntimeCss.mjs'
 // (scripts/release/package_audit_lib.rb) all read it from this file.
 //
 // runtimeManifestPlugin() goes in every plugin's vite config. It writes
-// openc3-runtime.json next to the plugin's built files, naming RUNTIME, and
-// COSMOS reads it when it installs the plugin: it refuses a plugin built
-// against a runtime it doesn't serve, and when a plugin's runtime isn't the
+// openc3-runtime.json next to the plugin's built files, naming its runtime, and
+// COSMOS reads it when it installs the plugin: it refuses a plugin that names
+// no runtime or one it doesn't serve, and when a plugin's runtime isn't the
 // default one (the one the top-level imports point at), /openc3-api/map.json
-// scopes the plugin's folder to its runtime. A plugin without a manifest uses
-// the default runtime.
+// scopes the plugin's folder to its runtime.
 //
 // runtimePlugin() is for the tool-base build only. It copies the ES build
 // (dist/**/*.js) of each package into <package>-<content hash>/ in the folders
@@ -102,28 +101,32 @@ export async function loadMinify(root) {
 
 // runtime is the one to build against: this version's own, or an older one
 // COSMOS still serves, e.g. 'vue3-vuetify3-v1' to keep a plugin on Vuetify 3
-export const runtimeManifestPlugin = ({ runtime = RUNTIME } = {}) => ({
-  name: 'openc3-runtime-manifest',
-  apply: 'build',
-  buildStart() {
-    const served = [RUNTIME, ...Object.keys(OLD_RUNTIMES)]
-    if (!served.includes(runtime)) {
-      throw new Error(
-        `runtimeManifestPlugin: COSMOS has no runtime ${runtime}, only ${served.join(', ')}`,
-      )
-    }
-  },
-  generateBundle() {
-    const pkg = JSON.parse(
-      fs.readFileSync(path.join(import.meta.dirname, 'package.json'), 'utf8'),
+export const runtimeManifestPlugin = ({ runtime } = {}) => {
+  const served = [RUNTIME, ...Object.keys(OLD_RUNTIMES)]
+  // No default: it would move a plugin to a newer Vuetify than it was written
+  // for when its author updates js-common
+  if (!served.includes(runtime)) {
+    throw new Error(
+      runtime
+        ? `runtimeManifestPlugin: COSMOS has no runtime ${runtime}, only ${served.join(', ')}`
+        : `runtimeManifestPlugin needs a runtime, e.g. runtimeManifestPlugin({ runtime: '${RUNTIME}' }). COSMOS has ${served.join(', ')}`,
     )
-    this.emitFile({
-      type: 'asset',
-      fileName: RUNTIME_MANIFEST,
-      source: `${JSON.stringify({ runtime, version: pkg.version }, null, 2)}\n`,
-    })
-  },
-})
+  }
+  return {
+    name: 'openc3-runtime-manifest',
+    apply: 'build',
+    generateBundle() {
+      const pkg = JSON.parse(
+        fs.readFileSync(path.join(import.meta.dirname, 'package.json'), 'utf8'),
+      )
+      this.emitFile({
+        type: 'asset',
+        fileName: RUNTIME_MANIFEST,
+        source: `${JSON.stringify({ runtime, version: pkg.version }, null, 2)}\n`,
+      })
+    },
+  }
+}
 
 export const runtimePlugin = ({
   runtime = RUNTIME,

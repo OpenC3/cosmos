@@ -64,6 +64,7 @@ module OpenC3
         FileUtils.mkdir_p(dir)
         File.write(File.join(dir, 'MAP.js'), 'System.register([], function () { /* <% not erb %> */ })')
         File.write(File.join(dir, 'MAP.js.map'), '{}')
+        File.write(File.join(dir, 'openc3-runtime.json'), '{ "runtime": "vue3-vuetify3-v1" }')
       end
 
       after(:each) do
@@ -75,7 +76,9 @@ module OpenC3
         allow(Bucket).to receive(:getClient).and_return(bucket)
         expect(bucket).to receive(:put_object).with(hash_including(key: 'panels/MAP/MAP.js', body: /<% not erb %>/))
         expect(bucket).to receive(:put_object).with(hash_including(key: 'panels/MAP/MAP.js.map'))
-        PanelModel.new(name: 'MAP', scope: 'DEFAULT').deploy(@gem_path, {})
+        model = PanelModel.new(name: 'MAP', scope: 'DEFAULT')
+        model.create
+        model.deploy(@gem_path, {})
       end
 
       it "only reads the bundle when validating" do
@@ -84,7 +87,6 @@ module OpenC3
       end
 
       it "records the frontend runtime from the build's manifest" do
-        File.write(File.join(@gem_path, 'tools', 'panels', 'MAP', 'openc3-runtime.json'), '{ "runtime": "vue3-vuetify3-v1" }')
         bucket = double('bucket')
         allow(Bucket).to receive(:getClient).and_return(bucket)
         allow(bucket).to receive(:put_object)
@@ -97,7 +99,12 @@ module OpenC3
       it "refuses a frontend runtime COSMOS doesn't serve" do
         File.write(File.join(@gem_path, 'tools', 'panels', 'MAP', 'openc3-runtime.json'), '{ "runtime": "vue3-vuetify4-v1" }')
         allow(ToolModel).to receive(:all).and_return({ 'Base' => { 'runtimes' => { 'vue3-vuetify3-v1' => {} } } })
-        expect { PanelModel.new(name: 'MAP', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true) }.to raise_error(/Panel MAP was built against the vue3-vuetify4-v1 frontend runtime/)
+        expect { PanelModel.new(name: 'MAP', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true) }.to raise_error(/Panel MAP was built against vue3-vuetify4-v1/)
+      end
+
+      it "refuses a build that doesn't name its frontend runtime" do
+        File.delete(File.join(@gem_path, 'tools', 'panels', 'MAP', 'openc3-runtime.json'))
+        expect { PanelModel.new(name: 'MAP', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true) }.to raise_error(/Panel MAP doesn't name a frontend runtime/)
       end
 
       it "removes the bundle on undeploy" do
