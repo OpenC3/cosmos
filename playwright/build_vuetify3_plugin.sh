@@ -35,7 +35,7 @@ node "$packages/pack_old_runtimes.mjs" .
 {
     echo "overrides:"
     echo "  '@openc3/js-common': file:$(ls openc3-js-common-*.tgz)"
-    echo "  '@openc3/vue-common': file:$(ls openc3-vue-common-*-vuetify3.tgz)"
+    echo "  '@openc3/vue-common': file:$(ls openc3-vue-common-*-vuetify3-v1.tgz)"
 } >> pnpm-workspace.yaml
 sed -i.bak -E "s/runtimeManifestPlugin\([^)]*\)/runtimeManifestPlugin({ runtime: 'vue3-vuetify3-v1' })/" vite*.config.js
 rm -f vite*.config.js.bak

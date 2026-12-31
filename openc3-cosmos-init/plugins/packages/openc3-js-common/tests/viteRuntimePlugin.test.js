@@ -80,7 +80,7 @@ test("runtimeManifestPlugin rejects another runtime's vue-common", (t) => {
   assert.doesNotThrow(configure('vue3-vuetify3-v1', vuetify3))
   assert.doesNotThrow(configure('vue3-vuetify4-v1', vuetify4))
   assert.throws(configure('vue3-vuetify3-v1', vuetify4), {
-    message: new RegExp(`"@openc3/vue-common": "${version}-vuetify3"`),
+    message: new RegExp(`"@openc3/vue-common": "${version}-vuetify3-v1"`),
   })
   assert.throws(configure('vue3-vuetify4-v1', vuetify3), {
     message: new RegExp(`"@openc3/vue-common": "${version}"`),

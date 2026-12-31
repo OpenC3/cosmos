@@ -89,10 +89,14 @@ const STYLES = `${RUNTIME_PACKAGE}/styles`
 // version of vue-common. Its dist/shell.css has COSMOS's overrides of that
 // vuetify's styles. The tool-base project needs each package as a dependency.
 // These names are only for this workspace: pack_old_runtimes.mjs publishes them
-// to npm as versions of @openc3/vue-common, e.g. 8.0.0-vuetify3.
+// to npm as versions of @openc3/vue-common, e.g. 8.0.0-vuetify3-v1.
 export const OLD_RUNTIMES = {
   'vue3-vuetify3-v1': '@openc3/vue-common-vuetify3',
 }
+
+// What an older runtime's vue-common adds to its npm version. It has the
+// runtime's v<n>, as COSMOS can serve two runtimes of one vuetify major.
+export const versionSuffix = (runtime) => runtime.replace(/^vue\d+/, '')
 
 // Vite's minify, from the vite of the project at root. An import of 'vite'
 // here would resolve from wherever this package sits, which needn't have
@@ -111,7 +115,7 @@ function installedPackage(root, name) {
   }
 }
 
-// ^8.0.0-vuetify3 also matches 8.0.0, so a version range can silently install
+// ^8.0.0-vuetify3-v1 also matches 8.0.0, so a version range can silently install
 // the vue-common of another runtime
 function checkVueCommon(root, runtime) {
   // In this workspace a package can have the old runtime's vue-common beside
@@ -122,7 +126,7 @@ function checkVueCommon(root, runtime) {
   const actual = /\d+/.exec(installed?.dependencies?.vuetify)?.[0]
   const expected = /-vuetify(\d+)-/.exec(runtime)[1]
   if (!actual || actual === expected) return
-  const suffix = (old ?? RUNTIME_PACKAGE).slice(RUNTIME_PACKAGE.length)
+  const suffix = old ? versionSuffix(runtime) : ''
   throw new Error(
     `The runtime ${runtime} needs the ${RUNTIME_PACKAGE} for Vuetify ${expected}, but ${installed.version} is for Vuetify ${actual}. In package.json, set "${RUNTIME_PACKAGE}": "${jsCommonVersion()}${suffix}" (an exact version, without ^).`,
   )

@@ -22,7 +22,7 @@ The COSMOS UI is built from four kinds of frontend code:
 | **Widgets** | Telemetry Viewer screen widgets.                                                                       | [`WIDGET`](../configuration/plugins.md#widget) in `plugin.txt` | `/tools/widgets/<Name>/<Name>.js` |
 | **Panels**  | Dashboards panel types.                                                                                | [`PANEL`](../configuration/plugins.md#panel) in `plugin.txt`   | `/tools/panels/<TYPE>/<TYPE>.js`  |
 
-All of them are written in [Vue 3](https://vuejs.org/) with [Vuetify 3](https://vuetifyjs.com/), built with [Vite](https://vite.dev/), and delivered as standard **ES modules**. Plugins install their built files into the COSMOS tools bucket, and the browser loads them from there.
+All of them are written in [Vue 3](https://vuejs.org/) with [Vuetify](https://vuetifyjs.com/), built with [Vite](https://vite.dev/), and delivered as standard **ES modules**. COSMOS's own UI uses Vuetify 4, and plugins can use Vuetify 3 or 4 (see [Runtimes](#runtimes)). Plugins install their built files into the COSMOS tools bucket, and the browser loads them from there.
 
 Three pieces of technology tie this together:
 
@@ -44,7 +44,7 @@ Browser
     │   └── Dashboards
     │       └── Panels    importShim('/tools/panels/<TYPE>/<TYPE>.js')
     └── Runtimes
-        ├── /js/runtime/vue3/                vue, vue-router, pinia and js-common, which both share
+        ├── /js/runtime/vue3/                vue, vue-router, pinia and js-common, part of every vue3 runtime
         ├── /js/runtime/vue3-vuetify4-v1/    vuetify 4 and its vue-common (the default)
         └── /js/runtime/vue3-vuetify3-v1/    vuetify 3 and its vue-common
 ```
@@ -194,7 +194,7 @@ A plugin records the runtime it was built against, and COSMOS gives each plugin 
 
    The `runtime` option is required. `version` is the version of the `@openc3/js-common` package the plugin is built with.
 
-2. **COSMOS records it at install.** When it installs the plugin, COSMOS stores each tool's, widget's and panel's runtime. If the manifest is missing, or this COSMOS doesn't serve its runtime, the install fails with an error listing the supported runtimes, rather than installing something that can't load. `openc3cli validate` makes the same check.
+2. **COSMOS records it at install.** When it installs the plugin, COSMOS stores each tool's, widget's and panel's runtime. If the manifest is missing, or this COSMOS doesn't serve its runtime, the install fails with an error listing the supported runtimes, rather than installing something that can't load. `openc3cli validate` makes the same check, but without a running COSMOS it can only check that there is a manifest.
 
 3. **The import map scopes the plugin's folder.** The top-level imports of the import map point at the **default runtime**, the one COSMOS's own tools are built with. For each tool, widget or panel built against a different runtime, `/openc3-api/map.json` adds a [scope](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script/type/importmap#scopes) for its folder that maps the shared packages to that runtime's copies:
 
@@ -364,11 +364,11 @@ COSMOS 7 plugins are written for Vuetify 3. You can keep them there or move them
 
    ```json
    "@openc3/js-common": "^8.0.0",
-   "@openc3/vue-common": "8.0.0-vuetify3",
+   "@openc3/vue-common": "8.0.0-vuetify3-v1",
    "vuetify": "^3.13.8"
    ```
 
-   Every COSMOS 8 release has a `-vuetify3` version, and the npm tag `vuetify3` is the latest one. Use the exact version: `^8.0.0-vuetify3` also matches `8.0.0`, which is the Vuetify 4 build. If the wrong build is installed, your plugin's build stops and tells you which version to use.
+   Every COSMOS 8 release has a `-vuetify3-v1` version, named after the runtime, and the npm tag `vuetify3-v1` is the latest one. Use the exact version: `^8.0.0-vuetify3-v1` also matches `8.0.0`, which is the Vuetify 4 build. If the wrong build is installed, your plugin's build stops and tells you which version to use.
 
 2. In `vite.config.js`, name the Vuetify 3 runtime:
 

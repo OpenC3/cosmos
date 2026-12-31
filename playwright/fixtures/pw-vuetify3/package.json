@@ -9,7 +9,7 @@
   "dependencies": {
     "@astrouxds/astro-web-components": "^8.0.1",
     "@openc3/js-common": "8.0.0",
-    "@openc3/vue-common": "8.0.0-vuetify3",
+    "@openc3/vue-common": "8.0.0-vuetify3-v1",
     "axios": "^1.22.0",
     "date-fns": "^4.4.0",
     "lodash": "^4.18.1",
