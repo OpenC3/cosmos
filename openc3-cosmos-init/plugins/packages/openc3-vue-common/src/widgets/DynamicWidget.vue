@@ -20,8 +20,8 @@
 </template>
 
 <script>
-import { markRaw } from 'vue'
 import { ConfigParserError } from '@openc3/js-common/services'
+import { loadPluginComponent } from '@/plugins/pluginRuntime'
 
 // Deliberately doesn't use the Widget mixin. This is only a wrapper: the
 // imported widget has the mixin, and a second copy here would register (and
@@ -46,10 +46,8 @@ export default {
   },
   async mounted() {
     try {
-      // Plugin widgets are ES modules whose default export is the component.
-      // importShim resolves their vue and vuetify imports through the import map
-      const module = await window.importShim(this.url)
-      this.widgetType = markRaw(module.default)
+      // Plugin widgets are ES modules whose default export is the component
+      this.widgetType = await loadPluginComponent(this.url)
     } catch (e) {
       // Vue routes a rejected async lifecycle hook through errorCaptured, so
       // throwing here still reports against the screen definition line

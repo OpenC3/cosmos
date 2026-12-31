@@ -26,25 +26,26 @@ const THEME_CLASSES = {
   cosmosDarkEmerald: 'theme-dark-emerald',
 }
 
-function applyTheme(vuetify, name) {
+function applyTheme(name) {
   const classList = document.documentElement.classList
   for (const themeClass of Object.values(THEME_CLASSES)) {
     if (themeClass) classList.remove(themeClass)
   }
-  vuetify.theme.global.name = name
+  // Every runtime's Vuetify follows this attribute (followTheme)
+  document.documentElement.dataset.openc3Theme = name
   if (THEME_CLASSES[name]) classList.add(THEME_CLASSES[name])
 }
 
 export default {
   created: function () {
     // Apply the default before the setting loads so it renders without a flash
-    applyTheme(this.$vuetify, DEFAULT_THEME)
+    applyTheme(DEFAULT_THEME)
     getCachedSetting('theme')
       .then((response) => {
         if (!response || response === DEFAULT_THEME) return
         // Anything unrecognized, cosmosDarkAstro included, is Astro
         const known = Object.hasOwn(THEME_CLASSES, response)
-        applyTheme(this.$vuetify, known ? response : 'cosmosDark')
+        applyTheme(known ? response : 'cosmosDark')
       })
       .catch((error) => {
         // Do nothing - default theme remains active

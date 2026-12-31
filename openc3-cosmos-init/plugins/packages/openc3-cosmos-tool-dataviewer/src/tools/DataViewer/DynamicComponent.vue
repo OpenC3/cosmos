@@ -22,8 +22,8 @@
 </template>
 
 <script>
-import { markRaw } from 'vue'
 import { DataViewerComponent } from '@openc3/vue-common/components'
+import { loadPluginComponent } from '@openc3/vue-common/plugins'
 
 export default {
   mixins: [DataViewerComponent],
@@ -52,10 +52,8 @@ export default {
   },
   async mounted() {
     try {
-      // Plugin widgets are ES modules whose default export is the component.
-      // importShim resolves their vue and vuetify imports through the import map
-      const module = await window.importShim(this.url)
-      this.widgetType = markRaw(module.default)
+      // Plugin widgets are ES modules whose default export is the component
+      this.widgetType = await loadPluginComponent(this.url)
     } catch (e) {
       throw new Error(`Unknown widget: ${this.name}: ${e}`)
     }

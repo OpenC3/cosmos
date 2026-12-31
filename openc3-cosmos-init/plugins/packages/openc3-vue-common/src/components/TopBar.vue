@@ -17,31 +17,41 @@
 
 <template>
   <teleport to="#openc3-menu">
-    <!-- Mobile: a smaller title that truncates, and menus that scroll
+    <!-- The menu bar is the shell's, which may use another runtime -->
+    <div :class="RUNTIME_CLASSES" style="display: contents">
+      <!-- Mobile: a smaller title that truncates, and menus that scroll
          sideways -->
-    <v-row no-gutters>
-      <v-col align-self="end" :class="{ 'overflow-hidden': mobile }">
-        <span
-          :class="['app-title mr-2', { 'd-block text-truncate small': mobile }]"
-        >
-          {{ title }}
-        </span>
-      </v-col>
-    </v-row>
-    <v-row dense :class="['flex-nowrap', { 'overflow-x-auto': mobile }]">
-      <TopBarMenu
-        v-for="(menu, i) in menus"
-        :key="i + '-top-menu'"
-        :ref="'topmenu'"
-        :menu="menu"
-        :title="title"
-        @submenu-click="subMenuClick"
-      />
-    </v-row>
+      <v-row no-gutters>
+        <v-col class="align-self-end" :class="{ 'overflow-hidden': mobile }">
+          <span
+            :class="[
+              'app-title mr-2',
+              { 'd-block text-truncate small': mobile },
+            ]"
+          >
+            {{ title }}
+          </span>
+        </v-col>
+      </v-row>
+      <v-row
+        density="compact"
+        :class="['flex-nowrap', { 'overflow-x-auto': mobile }]"
+      >
+        <TopBarMenu
+          v-for="(menu, i) in menus"
+          :key="i + '-top-menu'"
+          :ref="'topmenu'"
+          :menu="menu"
+          :title="title"
+          @submenu-click="subMenuClick"
+        />
+      </v-row>
+    </div>
   </teleport>
 </template>
 
 <script>
+import { RUNTIME_CLASSES } from '@/plugins/runtime'
 import TopBarMenu from './TopBarMenu.vue'
 
 export default {
@@ -64,6 +74,9 @@ export default {
     mobile() {
       return this.$vuetify.display.xs
     },
+  },
+  created() {
+    this.RUNTIME_CLASSES = RUNTIME_CLASSES
   },
   mounted() {
     document.title = this.title

@@ -14,7 +14,27 @@
 import cosmosThemeDark from './cosmosThemeDark'
 import Dialog from './dialog'
 import Notify from './notify'
+import {
+  importPlugin,
+  inPluginRuntime,
+  loadPluginComponent,
+} from './pluginRuntime'
+import RuntimeBoundary from './RuntimeBoundary.vue'
+import { RUNTIME, RUNTIME_CLASSES } from './runtime'
 import store, { useStore } from './store'
 import vuetify from './vuetify'
 
-export { cosmosThemeDark, Dialog, Notify, store, useStore, vuetify }
+export {
+  cosmosThemeDark,
+  Dialog,
+  importPlugin,
+  inPluginRuntime,
+  loadPluginComponent,
+  Notify,
+  RUNTIME,
+  RUNTIME_CLASSES,
+  RuntimeBoundary,
+  store,
+  useStore,
+  vuetify,
+}
