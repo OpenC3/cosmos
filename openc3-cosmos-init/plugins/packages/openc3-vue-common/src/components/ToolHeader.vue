@@ -35,7 +35,7 @@
     <v-row no-gutters>
       <v-col align-self="end" :class="{ 'overflow-hidden': mobile }">
         <span
-          :class="['mr-2', { 'd-block text-truncate': mobile }]"
+          :class="['app-title mr-2', { 'd-block text-truncate': mobile }]"
           :style="{ fontSize: mobile ? '1.25rem' : '2rem' }"
         >
           {{ title }}

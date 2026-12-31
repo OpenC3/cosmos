@@ -79,7 +79,8 @@ function mountFrame(session, element, onActivate) {
   frame.addEventListener('load', () => {
     // Null while it's on another site, such as a login page
     if (!frame.contentDocument) return
-    urlChanged()
+    // Until its tool is up, the URL can have Keycloak's login callback in it
+    if (frame.contentDocument.querySelector('[data-tool-pane]')) urlChanged()
     const { contentWindow } = frame
     contentWindow.addEventListener('single-spa:routing-event', urlChanged)
     contentWindow.addEventListener('pointerdown', onActivate, true)

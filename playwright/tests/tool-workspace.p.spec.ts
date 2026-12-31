@@ -168,3 +168,38 @@ test('runs two copies of a tool independently', async ({ page, utils }) => {
   await expect(graphs(2)).toHaveCount(2)
   await expect(graphs(1)).toHaveCount(1)
 })
+
+test('shows the menus of a tool built before panes', async ({
+  page,
+  utils,
+}) => {
+  // Without supportsPanes on its mount, the tool runs in an iframe
+  await page.route('**/tools/cmdsender/main.js', (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: `
+        import * as tool from './main.js?original'
+        export const bootstrap = tool.bootstrap
+        export const mount = (props) => tool.mount(props)
+        export const unmount = tool.unmount
+      `,
+    }),
+  )
+  await openBeside(page, 'command-sender')
+  await expect(paneHeader(page, 2)).toContainText('Command Sender')
+
+  const frame = pane(page, 2).frameLocator('iframe')
+  const menu = frame.locator('[data-test=command-sender-file]')
+  await expect(menu).toBeVisible({ timeout: 20000 })
+  // The pane has the title. A second one pushes the menus out of the bar.
+  await expect(
+    frame.locator('#openc3-menu').getByText('Command Sender'),
+  ).toBeHidden()
+  const bar = (await frame.locator('#openc3-app-toolbar').boundingBox())!
+  const button = (await menu.boundingBox())!
+  expect(button.y).toBeGreaterThanOrEqual(bar.y)
+  expect(button.y + button.height).toBeLessThanOrEqual(bar.y + bar.height)
+
+  // It selects a command, which the page's URL picks up
+  await expect(page).toHaveURL(/pane2=\/tools\/cmdsender\/\w+/)
+})
