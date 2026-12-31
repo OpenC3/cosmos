@@ -257,7 +257,7 @@ COSMOS 8 also serves the plugin API of `@openc3/js-common` and `@openc3/vue-comm
 
 The COSMOS 8 UI uses Vuetify 4. Your plugins can stay on Vuetify 3, because COSMOS 8 serves both versions and keeps their styles apart:
 
-- **To stay on Vuetify 3:** set `"@openc3/vue-common": "npm:@openc3/vue-common-vuetify3@^8.0.0"` in `package.json`, name the `vue3-vuetify3-v1` runtime as above, and rebuild. Your components don't need to change for Vuetify.
+- **To stay on Vuetify 3:** set `"@openc3/vue-common": "8.0.0-vuetify3"` in `package.json` (an exact version, without `^`), name the `vue3-vuetify3-v1` runtime as above, and rebuild. Your components don't need to change for Vuetify.
 - **To move to Vuetify 4:** name the `vue3-vuetify4-v1` runtime, set `vuetify` to `^4.4.2`, and follow [Vuetify's upgrade guide](https://vuetifyjs.com/en/getting-started/upgrade-guide/).
 
 COSMOS supports both for all of COSMOS 8. COSMOS 9 will probably drop Vuetify 3. See [Choose a runtime](../guides/frontend-architecture.md#3-choose-a-runtime).

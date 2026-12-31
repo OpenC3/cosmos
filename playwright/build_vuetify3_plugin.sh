@@ -30,13 +30,12 @@ mv vite.config.js vite-widget.config.js
 ../../openc3.sh cli generate tool_vue 'PW Vuetify3' --ruby
 ../../openc3.sh cli generate panel Pwvuetify3Panel --ruby
 cp ../fixtures/pw-vuetify3/package.json package.json
-for package in js-common vue-common-vuetify3; do
-    (cd "$packages/packages/openc3-$package" && pnpm pack --pack-destination "$OLDPWD")
-done
+(cd "$packages/packages/openc3-js-common" && pnpm pack --pack-destination "$OLDPWD")
+node "$packages/pack_old_runtimes.mjs" .
 {
     echo "overrides:"
     echo "  '@openc3/js-common': file:$(ls openc3-js-common-*.tgz)"
-    echo "  '@openc3/vue-common': file:$(ls openc3-vue-common-vuetify3-*.tgz)"
+    echo "  '@openc3/vue-common': file:$(ls openc3-vue-common-*-vuetify3.tgz)"
 } >> pnpm-workspace.yaml
 sed -i.bak -E "s/runtimeManifestPlugin\([^)]*\)/runtimeManifestPlugin({ runtime: 'vue3-vuetify3-v1' })/" vite*.config.js
 rm -f vite*.config.js.bak

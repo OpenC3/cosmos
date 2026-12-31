@@ -58,6 +58,49 @@ test('runtimeManifestPlugin needs a runtime COSMOS serves, and lists them', () =
   assert.throws(old, served)
 })
 
+// A plugin project with a vue-common built for the given vuetify installed
+function projectWith(t, vuetify) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-common-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const common = path.join(root, 'node_modules', '@openc3', 'vue-common')
+  fs.mkdirSync(common, { recursive: true })
+  fs.writeFileSync(
+    path.join(common, 'package.json'),
+    JSON.stringify({ version: '8.0.0', dependencies: { vuetify } }),
+  )
+  return root
+}
+
+test("runtimeManifestPlugin rejects another runtime's vue-common", (t) => {
+  const { version } = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+  const configure = (runtime, root) => () =>
+    runtimeManifestPlugin({ runtime }).configResolved({ root })
+  const vuetify3 = projectWith(t, '3.13.8')
+  const vuetify4 = projectWith(t, '4.4.2')
+  assert.doesNotThrow(configure('vue3-vuetify3-v1', vuetify3))
+  assert.doesNotThrow(configure('vue3-vuetify4-v1', vuetify4))
+  assert.throws(configure('vue3-vuetify3-v1', vuetify4), {
+    message: new RegExp(`"@openc3/vue-common": "${version}-vuetify3"`),
+  })
+  assert.throws(configure('vue3-vuetify4-v1', vuetify3), {
+    message: new RegExp(`"@openc3/vue-common": "${version}"`),
+  })
+})
+
+test('runtimeManifestPlugin finds a vue-common installed above the project', (t) => {
+  const root = path.join(projectWith(t, '4.4.2'), 'packages', 'tool')
+  fs.mkdirSync(root, { recursive: true })
+  const plugin = runtimeManifestPlugin({ runtime: 'vue3-vuetify3-v1' })
+  assert.throws(() => plugin.configResolved({ root }), /Vuetify 4/)
+})
+
+test('runtimeManifestPlugin allows a plugin without vue-common', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-none-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const plugin = runtimeManifestPlugin({ runtime: RUNTIME })
+  assert.doesNotThrow(() => plugin.configResolved({ root }))
+})
+
 test('runtimeManifestPlugin leaves the vue-common styles to COSMOS', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-styles-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))

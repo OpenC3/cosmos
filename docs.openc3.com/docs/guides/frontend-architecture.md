@@ -169,7 +169,7 @@ Each runtime has its own folder in the shell, `/js/runtime/<runtime>/`. What the
 │       └── ...chunks
 └── vue3-vuetify3-v1/
     ├── vuetify-labs.esm-3.13.8.min.js
-    └── openc3-vue-common-vuetify3-<content hash>/
+    └── openc3-vue-common-<content hash>/
         └── ...
 ```
 
@@ -204,7 +204,7 @@ A plugin records the runtime it was built against, and COSMOS gives each plugin 
        "/tools/your-tool/": {
          "vue": "/js/runtime/vue3/vue.runtime.esm-browser.prod-3.5.47.min.js",
          "vuetify": "/js/runtime/vue3-vuetify3-v1/vuetify-labs.esm-3.13.8.min.js",
-         "@openc3/vue-common/components": "/js/runtime/vue3-vuetify3-v1/openc3-vue-common-vuetify3-<hash>/components.js"
+         "@openc3/vue-common/components": "/js/runtime/vue3-vuetify3-v1/openc3-vue-common-<hash>/components.js"
        },
        "/tools/widgets/BigWidget/": { "...": "..." }
      }
@@ -360,13 +360,15 @@ COSMOS 7 plugins are written for Vuetify 3. You can keep them there or move them
 
 **To stay on Vuetify 3**, make two changes. Your components don't need to change for Vuetify:
 
-1. In `package.json`, use the Vuetify 3 build of `@openc3/vue-common` under its usual name, and keep `vuetify` at version 3:
+1. In `package.json`, use the Vuetify 3 build of `@openc3/vue-common`, and keep `vuetify` at version 3:
 
    ```json
    "@openc3/js-common": "^8.0.0",
-   "@openc3/vue-common": "npm:@openc3/vue-common-vuetify3@^8.0.0",
+   "@openc3/vue-common": "8.0.0-vuetify3",
    "vuetify": "^3.13.8"
    ```
+
+   Every COSMOS 8 release has a `-vuetify3` version, and the npm tag `vuetify3` is the latest one. Use the exact version: `^8.0.0-vuetify3` also matches `8.0.0`, which is the Vuetify 4 build. If the wrong build is installed, your plugin's build stops and tells you which version to use.
 
 2. In `vite.config.js`, name the Vuetify 3 runtime:
 
@@ -419,6 +421,7 @@ Build the plugin gem (`rake build VERSION=x.y.z`), install it on COSMOS 8 from t
 | `__BASE_URL__ is not defined`                                                               | `prependBasePath` was called without the base path. Pass `__BASE_URL__` as the second argument.                                                                                |
 | Installing the plugin fails with an error about its frontend runtime                        | The plugin has no `openc3-runtime.json`, or names a runtime this COSMOS doesn't serve. The error lists the supported runtimes. Set one in `runtimeManifestPlugin` and rebuild. |
 | Vuetify components look or behave wrong in a plugin that uses Vuetify 3                     | The plugin names `vue3-vuetify4-v1`, or was built with the Vuetify 4 `@openc3/vue-common`. See [Choose a runtime](#3-choose-a-runtime).                                        |
+| The build fails with `The runtime ... needs the @openc3/vue-common for Vuetify ...`         | The installed `@openc3/vue-common` is for the other Vuetify version. Set the exact version the message gives, without `^`. See [Choose a runtime](#3-choose-a-runtime).        |
 | `Unknown widget: <Name>`                                                                    | The widget file isn't at `tools/widgets/<Name>/<Name>.js`. Check `fileName` and `outDir`.                                                                                      |
 | Two copies of Vue (`inject() can only be used inside setup()`, components that don't react) | `vue`, `vuetify` or the plugin API is missing from `external`, so the plugin bundled its own copy.                                                                             |
 

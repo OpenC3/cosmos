@@ -83,11 +83,13 @@ export const RUNTIME_MANIFEST = 'openc3-runtime.json'
 
 const RUNTIME_NAME = /^vue\d+-vuetify\d+-v\d+$/
 const SHARED_PACKAGE = '@openc3/js-common'
-const RUNTIME_PACKAGE = '@openc3/vue-common'
+export const RUNTIME_PACKAGE = '@openc3/vue-common'
 const STYLES = `${RUNTIME_PACKAGE}/styles`
 // The older runtimes COSMOS still serves, and the package with each one's
 // version of vue-common. Its dist/shell.css has COSMOS's overrides of that
 // vuetify's styles. The tool-base project needs each package as a dependency.
+// These names are only for this workspace: pack_old_runtimes.mjs publishes them
+// to npm as versions of @openc3/vue-common, e.g. 8.0.0-vuetify3.
 export const OLD_RUNTIMES = {
   'vue3-vuetify3-v1': '@openc3/vue-common-vuetify3',
 }
@@ -98,6 +100,36 @@ export const OLD_RUNTIMES = {
 // image links /openc3-js-common, outside its pnpm workspace).
 export async function loadMinify(root) {
   return (await loadVite(root)).minify
+}
+
+// The package.json of the vue-common a project has installed, if any
+function installedVueCommon(root) {
+  for (let dir = path.resolve(root); ; dir = path.dirname(dir)) {
+    const file = path.join(dir, 'node_modules', RUNTIME_PACKAGE, 'package.json')
+    if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'))
+    if (dir === path.dirname(dir)) return undefined
+  }
+}
+
+// ^8.0.0-vuetify3 also matches 8.0.0, so a version range can silently install
+// the vue-common of another runtime
+function checkVueCommon(root, runtime) {
+  const installed = installedVueCommon(root)
+  const actual = /\d+/.exec(installed?.dependencies?.vuetify)?.[0]
+  const expected = /-vuetify(\d+)-/.exec(runtime)[1]
+  if (!actual || actual === expected) return
+  const suffix = (OLD_RUNTIMES[runtime] ?? RUNTIME_PACKAGE).slice(
+    RUNTIME_PACKAGE.length,
+  )
+  throw new Error(
+    `The runtime ${runtime} needs the ${RUNTIME_PACKAGE} for Vuetify ${expected}, but ${installed.version} is for Vuetify ${actual}. In package.json, set "${RUNTIME_PACKAGE}": "${jsCommonVersion()}${suffix}" (an exact version, without ^).`,
+  )
+}
+
+function jsCommonVersion() {
+  return JSON.parse(
+    fs.readFileSync(path.join(import.meta.dirname, 'package.json'), 'utf8'),
+  ).version
 }
 
 // runtime is the one to build against: this version's own, or an older one
@@ -120,6 +152,7 @@ export const runtimeManifestPlugin = ({ runtime } = {}) => {
     enforce: 'pre',
     configResolved(config) {
       logger = config.logger
+      checkVueCommon(config.root, runtime)
     },
     // COSMOS already loads these, limited to the runtime's part of the page. A
     // bundled copy isn't limited, so it would restyle all of COSMOS.
@@ -132,13 +165,11 @@ export const runtimeManifestPlugin = ({ runtime } = {}) => {
       return ''
     },
     generateBundle() {
-      const pkg = JSON.parse(
-        fs.readFileSync(path.join(import.meta.dirname, 'package.json'), 'utf8'),
-      )
+      const version = jsCommonVersion()
       this.emitFile({
         type: 'asset',
         fileName: RUNTIME_MANIFEST,
-        source: `${JSON.stringify({ runtime, version: pkg.version }, null, 2)}\n`,
+        source: `${JSON.stringify({ runtime, version }, null, 2)}\n`,
       })
     },
   }
