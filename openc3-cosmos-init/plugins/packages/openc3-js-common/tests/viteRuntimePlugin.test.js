@@ -17,7 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { parseSync } from 'vite'
+import { build, createLogger, parseSync } from 'vite'
 import {
   RUNTIME,
   OLD_RUNTIMES,
@@ -56,6 +56,54 @@ test('runtimeManifestPlugin needs a runtime COSMOS serves, and lists them', () =
   const old = () => runtimeManifestPlugin({ runtime: 'vue3-vuetify2-v1' })
   assert.throws(old, /no runtime vue3-vuetify2-v1/)
   assert.throws(old, served)
+})
+
+test('runtimeManifestPlugin leaves the vue-common styles to COSMOS', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'runtime-styles-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const common = path.join(root, 'node_modules', '@openc3', 'vue-common')
+  fs.mkdirSync(common, { recursive: true })
+  fs.writeFileSync(
+    path.join(common, 'package.json'),
+    JSON.stringify({
+      name: '@openc3/vue-common',
+      exports: { './styles': './styles.css' },
+    }),
+  )
+  fs.writeFileSync(path.join(common, 'styles.css'), '.v-sheet{color:red}')
+  fs.writeFileSync(path.join(root, 'own.css'), '.my-plugin{color:blue}')
+  fs.writeFileSync(
+    path.join(root, 'main.js'),
+    `import '@openc3/vue-common/styles'\nimport './own.css'\nexport default 1\n`,
+  )
+  const messages = []
+  const { output } = await build({
+    root,
+    configFile: false,
+    customLogger: {
+      ...createLogger('info'),
+      info: (message) => messages.push(message),
+    },
+    build: {
+      write: false,
+      rolldownOptions: {
+        input: path.join(root, 'main.js'),
+        preserveEntrySignatures: 'strict',
+      },
+    },
+    plugins: [runtimeManifestPlugin({ runtime: RUNTIME })],
+  })
+  const css = output
+    .filter(({ fileName }) => fileName.endsWith('.css'))
+    .map(({ source }) => source.toString())
+    .join('')
+  assert.match(css, /my-plugin/)
+  assert.doesNotMatch(css, /v-sheet/)
+  assert.equal(
+    messages.filter((message) => message.includes('@openc3/vue-common/styles'))
+      .length,
+    1,
+  )
 })
 
 test('runtimePlugin defaults to RUNTIME and rejects badly named runtimes', () => {

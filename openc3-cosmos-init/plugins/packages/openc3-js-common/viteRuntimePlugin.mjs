@@ -84,6 +84,7 @@ export const RUNTIME_MANIFEST = 'openc3-runtime.json'
 const RUNTIME_NAME = /^vue\d+-vuetify\d+-v\d+$/
 const SHARED_PACKAGE = '@openc3/js-common'
 const RUNTIME_PACKAGE = '@openc3/vue-common'
+const STYLES = `${RUNTIME_PACKAGE}/styles`
 // The older runtimes COSMOS still serves, and the package with each one's
 // version of vue-common. Its dist/shell.css has COSMOS's overrides of that
 // vuetify's styles. The tool-base project needs each package as a dependency.
@@ -112,9 +113,24 @@ export const runtimeManifestPlugin = ({ runtime } = {}) => {
         : `runtimeManifestPlugin needs a runtime, e.g. runtimeManifestPlugin({ runtime: '${RUNTIME}' }). COSMOS has ${served.join(', ')}`,
     )
   }
+  let logger
   return {
     name: 'openc3-runtime-manifest',
     apply: 'build',
+    enforce: 'pre',
+    configResolved(config) {
+      logger = config.logger
+    },
+    // COSMOS already loads these, limited to the runtime's part of the page. A
+    // bundled copy isn't limited, so it would restyle all of COSMOS.
+    resolveId(source) {
+      if (source === STYLES) return `\0${STYLES}`
+    },
+    load(id) {
+      if (id !== `\0${STYLES}`) return
+      logger.info(`Left out ${STYLES}: COSMOS already loads it`)
+      return ''
+    },
     generateBundle() {
       const pkg = JSON.parse(
         fs.readFileSync(path.join(import.meta.dirname, 'package.json'), 'utf8'),
