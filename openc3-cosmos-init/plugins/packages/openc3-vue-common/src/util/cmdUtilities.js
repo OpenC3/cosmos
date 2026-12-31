@@ -162,6 +162,24 @@ export function convertToString(value) {
   return returnValue
 }
 
+// Throws unless a CommandEditor's rows are loaded for its selected command.
+// The rows are empty while they load, so a command built from them then
+// would have no parameters and skip the required parameter check.
+export function checkRowsLoaded({
+  targetName,
+  commandName,
+  commandLoading,
+  rowsCommand,
+}) {
+  const cmd = `${targetName} ${commandName}`
+  if (commandLoading) {
+    throw new Error('Command parameters are still loading')
+  }
+  if (rowsCommand !== cmd) {
+    throw new Error(`Command parameters for ${cmd} did not load`)
+  }
+}
+
 // The Options API mixin. convertToValue reads the component's cmdRaw.
 export default {
   methods: {

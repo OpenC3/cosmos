@@ -1,0 +1,1 @@
+This directory is part of the public scripting API. When you add, remove, rename, or change a method here, follow the `scripting-api-docs` skill (`.agents/skills/scripting-api-docs/SKILL.md`) and update the docs in the same change.

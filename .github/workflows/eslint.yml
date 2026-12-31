@@ -106,6 +106,14 @@ jobs:
         run: pnpm i --frozen-lockfile
         working-directory: openc3-cosmos-init/plugins
 
+      # Other packages import js-common from its dist, which isn't committed.
+      # Without it unit tests can't load those imports, and type-aware lint
+      # rules (e.g. no-floating-promises) silently miss errors.
+      - name: Build js-common
+        if: ${{ steps.targets.outputs.packages != '' }}
+        run: pnpm --dir packages/openc3-js-common run build
+        working-directory: openc3-cosmos-init/plugins
+
       - name: Run ESLint on changed packages
         if: ${{ steps.targets.outputs.packages != '' }}
         env:

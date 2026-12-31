@@ -58,6 +58,10 @@ export default {
       grayLevel: AGING_START,
       grayRate: AGING_RATE,
       valueId: null,
+      // The item to look up, from parameters[2]. Parsed in created without
+      // writing back to parameters: that array is the caller's, and a widget
+      // created again with it would parse the name a second time.
+      itemName: this.parameters[2],
       arrayIndex: null,
       viewDetails: false,
       contextMenuShown: false,
@@ -173,7 +177,7 @@ export default {
         '/' +
         encodeURIComponent(this.parameters[1]) +
         '/' +
-        encodeURIComponent(this.parameters[2])
+        encodeURIComponent(this.itemName)
       if (this.arrayIndex !== null) {
         // square brackets must be encoded, unencoded they break the keycloak redirect_uri
         url += encodeURIComponent(`[${this.arrayIndex}]`)
@@ -185,10 +189,10 @@ export default {
     // If they're not passing us the value and limitsState we have to register
     if (this.value === null || this.limitsState === null) {
       const parsed = this.parseItemName(this.parameters[2])
-      this.parameters[2] = parsed.name
+      this.itemName = parsed.name
       this.arrayIndex = parsed.arrayIndex
       this.valueId = `${this.parameters[0]}__${this.parameters[1]}__${
-        this.parameters[2]
+        this.itemName
       }__${this.getType()}`
 
       this.$emit('addItem', this.valueId)

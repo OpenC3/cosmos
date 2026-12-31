@@ -71,8 +71,7 @@
     </v-card-title>
     <v-data-table
       :headers="headers"
-      :items="shownData"
-      :search="search"
+      :items="searchedData"
       :items-per-page="-1"
       hide-default-footer
       :sort-by="[{ key: 'time', order: 'desc' }]"
@@ -123,6 +122,7 @@ import { format } from 'date-fns'
 import { Cable } from '@openc3/js-common/services'
 import { AstroStatusColors, UnknownToAstroStatus } from '@/icons'
 import { TimeFilters } from '@/util'
+import { searchLogMessages } from '@/util/logMessagesSearch'
 
 export default {
   mixins: [TimeFilters],
@@ -162,6 +162,9 @@ export default {
       } else {
         return 'mdi-pause'
       }
+    },
+    searchedData: function () {
+      return searchLogMessages(this.shownData, this.search)
     },
   },
   watch: {
