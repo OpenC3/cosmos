@@ -42,24 +42,6 @@
               </div>
             </v-col>
           </v-row>
-          <!---
-          <v-row>
-            <v-col>
-              <div class="px-2">
-                <v-btn
-                  @click="searchRuby"
-                  block
-                  data-test="searchRuby"
-                  color="primary"
-                  :disabled="disableSearch"
-                >
-                  RubyGems
-                  <v-icon right dark> mdi-heart </v-icon>
-                </v-btn>
-              </div>
-            </v-col>
-          </v-row>
-          --->
           <v-row class="mt-5"> Community Gems </v-row>
           <div v-if="listData.length < 1" class="mt-4">
             <v-row class="mx-2">

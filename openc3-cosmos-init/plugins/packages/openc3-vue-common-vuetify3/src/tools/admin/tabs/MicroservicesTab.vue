@@ -756,6 +756,11 @@ export default {
 .rotating-icon {
   animation: spin 1s linear infinite;
 }
+@media (prefers-reduced-motion: reduce) {
+  .rotating-icon {
+    animation: none;
+  }
+}
 @keyframes spin {
   from {
     transform: rotate(0deg);

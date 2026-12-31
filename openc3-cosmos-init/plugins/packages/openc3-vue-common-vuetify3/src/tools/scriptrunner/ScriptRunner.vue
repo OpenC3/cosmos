@@ -999,7 +999,6 @@ const RUBY_END_REGEX = /^\s*end\s*$/
 // Each half below has one unambiguous quantifier and so is linear.
 // Python type annotations are defined like "def method(string: str):", so
 // requiring the line to end in ')' rather than ':' is what excludes them.
-const CLOSING_PAREN_REGEX = /\)$/
 const NAMED_PARAM_REGEX = /\w:\s/
 const PYTHON_IMPORT_REGEX = /^\s*(import|from) /
 const PYTHON_BLOCK_REGEX = /^\s*(if|def|while|else|elif|class).*:\s*$/
@@ -2878,8 +2877,8 @@ export default {
       // stale activePromptId and skip showing the dialog (see handleScript).
       this.activePromptId = ''
       // `connected` below is called with `this` bound to the subscription, so
-      // hold onto the component to reach its methods from there.
-      const self = this
+      // it reaches the component through this arrow function.
+      const refreshStatus = () => this.refreshScriptStatus()
       const subscription = await this.cable.createSubscription(
         'RunningScriptChannel',
         window.openc3Scope,
@@ -2899,7 +2898,7 @@ export default {
             // a resumed session doesn't re-run it. Re-seed from the script's
             // status so the display can't be left showing a stale state.
             if (data?.reconnected) {
-              void self.refreshScriptStatus()
+              void refreshStatus()
             }
           },
           received: (data) => this.received(data),
@@ -4131,7 +4130,7 @@ export default {
           return 'python'
         }
         // Cheap end-anchored test first so most lines never run the second
-        if (CLOSING_PAREN_REGEX.test(line) && NAMED_PARAM_REGEX.test(line)) {
+        if (line.endsWith(')') && NAMED_PARAM_REGEX.test(line)) {
           return 'ruby'
         }
       }
@@ -4797,7 +4796,7 @@ hr {
   border: 2px solid #f44336;
   border-radius: 8px;
   background-color: rgba(244, 67, 54, 0.1);
-  color: #d32f2f;
+  color: var(--color-text-primary);
   padding-left: 8px;
   padding-right: 8px;
   margin: 16px;

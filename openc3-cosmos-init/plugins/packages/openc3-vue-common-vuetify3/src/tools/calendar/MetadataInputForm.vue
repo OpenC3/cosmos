@@ -23,7 +23,7 @@
         <tr>
           <th scope="col" class="text-left">Key</th>
           <th scope="col" class="text-left">Value</th>
-          <th scope="col" class="text-right" width="52px">
+          <th scope="col" class="text-right" style="width: 52px">
             <v-btn
               icon="mdi-plus"
               variant="text"

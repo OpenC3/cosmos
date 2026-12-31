@@ -37,8 +37,11 @@ export function nearestMarker(id) {
   const own = `.${markerClass(id)}`
   const other = `.${MARKER}:not(${own})`
   const within = (path) => `${path},${path} *`
-  const once = `:is(${within(own)}):not(${within(`${own} ${other}`)})`
-  const again = `:is(${within(`${own} ${other} ${own}`)}):not(${within(`${own} ${other} ${own} ${other}`)})`
+  const ownOther = `${own} ${other}`
+  const ownOtherOwn = `${ownOther} ${own}`
+  const ownOtherOwnOther = `${ownOtherOwn} ${other}`
+  const once = `:is(${within(own)}):not(${within(ownOther)})`
+  const again = `:is(${within(ownOtherOwn)}):not(${within(ownOtherOwnOther)})`
   return `:where(${once},${again})`
 }
 

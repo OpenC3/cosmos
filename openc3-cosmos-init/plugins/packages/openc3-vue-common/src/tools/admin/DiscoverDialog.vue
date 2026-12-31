@@ -228,7 +228,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeMount, ref } from 'vue'
 import { Api } from '@openc3/js-common/services'
 
 const show = defineModel({ type: Boolean })
@@ -367,7 +367,7 @@ async function loadAndScan() {
 }
 
 // loadBridges and scan report their own errors
-void loadAndScan()
+onBeforeMount(loadAndScan)
 </script>
 
 <style scoped>

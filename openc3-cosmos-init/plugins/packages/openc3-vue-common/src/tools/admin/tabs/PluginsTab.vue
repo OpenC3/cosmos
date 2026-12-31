@@ -175,7 +175,6 @@
       :version-history="scriptVersionsEnabled"
       @submit="modifiedSubmit"
     />
-    <!-- <download-dialog v-model="showDownloadDialog" /> -->
     <simple-text-dialog
       v-model="showProcessOutput"
       title="Process Output"
@@ -241,7 +240,6 @@ export default {
       alert: '',
       alertType: 'success',
       showAlert: false,
-      showDownloadDialog: false,
       showProcessOutput: false,
       processOutput: '',
       showPluginStore: false,

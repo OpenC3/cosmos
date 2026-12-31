@@ -29,16 +29,6 @@
           class="ml-1"
         />
       </div>
-      <!--
-      <v-spacer />
-      <v-rating
-        :model-value="rating"
-        density="compact"
-        size="small"
-        readonly
-        half-increments
-      />
-      -->
     </v-card-subtitle>
     <v-card-text>
       <div class="plugin-image-backdrop">

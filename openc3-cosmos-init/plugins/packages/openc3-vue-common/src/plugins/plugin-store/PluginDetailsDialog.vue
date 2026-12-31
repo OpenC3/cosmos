@@ -67,26 +67,6 @@
           class="mt-1 version-select"
         />
       </v-card-subtitle>
-      <!--
-      <v-card-subtitle
-        class="d-flex align-center justify-content-space-between"
-      >
-        <div>
-          <v-icon icon="mdi-cloud-download" size="x-small" />
-          {{ downloads }} downloads
-        </div>
-        <v-spacer />
-        <div class="d-flex align-center">
-          <v-rating
-            :model-value="rating"
-            density="compact"
-            size="small"
-            readonly
-            half-increments
-          />
-        </div>
-      </v-card-subtitle>
-      -->
       <v-card-text>
         <div class="plugin-image-backdrop">
           <v-img

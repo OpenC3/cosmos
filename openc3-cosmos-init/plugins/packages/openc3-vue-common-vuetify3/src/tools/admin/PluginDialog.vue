@@ -1984,12 +1984,13 @@ export default {
     // A value can also be given as a comma separated string, e.g. by a
     // VARIABLE_STATE_SET or VARIABLE_DISCOVERY_SET of another variable.
     multipleValues(variable, value) {
-      const values = (
-        Array.isArray(value) ? value : String(value ?? '').split(',')
-      ).map((item) => String(item).trim())
+      const items = Array.isArray(value)
+        ? value
+        : String(value ?? '').split(',')
+      const values = new Set(items.map((item) => String(item).trim()))
       return (variable.options || [])
         .map((option) => option.value)
-        .filter((stateValue) => values.includes(stateValue))
+        .filter((stateValue) => values.has(stateValue))
     },
     // The selected VARIABLE_STATEs of a variable: the one matching its value,
     // or each one a VARIABLE_MULTIPLE has selected

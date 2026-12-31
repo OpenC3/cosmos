@@ -562,13 +562,10 @@ export default {
     this.api
       .get_target_names()
       .then((result) => {
-        this.targetNames = result.flatMap((target) => {
-          // Ignore the UNKNOWN target as it doesn't make sense to select this
-          if (target == 'UNKNOWN') {
-            return []
-          }
-          return { label: target, value: target }
-        })
+        // Ignore the UNKNOWN target as it doesn't make sense to select this
+        this.targetNames = result
+          .filter((target) => target !== 'UNKNOWN')
+          .map((target) => ({ label: target, value: target }))
         // TODO: This is a nice enhancement but results in logs of API calls for many targets
         // See if we can reduce this to a single API call
         // Filter out any targets without packets

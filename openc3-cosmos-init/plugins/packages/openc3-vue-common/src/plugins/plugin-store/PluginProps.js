@@ -86,10 +86,9 @@ export default {
       return this.entitled && this.installAllowed
     },
     installTooltip: function () {
-      if (!this.installAllowed) {
-        return 'Only admin users can install plugins.'
-      }
-      return this.accessTooltip
+      return this.installAllowed
+        ? this.accessTooltip
+        : 'Only admin users can install plugins.'
     },
     imageContentsWithMimeType: function () {
       if (this.imageContents) {
