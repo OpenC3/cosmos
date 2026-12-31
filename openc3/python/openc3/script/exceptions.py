@@ -9,11 +9,7 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
-
-class CheckError(Exception):
-    """Raised when a telemetry check such as `check` or `wait_check` fails."""
-
-    pass
+from openc3.utilities.check_exception import CheckError as CheckError
 
 
 class StopScriptError(Exception):

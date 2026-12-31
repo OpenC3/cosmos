@@ -9,26 +9,22 @@
 # This file may also be used under the terms of a commercial license
 # if purchased from OpenC3, Inc.
 
-import inspect
 import time
-import traceback
 import warnings
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from types import ModuleType
 from typing import Any
 
 import openc3.script
 from openc3.api.api_types import ValueType
 from openc3.environment import OPENC3_SCOPE
+from openc3.utilities.check_exception import CheckError, _check_exception
 from openc3.utilities.extract import (
     compare_values,
     extract_comparison,
     extract_fields_from_check_text,
     extract_fields_from_tlm_text,
 )
-
-from .exceptions import CheckError
 
 
 DEFAULT_TLM_POLLING_RATE = 0.25
@@ -115,49 +111,6 @@ def check_exception(method_name: str, *args: Any, **kwargs: Any) -> None:
     """
     # Resolve from the whole scripting API, not just this module
     _check_exception(openc3.script, "a scripting method", method_name, *args, **kwargs)
-
-
-def _check_exception(namespace: ModuleType, method_kind: str, method_name: str, *args: Any, **kwargs: Any) -> None:
-    """Call namespace.method_name and raise CheckError unless it raises.
-
-    Shared by the openc3.script and openc3.api versions of check_exception.
-    method_kind describes the namespace in the error for an unknown method.
-    """
-    method = getattr(namespace, method_name, None)
-    if not callable(method):
-        raise CheckError(f"check_exception: {method_name} is not {method_kind}")
-    orig_kwargs = kwargs.copy()
-    try:
-        signature = inspect.signature(method)
-    except (TypeError, ValueError):
-        signature = None  # Can't inspect it so pass scope as always
-    if "scope" not in kwargs and (signature is None or _accepts_keyword(signature, "scope")):
-        kwargs["scope"] = OPENC3_SCOPE
-    # A call with the wrong arguments raises TypeError, which must not count as the expected exception
-    if signature is not None:
-        try:
-            signature.bind(*args, **kwargs)
-        except TypeError as error:
-            raise CheckError(f"check_exception: invalid arguments for {method_name}: {error}") from error
-    try:
-        method(*args, **kwargs)
-    except Exception:
-        print(f"CHECK: {method_name} raised {traceback.format_exc()}")
-    else:
-        call = f"{method_name}({', '.join(str(arg) for arg in args)}"
-        if orig_kwargs:
-            call += f", {orig_kwargs}"
-        call += ")"
-        raise CheckError(f"{call} should have raised an exception but did not.")
-
-
-def _accepts_keyword(signature: inspect.Signature, name: str) -> bool:
-    """Return whether a callable with this signature accepts the keyword argument name."""
-    return any(
-        (param.name == name and param.kind != inspect.Parameter.POSITIONAL_ONLY)
-        or param.kind == inspect.Parameter.VAR_KEYWORD
-        for param in signature.parameters.values()
-    )
 
 
 def check_tolerance(*args: Any, type: ValueType = "CONVERTED", scope: str = OPENC3_SCOPE) -> None:

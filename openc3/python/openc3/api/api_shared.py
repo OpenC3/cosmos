@@ -18,8 +18,7 @@ from typing import Any
 from openc3.api.api_types import ValueType
 from openc3.api.tlm_api import get_item, tlm
 from openc3.environment import OPENC3_SCOPE
-from openc3.script.api_shared import _check_exception
-from openc3.script.exceptions import CheckError
+from openc3.utilities.check_exception import CheckError, _check_exception
 from openc3.utilities.extract import (
     compare_values,
     extract_comparison,
