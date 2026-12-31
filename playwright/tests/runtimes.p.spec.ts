@@ -193,6 +193,64 @@ test('a Vuetify 3 widget draws with its own Vuetify', async ({
   await deleteScreen(page)
 })
 
+test("a widget's dialog keeps its own Vuetify", async ({ page, utils }) => {
+  const screen = `RUNTIME${Date.now() % 100000}`
+  // BIG is the demo's own widget, which stays on Vuetify 3
+  await newScreen(page, screen, [
+    'SCREEN AUTO AUTO 1.0',
+    'BIG INST HEALTH_STATUS TEMP1',
+    'VALUE INST HEALTH_STATUS TEMP2',
+  ])
+  const values = page.locator('[data-test=value]')
+  await expect(values).toHaveCount(2)
+  for (const [index, item, letterSpacing, runtime] of [
+    [0, 'TEMP1', '0.225px', 'vue3-vuetify3-v1'],
+    [1, 'TEMP2', 'normal', 'vue3-vuetify4-v1'],
+  ] as const) {
+    await values.nth(index).click({ button: 'right' })
+    await page.getByText('Details', { exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    const title = dialog.getByText(`INST HEALTH_STATUS ${item}`)
+    await expect(title).toBeVisible()
+    await expect(title).toHaveCSS('letter-spacing', letterSpacing)
+    expect(
+      await title.evaluate((element) => element.closest('.o3rt')?.className),
+    ).toContain(`o3rt-${runtime}`)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+  }
+  await deleteScreen(page)
+})
+
+test('changing the theme changes both runtimes', async ({ page, utils }) => {
+  const screen = `RUNTIME${Date.now() % 100000}`
+  await newScreen(page, screen, [
+    'SCREEN AUTO AUTO 1.0',
+    'BIG INST HEALTH_STATUS TEMP1',
+    'VALUE INST HEALTH_STATUS TEMP2',
+  ])
+  const values = page.locator('[data-test=value]')
+  await expect(values).toHaveCount(2)
+  const surfaces = () =>
+    values.evaluateAll((elements) =>
+      elements.map((element) =>
+        getComputedStyle(element).getPropertyValue('--v-theme-surface'),
+      ),
+    )
+  const [before, other] = await surfaces()
+  expect(before).toBeTruthy()
+  expect(other).toBe(before)
+
+  // What the shell does with the theme setting, which every other test shares
+  await page.evaluate(() => {
+    document.documentElement.dataset.openc3Theme = 'cosmosDarkEmerald'
+  })
+  await expect.poll(async () => (await surfaces())[0]).not.toBe(before)
+  const [vuetify3, vuetify4] = await surfaces()
+  expect(vuetify4).toBe(vuetify3)
+  await deleteScreen(page)
+})
+
 test('a Vuetify 3 panel shows on a dashboard', async ({ page, utils }) => {
   await page.goto('/tools/dashboards')
   const name = `RUNTIME${Date.now() % 100000}`

@@ -537,6 +537,41 @@ NONEXISTENTWIDGET`)
   await deleteScreen(page, utils, 'INST2', screen)
 })
 
+test('a screen with errors leaves the other screens usable', async ({
+  page,
+  utils,
+}) => {
+  const screen = 'ERRORS' + Math.floor(Math.random() * 10000)
+  await page.locator('[data-test="new-screen"]').click()
+  await page.locator('[data-test="new-screen-target"]').click()
+  await page.getByRole('option', { name: 'INST2' }).click()
+  await expect(page.getByRole('listbox')).not.toBeVisible()
+  await page.locator('[data-test="new-screen-name"] input').fill(screen)
+  await page.getByRole('button', { name: 'Save' }).click()
+  await page.locator('[data-test=edit-screen-icon]').click()
+  await page
+    .locator('[role=dialog] textarea')
+    .first()
+    .fill('SCREEN AUTO AUTO 1.0\nNONEXISTENTWIDGET')
+  await page.locator('[data-test="edit-screen-save"]').click()
+  await expect(page.locator('[data-test="error-graph-icon"]')).toBeVisible()
+
+  const edit = (name: string) =>
+    page
+      .locator(`[data-test=screen-toolbar]:has-text("${name}")`)
+      .locator('[data-test=edit-screen-icon]')
+  await showScreen(page, utils, 'INST2', 'ADCS', false)
+  await edit('INST2 ADCS').click()
+  await expect(
+    page.locator('[role=dialog]:has-text("Edit Screen")'),
+  ).toBeVisible()
+  await page.locator('[data-test="edit-screen-cancel"]').click()
+
+  await edit(`INST2 ${screen}`).click()
+  await page.locator('[data-test=delete-screen-icon]').click()
+  await page.getByRole('button', { name: 'Delete' }).click()
+})
+
 test('creates new screen based on packet', async ({ page, utils }) => {
   // The dialog takes the selected target when it opens, so wait for the
   // screen list to load and select the first target (INST)

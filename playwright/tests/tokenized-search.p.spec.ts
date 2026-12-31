@@ -216,3 +216,15 @@ test.describe('with wildcards enabled', () => {
     ).not.toHaveValue('heal stat')
   })
 })
+
+test('typing in a dropdown replaces the selection', async ({ page, utils }) => {
+  await page.goto('/tools/dataextractor')
+  await utils.selectTargetPacketItem('INST')
+  const packet = page.locator('[data-test="select-packet"]')
+  await expect(packet).toContainText('[ ALL ]')
+  await packet.click()
+  // Type rather than fill, which replaces the text by itself
+  await page.keyboard.type('heal stat')
+  await expect(packet.getByRole('combobox')).toHaveValue('heal stat')
+  await expect(page.getByRole('option').first()).toHaveText('HEALTH_STATUS')
+})
