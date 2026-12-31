@@ -15,6 +15,7 @@
 import type { Page } from '@playwright/test'
 import { test, expect } from './../fixture'
 import { expectMessage } from './helpers'
+import { toggleMenu } from '../../utilities'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -434,7 +435,7 @@ test('retries failed checks', async ({ page, utils }) => {
 
 test('displays the call stack', async ({ page, utils }) => {
   // Call Stack is disabled unless a script is running
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   // NOTE: This doesn't work in playwright 1.21.0 due to unexpected value "false"
   // await expect(page.locator('text=Call Stack')).toBeDisabled()
   // See: https://github.com/microsoft/playwright/issues/13583
@@ -465,14 +466,14 @@ one()`)
     /paused \d+s/,
   )
 
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('text=Call Stack').click()
-  await expect(page.locator('.v-dialog')).toContainText('Call Stack')
+  await expect(page.locator('[role=dialog]')).toContainText('Call Stack')
   await page.locator('button:has-text("Ok")').click()
   await page.locator('[data-test=stop-button]').click()
   await expect(page.locator('[data-test=state] input')).toHaveValue('stopped')
 
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await expect(
     page.locator('[data-test=script-runner-script-call-stack]'),
   ).toHaveClass(/v-list-item--disabled/)
@@ -548,16 +549,19 @@ puts "caller done"
     })
     await expect(page.locator('#sr-controls')).toContainText(caller)
     await page.locator('[data-test=start-button]').click()
-    await expect(page.locator('.v-dialog')).toContainText('Paused in utility', {
-      timeout: 20000,
-    })
-    await page.locator('.v-dialog >> button:has-text("Cancel")').click()
+    await expect(page.locator('[role=dialog]')).toContainText(
+      'Paused in utility',
+      {
+        timeout: 20000,
+      },
+    )
+    await page.locator('[role=dialog] >> button:has-text("Cancel")').click()
     await expect(page.locator('[data-test=state] input')).toHaveValue(
       /paused \d+s/,
     )
-    await expect(page.locator('[data-test=filename] input')).toHaveValue(
-      utility,
-    )
+    await expect(
+      page.locator('[data-test=filename] [role=combobox]'),
+    ).toHaveValue(utility)
     await expect(page.locator('.ace_gutter-active-line')).toHaveText('3')
 
     await page.locator('[data-test=filename]').click()
@@ -567,7 +571,9 @@ puts "caller done"
     // A paused script republishes its line about once a second. That must
     // not move the marker in the calling file to the utility's line number.
     await utils.sleep(2500)
-    await expect(page.locator('[data-test=filename] input')).toHaveValue(caller)
+    await expect(
+      page.locator('[data-test=filename] [role=combobox]'),
+    ).toHaveValue(caller)
     await expect(page.locator('.ace_gutter-active-line')).toHaveText('6')
 
     // Going back to the utility shows where the script is paused
@@ -599,9 +605,9 @@ test('displays disconnect icon', async ({ page, utils }) => {
     },
   )
 
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('text=Toggle Disconnect').click()
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=New File').click()
 
   // In Disconnect mode all commands go nowhere, all checks pass,
@@ -634,7 +640,7 @@ puts "disconnect:#{val}"`)
   await expectMessage(page, "CHECK: INST PARAMS VALUE2 == 'BAD' success")
   await expectMessage(page, 'disconnect:100')
 
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('text=Toggle Disconnect').click()
 })
 

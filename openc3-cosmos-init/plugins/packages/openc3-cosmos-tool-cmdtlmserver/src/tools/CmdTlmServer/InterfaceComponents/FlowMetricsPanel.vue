@@ -16,7 +16,7 @@
 <template>
   <section class="pa-4" data-test="flow-metrics">
     <div class="d-flex align-center flex-wrap ga-2 mb-3">
-      <h3 class="text-subtitle-1">Processing metrics</h3>
+      <h3 class="text-body-large">Processing metrics</h3>
       <v-chip :color="health.color" :prepend-icon="health.icon" size="small">
         {{ health.label }}
       </v-chip>
@@ -31,7 +31,7 @@
       Unable to refresh metrics. Any values below are from the last successful
       request. Retrying automatically.
     </v-alert>
-    <p class="text-body-2 mb-3">
+    <p class="text-body-medium mb-3">
       Latest reported measurements; services publish about every 5 seconds.
       Queue delay warnings start at {{ health.lag.warning }} s (red at
       {{ health.lag.critical }} s), matching the server's falling behind

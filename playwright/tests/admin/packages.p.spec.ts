@@ -57,7 +57,9 @@ test('warns when a shared upload duplicates a system package', async ({
     buffer: Buffer.from(''),
   })
 
-  const dialog = page.locator('.v-dialog:has-text("Select Plugin Environment")')
+  const dialog = page.locator(
+    '[role=dialog]:has-text("Select Plugin Environment")',
+  )
   const select = dialog.locator('[data-test=python-venv-select]')
   const warning = dialog.locator('[data-test=python-system-conflict]')
   await expect(select).toBeVisible()

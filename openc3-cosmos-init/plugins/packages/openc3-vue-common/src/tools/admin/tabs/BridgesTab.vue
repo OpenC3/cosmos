@@ -17,7 +17,7 @@
       alert
     }}</v-alert>
     <div class="d-flex align-center mt-2 mb-2 mx-4">
-      <div class="text-caption text-medium-emphasis">
+      <div class="text-body-small text-medium-emphasis">
         {{ bridges.length }} bridge{{ bridges.length === 1 ? '' : 's' }}
       </div>
       <v-spacer />

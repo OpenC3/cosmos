@@ -100,7 +100,7 @@ async function resetQuiet(page: Page) {
 // "INST_INT is CONNECTED" is not a signal that plugin installation has
 // finished. A tool that is not yet in /openc3-api/map.json is never registered
 // with single-spa, and tool-base renders its catch-all 404 instead - which is
-// what specs see as `.v-app-bar` never containing the tool name. Wait for the
+// what specs see as `#openc3-app-toolbar` never containing the tool name. Wait for the
 // last tool each init.sh installs before running anything.
 async function waitForTools(page: Page) {
   // Keep in sync with the tail of openc3-cosmos-init/init.sh and
@@ -132,7 +132,9 @@ async function waitForTools(page: Page) {
 // (e.g. `pnpm playwright test ./tests/command-sender.p.spec.ts
 // --project=chromium`) also gets a connected, non-QUIET demo.
 async function waitForBuild(page: Page) {
-  await expect(page.locator('.v-app-bar')).toContainText('CmdTlmServer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'CmdTlmServer',
+  )
   // Check the 3rd column (nth starts at 0) on the row containing INST_INT says CONNECTED
   await expect(
     page

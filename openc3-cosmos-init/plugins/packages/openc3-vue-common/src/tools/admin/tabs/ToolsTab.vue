@@ -17,7 +17,7 @@
 
 <template>
   <div>
-    <v-row no-gutters align="center" style="padding-left: 10px">
+    <v-row class="align-center" no-gutters style="padding-left: 10px">
       <v-col cols="3">
         <v-btn
           block

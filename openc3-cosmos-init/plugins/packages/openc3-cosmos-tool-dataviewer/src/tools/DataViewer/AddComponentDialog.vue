@@ -35,7 +35,7 @@
         </v-toolbar>
         <v-card-text>
           <v-container>
-            <v-row align="center">
+            <v-row class="align-center">
               <v-col>Select Component:</v-col>
               <v-col>
                 <v-select

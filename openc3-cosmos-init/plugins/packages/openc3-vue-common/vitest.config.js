@@ -12,12 +12,14 @@
 */
 
 import { resolve } from 'node:path'
+import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vitest/config'
 
 // Unit tests for the pure modules (e.g. the command string parser), run in
-// Node. Components need a browser and a running COSMOS: the Playwright tests
-// cover them.
+// Node, and single methods of components. Rendering a component needs a browser
+// and a running COSMOS: the Playwright tests cover that.
 export default defineConfig({
+  plugins: [vue()],
   resolve: {
     alias: {
       '@': resolve(__dirname, './src'),

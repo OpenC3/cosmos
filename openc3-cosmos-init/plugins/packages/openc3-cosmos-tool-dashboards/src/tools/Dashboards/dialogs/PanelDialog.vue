@@ -59,7 +59,7 @@
       <v-card-actions class="px-2">
         <span
           v-if="problem || saveError"
-          class="text-caption text-error px-2"
+          class="text-body-small text-error px-2"
           data-test="panel-dialog-error"
         >
           {{ problem || saveError }}

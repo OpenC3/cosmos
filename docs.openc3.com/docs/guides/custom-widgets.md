@@ -219,8 +219,13 @@ export default defineConfig({
       output: { codeSplitting: false },
     },
   },
-  // runtimeManifestPlugin records the COSMOS runtime the widget is built against
-  plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin()],
+  // runtimeManifestPlugin records the COSMOS runtime the widget is built
+  // against. COSMOS doesn't install a widget without it
+  plugins: [
+    vue(),
+    VitePluginStyleInject(),
+    runtimeManifestPlugin({ runtime: "vue3-vuetify4-v1" }),
+  ],
   resolve: {
     extensions: [...DEFAULT_EXTENSIONS, ".vue"], // not recommended but saves us from having to change every SFC import
   },

@@ -26,7 +26,7 @@
       </button>
     </template>
     <v-card class="pa-3" width="372">
-      <div class="text-subtitle-2 mb-2">Icon</div>
+      <div class="text-title-small mb-2">Icon</div>
       <div class="icon-grid mb-3">
         <v-btn
           v-for="icon in icons"
@@ -40,7 +40,7 @@
           @click="update({ icon })"
         />
       </div>
-      <div class="text-subtitle-2 mb-2">Color</div>
+      <div class="text-title-small mb-2">Color</div>
       <color-swatches
         :colors="colors"
         :model-value="style.color"

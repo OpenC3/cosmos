@@ -15,6 +15,7 @@
 import type { Page } from '@playwright/test'
 import { test, expect } from './../fixture'
 import type { Utilities } from '../../utilities'
+import { toggleMenu } from '../../utilities'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -26,7 +27,7 @@ test('clears the editor on File->New', async ({ page, utils }) => {
   await page.locator('textarea').fill('this is a test')
   await utils.sleep(1000)
   await expect(page.locator('.editor')).toContainText('this is a test')
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=New File').click()
   // Confirmation dialog
   await page.locator('text=You have unsaved changes').click()
@@ -35,18 +36,20 @@ test('clears the editor on File->New', async ({ page, utils }) => {
 })
 
 test('open a file', async ({ page, utils }) => {
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Open File').click()
   await expect(
-    page.locator('.v-dialog').getByText('INST2', { exact: true }),
+    page.locator('[role=dialog]').getByText('INST2', { exact: true }),
   ).toBeVisible()
   await page
     .locator('[data-test=file-open-save-search] input')
     .fill('disconnect.rb')
-  await expect(page.locator('.v-dialog >> text=disconnect.rb')).toBeVisible()
-  await page.locator('.v-dialog >> text=disconnect.rb').click()
+  await expect(
+    page.locator('[role=dialog] >> text=disconnect.rb'),
+  ).toBeVisible()
+  await page.locator('[role=dialog] >> text=disconnect.rb').click()
   await page.locator('[data-test=file-open-save-submit-btn]').click()
-  await expect(page.locator('.v-dialog')).not.toBeVisible()
+  await expect(page.locator('[role=dialog]')).not.toBeVisible()
   await expect(page.locator('#sr-controls')).toContainText(
     `INST/procedures/disconnect.rb`,
   )
@@ -57,36 +60,34 @@ test('open a file', async ({ page, utils }) => {
   await expect(page.locator('#sr-controls')).toContainText(
     `INST/procedures/disconnect.rb`,
   )
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Open File').click()
   await expect(
-    page.locator('.v-dialog').getByText('INST2', { exact: true }),
+    page.locator('[role=dialog]').getByText('INST2', { exact: true }),
   ).toBeVisible()
   await page
     .locator('[data-test=file-open-save-search] input')
     .fill('metadata.py')
-  await expect(page.locator('.v-dialog >> text=metadata.py')).toBeVisible()
-  await page.locator('.v-dialog >> text=metadata.py').click()
+  await expect(page.locator('[role=dialog] >> text=metadata.py')).toBeVisible()
+  await page.locator('[role=dialog] >> text=metadata.py').click()
   await page.locator('[data-test=file-open-save-submit-btn]').click()
-  await expect(page.locator('.v-dialog')).not.toBeVisible()
+  await expect(page.locator('[role=dialog]')).not.toBeVisible()
   await expect(page.locator('#sr-controls')).toContainText(
     `INST2/procedures/metadata.py`,
   )
 
   // Verify the recent files menu
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.getByText('Open Recent').hover()
   await expect(page.locator('text=INST/procedures/disconnect.rb')).toBeVisible()
   await expect(
-    page.locator(
-      '.v-list-item-title:has-text("INST/procedures/disconnect.rb")',
-    ),
+    page.locator('[role=listitem]:has-text("INST/procedures/disconnect.rb")'),
   ).toBeVisible()
   await expect(
-    page.locator('.v-list-item-title:has-text("INST2/procedures/metadata.py")'),
+    page.locator('[role=listitem]:has-text("INST2/procedures/metadata.py")'),
   ).toBeVisible()
   await page
-    .locator('.v-list-item-title:has-text("INST/procedures/disconnect.rb")')
+    .locator('[role=listitem]:has-text("INST/procedures/disconnect.rb")')
     .click()
   await expect(page.locator('#sr-controls')).toContainText(
     `INST/procedures/disconnect.rb`,
@@ -97,7 +98,9 @@ test('open a file using url param', async ({ page, utils }) => {
   await page.goto('/tools/scriptrunner?file=INST2/procedures/collect.py', {
     waitUntil: 'domcontentloaded',
   })
-  await expect(page.locator('.v-app-bar')).toContainText('Script Runner')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Script Runner',
+  )
   await expect(page.locator('#sr-controls')).toContainText(
     `INST2/procedures/collect.py`,
   )
@@ -112,7 +115,7 @@ test('open a file using url param', async ({ page, utils }) => {
 
 test('handles File->Save new file', async ({ page, utils }) => {
   await page.locator('textarea').fill('puts "File Save new File"')
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Save File').click()
   // New files automatically open File Save As
   await expect(page.locator('text=File Save As')).toBeVisible()
@@ -150,7 +153,7 @@ test('handles File->Save new file', async ({ page, utils }) => {
   )
 
   // Delete the file
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Delete File').click()
   await expect(page.locator('text=Permanently delete file')).toBeVisible()
   await page.locator('button:has-text("Delete")').click()
@@ -160,7 +163,7 @@ test('handles File Save overwrite', async ({ page, utils }) => {
   const file = 'INST/procedures/save_overwrite.rb'
 
   await page.locator('textarea').fill('puts "File Save overwrite"')
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Save File').click()
   await expect(page.locator('text=File Save As')).toBeVisible()
   await page.locator('[data-test=file-open-save-filename] input').fill(file)
@@ -188,7 +191,7 @@ test('handles File Save overwrite', async ({ page, utils }) => {
   // ask it to save.
   await expect(page.locator('#sr-controls')).toContainText(`${file} *`)
   const savedFromMenu = utils.saveComplete(file)
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Save File').click()
   // Wait for save to complete before continuing
   await savedFromMenu
@@ -200,7 +203,7 @@ test('handles File Save overwrite', async ({ page, utils }) => {
   await savedFromCtrlS
 
   // File->Save As
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Save As...').click()
   // The dialog builds its tree from the listing once in created(). The submit
   // button is enabled exactly when every target has finished loading
@@ -222,7 +225,7 @@ test('handles File Save overwrite', async ({ page, utils }) => {
   await resaved
 
   // Delete the file
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Delete File').click()
   await expect(page.locator('text=Permanently delete file')).toBeVisible()
   await page.locator('button:has-text("Delete")').click()
@@ -246,7 +249,9 @@ test('strips the modified marker on Save As', async ({ page, utils }) => {
   await page.goto(`/tools/scriptrunner?file=${original}`, {
     waitUntil: 'domcontentloaded',
   })
-  await expect(page.locator('.v-app-bar')).toContainText('Script Runner')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Script Runner',
+  )
   // #sr-controls shows the filename as soon as it is read off the route query,
   // before reloadFile() has awaited the body -- and saveFile() refuses to run
   // at all while that load is in flight (saveAllowed === false). Asserting on
@@ -272,7 +277,7 @@ test('strips the modified marker on Save As', async ({ page, utils }) => {
   // means the marker never shows up at all.
   await saved
 
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Save As...').click()
   // The dialog builds its tree from the listing on created(), and the submit
   // button is enabled exactly when every target has finished loading
@@ -318,7 +323,7 @@ test('strips the modified marker on Save As', async ({ page, utils }) => {
   await expect(page.locator('#sr-controls')).toContainText(original)
 
   // Delete the targets_modified copy so the plugin's original is restored
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Delete File').click()
   await expect(page.locator('text=Permanently delete file')).toBeVisible()
   await page.locator('button:has-text("Delete")').click()
@@ -329,7 +334,7 @@ test('strips the modified marker on Save As', async ({ page, utils }) => {
 
 test('handles Download', async ({ page, utils }) => {
   await page.locator('textarea').fill('download this')
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Save File').click()
   await page.fill(
     '[data-test=file-open-save-filename] input',
@@ -348,7 +353,7 @@ test('handles Download', async ({ page, utils }) => {
 
   await expect(page.locator('#sr-controls')).toContainText('INST/download.txt')
   // Download the file
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await utils.download(
     page,
     '[data-test=script-runner-file-download]',
@@ -358,7 +363,7 @@ test('handles Download', async ({ page, utils }) => {
   )
 
   // Delete the file
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Delete File').click()
   await expect(page.locator('text=Permanently delete file')).toBeVisible()
   await page.locator('button:has-text("Delete")').click()
@@ -372,23 +377,25 @@ async function saveNewScript(
   contents: string,
 ) {
   await page.locator('textarea').fill(contents)
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Save File').click()
   await expect(page.locator('text=File Save As')).toBeVisible()
   await page.locator('[data-test=file-open-save-filename] input').fill(file)
   const saved = utils.saveComplete(file)
   await page.locator('[data-test=file-open-save-submit-btn]').click()
   expect((await saved).status()).toBe(200)
-  await expect(page.locator('[data-test=filename] input')).toHaveValue(file)
+  await expect(
+    page.locator('[data-test=filename] [role=combobox]'),
+  ).toHaveValue(file)
 }
 
 async function deleteOpenScript(page: Page) {
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Delete File').click()
   await page.locator('button:has-text("Delete")').click()
-  await expect(page.locator('[data-test=filename] input')).toHaveValue(
-    '<Untitled>',
-  )
+  await expect(
+    page.locator('[data-test=filename] [role=combobox]'),
+  ).toHaveValue('<Untitled>')
 }
 
 test('stays saved when the editor reports a change after saving', async ({
@@ -405,14 +412,16 @@ test('stays saved when the editor reports a change after saving', async ({
     editor.session._signal('tokenizerUpdate', { data: { first: 0, last: 0 } })
     await new Promise((resolve) => setTimeout(resolve, 200))
   })
-  await expect(page.locator('[data-test=filename] input')).toHaveValue(file)
+  await expect(
+    page.locator('[data-test=filename] [role=combobox]'),
+  ).toHaveValue(file)
 
   // So closing it doesn't ask about unsaved changes
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=New File').click()
-  await expect(page.locator('[data-test=filename] input')).toHaveValue(
-    '<Untitled>',
-  )
+  await expect(
+    page.locator('[data-test=filename] [role=combobox]'),
+  ).toHaveValue('<Untitled>')
   await expect(page.getByText('You have unsaved changes')).not.toBeVisible()
 
   await page.goto(`/tools/scriptrunner?file=${encodeURIComponent(file)}`, {
@@ -443,9 +452,9 @@ test('keeps edits made while a save is in progress', async ({
   )
   await page.locator('textarea').press('End')
   await page.keyboard.type('# saved')
-  await expect(page.locator('[data-test=filename] input')).toHaveValue(
-    `${file} *`,
-  )
+  await expect(
+    page.locator('[data-test=filename] [role=combobox]'),
+  ).toHaveValue(`${file} *`)
   const saved = utils.saveComplete(file)
   // Saving takes the lock before it reads the text, so wait until the save
   // request has the text before typing more
@@ -466,9 +475,9 @@ test('keeps edits made while a save is in progress', async ({
 
   // The save ended, but the edit made during it isn't saved
   await expect(saveShown).not.toBeVisible()
-  await expect(page.locator('[data-test=filename] input')).toHaveValue(
-    `${file} *`,
-  )
+  await expect(
+    page.locator('[data-test=filename] [role=combobox]'),
+  ).toHaveValue(`${file} *`)
 
   await deleteOpenScript(page)
 })

@@ -14,7 +14,7 @@
 <template>
   <div>
     <div class="d-flex align-center mb-1">
-      <div class="text-subtitle-2">Text</div>
+      <div class="text-title-small">Text</div>
       <v-spacer />
       <v-btn-toggle
         v-model="mode"
@@ -29,7 +29,7 @@
         <v-btn value="preview" size="small">Preview</v-btn>
       </v-btn-toggle>
     </div>
-    <div class="text-caption text-medium-emphasis mb-2">
+    <div class="text-body-small text-medium-emphasis mb-2">
       Written in markdown.
       <a
         href="https://www.markdownguide.org/basic-syntax/"
@@ -61,7 +61,10 @@
       v-html="html"
     />
     <!-- eslint-enable vue/no-v-html -->
-    <div v-else class="text-caption text-medium-emphasis border rounded pa-3">
+    <div
+      v-else
+      class="text-body-small text-medium-emphasis border rounded pa-3"
+    >
       Nothing to preview yet.
     </div>
   </div>

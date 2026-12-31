@@ -23,7 +23,7 @@
         <v-expansion-panel-title class="pulse-i"></v-expansion-panel-title>
         <v-expansion-panel-text>
           <v-container>
-            <v-row dense>
+            <v-row density="compact">
               <v-col>
                 <v-text-field
                   v-model="startDate"
@@ -81,7 +81,7 @@
                 </v-btn>
               </v-col>
             </v-row>
-            <v-row dense>
+            <v-row density="compact">
               <v-col>
                 <!-- Selects which timestamp the start / end times apply to -->
                 <v-radio-group
@@ -150,6 +150,7 @@
         v-for="(tab, index) in config.tabs"
         :key="tab.ref"
         eager
+        data-test="tab-panel"
       >
         <keep-alive>
           <v-card flat>

@@ -182,7 +182,7 @@ test('edits a graph', async ({ page, utils }) => {
   await utils.sleep(3000) // Wait for graphing to occur
 
   await page.locator('[data-test=edit-graph-icon]').click()
-  await expect(page.locator('.v-dialog')).toContainText('Edit Graph')
+  await expect(page.locator('[role=dialog]')).toContainText('Edit Graph')
   await page.getByLabel('Title').fill('Test Graph Title')
 
   const start = sub(new Date(), { minutes: 2 })
@@ -225,12 +225,12 @@ test('custom x-axis item with RECEIVED_COUNT', async ({ page, utils }) => {
   await expect(page.locator('#chart0')).toContainText('Packet Time')
 
   await page.locator('[data-test=edit-graph-icon]').click()
-  await expect(page.locator('.v-dialog')).toContainText('Edit Graph')
+  await expect(page.locator('[role=dialog]')).toContainText('Edit Graph')
   await page.getByRole('tab', { name: 'Scale / Lines' }).click()
   await page.getByLabel('Custom X axis item').check()
-  await page.locator('.v-dialog [data-test=select-item] i').click()
+  await page.locator('[role=dialog] [data-test=select-item] i').click()
   await page
-    .locator('.v-dialog')
+    .locator('[role=dialog]')
     .getByLabel('Select Item')
     .fill('RECEIVED_COUNT')
   await page.getByRole('option', { name: 'RECEIVED_COUNT' }).click()
@@ -251,7 +251,7 @@ test('XY scatter plot with draw style switching and X axis bounds', async ({
 
   // Open edit dialog and configure as XY scatter plot
   await page.locator('[data-test=edit-graph-icon]').click()
-  await expect(page.locator('.v-dialog')).toContainText('Edit Graph')
+  await expect(page.locator('[role=dialog]')).toContainText('Edit Graph')
   await page.getByRole('tab', { name: 'Scale / Lines' }).click()
 
   // Change draw style to Points
@@ -260,8 +260,8 @@ test('XY scatter plot with draw style switching and X axis bounds', async ({
 
   // Enable custom X axis and set POSX as the X axis item
   await page.getByLabel('Custom X axis item').check()
-  await page.locator('.v-dialog [data-test=select-item] i').click()
-  await page.locator('.v-dialog').getByLabel('Select Item').fill('POSX')
+  await page.locator('[role=dialog] [data-test=select-item] i').click()
+  await page.locator('[role=dialog]').getByLabel('Select Item').fill('POSX')
   await page.getByRole('option', { name: 'POSX' }).click()
   await page.getByRole('button', { name: 'Set' }).click()
 
@@ -302,8 +302,8 @@ test('graphs by packet time or received time', async ({ page, utils }) => {
   // Graph 5s either side of time, entered in local time like 'edits a graph'
   const graphRange = async (time: Date, timeType: string) => {
     await page.locator('[data-test=edit-graph-icon]').click()
-    await expect(page.locator('.v-dialog')).toContainText('Edit Graph')
-    await page.locator(`.v-dialog label:has-text("${timeType}")`).click()
+    await expect(page.locator('[role=dialog]')).toContainText('Edit Graph')
+    await page.locator(`[role=dialog] label:has-text("${timeType}")`).click()
     const start = sub(time, { seconds: 5 })
     const end = add(time, { seconds: 5 })
     await page.getByLabel('Start Date').fill(format(start, 'yyyy-MM-dd'))

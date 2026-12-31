@@ -50,7 +50,7 @@ export default defineConfig({
   },
   // Styles go in the module, since only the one .js file is installed.
   // runtimeManifestPlugin records the COSMOS runtime this is built against
-  plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin()],
+  plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin({ runtime: 'vue3-vuetify4-v1' })],
   resolve: {
     extensions: [...DEFAULT_EXTENSIONS, '.vue'],
   },

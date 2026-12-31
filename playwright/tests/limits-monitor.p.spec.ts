@@ -15,6 +15,7 @@
 import { test, expect } from './fixture'
 import { format } from 'date-fns'
 import type { Page } from '@playwright/test'
+import { toggleMenu } from '../utilities'
 
 test.use({
   toolPath: '/tools/limitsmonitor',
@@ -68,8 +69,8 @@ test('saves, opens, and resets the configuration', async ({ page, utils }) => {
     .getByRole('button')
     .click()
   // Wait for menu to be visible and then click the option
-  await page.waitForSelector('.v-list-item:has-text("Ignore Item")')
-  await page.click('.v-list-item:has-text("Ignore Item")')
+  await page.waitForSelector('[role=listitem]:has-text("Ignore Item")')
+  await page.click('[role=listitem]:has-text("Ignore Item")')
 
   await page
     .locator('[data-test=limits-table]')
@@ -79,13 +80,13 @@ test('saves, opens, and resets the configuration', async ({ page, utils }) => {
     .getByRole('button')
     .click()
   // Wait for menu to be visible and then click the option
-  await page.waitForSelector('.v-list-item:has-text("Ignore Item")')
-  await page.click('.v-list-item:has-text("Ignore Item")')
+  await page.waitForSelector('[role=listitem]:has-text("Ignore Item")')
+  await page.click('[role=listitem]:has-text("Ignore Item")')
   expect(await page.inputValue('[data-test=overall-state] input')).toMatch(
     'Some items ignored',
   )
 
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Save Configuration').click()
   await page.getByLabel('Configuration Name').fill('playwright')
   await page.locator('button:has-text("Ok")').click()
@@ -99,7 +100,7 @@ test('saves, opens, and resets the configuration', async ({ page, utils }) => {
     .click({ timeout: 5000 })
     .catch(() => {})
 
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Open Configuration').click()
   // Exact match so other tests' configs (e.g. playwright-ignored-mix) don't match
   await page.getByRole('cell', { name: 'playwright', exact: true }).click()
@@ -113,7 +114,7 @@ test('saves, opens, and resets the configuration', async ({ page, utils }) => {
     .click({ timeout: 5000 })
     .catch(() => {})
 
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Show Ignored').click()
   await expect(
     page.locator('div[role="dialog"]:has-text("Ignored Items")'),
@@ -124,7 +125,7 @@ test('saves, opens, and resets the configuration', async ({ page, utils }) => {
   await page.locator('button:has-text("Ok")').click()
 
   // Reset this test configuration
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Reset Configuration').click()
   await utils.sleep(200) // Allow menu to close
   expect(await page.inputValue('[data-test=overall-state] input')).not.toMatch(
@@ -132,7 +133,7 @@ test('saves, opens, and resets the configuration', async ({ page, utils }) => {
   )
 
   // Delete this test configuration
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Open Configuration').click()
   await page
     .getByRole('row')
@@ -171,8 +172,10 @@ test('temporarily hides items', async ({ page, utils }) => {
     .getByRole('button')
     .click()
   // Wait for menu to be visible and then click the option
-  await page.waitForSelector('.v-list-item:has-text("Temporarily Hide Item")')
-  await page.click('.v-list-item:has-text("Temporarily Hide Item")')
+  await page.waitForSelector(
+    '[role=listitem]:has-text("Temporarily Hide Item")',
+  )
+  await page.click('[role=listitem]:has-text("Temporarily Hide Item")')
 
   await page
     .locator('[data-test=limits-table]')
@@ -182,8 +185,10 @@ test('temporarily hides items', async ({ page, utils }) => {
     .getByRole('button')
     .click()
   // Wait for menu to be visible and then click the option
-  await page.waitForSelector('.v-list-item:has-text("Temporarily Hide Item")')
-  await page.click('.v-list-item:has-text("Temporarily Hide Item")')
+  await page.waitForSelector(
+    '[role=listitem]:has-text("Temporarily Hide Item")',
+  )
+  await page.click('[role=listitem]:has-text("Temporarily Hide Item")')
 
   // Now wait for them to come back
   // Since we're checking count() which is instant we need to poll
@@ -218,8 +223,8 @@ test('ignores items', async ({ page, utils }) => {
     .getByRole('button')
     .click()
   // Wait for menu to be visible and then click the option
-  await page.waitForSelector('.v-list-item:has-text("Ignore Item")')
-  await page.click('.v-list-item:has-text("Ignore Item")')
+  await page.waitForSelector('[role=listitem]:has-text("Ignore Item")')
+  await page.click('[role=listitem]:has-text("Ignore Item")')
 
   await page
     .locator('[data-test=limits-table]')
@@ -229,8 +234,8 @@ test('ignores items', async ({ page, utils }) => {
     .getByRole('button')
     .click()
   // Wait for menu to be visible and then click the option
-  await page.waitForSelector('.v-list-item:has-text("Ignore Item")')
-  await page.click('.v-list-item:has-text("Ignore Item")')
+  await page.waitForSelector('[role=listitem]:has-text("Ignore Item")')
+  await page.click('[role=listitem]:has-text("Ignore Item")')
   await expect(
     page.locator('[data-test=limits-table]').getByText('TEMP1'),
   ).not.toBeVisible()
@@ -239,19 +244,19 @@ test('ignores items', async ({ page, utils }) => {
   )
 
   // Check the menu
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Show Ignored').click()
-  await expect(page.locator('.v-dialog')).toContainText('TEMP1')
+  await expect(page.locator('[role=dialog]')).toContainText('TEMP1')
   // Clear all ignored
   await page.locator('button:has-text("Clear All")').click()
   await page.locator('button:has-text("Ok")').click()
-  await expect(page.locator('.v-dialog')).not.toBeInViewport()
+  await expect(page.locator('[role=dialog]')).not.toBeInViewport()
 
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Show Ignored').click()
-  await expect(page.locator('.v-dialog')).not.toContainText('TEMP1')
+  await expect(page.locator('[role=dialog]')).not.toContainText('TEMP1')
   await page.locator('button:has-text("Ok")').click()
-  await expect(page.locator('.v-dialog')).not.toBeVisible()
+  await expect(page.locator('[role=dialog]')).not.toBeVisible()
   // Wait for the TEMP1 to show up again
   await expect
     .poll(
@@ -281,8 +286,8 @@ test('ignores entire packets', async ({ page, utils }) => {
     .getByRole('button')
     .click()
   // Wait for menu to be visible and then click the option
-  await page.waitForSelector('.v-list-item:has-text("Ignore Entire Packet")')
-  await page.click('.v-list-item:has-text("Ignore Entire Packet")')
+  await page.waitForSelector('[role=listitem]:has-text("Ignore Entire Packet")')
+  await page.click('[role=listitem]:has-text("Ignore Entire Packet")')
   await expect(
     page.locator('[data-test=limits-table]').getByText('VALUE2'),
   ).toHaveCount(1)
@@ -291,12 +296,12 @@ test('ignores entire packets', async ({ page, utils }) => {
   ).toHaveCount(1)
 
   // Check the menu
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Show Ignored').click()
-  await expect(page.locator('.v-dialog')).toContainText('PARAMS') // INST[2] PARAMS
+  await expect(page.locator('[role=dialog]')).toContainText('PARAMS') // INST[2] PARAMS
   // Find the items and delete them to restore them
   await page.locator('[data-test=remove-ignore-0]').click()
-  await expect(page.locator('.v-dialog')).not.toContainText('PARAMS') // INST[2] PARAMS
+  await expect(page.locator('[role=dialog]')).not.toContainText('PARAMS') // INST[2] PARAMS
   await page.locator('button:has-text("Ok")').click()
 
   // Now we find both items again
@@ -340,8 +345,8 @@ test('restores ignored packets and items from a saved configuration', async ({
     .locator('xpath=ancestor::tr')
     .getByRole('button')
     .click()
-  await page.waitForSelector('.v-list-item:has-text("Ignore Entire Packet")')
-  await page.click('.v-list-item:has-text("Ignore Entire Packet")')
+  await page.waitForSelector('[role=listitem]:has-text("Ignore Entire Packet")')
+  await page.click('[role=listitem]:has-text("Ignore Entire Packet")')
 
   await page
     .locator('[data-test=limits-table]')
@@ -350,10 +355,10 @@ test('restores ignored packets and items from a saved configuration', async ({
     .locator('xpath=ancestor::tr')
     .getByRole('button')
     .click()
-  await page.waitForSelector('.v-list-item:has-text("Ignore Item")')
-  await page.click('.v-list-item:has-text("Ignore Item")')
+  await page.waitForSelector('[role=listitem]:has-text("Ignore Item")')
+  await page.click('[role=listitem]:has-text("Ignore Item")')
 
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Save Configuration').click()
   await page.getByLabel('Configuration Name').fill(configName)
   await page.locator('button:has-text("Ok")').click()
@@ -365,7 +370,7 @@ test('restores ignored packets and items from a saved configuration', async ({
     .catch(() => {})
 
   // Clear everything so re-opening the configuration has to restore it
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Reset Configuration').click()
   await utils.sleep(200) // Allow menu to close
   await expect
@@ -376,7 +381,7 @@ test('restores ignored packets and items from a saved configuration', async ({
     )
     .toBe(2)
 
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Open Configuration').click()
   await page.locator(`td:has-text("${configName}")`).click()
   await page.locator('button:has-text("Ok")').click()
@@ -399,7 +404,7 @@ test('restores ignored packets and items from a saved configuration', async ({
     page.locator('[data-test=limits-table]').getByText('VALUE4'),
   ).toHaveCount(1)
 
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Show Ignored').click()
   const ignoredDialog = page.locator(
     'div[role="dialog"]:has-text("Ignored Items")',
@@ -411,10 +416,10 @@ test('restores ignored packets and items from a saved configuration', async ({
   await page.locator('button:has-text("Ok")').click()
 
   // Reset and delete this test configuration
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Reset Configuration').click()
   await utils.sleep(200) // Allow menu to close
-  await page.locator('[data-test=limits-monitor-file]').click()
+  await toggleMenu(page.locator('[data-test=limits-monitor-file]'))
   await page.locator('text=Open Configuration').click()
   await page
     .locator(`tr:has-text("${configName}") [data-test=item-delete]`)
@@ -448,7 +453,7 @@ test('displays the limits log', async ({ page, utils }) => {
 
   // The download includes events hidden by the search
   await page
-    .locator('.v-card:has([data-test=limits-events]) .search input')
+    .locator('[data-test=search-limits-events] input')
     .fill('no event matches this')
   await expect(events).not.toContainText('TEMP4')
   await utils.download(

@@ -34,7 +34,7 @@ export default defineConfig({
     },
   },
   // runtimeManifestPlugin records the COSMOS runtime this is built against
-  plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin()],
+  plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin({ runtime: 'vue3-vuetify4-v1' })],
   resolve: {
     extensions: [...DEFAULT_EXTENSIONS, '.vue'], // not recommended but saves us from having to change every SFC import
   },

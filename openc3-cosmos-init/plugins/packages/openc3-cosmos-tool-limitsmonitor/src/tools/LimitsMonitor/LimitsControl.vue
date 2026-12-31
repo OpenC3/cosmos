@@ -66,7 +66,7 @@
           <template #item="{ props: itemProps, item: selectItem }">
             <v-list-item v-bind="itemProps">
               <template #prepend>
-                <rux-status :status="selectItem.raw.status" class="mr-2" />
+                <rux-status :status="selectItem.status" class="mr-2" />
               </template>
             </v-list-item>
           </template>

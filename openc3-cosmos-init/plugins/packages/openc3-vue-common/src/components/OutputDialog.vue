@@ -143,10 +143,8 @@ export default {
         type: 'text/plain',
       })
       // Make a link and then 'click' on it to start the download
-      let filename = `${this.type.toLowerCase()}_${this.name.toLowerCase()}.json`
-      if (this.filename) {
-        filename = this.filename
-      }
+      const filename =
+        this.filename || `${this.type}_${this.name}.json`.toLowerCase()
       const link = document.createElement('a')
       link.href = URL.createObjectURL(blob)
       link.setAttribute('download', filename)

@@ -36,23 +36,23 @@
       >
         <template #selection="{ item }">
           <span class="d-flex align-center ga-2">
-            <v-icon :icon="item.raw.icon" size="18" />
-            {{ item.raw.title }}
+            <v-icon :icon="item.icon" size="18" />
+            {{ item.title }}
           </span>
         </template>
         <template #item="{ props: listItemProps, item }">
           <v-list-subheader
-            v-if="item.raw.header"
+            v-if="item.header"
             class="text-uppercase font-weight-bold"
           >
-            {{ item.raw.title }}
+            {{ item.title }}
           </v-list-subheader>
           <v-list-item
             v-else
             v-bind="listItemProps"
-            :prepend-icon="item.raw.icon"
-            :subtitle="item.raw.description"
-            :data-test="`panel-type-${item.raw.value}`"
+            :prepend-icon="item.icon"
+            :subtitle="item.description"
+            :data-test="`panel-type-${item.value}`"
           />
         </template>
       </v-autocomplete>
@@ -68,7 +68,7 @@
         @update:model-value="(title) => $emit('update', { title })"
       />
     </section>
-    <div class="text-caption text-medium-emphasis pb-3">
+    <div class="text-body-small text-medium-emphasis pb-3">
       {{ types[panel.type].description }}
     </div>
     <v-divider />
@@ -88,7 +88,7 @@
 
     <template v-if="hasOptions">
       <section class="py-3">
-        <div class="text-subtitle-2 mb-2">Options</div>
+        <div class="text-title-small mb-2">Options</div>
         <options-editor
           :panel="panel"
           @update="(change) => $emit('update', change)"
@@ -98,9 +98,9 @@
     </template>
 
     <section class="py-3">
-      <div class="text-subtitle-2 mb-2">
+      <div class="text-title-small mb-2">
         Size
-        <span class="text-caption text-medium-emphasis ml-2">
+        <span class="text-body-small text-medium-emphasis ml-2">
           {{ columns }} column grid. Drag the panel to move it, or its corner to
           resize.
         </span>
@@ -129,7 +129,7 @@
           class="d-flex align-center ga-2 flex-grow-1"
           style="min-width: 220px"
         >
-          <span class="text-body-2">Width</span>
+          <span class="text-body-medium">Width</span>
           <v-slider
             :model-value="panel.w"
             :min="minW"
@@ -141,7 +141,7 @@
             data-test="panel-width"
             @update:model-value="setWidth"
           />
-          <span class="text-body-2 num text-no-wrap">
+          <span class="text-body-medium num text-no-wrap">
             {{ panel.w }} / {{ columns }}
           </span>
         </div>
@@ -149,7 +149,7 @@
           class="d-flex align-center ga-2 flex-grow-1"
           style="min-width: 220px"
         >
-          <span class="text-body-2">Height</span>
+          <span class="text-body-medium">Height</span>
           <v-slider
             :model-value="panel.h"
             :min="minH"
@@ -161,7 +161,9 @@
             data-test="panel-height"
             @update:model-value="(h) => $emit('resize', { w: panel.w, h })"
           />
-          <span class="text-body-2 num text-no-wrap">{{ panel.h }} rows</span>
+          <span class="text-body-medium num text-no-wrap"
+            >{{ panel.h }} rows</span
+          >
         </div>
       </div>
       <div class="d-flex ga-1 mt-3" aria-hidden="true">

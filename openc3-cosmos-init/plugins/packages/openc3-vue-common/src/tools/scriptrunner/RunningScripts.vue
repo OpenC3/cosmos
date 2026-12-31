@@ -29,7 +29,7 @@
         <!-- Running Scripts Tab -->
         <v-window-item value="running">
           <v-card-title>
-            <v-row dense>
+            <v-row density="compact">
               <v-spacer />
               <v-btn class="mr-3" color="primary" @click="getRunningScripts">
                 Refresh
@@ -102,7 +102,7 @@
         <!-- Completed Scripts Tab -->
         <v-window-item value="completed">
           <v-card-title>
-            <v-row dense>
+            <v-row density="compact">
               <v-spacer />
               <v-btn class="mr-3" color="primary" @click="getCompletedScripts">
                 Refresh

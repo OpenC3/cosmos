@@ -13,6 +13,7 @@
 */
 
 import { test, expect } from '../fixture'
+import { toggleMenu } from '../../utilities'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -79,13 +80,13 @@ puts "e"`)
 })
 
 test('remembers breakpoints and clears all', async ({ page, utils }) => {
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Open File').click()
   await utils.sleep(500)
   await page
     .locator('[data-test=file-open-save-search] input')
     .fill('checks.rb')
-  await page.locator('.v-dialog >> text=checks >> nth=0').click() // nth=0 because INST, INST2
+  await page.locator('[role=dialog] >> text=checks >> nth=0').click() // nth=0 because INST, INST2
   await page.locator('[data-test=file-open-save-submit-btn]').click()
   await expect(page.locator('#sr-controls')).toContainText(
     `INST/procedures/checks.rb`,
@@ -93,7 +94,7 @@ test('remembers breakpoints and clears all', async ({ page, utils }) => {
   await utils.sleep(1000) // Clicking on the ace gutters requires a little wait
   await page.locator('.ace_gutter-cell').nth(1).click({ force: true })
   await page.locator('.ace_gutter-cell').nth(3).click({ force: true })
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   // The save claims the lock before it posts, so a fixed sleep can reload the
   // page before the breakpoints are stored
   const saved = utils.saveComplete('INST/procedures/checks.rb')
@@ -116,9 +117,9 @@ test('remembers breakpoints and clears all', async ({ page, utils }) => {
     /ace_breakpoint/,
   )
 
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.getByText('Delete All Breakpoints').click()
-  await page.locator('.v-dialog >> button:has-text("Delete")').click()
+  await page.locator('[role=dialog] >> button:has-text("Delete")').click()
 
   await expect(page.locator('.ace_gutter-cell').nth(1)).not.toHaveClass(
     /ace_breakpoint/,

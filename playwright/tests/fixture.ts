@@ -168,7 +168,7 @@ export const test = base.extend<{
     let utils = new Utilities(page)
     if (process.env.ENTERPRISE === '1') {
       const signin = page.getByText('Sign in to your account')
-      const tool = page.locator(`.v-app-bar:has-text('${toolName}')`)
+      const tool = page.locator(`#openc3-app-toolbar:has-text('${toolName}')`)
       await expect(signin.or(tool)).toBeVisible({ timeout: 20000 })
       if (await signin.isVisible()) {
         // Tests tagged with @admin will use admin credentials, otherwise operator
@@ -196,7 +196,7 @@ export const test = base.extend<{
         )
       }
     }
-    await expect(page.locator('.v-app-bar')).toContainText(toolName, {
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(toolName, {
       timeout: 20000,
     })
     await page.locator('[data-test="nav-drawer-toggle"]').click()

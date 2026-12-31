@@ -39,7 +39,7 @@
         <v-row class="pt-3">
           <v-col> Screens must belong to a target. Select a target: </v-col>
         </v-row>
-        <v-row dense>
+        <v-row density="compact">
           <v-col>
             <v-select
               v-model="selectedTarget"
@@ -54,17 +54,17 @@
           </v-col>
         </v-row>
 
-        <v-row dense>
+        <v-row density="compact">
           <v-col>
             Screens can be auto-generated based on an existing Packet. This
             creates a LABELVALUE line for every item in the packet. The screen
             can then be edited and customized.
           </v-col>
         </v-row>
-        <v-row dense>
+        <v-row density="compact">
           <v-col> Leave this blank to start with a blank screen. </v-col>
         </v-row>
-        <v-row dense>
+        <v-row density="compact">
           <v-col>
             <v-autocomplete
               v-model="selectedPacketName"
@@ -78,7 +78,7 @@
             />
           </v-col>
         </v-row>
-        <v-row dense>
+        <v-row density="compact">
           <v-col>
             <v-text-field
               v-model="newScreenName"

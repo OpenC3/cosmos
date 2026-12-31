@@ -15,6 +15,8 @@
 import type { Page } from '@playwright/test'
 import type { Utilities } from '../utilities'
 import { expect, test } from './fixture'
+import { toggleMenu } from '../utilities'
+import { dropdown } from '../locators'
 
 test.use({
   toolPath: '/tools/tablemanager',
@@ -42,7 +44,7 @@ async function openFile(
   filename: string,
   target: string = 'INST',
 ) {
-  let openDialog = page.locator('.v-dialog').locator('text=File Open')
+  let openDialog = page.locator('[role=dialog]').locator('text=File Open')
   await expect(openDialog).toBeVisible()
   // The dialog requests each target's file list separately and renders each one
   // as it lands, so until every request is in, tree order is arrival order, not
@@ -82,11 +84,7 @@ async function selectMonitorCell(
   from: string,
   to: string,
 ) {
-  await page
-    .locator(monitorRow)
-    .getByRole('combobox')
-    .filter({ hasText: from })
-    .click()
+  await dropdown(page.locator(monitorRow), from).click()
   await page.locator(`text=${to}`).click()
   await expect(
     page.locator(`${monitorRow} td:nth-child(${column})`),
@@ -97,13 +95,13 @@ async function selectMonitorCell(
 // Test the File menu
 //
 test('creates a single binary file', async ({ page, utils }) => {
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=New Binary from Definition').click()
   await openFile(page, utils, 'mcconfigurationtable_def.txt')
   // Handle optional confirmation dialog if binary file already exists. Wait for
   // either outcome first: a bare isVisible() races the dialog rendering, and if
   // it loses, nobody clicks Overwrite and the table never loads.
-  const confirmDialog = page.locator('.v-dialog:has-text("Confirm")')
+  const confirmDialog = page.locator('[role=dialog]:has-text("Confirm")')
   const loaded = page.locator('id=openc3-tool').getByText('MC_CONFIGURATION')
   await expect(confirmDialog.or(loaded).first()).toBeVisible()
   if (await confirmDialog.isVisible()) {
@@ -113,7 +111,7 @@ test('creates a single binary file', async ({ page, utils }) => {
     await page.locator('button:has-text("Overwrite")').click()
   }
   await expect(page.locator('id=openc3-tool')).toContainText('MC_CONFIGURATION')
-  await expect(page.locator('.v-tab')).toHaveCount(1)
+  await expect(page.getByRole('tab')).toHaveCount(1)
   await expect(
     page.locator('[data-test=definition-filename] input'),
   ).toHaveValue('INST/tables/config/MCConfigurationTable_def.txt')
@@ -126,7 +124,7 @@ test('shows confirmation dialog when binary exists', async ({
   page,
   utils,
 }) => {
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=New Binary from Definition').click()
   await openFile(page, utils, 'configtables_def.txt')
 
@@ -145,7 +143,7 @@ test('shows confirmation dialog when binary exists', async ({
     'MC_CONFIGURATION',
   )
 
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=New Binary from Definition').click()
   await openFile(page, utils, 'configtables_def.txt')
 
@@ -155,7 +153,7 @@ test('shows confirmation dialog when binary exists', async ({
   await expect(page.locator('id=openc3-tool')).toContainText('MC_CONFIGURATION')
   await expect(page.locator('id=openc3-tool')).toContainText('TLM_MONITORING')
   await expect(page.locator('id=openc3-tool')).toContainText('PPS_SELECTION')
-  await expect(page.locator('.v-tab')).toHaveCount(3)
+  await expect(page.getByRole('tab')).toHaveCount(3)
   expect(
     await page.locator('[data-test=definition-filename] input').inputValue(),
   ).toMatch('INST/tables/config/ConfigTables_def.txt')
@@ -165,7 +163,7 @@ test('shows confirmation dialog when binary exists', async ({
 })
 
 test('edits a binary file', async ({ page, utils }) => {
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=New Binary from Definition').click() // Create new since we're editing
   await openFile(page, utils, 'configtables_def.txt')
 
@@ -173,7 +171,7 @@ test('edits a binary file', async ({ page, utils }) => {
   await expect(page.getByText('MC_CONFIGURATION')).toBeVisible()
   await expect(page.getByText('TLM_MONITORING')).toBeVisible()
   await expect(page.getByText('PPS_SELECTION')).toBeVisible()
-  await expect(page.locator('.v-tab')).toHaveCount(3)
+  await expect(page.getByRole('tab')).toHaveCount(3)
   expect(
     await page.locator('[data-test=definition-filename] input').inputValue(),
   ).toMatch('INST/tables/config/ConfigTables_def.txt')
@@ -226,7 +224,7 @@ test('edits a binary file', async ({ page, utils }) => {
     .locator('[type="checkbox"]')
     .click()
 
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Save File').click()
   await expect(page.locator('[data-test=filename] input')).not.toHaveValue(/\*/)
 
@@ -260,7 +258,7 @@ test('save as keeps edits', async ({ page, utils }) => {
   // Generate the binary rather than opening it so the starting value of
   // SCRUB_REGION_1_START_ADDR is the definition default no matter what the
   // other tests in this file left behind
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=New Binary from Definition').click()
   await openFile(page, utils, 'configtables_def.txt')
   // The tests above already created this binary, so the overwrite prompt is
@@ -284,9 +282,9 @@ test('save as keeps edits', async ({ page, utils }) => {
     `${source} *`,
   )
 
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Save As').click()
-  await expect(page.locator('.v-dialog')).toBeVisible()
+  await expect(page.locator('[role=dialog]')).toBeVisible()
   await utils.sleep(100) // Sometimes the old filename gets populated after the test types
   await expect(page.getByRole('progressbar')).not.toBeVisible()
   await expect(page.getByText('TEMPLATED')).not.toBeVisible()
@@ -330,7 +328,7 @@ test('save as keeps edits', async ({ page, utils }) => {
   )
 
   // Save As must not write through to the file it was invoked from
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Open File').click()
   await openFile(page, utils, 'configtables.bin')
   await expect(page.locator('[data-test=filename] input')).toHaveValue(source)
@@ -340,14 +338,14 @@ test('save as keeps edits', async ({ page, utils }) => {
   await expect(scrubAddress).toHaveValue('0x0')
 
   // Reopen the saved file to confirm the edit survives a round trip
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Open File').click()
   await openFile(page, utils, 'configtables3.bin')
   await expect(page.locator('[data-test=filename] input')).toHaveValue(target)
   await expect(scrubAddress).toHaveValue('0xBEEF')
 
   // Clean up so a rerun starts from the same state
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Delete File').click()
   await expect(page.locator('text=Permanently delete file')).toBeVisible()
   await page.locator('button:has-text("Delete")').click()
@@ -362,7 +360,7 @@ test('save as keeps edits', async ({ page, utils }) => {
 test('strips the modified marker on Save As', async ({ page, utils }) => {
   const binary = 'INST/tables/bin/ConfigTables.bin'
 
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Open File').click()
   await openFile(page, utils, 'configtables.bin')
   // The definition filename only lands once tables/load returns, and Save File
@@ -374,13 +372,13 @@ test('strips the modified marker on Save As', async ({ page, utils }) => {
   // Save so the binary exists in both targets/ and targets_modified/, the only
   // state that makes the listing append the marker. Done here rather than
   // relying on the earlier edit test so this test stands on its own.
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Save File').click()
   await utils.sleep(5000) // Saving takes some time
 
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Save As').click()
-  await expect(page.locator('.v-dialog')).toBeVisible()
+  await expect(page.locator('[role=dialog]')).toBeVisible()
   await expect(page.getByRole('progressbar')).not.toBeVisible()
   await expect(page.getByText('TEMPLATED')).not.toBeVisible()
   await page
@@ -408,13 +406,13 @@ test('strips the modified marker on Save As', async ({ page, utils }) => {
 })
 
 test('opens and searches file', async ({ page, utils }) => {
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Open File').click()
   await openFile(page, utils, 'configtables.bin')
   await expect(page.locator('id=openc3-tool')).toContainText('MC_CONFIGURATION')
   await expect(page.locator('id=openc3-tool')).toContainText('TLM_MONITORING')
   await expect(page.locator('id=openc3-tool')).toContainText('PPS_SELECTION')
-  await expect(page.locator('.v-tab')).toHaveCount(3)
+  await expect(page.getByRole('tab')).toHaveCount(3)
   expect(
     await page.locator('[data-test=definition-filename] input').inputValue(),
   ).toMatch('INST/tables/config/ConfigTables_def.txt')
@@ -426,15 +424,15 @@ test('opens and searches file', async ({ page, utils }) => {
   await expect(page.locator('tr')).toHaveCount(12)
   await page.locator('text=Items >> input').fill('UNEDIT')
   await expect.poll(() => page.locator('tr').count()).toBe(4)
-  await expect(page.locator('tr >> input >> nth=0')).toBeDisabled()
-  await expect(page.locator('tr >> input >> nth=1')).toBeDisabled()
-  await expect(page.locator('tr >> input >> nth=2')).toBeDisabled()
+  await expect(page.locator('tr >> input:visible >> nth=0')).toBeDisabled()
+  await expect(page.locator('tr >> input:visible >> nth=1')).toBeDisabled()
+  await expect(page.locator('tr >> input:visible >> nth=2')).toBeDisabled()
   await page.locator('text=Items >> input').fill('')
   await expect.poll(() => page.locator('tr').count()).toBe(12)
 })
 
 test('downloads binary and definition and report', async ({ page, utils }) => {
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Open File').click()
   await openFile(page, utils, 'configtables.bin')
   // The definition filename is only populated once the tables/load request
@@ -491,16 +489,16 @@ async function confirmOverwriteIfAsked(page: Page) {
 }
 
 async function openFromMenu(page: Page, utils: Utilities, filename: string) {
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Open File').click()
   await openFile(page, utils, filename)
   await confirmOverwriteIfAsked(page)
 }
 
 async function saveAs(page: Page, utils: Utilities, filename: string) {
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Save As').click()
-  await expect(page.locator('.v-dialog')).toBeVisible()
+  await expect(page.locator('[role=dialog]')).toBeVisible()
   await utils.sleep(100) // Sometimes the test is too fast and the old filename gets populated after the test types?
   await expect(page.getByRole('progressbar')).not.toBeVisible()
   await expect(page.getByText('TEMPLATED')).not.toBeVisible()
@@ -552,7 +550,7 @@ test('save as and delete', async ({ page, utils }) => {
   await openFromMenu(page, utils, 'configtables2.bin')
   await expectLoaded(page, copy, true)
 
-  await page.locator('[data-test=table-manager-file]').click()
+  await toggleMenu(page.locator('[data-test=table-manager-file]'))
   await page.locator('text=Delete File').click()
   await expect(page.locator('text=Permanently delete file')).toBeVisible()
   await page.locator('button:has-text("Delete")').click()

@@ -72,6 +72,7 @@ function start() {
         created.unsubscribe()
       }
     })
+    .catch(console.error)
   refresh()
 }
 

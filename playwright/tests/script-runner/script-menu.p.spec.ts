@@ -15,6 +15,7 @@
 import { test, expect } from './../fixture'
 import { expectMessage } from './helpers'
 import { format } from 'date-fns'
+import { toggleMenu } from '../../utilities'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -38,9 +39,11 @@ test('show started scripts', async ({ page, utils }) => {
     },
   )
   // Get the name of the running script
-  let filename = await page.locator('[data-test=filename] input').inputValue()
+  let filename = await page
+    .locator('[data-test=filename] [role=combobox]')
+    .inputValue()
 
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.getByText('Execution Status').click()
   await utils.sleep(1000)
   await page.getByText('Running Scripts').click()
@@ -57,7 +60,7 @@ test('show started scripts', async ({ page, utils }) => {
   await page.keyboard.press('Escape')
   await page.locator('[data-test=go-button]').click()
   await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.getByText('Execution Status').click()
   await utils.sleep(1000)
   await page.getByText('Running Scripts').click()
@@ -76,7 +79,7 @@ test('show started scripts', async ({ page, utils }) => {
 
 test('sets environment variables', async ({ page, utils }) => {
   await page.locator('textarea').fill(`puts ENV.inspect`)
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('text=Global Environment').click()
   await page.locator('[data-test=env-key] input').fill('KEY')
   await page.locator('[data-test=env-value] input').fill('VALUE')
@@ -84,7 +87,7 @@ test('sets environment variables', async ({ page, utils }) => {
   await page.locator('[data-test=env-key] input').fill('USER')
   await page.locator('[data-test=env-value] input').fill('RYAN')
   await page.locator('[data-test=add-env]').click()
-  await page.locator('.v-dialog').press('Escape')
+  await page.locator('[role=dialog]').press('Escape')
 
   await page.locator('[data-test="env-button"]').click()
   await page.locator('[data-test="new-metadata-icon"]').click()
@@ -134,7 +137,7 @@ test('sets environment variables', async ({ page, utils }) => {
   await expectMessage(page, '"USER" => "RYAN"')
 
   // Clear the globals
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('text=Global Environment').click()
   await page
     .getByRole('row', { name: 'KEY VALUE' })
@@ -218,73 +221,73 @@ override_tlm("INST", "HEALTH_STATUS", "DURATION", "10", type: :CONVERTED)`)
     'INST HEALTH_STATUS DURATION = 10, type: :CONVERTED',
   )
 
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('[data-test="script-runner-script-overrides"]').click()
-  await expect(page.locator('.v-dialog >> tbody > tr')).toHaveCount(4)
-  await expect(page.locator('.v-dialog >> tbody')).toContainText(
+  await expect(page.locator('[role=dialog] >> tbody > tr')).toHaveCount(4)
+  await expect(page.locator('[role=dialog] >> tbody')).toContainText(
     'INSTHEALTH_STATUSCOLLECTSRAW10',
   )
-  await expect(page.locator('.v-dialog >> tbody')).toContainText(
+  await expect(page.locator('[role=dialog] >> tbody')).toContainText(
     'INSTHEALTH_STATUSCOLLECTSCONVERTED10',
   )
-  await expect(page.locator('.v-dialog >> tbody')).toContainText(
+  await expect(page.locator('[role=dialog] >> tbody')).toContainText(
     'INSTHEALTH_STATUSCOLLECTSFORMATTED10',
   )
-  await expect(page.locator('.v-dialog >> tbody')).toContainText(
+  await expect(page.locator('[role=dialog] >> tbody')).toContainText(
     'INSTHEALTH_STATUSDURATIONCONVERTED10',
   )
-  const firstRow = page.locator('.v-dialog >> tbody > tr').nth(0)
+  const firstRow = page.locator('[role=dialog] >> tbody > tr').nth(0)
   const deletedText = (await firstRow.textContent()) ?? ''
   await firstRow.getByRole('button').click()
   // check that the text from the deleted row is gone, not just that the count dropped
-  await expect(page.locator('.v-dialog >> tbody')).not.toContainText(
+  await expect(page.locator('[role=dialog] >> tbody')).not.toContainText(
     deletedText,
   )
-  await expect(page.locator('.v-dialog >> tbody > tr')).toHaveCount(3)
+  await expect(page.locator('[role=dialog] >> tbody > tr')).toHaveCount(3)
   // Clear all overrides
   await page.locator('[data-test="overrides-dialog-clear-all"]').click()
   await expect(
     page.getByRole('cell', { name: 'No data available' }),
   ).toBeVisible()
   await page.locator('[data-test=overrides-dialog-ok]').click()
-  await expect(page.locator('.v-dialog')).not.toBeVisible()
+  await expect(page.locator('[role=dialog]')).not.toBeVisible()
 })
 
 test('syntax check', async ({ page, utils }) => {
   await page.locator('textarea').fill('puts "TEST"')
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('text=Syntax Check').click()
-  await expect(page.locator('.v-dialog')).toContainText('Syntax OK')
-  await page.locator('.v-dialog >> button').click()
+  await expect(page.locator('[role=dialog]')).toContainText('Syntax OK')
+  await page.locator('[role=dialog] >> button').click()
 
   await page.locator('textarea').fill(`puts "MORE"\nif true\nputs "TRUE"`)
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('text=Syntax Check').click()
-  await expect(page.locator('.v-dialog')).toContainText('syntax error')
-  await page.locator('.v-dialog >> button').click()
+  await expect(page.locator('[role=dialog]')).toContainText('syntax error')
+  await page.locator('[role=dialog] >> button').click()
 })
 
 test('mnemonic check', async ({ page, utils }) => {
   await page.locator('textarea').fill(`cmd("INST ABORT")`)
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('text=Mnemonic Check').click()
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
     'Everything looks good!',
   )
   await page.locator('button:has-text("Ok")').click()
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=New File').click()
   await page.locator('button:has-text("Continue")').click()
 
   await page
     .locator('textarea')
     .fill(`cmd("BLAH ABORT")\ncmd("INST ABORT with ANGER")`)
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('text=Mnemonic Check').click()
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
     'Target "BLAH" does not exist',
   )
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
     'Command "INST ABORT" param "ANGER" does not exist',
   )
   await page.locator('button:has-text("Ok")').click()
@@ -292,9 +295,9 @@ test('mnemonic check', async ({ page, utils }) => {
 
 test('view instrumented script', async ({ page, utils }) => {
   await page.locator('textarea').fill('puts "HI"')
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.locator('text=Instrumented Script').click()
-  await expect(page.locator('.v-dialog')).toContainText('binding')
+  await expect(page.locator('[role=dialog]')).toContainText('binding')
   await page.locator('button:has-text("Ok")').click()
 })
 
@@ -313,7 +316,9 @@ test('loads the script contents when connecting to a running script', async ({
     /waiting \d+s/,
     { timeout: 20000 },
   )
-  const filename = await page.locator('[data-test=filename] input').inputValue()
+  const filename = await page
+    .locator('[data-test=filename] [role=combobox]')
+    .inputValue()
 
   // Attach from a second page: it has never loaded this file, so connecting has
   // to fetch the contents. That is the case where processLine caches an empty
@@ -324,7 +329,7 @@ test('loads the script contents when connecting to a running script', async ({
   // test run reaches (a small one like 999 exists after enough runs).
   const missingId = 999999999
   await attachPage.goto(`/tools/scriptrunner/${missingId}`)
-  await expect(attachPage.locator('.v-app-bar')).toContainText(
+  await expect(attachPage.locator('#openc3-app-toolbar')).toContainText(
     'Script Runner',
     {
       timeout: 20000,
@@ -353,9 +358,9 @@ test('loads the script contents when connecting to a running script', async ({
     .filter({ hasText: filename })
     .getByRole('button', { name: 'Connect' })
     .click()
-  await expect(attachPage.locator('[data-test=filename] input')).toHaveValue(
-    filename,
-  )
+  await expect(
+    attachPage.locator('[data-test=filename] [role=combobox]'),
+  ).toHaveValue(filename)
 
   // The point of the test: the editor shows the running script, not an empty
   // buffer.
@@ -391,7 +396,7 @@ test('keeps each running script on its own row when the list refreshes', async (
       await route.fulfill({ json: { items, total: items.length } })
     },
   )
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.getByText('Execution Status').click()
   await page.getByRole('tab', { name: 'Running Scripts' }).click()
   const rows = page.locator('[data-test=running-scripts] tbody tr')

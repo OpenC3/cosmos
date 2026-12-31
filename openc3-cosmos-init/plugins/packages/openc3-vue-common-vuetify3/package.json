@@ -1,0 +1,113 @@
+{
+  "name": "@openc3/vue-common-vuetify3",
+  "description": "The Vuetify 3 version of @openc3/vue-common, for plugins built against Vuetify 3",
+  "version": "7.7.1-beta0",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE.md",
+  "homepage": "https://openc3.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OpenC3/cosmos.git",
+    "directory": "openc3-cosmos-init/plugins/packages/openc3-vue-common-vuetify3"
+  },
+  "bugs": {
+    "url": "https://github.com/OpenC3/cosmos/issues"
+  },
+  "keywords": [
+    "openc3",
+    "cosmos"
+  ],
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    "./styles": {
+      "import": "./dist/vue-common.css"
+    },
+    "./components": {
+      "import": "./dist/components.js",
+      "require": "./dist/components.cjs"
+    },
+    "./composables": {
+      "import": "./dist/composables.js",
+      "require": "./dist/composables.cjs"
+    },
+    "./icons": {
+      "import": "./dist/icons.js",
+      "require": "./dist/icons.cjs"
+    },
+    "./plugins": {
+      "import": "./dist/plugins.js",
+      "require": "./dist/plugins.cjs"
+    },
+    "./tools/admin": {
+      "import": "./dist/tools/admin.js",
+      "require": "./dist/tools/admin.cjs"
+    },
+    "./tools/base": {
+      "import": "./dist/tools/base.js",
+      "require": "./dist/tools/base.cjs"
+    },
+    "./tools/calendar": {
+      "import": "./dist/tools/calendar.js",
+      "require": "./dist/tools/calendar.cjs"
+    },
+    "./tools/scriptrunner": {
+      "import": "./dist/tools/scriptrunner.js",
+      "require": "./dist/tools/scriptrunner.cjs"
+    },
+    "./tools/versionhistory": {
+      "import": "./dist/tools/versionhistory.js",
+      "require": "./dist/tools/versionhistory.cjs"
+    },
+    "./util": {
+      "import": "./dist/util.js",
+      "require": "./dist/util.cjs"
+    },
+    "./widgets": {
+      "import": "./dist/widgets.js",
+      "require": "./dist/widgets.cjs"
+    }
+  },
+  "scripts": {
+    "serve": "vite build --watch --mode dev-server",
+    "build": "vite build && sass --no-source-map shell/layout.scss dist/shell.css",
+    "lint": "eslint src",
+    "serve:standalone": "vite preview --mode standalone",
+    "test": "vitest run && node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@astrouxds/astro-web-components": "8.0.1",
+    "@braintree/sanitize-url": "7.1.2",
+    "@openc3/js-common": "workspace:*",
+    "ace-builds": "1.45.2",
+    "ace-diff": "4.0.2",
+    "axios": "1.22.0",
+    "binary-search": "1.3.6",
+    "date-fns": "4.4.0",
+    "date-fns-tz": "3.2.0",
+    "dompurify": "3.5.1",
+    "lodash": "4.18.1",
+    "marked": "18.4.2",
+    "monaco-editor": "0.58.0",
+    "pinia": "4.1.0",
+    "sass": "1.109.0",
+    "semver": "7.8.6",
+    "single-spa": "6.0.3",
+    "sortablejs": "1.15.7",
+    "splitpanes": "4.1.2",
+    "sprintf-js": "1.1.3",
+    "uplot": "1.6.32",
+    "vue": "3.5.47",
+    "vue-router": "4.6.5",
+    "vuetify": "3.13.8",
+    "vuetify-sonner": "^0.4.2"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.1.1",
+    "prettier": "3.10.3",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

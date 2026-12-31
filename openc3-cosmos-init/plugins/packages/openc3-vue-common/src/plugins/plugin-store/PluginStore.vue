@@ -15,8 +15,8 @@
   <v-sheet class="pb-11 pt-8 px-8" height="100%">
     <div class="d-flex justify-content-space-between">
       <div>
-        <div class="text-h3 mb-3">OpenC3 Plugin Store</div>
-        <div class="text-subtitle-1">
+        <div class="text-display-medium mb-3">OpenC3 Plugin Store</div>
+        <div class="text-body-large">
           Browse plugins made by OpenC3 and the COSMOS community
         </div>
       </div>
@@ -90,7 +90,7 @@
       data-test="plugin-store-loading"
     >
       <v-progress-circular indeterminate color="primary" size="48" />
-      <span class="ml-4 text-subtitle-1">Loading plugins...</span>
+      <span class="ml-4 text-body-large">Loading plugins...</span>
     </div>
     <v-container v-else>
       <v-row>

@@ -53,7 +53,7 @@ test('views the metrics for an interface', async ({ page }) => {
   await page
     .getByRole('button', { name: /^INST2_INT: .*View processing metrics/ })
     .click()
-  const dialog = page.locator('.v-dialog', {
+  const dialog = page.locator('[role=dialog]', {
     hasText: 'Interface Properties: INST2_INT',
   })
   await expect(dialog).toBeVisible()

@@ -14,6 +14,8 @@
 
 import { test, expect } from './fixture'
 import { format, add, sub } from 'date-fns'
+import { toggleMenu } from '../utilities'
+import { TABLE_ROW } from '../locators'
 
 test.use({
   toolPath: '/tools/dataviewer',
@@ -62,7 +64,7 @@ test('saves, opens, and resets the configuration', async ({ page, utils }) => {
   await page.locator('[data-test="rename"]').click()
   await expect(page.getByRole('tab', { name: 'Test2' })).toBeVisible()
 
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.locator('text=Save Configuration').click()
   await page
     .locator('[data-test="name-input-save-config-dialog"] input')
@@ -79,7 +81,7 @@ test('saves, opens, and resets the configuration', async ({ page, utils }) => {
     .catch(() => {})
 
   // Open the config
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.locator('text=Open Configuration').click()
   await page.locator(`td:has-text("playwright")`).click()
   await page.locator('button:has-text("Ok")').click()
@@ -111,12 +113,12 @@ test('saves, opens, and resets the configuration', async ({ page, utils }) => {
   ).not.toBeVisible()
 
   // Reset this test configuration
-  await page.locator('[data-test=data-viewer-file]').click()
+  await toggleMenu(page.locator('[data-test=data-viewer-file]'))
   await page.locator('text=Reset Configuration').click()
   await expect(page.getByText("You're not viewing any packets")).toBeVisible()
 
   // Delete this test configuration
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.locator('text=Open Configuration').click()
   await page
     .locator(`tr:has-text("playwright") [data-test=item-delete]`)
@@ -167,7 +169,7 @@ test('adds a custom component to a new tab', async ({ page, utils }) => {
   await page.locator('[data-test="select-component"]').click()
   await page.getByText('Quaternion').click()
   await expect(
-    page.locator('.v-list-item-title').getByText('Quaternion'),
+    page.getByRole('option').getByText('Quaternion'),
   ).not.toBeVisible()
   await utils.selectTargetPacketItem('INST', 'ADCS')
   await page.locator('label:has-text("Decom")').click()
@@ -194,12 +196,12 @@ test('renames a tab', async ({ page, utils }) => {
     .locator('[data-test=rename-tab-input] input')
     .fill('Testing tab name')
   await page.locator('[data-test=rename]').click()
-  await expect(page.locator('.v-tab')).toHaveText('Testing tab name')
+  await expect(page.getByRole('tab')).toHaveText('Testing tab name')
   await page.locator('[data-test=tab]').click({ button: 'right' })
   await page.locator('[data-test=context-menu-rename] > div').click()
   await page.locator('[data-test=rename-tab-input] input').fill('Cancel this')
   await page.locator('[data-test=cancel-rename]').click()
-  await expect(page.locator('.v-tab')).toHaveText('Testing tab name')
+  await expect(page.getByRole('tab')).toHaveText('Testing tab name')
 })
 
 test('deletes a component and tab', async ({ page, utils }) => {
@@ -211,9 +213,7 @@ test('deletes a component and tab', async ({ page, utils }) => {
     .getByRole('tab', { name: 'INST ADCS [ RAW ]' })
     .getByRole('button')
     .click()
-  await expect(page.locator('.v-card > .v-card-title').first()).toHaveText(
-    "You're not viewing any packets",
-  )
+  await expect(page.getByText("You're not viewing any packets")).toBeVisible()
 })
 
 test('controls playback', async ({ page, utils }) => {
@@ -373,9 +373,11 @@ test('validates start and end time values', async ({ page, utils }) => {
   await page.locator('[data-test=start-date] input').fill('4000-01-01')
   await page.locator('[data-test=start-time] input').fill('12:15:15')
   await page.locator('[data-test=start-button]').click()
-  await expect(page.locator('.v-alert.bg-warning')).toContainText(
-    'Start date/time is in the future!',
-  )
+  await expect(
+    page
+      .getByRole('alert')
+      .filter({ hasText: 'Start date/time is in the future!' }),
+  ).toBeVisible()
 
   // validate start/end time equal to each other
   await page.locator('[data-test=start-date] input').fill('2020-01-01')
@@ -383,9 +385,11 @@ test('validates start and end time values', async ({ page, utils }) => {
   await page.locator('[data-test=end-date] input').fill('2020-01-01')
   await page.locator('[data-test=end-time] input').fill('12:15:15')
   await page.locator('[data-test=start-button]').click()
-  await expect(page.locator('.v-alert.bg-warning')).toContainText(
-    'Start date/time is equal to end date/time!',
-  )
+  await expect(
+    page
+      .getByRole('alert')
+      .filter({ hasText: 'Start date/time is equal to end date/time!' }),
+  ).toBeVisible()
 
   // validate future end date
   await page.locator('[data-test=start-date] input').fill('2020-01-01')
@@ -393,20 +397,25 @@ test('validates start and end time values', async ({ page, utils }) => {
   await page.locator('[data-test=end-date] input').fill('4000-01-01')
   await page.locator('[data-test=end-time] input').fill('12:15:15')
   await page.locator('[data-test=start-button]').click()
-  await expect(page.locator('.v-alert.bg-warning')).toContainText(
-    'Note: End date/time is greater than current date/time. Data will continue to stream in real-time until 4000-01-01 12:15:15 is reached.',
-  )
+  await expect(
+    page
+      .getByRole('alert')
+      .filter({
+        hasText:
+          'Note: End date/time is greater than current date/time. Data will continue to stream in real-time until 4000-01-01 12:15:15 is reached.',
+      }),
+  ).toBeVisible()
 })
 
 test('adds single packet item', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
 
   await page.locator('[data-test="new-tab"]').click()
   await page.locator('[data-test="select-component"]').click()
   await page.getByText('COSMOS Item Value').click()
   await expect(
-    page.locator('.v-list-item-title').getByText('COSMOS Item Value'),
+    page.getByRole('option').getByText('COSMOS Item Value'),
   ).not.toBeVisible()
   await utils.selectTargetPacketItem('INST', 'HEALTH_STATUS', 'TEMP1')
   await page.locator('button:has-text("Add Item")').click()
@@ -422,14 +431,14 @@ test('adds single packet item', async ({ page, utils }) => {
 })
 
 test('edits an existing component', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
 
   await page.locator('[data-test="new-tab"]').click()
   await page.locator('[data-test="select-component"]').click()
   await page.getByText('COSMOS Item Value').click()
   await expect(
-    page.locator('.v-list-item-title').getByText('COSMOS Item Value'),
+    page.getByRole('option').getByText('COSMOS Item Value'),
   ).not.toBeVisible()
   await utils.selectTargetPacketItem('INST', 'HEALTH_STATUS', 'TEMP1')
   await page.locator('button:has-text("Add Item")').click()
@@ -472,7 +481,9 @@ test('edits an existing component', async ({ page, utils }) => {
   await page.getByRole('option', { name: 'COSMOS Item Table' }).click()
   // The item list is kept
   await expect(
-    page.locator('.v-dialog').getByRole('cell', { name: 'TEMP2', exact: true }),
+    page
+      .locator('[role=dialog]')
+      .getByRole('cell', { name: 'TEMP2', exact: true }),
   ).toBeVisible()
   await page.locator('[data-test=add-component]').click()
   await expect(page.locator('[data-test=tab]')).toContainText(
@@ -490,9 +501,7 @@ async function selectComponent(page, name: string) {
   await page.locator('[data-test="select-component"]').click()
   // getByRole as other tabs show the component name in their titles
   await page.getByRole('option', { name }).click()
-  await expect(
-    page.locator('.v-list-item-title').getByText(name),
-  ).not.toBeVisible()
+  await expect(page.getByRole('option').getByText(name)).not.toBeVisible()
 }
 
 // Add a COSMOS Item Value tab with the given INST HEALTH_STATUS items
@@ -515,7 +524,7 @@ async function expectNewestLine(textarea, regex: RegExp) {
 }
 
 test('edits a stopped component', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
   await addItemValueTab(page, utils, ['TEMP1'])
 
@@ -534,7 +543,9 @@ test('edits a stopped component', async ({ page, utils }) => {
   // Cancel leaves the tab's items alone
   await page.locator('[data-test=edit-component]').click()
   await expect(
-    page.locator('.v-dialog').getByRole('cell', { name: 'TEMP2', exact: true }),
+    page
+      .locator('[role=dialog]')
+      .getByRole('cell', { name: 'TEMP2', exact: true }),
   ).toBeVisible()
   await page.getByRole('button', { name: 'Delete Item' }).click()
   await expect(page.locator('[data-test=add-component]')).toBeDisabled()
@@ -550,7 +561,7 @@ test('edits a stopped component', async ({ page, utils }) => {
 })
 
 test('switches a tab between items and packets', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
   await addItemValueTab(page, utils, ['TEMP1'])
   await page.locator('[data-test="start-button"]').click()
@@ -592,7 +603,7 @@ test('switches a tab between items and packets', async ({ page, utils }) => {
   const table = page.locator('[data-test=item-table]')
   await expect(table.locator('thead th')).toHaveText(['PACKET TIME', 'TEMP2'])
   await expect(
-    table.locator('tr.v-data-table__tr').first().locator('td').nth(1),
+    table.locator(TABLE_ROW).first().locator('td').nth(1),
   ).toHaveText(/.*\.\d{3} C/)
   await expect(textarea).toHaveCount(0)
 })
@@ -603,7 +614,7 @@ test('keeps the shown packets when editing a packet tab', async ({
   page,
   utils,
 }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
   await addComponent(page, utils, 'INST', 'HEALTH_STATUS')
   // Show every entry so the packets from before the edit stay on screen
@@ -643,7 +654,7 @@ test('keeps streaming items shared with another tab', async ({
   page,
   utils,
 }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
   await addItemValueTab(page, utils, ['TEMP1', 'TEMP2'])
   await addItemValueTab(page, utils, ['TEMP1', 'TEMP2'])
@@ -652,7 +663,7 @@ test('keeps streaming items shared with another tab', async ({
   const tabs = page.locator('[data-test=tab]')
   // Every tab's component is rendered so index them by tab
   const textareas = page.locator(
-    '.v-tabs-window-item [data-test=history-component-text-area] textarea',
+    '[data-test=tab-panel] [data-test=history-component-text-area] textarea',
   )
   await expect(textareas.nth(1)).toHaveValue(/TEMP1: .*TEMP2: /)
 
@@ -660,7 +671,7 @@ test('keeps streaming items shared with another tab', async ({
   await tabs.nth(0).click({ button: 'right' })
   await page.locator('[data-test=context-menu-edit]').click()
   await page
-    .locator('.v-dialog tr', {
+    .locator('[role=dialog] tr', {
       has: page.getByRole('cell', { name: 'TEMP1', exact: true }),
     })
     .getByRole('button', { name: 'Delete Item' })
@@ -681,7 +692,7 @@ test('backfills an added item without replaying it into other tabs', async ({
   page,
   utils,
 }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
   await chooseItemTable(page)
   await addItems(page, utils, ['TEMP1'])
@@ -694,13 +705,13 @@ test('backfills an added item without replaying it into other tabs', async ({
 
   const tabs = page.locator('[data-test=tab]')
   // Every tab's component is rendered so index them by tab
-  const windows = page.locator('.v-tabs-window-item')
+  const windows = page.locator('[data-test=tab-panel]')
   // utils.download takes a selector string
   const download =
-    '.v-tabs-window-item >> nth=0 >> [data-test=item-table-download]'
+    '[data-test=tab-panel] >> nth=0 >> [data-test=item-table-download]'
   await tabs.nth(0).click()
   await expect
-    .poll(() => windows.nth(0).locator('tr.v-data-table__tr').count())
+    .poll(() => windows.nth(0).locator(TABLE_ROW).count())
     .toBeGreaterThan(2)
   let oldest = ''
   await utils.download(page, download, function (contents) {
@@ -716,7 +727,7 @@ test('backfills an added item without replaying it into other tabs', async ({
     .nth(1)
     .locator('[data-test=item-table-search] input')
     .fill(oldest)
-  const backfilled = windows.nth(1).locator('tr.v-data-table__tr').first()
+  const backfilled = windows.nth(1).locator(TABLE_ROW).first()
   await expect(backfilled.locator('td').nth(0)).toHaveText(oldest)
   await expect(backfilled.locator('td').nth(1)).not.toHaveText('')
   await expect(backfilled.locator('td').nth(2)).not.toHaveText('')
@@ -744,13 +755,13 @@ test('selects data by packet time or received time', async ({
   const offset = 1573 // OFFSET value which identifies the injected packet
   await utils.injectReceivedTimeMemdump(offset, packetTime, receivedTime)
 
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
   await page.locator('[data-test="new-tab"]').click()
   await page.locator('[data-test="select-component"]').click()
   await page.getByText('COSMOS Item Value').click()
   await expect(
-    page.locator('.v-list-item-title').getByText('COSMOS Item Value'),
+    page.getByRole('option').getByText('COSMOS Item Value'),
   ).not.toBeVisible()
   await utils.selectTargetPacketItem('INST', 'MEMDUMP', 'OFFSET')
   await page.locator('button:has-text("Add Item")').click()
@@ -800,7 +811,7 @@ test('selects data by packet time or received time', async ({
   await page.locator('[data-test="stop-button"]').click()
 
   // Reset puts the time type back to packet time
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
   await expect(
     page.locator('[data-test=packet-time-radio] input'),
@@ -808,15 +819,17 @@ test('selects data by packet time or received time', async ({
 })
 
 test('selects raw packets by packet time', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
 
   await page.locator('[data-test=received-time-radio]').click()
   await addComponent(page, utils, 'INST', 'ADCS')
   await page.locator('[data-test="start-button"]').click()
-  await expect(page.locator('.v-alert.bg-warning')).toContainText(
-    'Raw packets are selected by packet time',
-  )
+  await expect(
+    page
+      .getByRole('alert')
+      .filter({ hasText: 'Raw packets are selected by packet time' }),
+  ).toBeVisible()
   await expect(
     page.locator('[data-test=history-component-text-area] textarea'),
   ).toHaveValue(/00000010:/)
@@ -827,7 +840,7 @@ test('adds multiple packet items', async ({ page, utils }) => {
   await page.locator('[data-test="select-component"]').click()
   await page.getByText('COSMOS Item Value').click()
   await expect(
-    page.locator('.v-list-item-title').getByText('COSMOS Item Value'),
+    page.getByRole('option').getByText('COSMOS Item Value'),
   ).not.toBeVisible()
   await utils.selectTargetPacketItem('INST', 'HEALTH_STATUS', 'TEMP3')
   await page.locator('button:has-text("Add Item")').click()
@@ -845,14 +858,14 @@ test('adds multiple packet items', async ({ page, utils }) => {
 })
 
 test('displays event message format', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
 
   await page.locator('[data-test="new-tab"]').click()
   await page.locator('[data-test="select-component"]').click()
   await page.getByText('COSMOS Event Message').click()
   await expect(
-    page.locator('.v-list-item-title').getByText('COSMOS Event Message'),
+    page.getByRole('option').getByText('COSMOS Event Message'),
   ).not.toBeVisible()
   await utils.selectTargetPacketItem('INST', 'HEALTH_STATUS', 'CCSDSVER')
   await page.locator('button:has-text("Add Item")').click()
@@ -907,7 +920,7 @@ test('keeps the create button visible with many items', async ({
 })
 
 test('displays items in a table', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
 
   await chooseItemTable(page)
@@ -922,16 +935,14 @@ test('displays items in a table', async ({ page, utils }) => {
     'TEMP2',
   ])
   // Each row is: PACKET TIME | TEMP1 | TEMP2
-  const row = table.locator('tr.v-data-table__tr').first()
+  const row = table.locator(TABLE_ROW).first()
   await expect(row.locator('td').nth(0)).toHaveText(
     /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/,
   )
   await expect(row.locator('td').nth(1)).toHaveText(/.*\.\d{3} C/)
   await expect(row.locator('td').nth(2)).toHaveText(/.*\.\d{3} C/)
   // A new row is added for each packet
-  await expect
-    .poll(() => table.locator('tr.v-data-table__tr').count())
-    .toBeGreaterThan(1)
+  await expect.poll(() => table.locator(TABLE_ROW).count()).toBeGreaterThan(1)
 })
 
 // Send a command through the JSON-RPC API as the user signed in on this page
@@ -959,7 +970,7 @@ async function sendCmd(page, command: string) {
 // Command items were subscribed to as telemetry, so they showed the values of
 // a telemetry packet with the same names, or nothing when there wasn't one
 test('displays command items in a table', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
 
   await chooseItemTable(page)
@@ -980,7 +991,7 @@ test('displays command items in a table', async ({ page, utils }) => {
   // No other test sends these durations so the rows are from these commands
   await sendCmd(page, 'INST COLLECT with TYPE NORMAL, DURATION 7.75, TEMP 12.5')
   await sendCmd(page, 'INST COLLECT with TYPE NORMAL, DURATION 3.25, TEMP 21.5')
-  const rows = table.locator('tr.v-data-table__tr')
+  const rows = table.locator(TABLE_ROW)
   const first = rows.filter({
     has: page.getByRole('cell', { name: '7.75', exact: true }),
   })
@@ -992,7 +1003,7 @@ test('displays command items in a table', async ({ page, utils }) => {
 })
 
 test('displays only changed items in a table', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
 
   await chooseItemTable(page)
@@ -1004,7 +1015,7 @@ test('displays only changed items in a table', async ({ page, utils }) => {
   await page.locator('[data-test="start-button"]').click()
 
   // Every packet is shown until only changes is turned on
-  const rows = page.locator('[data-test=item-table] tr.v-data-table__tr')
+  const rows = page.locator(`[data-test=item-table] ${TABLE_ROW}`)
   await expect(rows.first().locator('td').nth(1)).toHaveText('0')
   await expect.poll(() => rows.count()).toBeGreaterThan(2)
 
@@ -1035,7 +1046,7 @@ test('pauses, searches, and downloads an item table', async ({
   page,
   utils,
 }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
 
   await chooseItemTable(page)
@@ -1054,7 +1065,7 @@ test('pauses, searches, and downloads an item table', async ({
     'INST HEALTH_STATUS TEMP1 (CONVERTED)',
     'INST2 HEALTH_STATUS TEMP1 (CONVERTED)',
   ])
-  const rows = table.locator('tr.v-data-table__tr')
+  const rows = table.locator(TABLE_ROW)
   // Each packet only fills in its own items
   const instRow = rows.filter({
     has: page.locator('td:nth-child(2)', { hasText: /\d/ }),
@@ -1117,7 +1128,7 @@ test('pauses, searches, and downloads an item table', async ({
 })
 
 test('changes item table settings', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
 
   await chooseItemTable(page)
@@ -1126,7 +1137,7 @@ test('changes item table settings', async ({ page, utils }) => {
   await page.locator('[data-test="start-button"]').click()
 
   const table = page.locator('[data-test=item-table]')
-  const rows = table.locator('tr.v-data-table__tr')
+  const rows = table.locator(TABLE_ROW)
   await expect.poll(() => rows.count()).toBeGreaterThan(1)
 
   await page.locator('[data-test=item-table-open-settings]').click()
@@ -1164,7 +1175,7 @@ test('changes item table settings', async ({ page, utils }) => {
 })
 
 test('hides items in an item table', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
 
   await chooseItemTable(page)
@@ -1176,7 +1187,7 @@ test('hides items in an item table', async ({ page, utils }) => {
   await page.locator('[data-test="start-button"]').click()
 
   const table = page.locator('[data-test=item-table]')
-  const rows = table.locator('tr.v-data-table__tr')
+  const rows = table.locator(TABLE_ROW)
   await expect(table.locator('thead th')).toHaveText([
     'PACKET TIME',
     'CCSDSVER',
@@ -1210,10 +1221,7 @@ test('hides items in an item table', async ({ page, utils }) => {
   await expect(showAll.locator('input')).toBeChecked()
   await seqcnt.click()
   await expect(seqcnt.locator('input')).not.toBeChecked()
-  await expect(showAll.locator('input')).toHaveAttribute(
-    'aria-checked',
-    'mixed',
-  )
+  await expect(showAll.locator('input')).toBeChecked({ indeterminate: true })
   await expect(table.locator('thead th')).toHaveText([
     'PACKET TIME',
     'CCSDSVER',
@@ -1268,7 +1276,7 @@ test('hides items in an item table', async ({ page, utils }) => {
 })
 
 test('filters the items to show in an item table', async ({ page, utils }) => {
-  await page.locator('[data-test="data-viewer-file"]').click()
+  await toggleMenu(page.locator('[data-test="data-viewer-file"]'))
   await page.getByText('Reset Configuration').click()
 
   await chooseItemTable(page)
@@ -1334,10 +1342,7 @@ test('filters the items to show in an item table', async ({ page, utils }) => {
   await expect(itemsMenu.getByText('No matching items')).toBeVisible()
   await filter.fill('')
   await expect(items).toHaveCount(11)
-  await expect(showAll.locator('input')).toHaveAttribute(
-    'aria-checked',
-    'mixed',
-  )
+  await expect(showAll.locator('input')).toBeChecked({ indeterminate: true })
 })
 
 test('displays missing, null, and object values', async ({ page, utils }) => {
@@ -1396,7 +1401,7 @@ test('displays missing, null, and object values', async ({ page, utils }) => {
     'TEMP3',
   ])
   // Each row is: PACKET TIME | RECEIVED TIME | TEMP1 | TEMP2 | TEMP3
-  const row = table.locator('tr.v-data-table__tr').first()
+  const row = table.locator(TABLE_ROW).first()
   await expect(row.locator('td').nth(0)).toHaveText(/\d{4}-\d{2}-\d{2}T/)
   await expect(row.locator('td').nth(1)).toHaveText('')
   await expect(row.locator('td').nth(2)).toHaveText('')

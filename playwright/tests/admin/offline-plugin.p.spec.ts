@@ -55,7 +55,9 @@ test('installs an offline_install plugin from its bundled wheels', async ({
     page.getByRole('button', { name: 'Install From File' }).click(),
   ])
   await fileChooser.setFiles(`./${plugin}/${pluginGem}`)
-  await expect(page.locator('.v-dialog:has-text("Variables")')).toBeVisible()
+  await expect(
+    page.locator('[role=dialog]:has-text("Variables")'),
+  ).toBeVisible()
   await page.locator('data-test=edit-submit').click()
   await expect(page.locator('[data-test=plugin-alert]')).toContainText(
     'Started installing',
@@ -65,12 +67,12 @@ test('installs an offline_install plugin from its bundled wheels', async ({
   // The install log shows uvinstall took the bundled-wheel path, which never
   // contacts an index, and that it succeeded
   await page
-    .locator('[data-test=process-list] .v-list-item')
+    .locator('[data-test=process-list] [role=listitem]')
     .filter({ hasText: `plugin_install: ${pluginGem}` })
     .locator('[data-test=show-output]')
     .first()
     .click()
-  const output = page.locator('.v-dialog:has-text("Process Output")')
+  const output = page.locator('[role=dialog]:has-text("Process Output")')
   await expect(output).toContainText('Installing bundled wheels from')
   await expect(output).toContainText('Bundled wheels installed successfully')
   await output.locator('button:has-text("Ok")').click()
@@ -81,7 +83,7 @@ test('installs an offline_install plugin from its bundled wheels', async ({
   await page.goto('/tools/admin/packages', { waitUntil: 'domcontentloaded' })
   const packages = page.locator('[data-test=packageList]')
   const pycowsay = packages
-    .locator('.v-list-item')
+    .getByRole('listitem')
     .filter({ hasText: 'pycowsay==0.0.0.2' })
   const venvHeader = packages
     .locator('.plugin-header')

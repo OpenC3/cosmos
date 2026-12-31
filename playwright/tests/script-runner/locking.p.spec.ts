@@ -14,6 +14,7 @@
 import type { Page } from '@playwright/test'
 import { test, expect } from './../fixture'
 import type { Utilities } from '../../utilities'
+import { toggleMenu } from '../../utilities'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -50,7 +51,7 @@ async function missLockChanges(page: Page) {
 // The toast saying who is editing the script. The lock button's tooltip and
 // the Force Unlock dialog say it too.
 function editingToast(page: Page) {
-  return page.locator('.v-snackbar').getByText(EDITING)
+  return page.getByRole('status').getByText(EDITING)
 }
 
 function scriptResponse(page: Page, path: string, method: 'GET' | 'POST') {
@@ -82,7 +83,7 @@ async function openByUrl(page: Page, file: string, contents: string) {
 // open
 async function closeSavedScript(page: Page, file: string) {
   const released = scriptResponse(page, `${file}/unlock`, 'POST')
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=New File').click()
   await released
 }
@@ -96,7 +97,7 @@ async function createScript(
   contents: string,
 ) {
   await page.locator('textarea').fill(contents)
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Save File').click()
   await expect(page.locator('text=File Save As')).toBeVisible()
   await page.locator('[data-test=file-open-save-filename] input').fill(file)
@@ -134,7 +135,7 @@ function scriptState(page: Page) {
 }
 
 async function deleteScript(page: Page, file: string) {
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Delete File').click()
   await expect(page.locator('text=Permanently delete file')).toBeVisible()
   const deleted = scriptResponse(page, `${file}/delete`, 'POST')
@@ -176,7 +177,7 @@ test('locks a script when it is edited, not when it is opened', async ({
   await expect(editingToast(other)).toBeVisible()
   await expect(other.locator('[data-test=start-button]')).toBeDisabled()
   // and the script can't be deleted out from under the page editing it
-  await other.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(other.locator('[data-test=script-runner-file]'))
   await expect(
     other.locator('[data-test=script-runner-file-delete-file]'),
   ).toHaveClass(/v-list-item--disabled/)
@@ -184,7 +185,7 @@ test('locks a script when it is edited, not when it is opened', async ({
 
   // Closing the script releases the lock
   const unlocked = scriptResponse(page, `${file}/unlock`, 'POST')
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=New File').click()
   await page.locator('button:has-text("Continue")').click()
   await unlocked
@@ -268,7 +269,7 @@ test('keeps the open script when Save As targets a script someone is editing', a
   const other = await context.newPage()
   await openByUrl(other, file, 'theirs')
   await expect(editingToast(other)).toBeVisible()
-  await other.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(other.locator('[data-test=script-runner-file]'))
   await other.locator('text=New File').click()
   await expect(editingToast(other)).not.toBeVisible()
   await other.locator('textarea').fill('puts "mine"')
@@ -276,7 +277,7 @@ test('keeps the open script when Save As targets a script someone is editing', a
   await expect(other.locator('[data-test=start-button]')).toBeEnabled()
 
   // Saving the new script over the locked one fails and leaves it open
-  await other.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(other.locator('[data-test=script-runner-file]'))
   await other.locator('text=Save File').click()
   await expect(other.locator('text=File Save As')).toBeVisible()
   await other.locator('[data-test=file-open-save-filename] input').fill(file)
@@ -298,7 +299,7 @@ test('keeps a temp script when Save As fails', async ({ page, utils }) => {
   await page.locator('textarea').fill('puts "temp"')
   await page.locator('[data-test=start-button]').click()
   await expect(scriptState(page)).toHaveValue('completed', { timeout: 20000 })
-  const filename = page.locator('[data-test=filename] input')
+  const filename = page.locator('[data-test=filename] [role=combobox]')
   await expect(filename).toHaveValue(/__TEMP__/)
   const temp = await filename.inputValue()
 
@@ -322,7 +323,7 @@ test('keeps a temp script when Save As fails', async ({ page, utils }) => {
     }
   })
   const saveAs = async () => {
-    await page.locator('[data-test=script-runner-file]').click()
+    await toggleMenu(page.locator('[data-test=script-runner-file]'))
     await page.locator('text=Save As...').click()
     await expect(
       page.locator('[data-test=file-open-save-submit-btn]'),
@@ -373,9 +374,9 @@ test('runs a new script without crypto.randomUUID', async ({ page, utils }) => {
   await page.locator('textarea').fill('puts "no randomUUID"')
   await page.locator('[data-test=start-button]').click()
   await expect(scriptState(page)).toHaveValue('completed', { timeout: 20000 })
-  await expect(page.locator('[data-test=filename] input')).toHaveValue(
-    /__TEMP__/,
-  )
+  await expect(
+    page.locator('[data-test=filename] [role=combobox]'),
+  ).toHaveValue(/__TEMP__/)
 })
 
 test('explains a start blocked by someone editing the script', async ({

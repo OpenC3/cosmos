@@ -10,7 +10,7 @@
   "dependencies": {
     "@astrouxds/astro-web-components": "^8.0.1",
     "@openc3/vue-common": "7.7.0",
-    "vuetify": "^3.13.8"
+    "vuetify": "^4.4.2"
   },
   "devDependencies": {
     "@openc3/js-common": "7.7.0",

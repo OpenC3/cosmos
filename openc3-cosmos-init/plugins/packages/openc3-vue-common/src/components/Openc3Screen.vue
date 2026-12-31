@@ -26,7 +26,11 @@
       :min-width="width"
       style="cursor: default"
     >
-      <v-toolbar height="24" :class="{ 'floated-toolbar': floated }">
+      <v-toolbar
+        height="24"
+        :class="{ 'floated-toolbar': floated }"
+        data-test="screen-toolbar"
+      >
         <v-btn
           v-show="errors.length !== 0"
           icon="mdi-alert"

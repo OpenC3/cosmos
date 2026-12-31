@@ -16,6 +16,8 @@ import type { Page } from '@playwright/test'
 import type { Utilities } from '../utilities'
 import { test, expect } from './fixture'
 import { format, add, sub } from 'date-fns'
+import { toggleMenu } from '../utilities'
+import { dropdown } from '../locators'
 
 test.use({
   toolPath: '/tools/dataextractor',
@@ -66,7 +68,7 @@ test('loads and saves the configuration', async ({ page, utils }) => {
   await utils.addTargetPacketItem('INST', 'HEALTH_STATUS', 'TEMP2')
 
   let config = 'spec' + Math.floor(Math.random() * 10000)
-  await page.locator('[data-test=data-extractor-file]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-file]'))
   await page.locator('text=Save Configuration').click()
   await page
     .locator('[data-test=name-input-save-config-dialog] input')
@@ -87,7 +89,7 @@ test('loads and saves the configuration', async ({ page, utils }) => {
     page.getByRole('cell', { name: 'No data available' }),
   ).toBeVisible()
 
-  await page.locator('[data-test=data-extractor-file]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-file]'))
   await page.locator('text=Open Configuration').click()
   await page.locator(`td:has-text("${config}")`).click()
   await page.locator('button:has-text("Ok")').click()
@@ -100,7 +102,7 @@ test('loads and saves the configuration', async ({ page, utils }) => {
   await expect(page.locator('tbody > tr')).toHaveCount(2)
 
   // Delete this test configuration
-  await page.locator('[data-test=data-extractor-file]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-file]'))
   await page.locator('text=Open Configuration').click()
   await page.locator(`tr:has-text("${config}") [data-test=item-delete]`).click()
   await page.locator('button:has-text("Delete")').click()
@@ -243,7 +245,7 @@ test('add, edits, deletes items', async ({ page, utils }) => {
   row = page.locator('tr:has-text("CCSDSSHF")')
   await expect(row.locator('td:has-text("CONVERTED")')).toBeVisible()
   await row.locator('[data-test="edit-row"]').click()
-  await page.getByRole('combobox').filter({ hasText: 'Value Type' }).click()
+  await dropdown(page, 'Value Type').click()
   await page.locator('text=RAW').click()
   await page.locator('button:has-text("CLOSE")').click()
   await expect(row.locator('td:has-text("RAW")')).toBeVisible()
@@ -265,7 +267,7 @@ test('edit all items', async ({ page, utils }) => {
   await expect(page.getByText('1-20 of 36')).toBeVisible()
   await expect(page.locator('tr:has-text("CONVERTED")')).toHaveCount(20)
   await page.locator('[data-test=editAll]').click()
-  await page.getByRole('combobox').filter({ hasText: 'Value Type' }).click()
+  await dropdown(page, 'Value Type').click()
   await page.locator('text=RAW').click()
   await page.locator('button:has-text("Ok")').click()
   await expect(page.locator('tr:has-text("CONVERTED")')).not.toBeVisible()
@@ -275,14 +277,18 @@ test('edit all items', async ({ page, utils }) => {
 test('processes commands', async ({ page, utils }) => {
   // Preload an ABORT command
   await page.goto('/tools/cmdsender/INST/ABORT/')
-  await expect(page.locator('.v-app-bar')).toContainText('Command Sender')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Command Sender',
+  )
   await utils.selectTargetPacketItem('INST', 'ABORT')
   await page.locator('[data-test=select-send]').click()
   await expect(page.locator('text=cmd("INST ABORT") sent')).toBeVisible()
 
   const start = sub(new Date(), { minutes: 1 })
   await page.goto('/tools/dataextractor')
-  await expect(page.locator('.v-app-bar')).toContainText('Data Extractor')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Data Extractor',
+  )
   await page.locator('[data-test="nav-drawer-toggle"]').click()
   await page
     .locator('[data-test=start-date] input')
@@ -303,7 +309,7 @@ test('processes commands', async ({ page, utils }) => {
 test('creates CSV output', async ({ page, utils }) => {
   const start = sub(new Date(), { minutes: 1 })
   await injectAndSetEnd(page, utils)
-  await page.locator('[data-test=data-extractor-file]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-file]'))
   await page.locator('text=Comma Delimited').click()
   await page
     .locator('[data-test=start-date] input')
@@ -329,7 +335,7 @@ test('creates CSV output', async ({ page, utils }) => {
 test('creates tab delimited output', async ({ page, utils }) => {
   const start = sub(new Date(), { minutes: 1 })
   await injectAndSetEnd(page, utils)
-  await page.locator('[data-test=data-extractor-file]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-file]'))
   await page.locator('text=Tab Delimited').click()
   await page
     .locator('[data-test=start-time] input')
@@ -348,9 +354,9 @@ test('creates tab delimited output', async ({ page, utils }) => {
 
 test('outputs full column names', async ({ page, utils }) => {
   let start = sub(new Date(), { minutes: 1 })
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   await page.locator('text=Full Column Names').click()
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   await page
     .locator('[data-test=start-time] input')
     .fill(format(start, 'HH:mm:ss'))
@@ -365,9 +371,9 @@ test('outputs full column names', async ({ page, utils }) => {
   await utils.sleep(1000)
 
   // Switch back and verify
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   await page.locator('text=Normal Columns').click()
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   // Create a new end time so we get a new filename
   start = sub(new Date(), { minutes: 2 })
   await page
@@ -380,15 +386,15 @@ test('outputs full column names', async ({ page, utils }) => {
 
 test('fills values', async ({ page, utils }) => {
   const start = sub(new Date(), { minutes: 1 })
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   await page.locator('text=Fill Down').click()
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   await page
     .locator('[data-test=start-time] input')
     .fill(format(start, 'HH:mm:ss'))
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   await page.locator('text=Full Column Names').click()
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   // Deliberately test with two different packets
   await utils.addTargetPacketItem('INST', 'ADCS', 'CCSDSSEQCNT')
   await utils.addTargetPacketItem('INST', 'HEALTH_STATUS', 'CCSDSSEQCNT')
@@ -438,9 +444,9 @@ test('fills values', async ({ page, utils }) => {
 
 test('adds Matlab headers', async ({ page, utils }) => {
   const start = sub(new Date(), { minutes: 1 })
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   await page.locator('text=Matlab Header').click()
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   await page
     .locator('[data-test=start-time] input')
     .fill(format(start, 'HH:mm:ss'))
@@ -454,9 +460,9 @@ test('adds Matlab headers', async ({ page, utils }) => {
 
 test('outputs unique values only', async ({ page, utils }) => {
   const start = sub(new Date(), { minutes: 1 })
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   await page.locator('text=Unique Only').click()
-  await page.locator('[data-test=data-extractor-mode]').click()
+  await toggleMenu(page.locator('[data-test=data-extractor-mode]'))
   await page
     .locator('[data-test=start-time] input')
     .fill(format(start, 'HH:mm:ss'))

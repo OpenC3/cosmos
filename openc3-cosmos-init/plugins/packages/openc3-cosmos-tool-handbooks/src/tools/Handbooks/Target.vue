@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 
 # Modified by OpenC3, Inc.
-# All changes Copyright 2022, OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
 # All Rights Reserved
 #
 # This file may also be used under the terms of a commercial license
@@ -18,14 +18,14 @@
 <template>
   <v-card>
     <v-container :id="target">
-      <div class="text-h3 text-center">{{ target }}</div>
+      <div class="text-display-medium text-center">{{ target }}</div>
       <v-row>
-        <v-col class="ml-3 text-h4">Commands</v-col>
+        <v-col class="ml-3 text-headline-large">Commands</v-col>
       </v-row>
       <v-row
         v-for="packet in commands"
         :key="packet.packetName"
-        dense
+        density="compact"
         class="mb-4"
       >
         <v-col :cols="12">
@@ -39,12 +39,12 @@
         </v-col>
       </v-row>
       <v-row>
-        <v-col class="ml-3 text-h4">Telemetry</v-col>
+        <v-col class="ml-3 text-headline-large">Telemetry</v-col>
       </v-row>
       <v-row
         v-for="packet in telemetry"
         :key="packet.packetName"
-        dense
+        density="compact"
         class="mb-4"
       >
         <v-col :cols="12">

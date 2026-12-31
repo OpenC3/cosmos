@@ -20,7 +20,7 @@
     <v-alert v-model="showAlert" closable :type="alertType">{{
       alert
     }}</v-alert>
-    <div class="text-caption text-medium-emphasis mt-2 mb-2 ml-4">
+    <div class="text-body-small text-medium-emphasis mt-2 mb-2 ml-4">
       <template v-if="hasServiceFilter && filteredServiceCount === 0">
         No microservices match filter (showing 0 / {{ totalServiceCount }})
       </template>
@@ -755,6 +755,11 @@ export default {
 }
 .rotating-icon {
   animation: spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rotating-icon {
+    animation: none;
+  }
 }
 @keyframes spin {
   from {

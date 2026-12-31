@@ -60,7 +60,7 @@
           <template #item.1>
             <v-card-text>
               <div class="pa-2">
-                <v-row dense>
+                <v-row density="compact">
                   <v-text-field
                     v-model="startDate"
                     type="date"
@@ -77,7 +77,7 @@
                     data-test="note-start-time"
                   />
                 </v-row>
-                <v-row dense>
+                <v-row density="compact">
                   <v-text-field
                     v-model="endDate"
                     type="date"

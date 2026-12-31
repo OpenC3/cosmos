@@ -62,7 +62,7 @@
         />
       </v-card-title>
       <v-card-text>
-        <v-row dense>
+        <v-row density="compact">
           <v-col cols="4">
             <span> Received Time: </span>
           </v-col>
@@ -70,7 +70,7 @@
             <span> {{ receivedTime }} </span>
           </v-col>
         </v-row>
-        <v-row dense>
+        <v-row density="compact">
           <v-col cols="4">
             <span> Count: </span>
           </v-col>

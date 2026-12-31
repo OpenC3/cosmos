@@ -22,7 +22,7 @@
       <div class="pa-2">
         <v-card-text>
           <v-row>
-            <span class="text-h6">{{ title }}</span>
+            <span class="text-title-large">{{ title }}</span>
           </v-row>
           <v-row v-if="message">
             <span class="ma-3" style="white-space: pre-line" v-text="message" />
@@ -109,13 +109,13 @@
                   </template>
                   <v-list-item-title>{{ item.name }}</v-list-item-title>
                   <template v-if="item.size" #append>
-                    <span class="text-caption">{{
+                    <span class="text-body-small">{{
                       formatSize(item.size)
                     }}</span>
                   </template>
                 </v-list-item>
                 <v-list-item v-if="!loading && filteredFiles.length === 0">
-                  <v-list-item-title class="text-caption text-grey">
+                  <v-list-item-title class="text-body-small text-grey">
                     No files found
                   </v-list-item-title>
                 </v-list-item>

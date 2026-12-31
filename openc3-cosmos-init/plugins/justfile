@@ -49,12 +49,14 @@ build-deps:
     }
     build_if_stale openc3-js-common  src dist
     build_if_stale openc3-vue-common src dist
+    build_if_stale openc3-vue-common-vuetify3 src dist
     build_if_stale openc3-tool-base  src tools/base
 
 # Force-build all shared frontend dependencies (ignore cache)
 build-deps-force:
     cd {{ packages_dir }}/openc3-js-common && pnpm install && pnpm build
     cd {{ packages_dir }}/openc3-vue-common && pnpm install && pnpm build
+    cd {{ packages_dir }}/openc3-vue-common-vuetify3 && pnpm install && pnpm build
     cd {{ packages_dir }}/openc3-tool-base && pnpm install && pnpm build
 
 # ---------------------------------------------------------------------------

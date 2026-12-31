@@ -19,6 +19,7 @@ import type { Page } from '@playwright/test'
 import type { Utilities } from '../utilities'
 import { test, expect } from './fixture'
 import { expectMessage } from './script-runner/helpers'
+import { toggleMenu } from '../utilities'
 
 test.use({
   toolPath: '/tools/limitsmonitor',
@@ -29,28 +30,27 @@ test.use({
 // the tool is ready. Allow for the slower startup with all tabs on a CI runner.
 const TOOL_READY_TIMEOUT = 30000
 
-// Collects the log messages CmdTlmServer receives over the cable. The log
-// table only keeps the newest 200 rows, so a message can scroll out of the
-// table before the test checks it.
+// Collects the log messages sent to CmdTlmServer over the cable, without passing
+// them on to the page. Rendering the thousands that follow the flood pins the
+// page, which then receives messages more than 30s late or not at all.
 // The subscription starts with up to 200 history messages, sent in several
 // batches, which can include a previous attempt's messages. Skip anything
 // logged before `since` (the attempt start, in ms since the epoch).
 async function openCmdTlmServer(page: Page, since: number) {
   const server = await page.context().newPage()
   const messages: string[] = []
-  server.on('websocket', (ws) => {
-    ws.on('framereceived', ({ payload }) => {
-      if (typeof payload !== 'string') return
-      let frame
-      try {
-        frame = JSON.parse(payload)
-      } catch {
+  let subscribed = false
+  await server.routeWebSocket(/\/cable/, (ws) => {
+    ws.connectToServer().onMessage((payload) => {
+      const entries = logEntries(payload)
+      if (!entries) {
+        ws.send(payload)
         return
       }
-      if (!Array.isArray(frame?.message)) return
-      for (const entry of frame.message) {
+      subscribed = true
+      for (const entry of entries) {
         if (
-          typeof entry?.message === 'string' &&
+          typeof entry.message === 'string' &&
           Date.parse(entry['@timestamp']) >= since
         ) {
           messages.push(entry.message)
@@ -59,27 +59,37 @@ async function openCmdTlmServer(page: Page, since: number) {
     })
   })
   await server.goto('/tools/cmdtlmserver')
-  await expect(server.locator('[data-test=log-messages]')).toContainText(
-    'INFO',
-    { timeout: TOOL_READY_TIMEOUT },
-  )
+  await expect
+    .poll(() => subscribed, { timeout: TOOL_READY_TIMEOUT })
+    .toBe(true)
   return messages
+}
+
+// The log messages in a cable frame, or null if it's any other frame
+function logEntries(payload: string | Buffer) {
+  if (typeof payload !== 'string') return null
+  try {
+    const { message } = JSON.parse(payload)
+    return Array.isArray(message) && message[0]?.['@timestamp'] ? message : null
+  } catch {
+    return null
+  }
 }
 
 async function runProcedure(page: Page, filename: string) {
   const scriptRunner = await page.context().newPage()
   await scriptRunner.goto('/tools/scriptrunner')
-  await scriptRunner.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(scriptRunner.locator('[data-test=script-runner-file]'))
   await scriptRunner.locator('text=Open File').click()
   await expect(
-    scriptRunner.locator('.v-dialog').getByText('INST2', { exact: true }),
+    scriptRunner.locator('[role=dialog]').getByText('INST2', { exact: true }),
   ).toBeVisible()
   await scriptRunner
     .locator('[data-test=file-open-save-search] input')
     .fill(filename)
-  await scriptRunner.locator(`.v-dialog >> text=${filename}`).click()
+  await scriptRunner.locator(`[role=dialog] >> text=${filename}`).click()
   await scriptRunner.locator('[data-test=file-open-save-submit-btn]').click()
-  await expect(scriptRunner.locator('.v-dialog')).not.toBeVisible()
+  await expect(scriptRunner.locator('[role=dialog]')).not.toBeVisible()
   // Check for potential "<User> is editing this script" from a retry
   // Both the read-only banner and the lock button's tooltip say this
   const someone = scriptRunner.getByText('is editing this script').first()
@@ -162,14 +172,18 @@ for (const { language, filename, target, group } of [
     // The procedure re-enables the group when it finishes. Limits Monitor loads
     // the newest 1000 limits events, so the flood is no longer in the way.
     await page.goto('/tools/limitsmonitor')
-    await expect(page.locator('[data-test=limits-events]')).toContainText(
-      `Enabling Limits Group: ${group}`,
-    )
+    const limitsEvents = page.locator('[data-test=limits-events]')
+    // Events show once any sign in redirect is over, which would clear the search
+    await expect(limitsEvents).toContainText('HEALTH_STATUS', {
+      timeout: TOOL_READY_TIMEOUT,
+    })
+    await searchLimitsEvents(page, `Enabling Limits Group: ${group}`)
+    await expect(limitsEvents).toContainText(`Enabling Limits Group: ${group}`)
   })
 }
 
 async function changeLimitsSet(page: Page, limitsSet: string) {
-  await page.locator('[data-test="limits-monitor-file"]').click()
+  await toggleMenu(page.locator('[data-test="limits-monitor-file"]'))
   await page
     .locator('[data-test="limits-monitor-file-change-limits-set"]')
     .click()
@@ -203,9 +217,7 @@ async function changeLimitsSet(page: Page, limitsSet: string) {
 // The limits events table is virtual so only the visible rows are rendered.
 // Search to show the events for an item.
 async function searchLimitsEvents(page: Page, text: string) {
-  await page
-    .locator('.v-card:has([data-test=limits-events]) .search input')
-    .fill(text)
+  await page.locator('[data-test=search-limits-events] input').fill(text)
 }
 
 const LIMITS_COLOR = /openc3-(green|yellow|red|blue)/
@@ -216,9 +228,12 @@ const TVAC_ITEMS = ['TVAC_ONLY', 'TVAC_HIGH_ONLY']
 async function openPacketViewer(page: Page, utils: Utilities, target: string) {
   const viewer = await page.context().newPage()
   await viewer.goto(`/tools/packetviewer/${target}/HEALTH_STATUS/`)
-  await expect(viewer.locator('.v-app-bar')).toContainText('Packet Viewer', {
-    timeout: TOOL_READY_TIMEOUT,
-  })
+  await expect(viewer.locator('#openc3-app-toolbar')).toContainText(
+    'Packet Viewer',
+    {
+      timeout: TOOL_READY_TIMEOUT,
+    },
+  )
   await utils.dropdownSelectedValue(
     viewer,
     '[data-test=select-target]',
@@ -245,7 +260,7 @@ async function openLimitsScreen(page: Page) {
   const viewer = await page.context().newPage()
   await viewer.goto('/tools/tlmviewer/INST/LIMITS')
   await expect(
-    viewer.locator('.v-toolbar:has-text("INST LIMITS")'),
+    viewer.locator('[data-test=screen-toolbar]:has-text("INST LIMITS")'),
   ).toBeVisible({ timeout: TOOL_READY_TIMEOUT })
   return viewer
 }

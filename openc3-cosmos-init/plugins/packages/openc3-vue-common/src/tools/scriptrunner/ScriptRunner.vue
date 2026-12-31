@@ -143,7 +143,7 @@
               @loaded="doResize"
             />
             <div id="sr-controls">
-              <v-row no-gutters justify="space-between">
+              <v-row class="justify-space-between" no-gutters>
                 <v-icon v-if="showDisconnect" class="mt-2" color="red">
                   mdi-connection
                 </v-icon>
@@ -301,7 +301,7 @@
                         <template #item="{ item, props: itemProps }">
                           <v-list-item
                             v-bind="itemProps"
-                            :subtitle="item.raw.venv"
+                            :subtitle="item.venv"
                           />
                         </template>
                       </v-select>
@@ -577,7 +577,7 @@
       padding: 0px;
     "
   >
-    <v-row no-gutters justify="right">
+    <v-row class="justify-right" no-gutters>
       <v-tabs v-model="inlineTab" density="compact">
         <v-tab value="script" text="Script" data-test="script-tab" />
         <v-tab value="messages" text="Messages" data-test="messages-tab" />
@@ -999,7 +999,6 @@ const RUBY_END_REGEX = /^\s*end\s*$/
 // Each half below has one unambiguous quantifier and so is linear.
 // Python type annotations are defined like "def method(string: str):", so
 // requiring the line to end in ')' rather than ':' is what excludes them.
-const CLOSING_PAREN_REGEX = /\)$/
 const NAMED_PARAM_REGEX = /\w:\s/
 const PYTHON_IMPORT_REGEX = /^\s*(import|from) /
 const PYTHON_BLOCK_REGEX = /^\s*(if|def|while|else|elif|class).*:\s*$/
@@ -1400,7 +1399,7 @@ export default {
       return !this.liveScriptId
     },
     gotoDisabled: function () {
-      return this.gotoDisabledReason !== null
+      return !!this.gotoDisabledReason
     },
     // Why Goto can't run right now, or null if it can
     gotoDisabledReason: function () {
@@ -2878,8 +2877,8 @@ export default {
       // stale activePromptId and skip showing the dialog (see handleScript).
       this.activePromptId = ''
       // `connected` below is called with `this` bound to the subscription, so
-      // hold onto the component to reach its methods from there.
-      const self = this
+      // it reaches the component through this arrow function.
+      const refreshStatus = () => this.refreshScriptStatus()
       const subscription = await this.cable.createSubscription(
         'RunningScriptChannel',
         window.openc3Scope,
@@ -2899,7 +2898,7 @@ export default {
             // a resumed session doesn't re-run it. Re-seed from the script's
             // status so the display can't be left showing a stale state.
             if (data?.reconnected) {
-              void self.refreshScriptStatus()
+              void refreshStatus()
             }
           },
           received: (data) => this.received(data),
@@ -3650,7 +3649,7 @@ export default {
       this.answerPrompt(this.prompt.method, {
         answer: value,
         multiple: this.prompt.multiple,
-      })
+      }).catch(console.error)
     },
     handleScript(data) {
       if (data.prompt_complete) {
@@ -3704,7 +3703,9 @@ export default {
             this.ask.show = false // Close the dialog
             // Using password as a key automatically filters it from rails logs
             const key = this.ask.password ? 'password' : 'answer'
-            this.answerPrompt(data.method, { [key]: value })
+            this.answerPrompt(data.method, { [key]: value }).catch(
+              console.error,
+            )
           }
           this.ask.show = true // Display the dialog
           break
@@ -3774,7 +3775,9 @@ export default {
         case 'metadata_input':
           this.inputMetadata.callback = (value) => {
             this.inputMetadata.show = false
-            this.answerPrompt(data.method, { answer: value })
+            this.answerPrompt(data.method, { answer: value }).catch(
+              console.error,
+            )
           }
           this.showMetadata()
           break
@@ -3835,7 +3838,7 @@ export default {
         this.answerPrompt(
           this.file.multiple ? 'open_files_dialog' : 'open_file_dialog',
           { answer },
-        )
+        ).catch(console.error)
         this.file.show = false // Close the dialog immediately to avoid race condition
       }
       try {
@@ -3852,7 +3855,9 @@ export default {
     },
     bucketDialogCallback(response) {
       this.bucket.show = false
-      this.answerPrompt('open_bucket_dialog', { answer: response })
+      this.answerPrompt('open_bucket_dialog', { answer: response }).catch(
+        console.error,
+      )
     },
     setError(event) {
       this.alertType = 'error'
@@ -4125,7 +4130,7 @@ export default {
           return 'python'
         }
         // Cheap end-anchored test first so most lines never run the second
-        if (CLOSING_PAREN_REGEX.test(line) && NAMED_PARAM_REGEX.test(line)) {
+        if (line.endsWith(')') && NAMED_PARAM_REGEX.test(line)) {
           return 'ruby'
         }
       }
@@ -4791,7 +4796,7 @@ hr {
   border: 2px solid #f44336;
   border-radius: 8px;
   background-color: rgba(244, 67, 54, 0.1);
-  color: #d32f2f;
+  color: var(--color-text-primary);
   padding-left: 8px;
   padding-right: 8px;
   margin: 16px;

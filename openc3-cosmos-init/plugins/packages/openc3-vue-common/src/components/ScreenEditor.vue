@@ -13,7 +13,7 @@
 
 <template>
   <div :class="['screen-editor-container', { fill }]">
-    <v-row no-gutters align="center" class="mb-2 flex-grow-0">
+    <v-row no-gutters class="mb-2 flex-grow-0 align-center">
       <v-btn
         v-if="fileControls"
         :disabled="!file"
@@ -69,7 +69,7 @@
       </v-menu>
     </v-row>
     <v-row no-gutters class="flex-grow-0">
-      <span class="text-caption text-grey">
+      <span class="text-body-small text-grey">
         Ctrl-space brings up autocomplete. Right click keywords for
         documentation.
       </span>

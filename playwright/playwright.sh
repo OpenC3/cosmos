@@ -72,6 +72,7 @@ case $1 in
             echo "  - Generates a PW_GROUP plugin whose targets share microservices"
             echo "  - Validates the plugin gem"
             echo "  - Generates a PW_OFFLINE python plugin with offline_install and checks its bundled wheels"
+            echo "  - Generates a PW_VUETIFY3 plugin whose tool, widget and panel stay on Vuetify 3"
             echo ""
             echo "Options:"
             echo "  -h, --help    Show this help message"
@@ -127,6 +128,8 @@ case $1 in
         ../../openc3.sh cli rake build VERSION=1.0.0
         ../../openc3.sh cli validate openc3-cosmos-pw-group-1.0.0.gem
         cd - || exit 1
+
+        ./build_vuetify3_plugin.sh || exit 1
         ;;
 
     reset-storage-state )

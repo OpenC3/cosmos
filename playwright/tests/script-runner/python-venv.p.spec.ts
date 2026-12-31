@@ -13,6 +13,7 @@
 
 import { test, expect } from './../fixture'
 import { expectMessage } from './helpers'
+import { OPTION_TITLE } from '../../locators'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -38,7 +39,7 @@ async function venvOptions(page): Promise<string[]> {
   await page.locator('[data-test=python-venv-select]').click()
   const options = page.getByRole('option')
   await expect(options.first()).toBeVisible()
-  const labels = await options.locator('.v-list-item-title').allTextContents()
+  const labels = await options.locator(OPTION_TITLE).allTextContents()
   await page.keyboard.press('Escape')
   await expect(options).toHaveCount(0)
   return labels.map((label: string) => label.trim())

@@ -15,7 +15,7 @@
   <!-- Full width bar marking that telemetry shown is played back, not live.
        Shown above PlaybackControls by the tools that offer playback. -->
   <v-alert
-    class="playback text-overline w-100 py-0 align-center justify-center flex-0-0"
+    class="playback text-label-medium w-100 py-0 align-center justify-center flex-0-0"
     type="warning"
     variant="tonal"
     density="compact"

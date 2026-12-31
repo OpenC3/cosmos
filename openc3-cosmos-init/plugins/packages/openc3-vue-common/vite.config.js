@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { RUNTIME } from '@openc3/js-common/viteRuntimePlugin'
 
 // monaco-editor 0.56's entry point registers the css / html / json /
 // typescript language services, and each one spawns its own web worker with
@@ -45,6 +46,7 @@ export default defineConfig(({ mode }) => {
   const coverageBuild =
     process.env.COVERAGE_BUILD === '1' || mode !== 'production'
   return {
+    define: { __OPENC3_RUNTIME__: JSON.stringify(RUNTIME) },
     build: {
       sourcemap: coverageBuild,
       cssCodeSplit: false,
@@ -102,6 +104,10 @@ export default defineConfig(({ mode }) => {
     resolve: {
       alias: {
         '@': resolve(import.meta.dirname, './src'),
+        'vuetify/components': resolve(
+          import.meta.dirname,
+          './build/vuetify-components.js',
+        ),
       },
       dedupe: ['single-spa', 'vue', 'vuetify', 'vue-router', 'pinia'],
     },

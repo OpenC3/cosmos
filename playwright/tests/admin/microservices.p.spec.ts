@@ -99,7 +99,7 @@ test('displays microservice details', async ({ page, utils }) => {
   // microservices are present or their sort order.
   await page
     .locator('[data-test="microserviceList"]')
-    .locator('.v-list-item')
+    .getByRole('listitem')
     .filter({ hasText: 'DEFAULT__CLEANUP__INST2' })
     .locator('[aria-label="Show Microservice Details"]')
     .click()
@@ -112,14 +112,14 @@ test('displays microservice details', async ({ page, utils }) => {
 test('stops and starts microservices', async ({ page, utils }) => {
   test.slow()
   await page
-    .locator('.v-list-item')
+    .getByRole('listitem')
     .filter({ hasText: 'DEFAULT__USER__OPENC3-EXAMPLE' })
     .locator('.mdi-stop')
     .click()
   await page.locator('[data-test="confirm-dialog-stop"]').click()
   await expect(
     page
-      .locator('.v-list-item')
+      .getByRole('listitem')
       .filter({ hasText: 'DEFAULT__USER__OPENC3-EXAMPLE' }),
   ).toContainText('Enabled: False')
 
@@ -135,14 +135,14 @@ test('stops and starts microservices', async ({ page, utils }) => {
     waitUntil: 'domcontentloaded',
   })
   await page
-    .locator('.v-list-item')
+    .getByRole('listitem')
     .filter({ hasText: 'DEFAULT__USER__OPENC3-EXAMPLE' })
     .locator('.mdi-play')
     .click()
   await page.locator('[data-test="confirm-dialog-restart"]').click()
   await expect(
     page
-      .locator('.v-list-item')
+      .getByRole('listitem')
       .filter({ hasText: 'DEFAULT__USER__OPENC3-EXAMPLE' }),
   ).toContainText('Enabled: True')
 

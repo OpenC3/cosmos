@@ -26,7 +26,7 @@
         </v-toolbar>
         <v-card-text>
           <div class="pa-3">
-            <v-row dense class="mb-2">
+            <v-row density="compact" class="mb-2">
               <v-text-field
                 v-model="search"
                 label="search"
@@ -63,7 +63,7 @@
                 />
               </template>
             </v-data-table>
-            <v-row dense>
+            <v-row density="compact">
               <v-col>
                 <v-text-field v-model="key" label="Key" data-test="env-key" />
               </v-col>
@@ -75,7 +75,7 @@
                 />
               </v-col>
             </v-row>
-            <v-row dense>
+            <v-row density="compact">
               <v-btn
                 block
                 type="submit"

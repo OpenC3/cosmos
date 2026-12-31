@@ -14,6 +14,8 @@ import { loadAsync } from 'jszip'
 import { pickBy, values } from 'lodash'
 import * as path from 'path'
 import { expect, test } from './../fixture'
+import { toggleMenu } from '../../utilities'
+import { dropdown } from '../../locators'
 
 test.use({
   toolPath: '/tools/admin/plugins',
@@ -52,7 +54,7 @@ test('shows and hides built-in tools', async ({ page, utils }) => {
   expect(installedDefaultPlugins.length).toBeGreaterThan(0)
 
   // Ensure we're showing all the rows in the table
-  await page.getByRole('combobox').filter({ hasText: '10' }).click()
+  await dropdown(page, '10').click()
   await page.getByText('All', { exact: true }).click()
   const plugins = page.locator('id=openc3-tool')
 
@@ -133,7 +135,9 @@ test('prompts before closing dirty plugin editor on ESC', async ({
     .locator('[data-test=plugin-actions]')
     .click()
   await page.locator('[data-test=edit-plugin]').click()
-  await expect(page.locator('.v-dialog:has-text("Variables")')).toBeVisible()
+  await expect(
+    page.locator('[role=dialog]:has-text("Variables")'),
+  ).toBeVisible()
 
   // Switch to the plugin.txt tab where the Ace editor is
   await page.getByRole('tab', { name: 'plugin.txt' }).click()
@@ -142,7 +146,7 @@ test('prompts before closing dirty plugin editor on ESC', async ({
   // Press ESC without making changes - dialog should close immediately
   await page.keyboard.press('Escape')
   await expect(
-    page.locator('.v-dialog:has-text("Variables")'),
+    page.locator('[role=dialog]:has-text("Variables")'),
   ).not.toBeVisible()
 
   // Reopen the edit dialog
@@ -152,14 +156,19 @@ test('prompts before closing dirty plugin editor on ESC', async ({
     .locator('[data-test=plugin-actions]')
     .click()
   await page.locator('[data-test=edit-plugin]').click()
-  await expect(page.locator('.v-dialog:has-text("Variables")')).toBeVisible()
+  await expect(
+    page.locator('[role=dialog]:has-text("Variables")'),
+  ).toBeVisible()
 
   // Switch to the plugin.txt tab
   await page.getByRole('tab', { name: 'plugin.txt' }).click()
   await utils.sleep(500)
 
   // Type something into the Ace editor to make it dirty
-  await page.locator('.v-dialog .editor textarea').first().fill('# dirty edit')
+  await page
+    .locator('[role=dialog] .editor textarea')
+    .first()
+    .fill('# dirty edit')
   await utils.sleep(500)
 
   // Press ESC - should show the unsaved changes confirmation dialog
@@ -169,7 +178,9 @@ test('prompts before closing dirty plugin editor on ESC', async ({
   // Click Cancel to stay in the editor
   await page.locator('[data-test="confirm-dialog-cancel"]').click()
   // The plugin dialog should still be open
-  await expect(page.locator('.v-dialog:has-text("Variables")')).toBeVisible()
+  await expect(
+    page.locator('[role=dialog]:has-text("Variables")'),
+  ).toBeVisible()
 
   // Wait for the cancelled confirmation to finish closing first. While it fades
   // out its text is still visible, and an ESC pressed then is dropped, so the
@@ -180,7 +191,7 @@ test('prompts before closing dirty plugin editor on ESC', async ({
   // Press ESC again to re-trigger the confirmation
   await page.keyboard.press('Escape')
   await expect(
-    page.locator('.v-overlay--active', {
+    page.locator('[role=dialog]', {
       hasText: 'You have unsaved changes',
     }),
   ).toBeVisible()
@@ -191,7 +202,7 @@ test('prompts before closing dirty plugin editor on ESC', async ({
     .click()
   // The plugin dialog should now be closed
   await expect(
-    page.locator('.v-dialog:has-text("Variables")'),
+    page.locator('[role=dialog]:has-text("Variables")'),
   ).not.toBeVisible()
 })
 
@@ -247,7 +258,7 @@ test.describe(() => {
       `Processing ${process}: ${gem}(__.*)? - Complete`,
     )
     await expect(
-      processList.locator('.v-list-item').filter({ hasText: completeRegexp }),
+      processList.getByRole('listitem').filter({ hasText: completeRegexp }),
     ).toHaveCount(previousCompleteCount + 1, { timeout: 30000 })
   }
 
@@ -259,7 +270,7 @@ test.describe(() => {
    */
   async function countCompleted(page: Page, process: string, gem: string) {
     return await page
-      .locator('[data-test=process-list] .v-list-item')
+      .locator('[data-test=process-list] [role=listitem]')
       .filter({
         hasText: new RegExp(`Processing ${process}: ${gem}(__.*)? - Complete`),
       })
@@ -282,7 +293,9 @@ test.describe(() => {
 
   test.afterEach('delete the installed plugin', async ({ page }) => {
     await page.goto('/tools/admin/plugins')
-    await expect(page.locator('.v-app-bar')).toContainText('Administrator')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Administrator',
+    )
     await page.locator('[data-test="nav-drawer-toggle"]').click()
     // The test can fail before the upgrade, leaving the original gem installed
     const row = page
@@ -300,11 +313,11 @@ test.describe(() => {
     )
     await openPluginActions(page, plugin)
     await page.locator('[data-test=delete-plugin]').click()
-    await expect(page.locator('.v-dialog')).toContainText('Confirm')
+    await expect(page.locator('[role=dialog]')).toContainText('Confirm')
     await page.locator('[data-test=confirm-dialog-delete]').click()
     // Only a plugin with modified files asks about them; an unmodified one
     // (the test failed before modifying it) is removed right away
-    const modifiedDialog = page.locator('.v-dialog:has-text("Modified")')
+    const modifiedDialog = page.locator('[role=dialog]:has-text("Modified")')
     await expect(
       modifiedDialog.or(
         page
@@ -330,16 +343,16 @@ test.describe(() => {
     // Show the process output
     await page
       .locator('[data-test=process-list]')
-      .locator('.v-list-item')
+      .getByRole('listitem')
       .filter({ hasText: 'plugin_uninstall' })
       .locator('[data-test=show-output]')
       .first()
       .click()
-    await expect(page.locator('.v-dialog')).toContainText('Process Output')
-    await expect(page.locator('.v-dialog')).toContainText(
+    await expect(page.locator('[role=dialog]')).toContainText('Process Output')
+    await expect(page.locator('[role=dialog]')).toContainText(
       'PluginModel destroyed',
     )
-    await page.locator('.v-dialog >> button:has-text("Ok")').click()
+    await page.locator('[role=dialog] >> button:has-text("Ok")').click()
   })
 
   async function checkForSaveNewFile(page: Page, downloadLink: Locator) {
@@ -354,7 +367,9 @@ test.describe(() => {
     const path = await download.path()
     const data = await fs.promises.readFile(path)
     const zip = await loadAsync(data)
-    const files = values(pickBy(zip.files, (file, filename) => filename.includes('save_new.rb')))
+    const files = values(
+      pickBy(zip.files, (file, filename) => filename.includes('save_new.rb')),
+    )
     expect(files).toHaveLength(1)
     const fileData = await files[0]?.async('string')
     // Check the zip file contents
@@ -362,10 +377,7 @@ test.describe(() => {
     expect(fileData).toBe('puts "modify the PW_TEST"')
   }
 
-  test('installs, modifies, and deletes a plugin', async ({
-    page,
-    utils,
-  }) => {
+  test('installs, modifies, and deletes a plugin', async ({ page, utils }) => {
     test.setTimeout(5 * 60 * 1000) // 5 minutes
     // This test goes through the gamut of plugin functionality: install, upgrade, modify, delete.
     // It is one test so that it works with Playwright's parallelization and optional order randomization.
@@ -383,7 +395,9 @@ test.describe(() => {
       await page.getByRole('button', { name: 'Install From File' }).click(),
     ])
     await installFileChooser.setFiles(`./${plugin}/${pluginGem}`)
-    await expect(page.locator('.v-dialog:has-text("Variables")')).toBeVisible()
+    await expect(
+      page.locator('[role=dialog]:has-text("Variables")'),
+    ).toBeVisible()
     const installCount = await countCompleted(page, 'plugin_install', pluginGem)
     await page.locator('data-test=edit-submit').click()
     await waitForPluginProcess(page, {
@@ -421,10 +435,12 @@ test.describe(() => {
 
     // Create a new script
     await page.goto('/tools/scriptrunner')
-    await expect(page.locator('.v-app-bar')).toContainText('Script Runner')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Script Runner',
+    )
     await page.locator('[data-test="nav-drawer-toggle"]').click()
     await page.locator('textarea').fill('puts "modify the PW_TEST"')
-    await page.locator('[data-test=script-runner-file]').click()
+    await toggleMenu(page.locator('[data-test=script-runner-file]'))
     await page.locator('text=Save File').click()
     await expect(page.locator('text=File Save As')).toBeVisible()
     await utils.sleep(500) // Allow background data to fetch
@@ -456,7 +472,9 @@ test.describe(() => {
 
     // Download the changes
     await page.goto('/tools/admin/plugins')
-    await expect(page.locator('.v-app-bar')).toContainText('Administrator')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Administrator',
+    )
     await page.locator('[data-test="nav-drawer-toggle"]').click()
 
     // Check that we have a link to click
@@ -474,20 +492,24 @@ test.describe(() => {
 
     // Download the changes from the targets tab
     await page.goto('/tools/admin/targets')
-    await expect(page.locator('.v-app-bar')).toContainText('Administrator')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Administrator',
+    )
     await page.locator('[data-test="nav-drawer-toggle"]').click()
 
     await checkForSaveNewFile(
       page,
       page
-        .locator('.v-list-item')
+        .getByRole('listitem')
         .filter({ hasText: 'PW_TEST' })
         .getByRole('button')
         .nth(0),
     )
 
     await page.goto('/tools/admin/plugins')
-    await expect(page.locator('.v-app-bar')).toContainText('Administrator')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Administrator',
+    )
     await page.locator('[data-test="nav-drawer-toggle"]').click()
 
     // ==========================================
@@ -505,9 +527,13 @@ test.describe(() => {
     ])
 
     await upgradeFileChooser.setFiles(`./${plugin}/${pluginGem1}`)
-    await expect(page.locator('.v-dialog:has-text("Variables")')).toBeVisible()
+    await expect(
+      page.locator('[role=dialog]:has-text("Variables")'),
+    ).toBeVisible()
     await page.locator('data-test=edit-submit').click()
-    await expect(page.locator('.v-dialog:has-text("Modified")')).toBeVisible()
+    await expect(
+      page.locator('[role=dialog]:has-text("Modified")'),
+    ).toBeVisible()
     // Without Version History (Core, or Enterprise with it disabled) the
     // dialog offers to delete the modified files; check it to take the
     // plugin's version. With Version History there is no checkbox and the
@@ -543,19 +569,22 @@ test.describe(() => {
     // to show the new name or its row is replaced under the open menu.
     await openPluginActions(page, pluginGem1)
     await page.locator('[data-test=edit-plugin]').click()
-    await expect(page.locator('.v-dialog:has-text("Variables")')).toBeVisible()
+    await expect(
+      page.locator('[role=dialog]:has-text("Variables")'),
+    ).toBeVisible()
     await page.locator('data-test=edit-cancel').click()
     await expect(
-      page.locator('.v-dialog:has-text("Variables")'),
+      page.locator('[role=dialog]:has-text("Variables")'),
     ).not.toBeVisible()
     // Edit and change a target name (forces re-install)
     await openPluginActions(page, pluginGem1)
     await page.locator('[data-test=edit-plugin]').click()
-    await expect(page.locator('.v-dialog:has-text("Variables")')).toBeVisible()
+    await expect(
+      page.locator('[role=dialog]:has-text("Variables")'),
+    ).toBeVisible()
     await page
-      .locator(
-        '.v-dialog:has-text("Variables") .v-input:has-text("pw_test_target_name") >> input',
-      )
+      .getByRole('dialog')
+      .getByRole('textbox', { name: 'pw_test_target_name' })
       .fill('NEW_TGT')
     const completeCount = await countCompleted(
       page,
@@ -584,15 +613,15 @@ test.describe(() => {
     // Show the process output
     await page
       .locator('[data-test=process-list]')
-      .locator('.v-list-item')
+      .getByRole('listitem')
       .filter({ hasText: plugin })
       .locator('[data-test=show-output]')
       .first()
       .click()
-    await expect(page.locator('.v-dialog')).toContainText('Process Output')
+    await expect(page.locator('[role=dialog]')).toContainText('Process Output')
     // TODO: Should this be Loading new or Updating existing?
     // await expect(page.locator('.v-dialog--active')).toContainText('Updating existing plugin')
-    await page.locator('.v-dialog>> button:has-text("Ok")').click()
+    await page.locator('[role=dialog]>> button:has-text("Ok")').click()
 
     // ==========================================
     // Section: CREATE A NEW SCREEN
@@ -600,22 +629,26 @@ test.describe(() => {
 
     // Create a new screen so we have modifications to delete
     await page.goto('/tools/tlmviewer')
-    await expect(page.locator('.v-app-bar')).toContainText('Telemetry Viewer')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Telemetry Viewer',
+    )
     await page.locator('[data-test="nav-drawer-toggle"]').click()
     await page.locator('[data-test=select-target] i').click()
     await page.getByRole('option', { name: 'NEW_TGT', exact: true }).click()
     await utils.sleep(500)
     await page.locator('[data-test=new-screen]').click()
     await expect(
-      page.locator(`.v-toolbar:has-text("New Screen")`),
+      page.locator(`[role=dialog]:has-text("New Screen")`),
     ).toBeVisible()
     await page.locator('[data-test=new-screen-name] input').fill('NEW_SCREEN')
     await page.getByRole('button', { name: 'Save' }).click()
     await expect(
-      page.locator(`.v-toolbar:has-text("NEW_TGT NEW_SCREEN")`),
+      page.locator(`[data-test=screen-toolbar]:has-text("NEW_TGT NEW_SCREEN")`),
     ).toBeVisible()
     await page.goto('/tools/admin/plugins')
-    await expect(page.locator('.v-app-bar')).toContainText('Administrator')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Administrator',
+    )
     await page.locator('[data-test="nav-drawer-toggle"]').click()
   })
 })

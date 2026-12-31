@@ -1,5 +1,5 @@
 <!--
-# Copyright 2025 OpenC3, Inc.
+# Copyright 2026 OpenC3, Inc.
 # All Rights Reserved.
 #
 # This program is distributed in the hope that it will be useful,
@@ -13,7 +13,7 @@
 
 <template>
   <div class="script-editor-container">
-    <v-row no-gutters align="center" class="mb-2">
+    <v-row no-gutters class="mb-2 align-center">
       <v-btn-toggle v-model="language" mandatory density="compact" class="mr-3">
         <v-btn value="ruby" size="small">Ruby</v-btn>
         <v-btn value="python" size="small">Python</v-btn>
@@ -46,7 +46,7 @@
       </v-menu>
     </v-row>
     <v-row no-gutters>
-      <span class="text-caption text-grey">
+      <span class="text-body-small text-grey">
         Ctrl-space brings up autocomplete.
       </span>
     </v-row>

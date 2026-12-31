@@ -26,12 +26,12 @@
         />
       </v-card-title>
       <div class="px-6 flex-shrink-0">
-        <p class="text-body-2 text-medium-emphasis mb-3">
+        <p class="text-body-medium text-medium-emphasis mb-3">
           Scans the computers connected to COSMOS through openc3-cosmos-app for
           USB, serial, network and Bluetooth devices, and proposes plugins to
           install for them.
         </p>
-        <v-row dense align="center">
+        <v-row class="align-center" density="compact">
           <v-col cols="12" sm="6">
             <v-select
               v-model="bridge"
@@ -72,8 +72,8 @@
         </v-alert>
         <div v-if="scanning" class="text-center py-8">
           <v-progress-circular indeterminate class="mb-3" />
-          <div class="text-body-2">Scanning for hardware...</div>
-          <div class="text-caption text-medium-emphasis">
+          <div class="text-body-medium">Scanning for hardware...</div>
+          <div class="text-body-small text-medium-emphasis">
             This takes about 10 seconds
           </div>
         </div>
@@ -100,13 +100,13 @@
           </v-alert>
           <div
             v-if="recognized.length === 0"
-            class="text-body-1 py-4"
+            class="text-body-large py-4"
             data-test="discover-none"
           >
             No plugins match the hardware found.
             <div
               v-if="!result.store_matchers"
-              class="text-body-2 text-medium-emphasis mt-1"
+              class="text-body-medium text-medium-emphasis mt-1"
             >
               The OpenC3 Store doesn't provide hardware discovery data yet, so
               only the plugins installed in COSMOS were checked.
@@ -123,7 +123,7 @@
               <template #prepend>
                 <v-icon :icon="kind(device).icon" />
               </template>
-              <v-card-title class="text-subtitle-1">
+              <v-card-title class="text-body-large">
                 {{ device.text }}
               </v-card-title>
               <v-card-subtitle>
@@ -228,7 +228,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeMount, ref } from 'vue'
 import { Api } from '@openc3/js-common/services'
 
 const show = defineModel({ type: Boolean })
@@ -367,7 +367,7 @@ async function loadAndScan() {
 }
 
 // loadBridges and scan report their own errors
-void loadAndScan()
+onBeforeMount(loadAndScan)
 </script>
 
 <style scoped>

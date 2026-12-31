@@ -14,7 +14,7 @@
 <template>
   <div
     v-if="isPlayback"
-    class="d-flex flex-column align-center justify-center ga-2 flex-grow-1 pa-4 text-center text-caption text-medium-emphasis"
+    class="d-flex flex-column align-center justify-center ga-2 flex-grow-1 pa-4 text-center text-body-small text-medium-emphasis"
     data-test="limits-playback"
   >
     <v-icon icon="mdi-history" size="24" />
@@ -54,15 +54,17 @@
           >
             <status-symbol :level="row.level" />
             <div class="flex-grow-1 min-w-0">
-              <div class="mono text-caption font-weight-bold text-truncate">
+              <div class="mono text-body-small font-weight-bold text-truncate">
                 {{ row.path }}
               </div>
-              <div class="text-caption text-medium-emphasis text-truncate">
+              <div class="text-body-small text-medium-emphasis text-truncate">
                 {{ row.reason }}
               </div>
             </div>
-            <div class="num text-right text-caption flex-shrink-0">
-              <div class="text-body-2 font-weight-bold">{{ row.value }}</div>
+            <div class="num text-right text-body-small flex-shrink-0">
+              <div class="text-body-medium font-weight-bold">
+                {{ row.value }}
+              </div>
               <div class="text-medium-emphasis">{{ durationOf(row) }}</div>
             </div>
           </div>
@@ -70,7 +72,7 @@
       </v-virtual-scroll>
       <div
         v-else
-        class="d-flex align-center ga-2 pa-4 text-caption text-medium-emphasis"
+        class="d-flex align-center ga-2 pa-4 text-body-small text-medium-emphasis"
       >
         <status-symbol level="normal" decorative />
         All items within limits

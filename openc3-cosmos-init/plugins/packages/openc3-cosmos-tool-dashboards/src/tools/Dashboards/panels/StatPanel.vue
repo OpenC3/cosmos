@@ -36,7 +36,9 @@
       <span v-if="hovered" class="hero hero-hover num">
         {{ hovered.value }}
       </span>
-      <span class="text-body-2 text-medium-emphasis">{{ first.units }}</span>
+      <span class="text-body-medium text-medium-emphasis">{{
+        first.units
+      }}</span>
     </div>
     <div v-if="showBar" class="stat-limits px-4 pt-3">
       <limits-bar :limits="first.limits" :value="first.number" />

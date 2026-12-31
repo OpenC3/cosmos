@@ -15,6 +15,7 @@
 import { Page } from '@playwright/test'
 import { Utilities } from '../../utilities'
 import { test, expect } from './../fixture'
+import { toggleMenu } from '../../utilities'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -31,7 +32,7 @@ test.use({
 const SUITE_PROCESSING_TIMEOUT = 30000
 
 async function saveAs(page, filename: string) {
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Save As...').click()
   await page
     .locator('[data-test=file-open-save-filename] input')
@@ -56,7 +57,7 @@ async function saveAs(page, filename: string) {
 }
 
 async function deleteFile(page: Page) {
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Delete File').click()
   // Wait for the delete to finish: a test that ends first closes the page
   // before the request is sent, leaving the script and its lock behind, and
@@ -84,11 +85,11 @@ async function runAndCheckResults(
 ) {
   await page.locator(startLocator).click()
   // Wait for the results ... allow for additional time
-  await expect(page.locator('.v-dialog')).toContainText('Script Results', {
+  await expect(page.locator('[role=dialog]')).toContainText('Script Results', {
     timeout: 30000,
   })
   // Allow the caller to validate the results
-  validator(await page.inputValue('.v-dialog >> textarea'))
+  validator(await page.inputValue('[role=dialog] >> textarea'))
 
   // Downloading the report is additional processing so we make it optional
   if (download) {
@@ -102,7 +103,7 @@ async function runAndCheckResults(
     )
   }
   await page.locator('button:has-text("Ok")').click()
-  await expect(page.locator('.v-dialog')).not.toBeVisible()
+  await expect(page.locator('[role=dialog]')).not.toBeVisible()
 
   // Verify we're ready to run again. scriptComplete() reloads the file, which
   // re-runs process_suite, so allow the same generous timeout here.
@@ -114,7 +115,7 @@ async function runAndCheckResults(
 }
 
 async function suiteTemplate(page, utils, type) {
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.getByText('New Suite').hover()
   await page.getByText(type, { exact: true }).click()
   await utils.sleep(1000)
@@ -152,16 +153,18 @@ test('generates a python suite template', async ({ page, utils }) => {
 
 test('loads Suite controls when opening a suite', async ({ page, utils }) => {
   // Open the file
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Open File').click()
   await expect(
-    page.locator('.v-dialog').getByText('INST2', { exact: true }),
+    page.locator('[role=dialog]').getByText('INST2', { exact: true }),
   ).toBeVisible()
   await page
     .locator('[data-test=file-open-save-search] input')
     .fill('my_script_suite.rb')
-  await expect(page.locator('.v-dialog >> text=my_script_suite')).toBeVisible()
-  await page.locator('.v-dialog >> text=my_script_suite').click()
+  await expect(
+    page.locator('[role=dialog] >> text=my_script_suite'),
+  ).toBeVisible()
+  await page.locator('[role=dialog] >> text=my_script_suite').click()
   await page.locator('[data-test=file-open-save-submit-btn]').click()
   await expect(page.locator('#sr-controls')).toContainText(
     `INST/procedures/my_script_suite.rb`,
@@ -192,16 +195,16 @@ test('loads Suite controls when opening a suite', async ({ page, utils }) => {
   await expect(page.locator('[data-test=start-button]')).toBeDisabled()
 
   // Verify Suite controls go away when loading a normal script
-  await page.locator('[data-test=script-runner-file]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-file]'))
   await page.locator('text=Open File').click()
   await expect(
-    page.locator('.v-dialog').getByText('INST2', { exact: true }),
+    page.locator('[role=dialog]').getByText('INST2', { exact: true }),
   ).toBeVisible()
   await page
     .locator('[data-test=file-open-save-search] input')
     .fill('disconnect.rb')
-  await expect(page.locator('.v-dialog >> text=disconnect')).toBeVisible()
-  await page.locator('.v-dialog >> text=disconnect').click()
+  await expect(page.locator('[role=dialog] >> text=disconnect')).toBeVisible()
+  await page.locator('[role=dialog] >> text=disconnect').click()
   await page.locator('[data-test=file-open-save-submit-btn]').click()
   await expect(page.locator('#sr-controls')).toContainText(
     `INST/procedures/disconnect.rb`,
@@ -250,13 +253,17 @@ end`)
 
   // Navigate to another tool and back to verify we can resume the script
   await page.goto('/tools/cmdsender')
-  await expect(page.locator('.v-app-bar')).toContainText('Command Sender')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Command Sender',
+  )
   await utils.sleep(1000)
   await page.goto('/tools/scriptrunner')
-  await expect(page.locator('.v-app-bar')).toContainText('Script Runner')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Script Runner',
+  )
 
   // Manually connect to the script
-  await page.locator('[data-test=script-runner-script]').click()
+  await toggleMenu(page.locator('[data-test=script-runner-script]'))
   await page.getByText('Execution Status').click()
   await page.getByRole('tab', { name: 'Running Scripts' }).click()
   const table = page.locator('[data-test="running-scripts"]')
@@ -288,7 +295,7 @@ end`)
     { timeout: 20000 },
   )
   // Wait for the results
-  await expect(page.locator('.v-dialog')).toContainText('Script Results', {
+  await expect(page.locator('[role=dialog]')).toContainText('Script Results', {
     timeout: 30000,
   })
   await page.locator('button:has-text("Ok")').click()
@@ -371,7 +378,7 @@ class TestSuite(Suite):
 
   // Verify we can download the report in the various formats
   const scriptName = type === 'Ruby' ? 'test_suite1.rb' : 'test_suite1.py'
-  await page.locator('[data-test="script-runner-script"]').click()
+  await toggleMenu(page.locator('[data-test="script-runner-script"]'))
   await page.getByText('Execution Status').click()
   await utils.sleep(1000)
   await page

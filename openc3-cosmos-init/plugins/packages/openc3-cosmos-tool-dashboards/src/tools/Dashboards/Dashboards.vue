@@ -25,7 +25,7 @@
       <template v-if="!editing">
         <nav
           aria-label="Breadcrumb"
-          class="d-flex align-center ga-2 text-body-1 flex-grow-1 min-w-0"
+          class="d-flex align-center ga-2 text-body-large flex-grow-1 min-w-0"
         >
           <!-- On phones the dashboard's name is the switcher instead -->
           <v-tooltip
@@ -321,7 +321,11 @@
       <a v-if="!isPhone" href="#" @click.prevent="openCode">
         Open the code to fix
       </a>
-      <div v-for="(error, index) in errors" :key="index" class="text-caption">
+      <div
+        v-for="(error, index) in errors"
+        :key="index"
+        class="text-body-small"
+      >
         Line {{ error.lineNumber }}: {{ error.message }}
       </div>
     </v-alert>

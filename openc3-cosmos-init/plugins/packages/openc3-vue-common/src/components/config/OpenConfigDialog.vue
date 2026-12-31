@@ -27,7 +27,7 @@
 
         <v-card-text>
           <div class="mt-4 pa-3">
-            <v-row dense>
+            <v-row density="compact">
               <v-text-field
                 v-model="search"
                 label="Search"
@@ -66,7 +66,7 @@
                 />
               </template>
             </v-data-table>
-            <v-row dense>
+            <v-row density="compact">
               <span v-show="error" class="ma-2 text-red" v-text="error" />
             </v-row>
           </div>

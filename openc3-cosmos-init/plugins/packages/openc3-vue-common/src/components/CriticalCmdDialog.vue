@@ -29,7 +29,7 @@
             >User {{ cmdUser }} is waiting for approval to execute:
           </v-row>
           <v-row class="pa-4" style="color: white">{{ cmdString }}</v-row>
-          <v-row class="text-subtitle-2">UUID: {{ uuid }}</v-row>
+          <v-row class="text-title-small">UUID: {{ uuid }}</v-row>
           <v-row v-if="approversRequired" class="pt-2" data-test="approvals">
             Approvals: {{ approvers.length }}/{{ approversRequired }}
             <span v-if="approvers.length" class="pl-2">

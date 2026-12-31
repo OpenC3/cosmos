@@ -49,7 +49,7 @@ export default defineConfig((options) => {
       // to index.html <link> tags that tools don't have
       entryCssPlugin(),
       // Record the COSMOS runtime the tool is built against
-      runtimeManifestPlugin(),
+      runtimeManifestPlugin({ runtime: 'vue3-vuetify4-v1' }),
       devServerPlugin(options),
     ],
     resolve: {

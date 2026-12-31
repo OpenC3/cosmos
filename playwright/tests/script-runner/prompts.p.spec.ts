@@ -16,6 +16,7 @@ import type { Page } from '@playwright/test'
 import type { Utilities } from '../../utilities'
 import { expect, test } from '../fixture'
 import { expectMessage, openFile } from './helpers'
+import { dropdown } from '../../locators'
 
 test.use({
   toolPath: '/tools/scriptrunner',
@@ -25,15 +26,18 @@ test.use({
 test('prompts for hazardous commands', async ({ page, utils }) => {
   await page.locator('textarea').fill('cmd("INST CLEAR")')
   await page.locator('[data-test=start-button]').click()
-  await expect(page.locator('.v-dialog')).toContainText('Hazardous Command', {
-    timeout: 20000,
-  })
+  await expect(page.locator('[role=dialog]')).toContainText(
+    'Hazardous Command',
+    {
+      timeout: 20000,
+    },
+  )
   // The hazardous prompt displays both the command description and the
   // hazardous description (see issue #3472)
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
     'Description: Clears counters on the INST instrument',
   )
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
     'Hazardous: Clearing counters may lose valuable information.',
   )
   await page.getByRole('button', { name: 'Cancel' }).click()
@@ -41,7 +45,7 @@ test('prompts for hazardous commands', async ({ page, utils }) => {
     /paused \d+s/,
   )
   await page.locator('[data-test=go-button]').click()
-  await expect(page.locator('.v-dialog')).toContainText('Hazardous Command')
+  await expect(page.locator('[role=dialog]')).toContainText('Hazardous Command')
   await page.getByRole('dialog').getByRole('button', { name: 'Send' }).click()
   await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
   await expectOutput(page, 'User input: Send')
@@ -202,14 +206,27 @@ const cancelCases = [
 ]
 
 // search is the literal text to filter on when expectedOutput is a RegExp
-async function expectOutput(page: Page, expectedOutput: string | RegExp, search?: string) {
-  await expectMessage(page, expectedOutput, search === undefined ? {} : { search })
+async function expectOutput(
+  page: Page,
+  expectedOutput: string | RegExp,
+  search?: string,
+) {
+  await expectMessage(
+    page,
+    expectedOutput,
+    search === undefined ? {} : { search },
+  )
 }
 
-async function scriptWithDialogCompletes(page: Page, scriptText: string, actions: () => Promise<void>, expectedOutput: string) {
+async function scriptWithDialogCompletes(
+  page: Page,
+  scriptText: string,
+  actions: () => Promise<void>,
+  expectedOutput: string,
+) {
   await page.locator('textarea').fill(scriptText)
   await page.locator('[data-test=start-button]').click()
-  await expect(page.locator('.v-dialog')).toBeVisible({ timeout: 20000 })
+  await expect(page.locator('[role=dialog]')).toBeVisible({ timeout: 20000 })
   await actions()
   await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
   await expectOutput(page, expectedOutput)
@@ -222,7 +239,8 @@ for (const L of languages) {
         page,
         utils,
       }) => {
-        await scriptWithDialogCompletes(page,
+        await scriptWithDialogCompletes(
+          page,
           `value = ask("Enter password:")
 ${L.print('value')}
 value = ask("Optionally enter password:", ${L.t})
@@ -234,9 +252,11 @@ ${L.wait}
 ${L.print('value')}`,
           async () => {
             // Required so Ok is disabled until something is entered
-            const okButton = page.locator('.v-dialog >> button:has-text("Ok")')
+            const okButton = page.locator(
+              '[role=dialog] >> button:has-text("Ok")',
+            )
             await expect(okButton).toBeDisabled()
-            await page.locator('.v-dialog >> input').fill('12345')
+            await page.locator('[role=dialog] >> input').fill('12345')
             await okButton.click()
             await expectOutput(page, '12345')
             // Now nothing is required so OK is enabled
@@ -250,16 +270,18 @@ ${L.print('value')}`,
             await okButton.click()
             await expectOutput(page, '67890')
             // Now type the secret password
-            await page.locator('.v-dialog >> input').fill('abc123!')
+            await page.locator('[role=dialog] >> input').fill('abc123!')
             await okButton.click()
 
-            await expect(page.locator('[data-test=state] input')).toHaveValue(/waiting \d+s/)
+            await expect(page.locator('[data-test=state] input')).toHaveValue(
+              /waiting \d+s/,
+            )
             // Verify we're not outputting the secret password on input
             await expectMessage(page, 'abc123!', { not: true })
             // Once we continue we should see it since we print it
             await page.locator('[data-test=go-button]').click()
           },
-          'abc123!'
+          'abc123!',
         )
       })
 
@@ -267,7 +289,8 @@ ${L.print('value')}`,
         page,
         utils,
       }) => {
-        await scriptWithDialogCompletes(page,
+        await scriptWithDialogCompletes(
+          page,
           `value = ask("Enter integer:")
 ${L.typed('int', 'value')}
 value = ask("Enter float:")
@@ -275,24 +298,27 @@ ${L.typed('float', 'value')}
 value = ask_string("Enter float:")
 ${L.typed('string', 'value')}`,
           async () => {
-            await page.locator('.v-dialog >> input').fill('123')
-            await page.locator('.v-dialog >> button:has-text("Ok")').click()
+            await page.locator('[role=dialog] >> input').fill('123')
+            await page.locator('[role=dialog] >> button:has-text("Ok")').click()
             await expectOutput(page, `int:123 ${L.types.int}`)
-            await page.locator('.v-dialog >> input').fill('5.5')
-            await page.locator('.v-dialog >> button:has-text("Ok")').click()
+            await page.locator('[role=dialog] >> input').fill('5.5')
+            await page.locator('[role=dialog] >> button:has-text("Ok")').click()
             await expectOutput(page, `float:5.5 ${L.types.float}`)
-            await page.locator('.v-dialog >> input').fill('5.5')
-            await page.locator('.v-dialog >> button:has-text("Ok")').click()
+            await page.locator('[role=dialog] >> input').fill('5.5')
+            await page.locator('[role=dialog] >> button:has-text("Ok")').click()
           },
-          `string:5.5 ${L.types.string}`
+          `string:5.5 ${L.types.string}`,
         )
       })
 
-      test('message_box returns the clicked button', async ({ page, utils }) => {
+      test('message_box returns the clicked button', async ({
+        page,
+        utils,
+      }) => {
         await scriptWithDialogCompletes(
           page,
           `value = message_box("Select", "ONE", "TWO", "THREE")\n${L.print('value')}`,
-          () => page.locator('.v-dialog >> button:has-text("TWO")').click(),
+          () => page.locator('[role=dialog] >> button:has-text("TWO")').click(),
           'User input: TWO',
         )
       })
@@ -304,7 +330,8 @@ ${L.typed('string', 'value')}`,
         await scriptWithDialogCompletes(
           page,
           `value = vertical_message_box("Select", "FOUR", "FIVE", "SIX")\n${L.print('value')}`,
-          () => page.locator('.v-dialog >> button:has-text("FIVE")').click(),
+          () =>
+            page.locator('[role=dialog] >> button:has-text("FIVE")').click(),
           'User input: FIVE',
         )
       })
@@ -314,9 +341,9 @@ ${L.typed('string', 'value')}`,
           page,
           `value = combo_box("Select value from combo", "abc123", "def456")\n${L.print('value')}`,
           async () => {
-            await page.getByRole('combobox').filter({ hasText: 'Select' }).click()
+            await dropdown(page, 'Select').click()
             await page.locator('div[role="listbox"] >> text=def456').click()
-            await page.locator('.v-dialog >> button:has-text("Ok")').click()
+            await page.locator('[role=dialog] >> button:has-text("Ok")').click()
           },
           'User input: def456',
         )
@@ -341,10 +368,13 @@ ${L.typed('string', 'value')}`,
           page,
           `value = prompt("Continue?")\n${L.print('value')}`,
           async () => {
-            await expect(page.locator('.v-dialog')).toContainText('Continue?', {
-              timeout: 20000,
-            })
-            await page.locator('.v-dialog >> button:has-text("Ok")').click()
+            await expect(page.locator('[role=dialog]')).toContainText(
+              'Continue?',
+              {
+                timeout: 20000,
+              },
+            )
+            await page.locator('[role=dialog] >> button:has-text("Ok")').click()
           },
           'Ok',
         )
@@ -364,7 +394,7 @@ value = prompt("Review file", ${L.kwarg('bucket_file', `"${bucketFile}"`)})
 delete_target_file("${file}")
 ${L.print('value')}`,
           async () => {
-            await expect(page.locator('.v-dialog')).toContainText(
+            await expect(page.locator('[role=dialog]')).toContainText(
               'Review file',
               { timeout: 20000 },
             )
@@ -374,7 +404,7 @@ ${L.print('value')}`,
             expect(await content.textContent()).toBe(
               'line 1\n    indented line 2\n',
             )
-            await page.locator('.v-dialog >> button:has-text("Ok")').click()
+            await page.locator('[role=dialog] >> button:has-text("Ok")').click()
           },
           'Ok',
         )
@@ -389,12 +419,14 @@ ${L.print('value')}`,
           await page.locator('textarea').fill(`${c.script}
 ${L.print('value')}`)
           await page.locator('[data-test=start-button]').click()
-          await expect(page.locator('.v-dialog')).toContainText(c.title, {
+          await expect(page.locator('[role=dialog]')).toContainText(c.title, {
             timeout: 20000,
           })
           await utils.sleep(500)
-          await page.locator('.v-dialog >> button:has-text("Cancel")').click()
-          await expect(page.locator('.v-dialog')).not.toBeVisible()
+          await page
+            .locator('[role=dialog] >> button:has-text("Cancel")')
+            .click()
+          await expect(page.locator('[role=dialog]')).not.toBeVisible()
           await expectOutput(page, c.output)
           await expect(page.locator('[data-test=state] input')).toHaveValue(
             /paused \d+s/,
@@ -402,11 +434,13 @@ ${L.print('value')}`)
 
           // Clicking Go re-launches the dialog
           await page.locator('[data-test=go-button]').click()
-          await expect(page.locator('.v-dialog')).toContainText(c.title)
+          await expect(page.locator('[role=dialog]')).toContainText(c.title)
 
           // Dismiss the dialog and stop the script
-          await page.locator('.v-dialog >> button:has-text("Cancel")').click()
-          await expect(page.locator('.v-dialog')).not.toBeVisible()
+          await page
+            .locator('[role=dialog] >> button:has-text("Cancel")')
+            .click()
+          await expect(page.locator('[role=dialog]')).not.toBeVisible()
           await page.locator('[data-test=stop-button]').click()
           await expect(page.locator('[data-test=state] input')).toHaveValue(
             'stopped',
@@ -420,7 +454,11 @@ ${L.print('value')}`)
 // Open the file chooser, select files and click Ok.
 // Note that Promise.all prevents a race condition
 // between clicking and waiting for the file chooser.
-async function chooseFiles(page: Page, utils: Utilities, files: string | string[]) {
+async function chooseFiles(
+  page: Page,
+  utils: Utilities,
+  files: string | string[],
+) {
   const [fileChooser] = await Promise.all([
     // It is important to call waitForEvent before click to set up waiting.
     page.waitForEvent('filechooser'),
@@ -428,33 +466,37 @@ async function chooseFiles(page: Page, utils: Utilities, files: string | string[
     page.getByLabel('Choose File').first().click(),
   ])
   await fileChooser.setFiles(files)
-  await page.locator('.v-dialog >> button:has-text("Ok")').click()
+  await page.locator('[role=dialog] >> button:has-text("Ok")').click()
   await utils.sleep(500)
 }
 
 async function runScript(page: Page, utils: Utilities, filename: string) {
   await openFile(page, utils, filename)
   await page.locator('[data-test=start-button]').click()
-  await expect(page.locator('.v-dialog')).toBeVisible({
+  await expect(page.locator('[role=dialog]')).toBeVisible({
     timeout: 20000,
   })
-  await expect(page.locator('.v-dialog')).toContainText('Open a single file')
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toContainText(
+    'Open a single file',
+  )
+  await expect(page.locator('[role=dialog]')).toContainText(
     'Choose something interesting',
   )
   await utils.sleep(500)
 
   await chooseFiles(page, utils, '.prettierrc.js')
 
-  await expect(page.locator('.v-dialog')).toBeVisible()
-  await expect(page.locator('.v-dialog')).toContainText('Open multiple files')
+  await expect(page.locator('[role=dialog]')).toBeVisible()
+  await expect(page.locator('[role=dialog]')).toContainText(
+    'Open multiple files',
+  )
   await chooseFiles(page, utils, [
     'pnpm-workspace.yaml',
     'reset_storage_state.sh',
   ])
 
-  await expect(page.locator('.v-dialog')).toBeVisible()
-  await expect(page.locator('.v-dialog')).toContainText(
+  await expect(page.locator('[role=dialog]')).toBeVisible()
+  await expect(page.locator('[role=dialog]')).toContainText(
     'Open a file from the buckets',
   )
   await page.getByText('config', { exact: true }).click()
@@ -473,8 +515,8 @@ async function runScript(page: Page, utils: Utilities, filename: string) {
   await page.getByText('target.txt').click()
   await page.locator('[data-test="bucket-ok"]').click()
 
-  await expect(page.locator('.v-dialog')).toBeVisible()
-  await expect(page.locator('.v-dialog')).toContainText('Pick a procedure')
+  await expect(page.locator('[role=dialog]')).toBeVisible()
+  await expect(page.locator('[role=dialog]')).toContainText('Pick a procedure')
   if (filename.endsWith('.rb')) {
     await page.getByText('checks.rb').click()
   } else {
@@ -483,10 +525,18 @@ async function runScript(page: Page, utils: Utilities, filename: string) {
   await page.locator('[data-test="bucket-ok"]').click()
 
   await expect(page.locator('[data-test=state] input')).toHaveValue('completed')
-  await expectOutput(page, /File\(s\): \[['"].prettierrc.js['"]\]/, '.prettierrc.js')
+  await expectOutput(
+    page,
+    /File\(s\): \[['"].prettierrc.js['"]\]/,
+    '.prettierrc.js',
+  )
   // Verify something from .prettierrc.js
   await expectOutput(page, 'bracketSpacing: true')
-  await expectOutput(page, /File\(s\): \[['"]pnpm-workspace.yaml['"], ['"]reset_storage_state.sh['"]\]/, 'reset_storage_state.sh')
+  await expectOutput(
+    page,
+    /File\(s\): \[['"]pnpm-workspace.yaml['"], ['"]reset_storage_state.sh['"]\]/,
+    'reset_storage_state.sh',
+  )
   // Verify something from reset_storage_state.sh
   await expectOutput(page, 'Initialize an empty storageState')
   await expectOutput(page, 'Reading DEFAULT/targets/INST2/target.txt')

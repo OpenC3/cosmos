@@ -60,7 +60,7 @@
               />
 
               <div class="mt-4">
-                <div class="text-subtitle-2 font-weight-bold mb-1">
+                <div class="text-title-small font-weight-bold mb-1">
                   Target Definition Version
                 </div>
                 <v-radio-group
@@ -76,13 +76,13 @@
                     <template #label>
                       <div style="padding-left: 10px">
                         <div>As logged (default)</div>
-                        <div class="text-caption text-medium-emphasis">
+                        <div class="text-body-small text-medium-emphasis">
                           Decode each file with the cmd/tlm definition that was
                           in effect when the data was originally logged. Safest
                           for historical fidelity — preserves packet layouts as
                           they existed at that time.
                         </div>
-                        <div class="text-caption text-medium-emphasis mt-1">
+                        <div class="text-body-small text-medium-emphasis mt-1">
                           If an item's type has changed since the log was
                           written (e.g. STRING &rarr; FLOAT), QuestDB column
                           types are kept as-is; historical values are cast to
@@ -96,7 +96,7 @@
                     <template #label>
                       <div style="padding-left: 10px">
                         <div>Current</div>
-                        <div class="text-caption text-medium-emphasis">
+                        <div class="text-body-small text-medium-emphasis">
                           Decode all files with the latest cmd/tlm definition.
                           Choose this when the historical definition had a bug
                           that you've since fixed, and you want the reingested

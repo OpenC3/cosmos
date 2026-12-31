@@ -21,7 +21,7 @@
   >
     <div
       v-if="message"
-      class="d-flex align-center justify-center h-100 pa-4 text-body-2 text-medium-emphasis text-center"
+      class="d-flex align-center justify-center h-100 pa-4 text-body-medium text-medium-emphasis text-center"
     >
       {{ message }}
     </div>

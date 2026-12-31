@@ -12,9 +12,10 @@
     "@astrouxds/astro-web-components": "8.0.1",
     "@openc3/js-common": "workspace:*",
     "@openc3/vue-common": "workspace:*",
+    "@openc3/vue-common-vuetify3": "workspace:*",
     "es-module-shims": "2.8.4",
     "import-map-overrides": "6.1.0",
-    "vuetify": "3.13.8"
+    "vuetify": "4.4.2"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "6.1.1",

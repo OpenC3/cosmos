@@ -104,7 +104,7 @@
                   density="compact"
                   rows="3"
                 />
-                <v-row dense>
+                <v-row density="compact">
                   <v-text-field
                     v-model="startDate"
                     type="date"
@@ -121,7 +121,7 @@
                     data-test="activity-start-time"
                   />
                 </v-row>
-                <v-row dense>
+                <v-row density="compact">
                   <v-text-field
                     v-model="endDate"
                     type="date"

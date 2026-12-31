@@ -164,7 +164,7 @@
             <v-card-text class="pa-0">
               Set a min or max Y value to override automatic scaling
             </v-card-text>
-            <v-row dense>
+            <v-row density="compact">
               <v-col class="px-2">
                 <v-number-input
                   v-model="graph.graphMinY"
@@ -276,7 +276,7 @@
             <v-card-text class="pa-0">
               Set a min or max X value to override automatic scaling
             </v-card-text>
-            <v-row dense>
+            <v-row density="compact">
               <v-col class="px-2">
                 <v-number-input
                   v-model="graph.graphMinX"

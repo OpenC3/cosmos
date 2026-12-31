@@ -55,7 +55,7 @@
         </v-card-text>
       </div>
       <div v-if="bucketFile" class="px-4 pb-2">
-        <div class="text-caption text-medium-emphasis mb-1">
+        <div class="text-body-small text-medium-emphasis mb-1">
           {{ bucketFile }}
         </div>
         <v-progress-linear v-if="fileLoading" indeterminate />

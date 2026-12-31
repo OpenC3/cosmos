@@ -28,7 +28,7 @@
     </template>
     <div class="d-flex align-center ga-2">
       <span
-        class="text-body-1 font-weight-medium text-high-emphasis text-truncate"
+        class="text-body-large font-weight-medium text-high-emphasis text-truncate"
       >
         {{ info?.title || name }}
       </span>
@@ -42,7 +42,7 @@
         Open
       </v-chip>
     </div>
-    <div class="d-flex align-center text-body-2 text-medium-emphasis">
+    <div class="d-flex align-center text-body-medium text-medium-emphasis">
       <span class="mono text-truncate">
         <button
           v-if="showFolder"

@@ -17,7 +17,7 @@
 
 <template>
   <div>
-    <v-row no-gutters align="center" class="px-2">
+    <v-row no-gutters class="px-2 align-center">
       <v-col class="pa-2 mt-2">
         <v-btn @click="selectFile">Install Package</v-btn>
         <label for="package-file-input" class="d-none">Package file</label>
@@ -39,7 +39,7 @@
       data-test="process-list"
     >
       <v-row no-gutters class="px-4">
-        <v-col class="text-h6">Process List</v-col>
+        <v-col class="text-title-large">Process List</v-col>
         <v-col align="right">
           <!-- See openc3/lib/openc3/utilities/process_manager.rb CLEANUP_CYCLE_SECONDS -->
           <div>Showing last 10 min of activity</div>
@@ -83,7 +83,9 @@
       </div>
     </v-list>
     <v-list class="list" data-test="packageList">
-      <v-row class="px-4"><v-col class="text-h6">Ruby Gems</v-col></v-row>
+      <v-row class="px-4"
+        ><v-col class="text-title-large">Ruby Gems</v-col></v-row
+      >
       <div v-for="(gem, index) in gems" :key="index">
         <v-list-item>
           <v-list-item-title>{{ gem }}</v-list-item-title>
@@ -99,7 +101,9 @@
         </v-list-item>
         <v-divider />
       </div>
-      <v-row class="px-4"><v-col class="text-h6">Python Packages</v-col></v-row>
+      <v-row class="px-4"
+        ><v-col class="text-title-large">Python Packages</v-col></v-row
+      >
       <div v-for="pluginName in orderedPluginNames" :key="pluginName">
         <v-list-subheader
           class="font-weight-bold plugin-header"
@@ -301,7 +305,7 @@ export default {
           this.python = response.data.python
         })
         .catch(console.error)
-      this.loadSystemPackages()
+      this.loadSystemPackages().catch(console.error)
       Api.get('/openc3-api/packages/trees')
         .then((response) => {
           this.pythonTrees = response.data

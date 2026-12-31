@@ -19,9 +19,9 @@
         size="16"
         class="text-medium-emphasis"
       />
-      <span class="mono text-caption text-no-wrap">{{ path }}</span>
+      <span class="mono text-body-small text-no-wrap">{{ path }}</span>
       <v-spacer />
-      <span class="text-caption text-medium-emphasis">
+      <span class="text-body-small text-medium-emphasis">
         {{ hint }}
       </span>
     </div>
@@ -48,7 +48,7 @@
         data-test="dashboard-code-error"
       >
         Line {{ error.lineNumber }}: {{ error.message }}
-        <div v-if="error.usage" class="mono text-caption">
+        <div v-if="error.usage" class="mono text-body-small">
           Usage: {{ error.usage }}
         </div>
       </v-alert>

@@ -27,8 +27,10 @@
     >
       <div class="d-flex align-start ga-2 pl-5 pr-2 pt-4">
         <div class="flex-grow-1 min-w-0">
-          <div class="mono text-h6 text-truncate">{{ item.itemName }}</div>
-          <div class="text-caption text-medium-emphasis text-truncate">
+          <div class="mono text-title-large text-truncate">
+            {{ item.itemName }}
+          </div>
+          <div class="text-body-small text-medium-emphasis text-truncate">
             {{ item.targetName }} {{ item.packetName }}
             <template v-if="info.description"
               >· {{ info.description }}</template
@@ -55,7 +57,7 @@
             >
               {{ display }}
             </span>
-            <span class="text-body-1 text-medium-emphasis">{{
+            <span class="text-body-large text-medium-emphasis">{{
               info.units
             }}</span>
           </div>
@@ -75,7 +77,7 @@
           <div class="meta" data-test="item-details-limits">
             <div v-for="limit in limitRows" :key="limit.label">
               <div
-                class="d-flex align-center ga-1 text-caption text-medium-emphasis"
+                class="d-flex align-center ga-1 text-body-small text-medium-emphasis"
               >
                 <status-symbol :level="limit.level" :size="10" decorative />
                 {{ limit.label }}
@@ -88,12 +90,12 @@
         </div>
 
         <div>
-          <div class="text-caption text-medium-emphasis mb-1">
+          <div class="text-body-small text-medium-emphasis mb-1">
             {{ graphLabel }}
           </div>
           <div class="d-flex flex-column" style="height: 180px">
             <graph-panel v-if="graphable" :panel="graphPanel" />
-            <div v-else class="text-caption text-medium-emphasis">
+            <div v-else class="text-body-small text-medium-emphasis">
               Not a numeric item
             </div>
           </div>
@@ -101,15 +103,15 @@
 
         <div class="meta">
           <div>
-            <div class="text-caption text-medium-emphasis">Raw</div>
+            <div class="text-body-small text-medium-emphasis">Raw</div>
             <div class="num text-truncate">{{ raw }}</div>
           </div>
           <div>
-            <div class="text-caption text-medium-emphasis">Packet time</div>
+            <div class="text-body-small text-medium-emphasis">Packet time</div>
             <div class="num text-truncate">{{ packetTime }}</div>
           </div>
           <div>
-            <div class="text-caption text-medium-emphasis">Limits set</div>
+            <div class="text-body-small text-medium-emphasis">Limits set</div>
             <div>{{ limits ? itemInfo.state.limitsSet : 'No limits' }}</div>
           </div>
         </div>

@@ -289,7 +289,7 @@ export default {
     },
     downloadLog() {
       const output = this.shownData
-        .sort((a, b) => a.time - b.time)
+        .toSorted((a, b) => a.time - b.time)
         .map(
           (entry) =>
             // Other fields are available like container_name, msg_id ... probably not useful

@@ -26,7 +26,7 @@ importers:
         version: 10.13.0(@typescript-eslint/parser@8.76.0(eslint@10.17.0)(typescript@6.0.3))(eslint@10.17.0)(vue-eslint-parser@10.5.1(eslint@10.17.0))
       eslint-plugin-vuetify:
         specifier: 2.7.3
-        version: 2.7.3(@typescript-eslint/parser@8.76.0(eslint@10.17.0)(typescript@6.0.3))(eslint@10.17.0)(vue-eslint-parser@10.5.1(eslint@10.17.0))(vuetify@3.13.8(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)))
+        version: 2.7.3(@typescript-eslint/parser@8.76.0(eslint@10.17.0)(typescript@6.0.3))(eslint@10.17.0)(vue-eslint-parser@10.5.1(eslint@10.17.0))(vuetify@4.4.2(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)))
       globals:
         specifier: 17.15.0
         version: 17.15.0
@@ -48,6 +48,9 @@ importers:
       '@openc3/vue-common':
         specifier: workspace:*
         version: link:../openc3-vue-common
+      '@openc3/vue-common-vuetify3':
+        specifier: workspace:*
+        version: link:../openc3-vue-common-vuetify3
     devDependencies:
       '@rushstack/eslint-patch':
         specifier: 1.16.1
@@ -109,7 +112,7 @@ importers:
         version: link:../openc3-vue-common
       axios:
         specifier: 1.22.0
-        version: 1.22.0
+        version: 1.22.0(debug@4.4.3)
       lodash:
         specifier: 4.18.1
         version: 4.18.1
@@ -244,7 +247,7 @@ importers:
         version: link:../openc3-vue-common
       axios:
         specifier: 1.22.0
-        version: 1.22.0
+        version: 1.22.0(debug@4.4.3)
       dompurify:
         specifier: 3.5.1
         version: 3.5.1
@@ -615,7 +618,7 @@ importers:
         version: 2.0.3
       axios:
         specifier: 1.22.0
-        version: 1.22.0
+        version: 1.22.0(debug@4.4.3)
       binary-search:
         specifier: 1.3.6
         version: 1.3.6
@@ -662,6 +665,9 @@ importers:
       '@openc3/vue-common':
         specifier: workspace:*
         version: link:../openc3-vue-common
+      '@openc3/vue-common-vuetify3':
+        specifier: workspace:*
+        version: link:../openc3-vue-common-vuetify3
       es-module-shims:
         specifier: 2.8.4
         version: 2.8.4
@@ -678,8 +684,8 @@ importers:
         specifier: 4.6.5
         version: 4.6.5(vue@3.5.47(typescript@6.0.3))
       vuetify:
-        specifier: 3.13.8
-        version: 3.13.8(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
+        specifier: 4.4.2
+        version: 4.4.2(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
     devDependencies:
       '@vitejs/plugin-vue':
         specifier: 6.1.1
@@ -716,7 +722,98 @@ importers:
         version: 4.0.2
       axios:
         specifier: 1.22.0
-        version: 1.22.0
+        version: 1.22.0(debug@4.4.3)
+      binary-search:
+        specifier: 1.3.6
+        version: 1.3.6
+      date-fns:
+        specifier: 4.4.0
+        version: 4.4.0
+      date-fns-tz:
+        specifier: 3.2.0
+        version: 3.2.0(date-fns@4.4.0)
+      dompurify:
+        specifier: 3.5.1
+        version: 3.5.1
+      lodash:
+        specifier: 4.18.1
+        version: 4.18.1
+      marked:
+        specifier: 18.4.2
+        version: 18.4.2
+      monaco-editor:
+        specifier: 0.58.0
+        version: 0.58.0
+      pinia:
+        specifier: 4.1.0
+        version: 4.1.0(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
+      sass:
+        specifier: 1.109.0
+        version: 1.109.0
+      semver:
+        specifier: 7.8.6
+        version: 7.8.6
+      single-spa:
+        specifier: 6.0.3
+        version: 6.0.3
+      sortablejs:
+        specifier: 1.15.7
+        version: 1.15.7
+      splitpanes:
+        specifier: 4.1.2
+        version: 4.1.2(vue@3.5.47(typescript@6.0.3))
+      sprintf-js:
+        specifier: 1.1.3
+        version: 1.1.3
+      uplot:
+        specifier: 1.6.32
+        version: 1.6.32
+      vue:
+        specifier: 3.5.47
+        version: 3.5.47(typescript@6.0.3)
+      vue-router:
+        specifier: 4.6.5
+        version: 4.6.5(vue@3.5.47(typescript@6.0.3))
+      vuetify:
+        specifier: 4.4.2
+        version: 4.4.2(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
+      vuetify-sonner:
+        specifier: ^0.4.2
+        version: 0.4.2(vue@3.5.47(typescript@6.0.3))(vuetify@4.4.2(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)))
+    devDependencies:
+      '@vitejs/plugin-vue':
+        specifier: 6.1.1
+        version: 6.1.1(vite@8.4.4(@types/node@25.0.3)(esbuild@0.28.2)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))
+      prettier:
+        specifier: 3.10.3
+        version: 3.10.3
+      vite:
+        specifier: 8.4.4
+        version: 8.4.4(@types/node@25.0.3)(esbuild@0.28.2)(sass@1.109.0)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@25.0.3)(vite@8.4.4(@types/node@25.0.3)(esbuild@0.28.2)(sass@1.109.0))
+
+  packages/openc3-vue-common-vuetify3:
+    dependencies:
+      '@astrouxds/astro-web-components':
+        specifier: 8.0.1
+        version: 8.0.1
+      '@braintree/sanitize-url':
+        specifier: 7.1.2
+        version: 7.1.2
+      '@openc3/js-common':
+        specifier: workspace:*
+        version: link:../openc3-js-common
+      ace-builds:
+        specifier: 1.45.2
+        version: 1.45.2
+      ace-diff:
+        specifier: 4.0.2
+        version: 4.0.2
+      axios:
+        specifier: 1.22.0
+        version: 1.22.0(debug@4.4.3)
       binary-search:
         specifier: 1.3.6
         version: 1.3.6
@@ -1458,6 +1555,7 @@ packages:
 
   '@vue-flow/core@1.48.2':
     resolution: {integrity: sha512-raxhgKWE+G/mcEvXJjGFUDYW9rAI3GOtiHR3ZkNpwBWuIaCC1EYiBmKGwJOoNzVFgwO7COgErnK7i08i287AFA==}
+    deprecated: This package moved to a new home. Please use @xyflow/vue from now on https://vueflow.dev/learn/troubleshooting/migrate-to-v2
     peerDependencies:
       vue: ^3.3.0
 
@@ -1523,6 +1621,42 @@ packages:
 
   '@vue/shared@3.5.47':
     resolution: {integrity: sha512-MrIBiAoWPEs9NBg2ZElTghaUMDfpVL+Zbogw31saY9vmHXShBncOAUzuYkAVASRWB3AsDhgCcn8L9LDG7Lez2Q==}
+
+  '@vuetify/v0@1.5.0':
+    resolution: {integrity: sha512-GVlMN06S42THo1Uf++0RTo7kpQ1CL2eUzBg2KlxItrVcU9wiRTgEFNVm6gxYYmBJd47ZoVsPsjTy98hLVkWDAw==}
+    peerDependencies:
+      '@adobe/leonardo-contrast-colors': '>=1.0.0'
+      '@ant-design/colors': '>=7.0.0'
+      '@flagsmith/flagsmith': '>=11.0.0'
+      '@floating-ui/dom': '>=1.8.0'
+      '@js-temporal/polyfill': '>=0.5.0'
+      '@material/material-color-utilities': '>=0.3.0'
+      '@vue/devtools-api': '>=7.0.0'
+      launchdarkly-js-client-sdk: ^3.0.0
+      posthog-js: ^1.0.0
+      vue: '>=3.5.0 || >=3.6.0-0'
+      vue-i18n: '>=10.0.0'
+    peerDependenciesMeta:
+      '@adobe/leonardo-contrast-colors':
+        optional: true
+      '@ant-design/colors':
+        optional: true
+      '@flagsmith/flagsmith':
+        optional: true
+      '@floating-ui/dom':
+        optional: true
+      '@js-temporal/polyfill':
+        optional: true
+      '@material/material-color-utilities':
+        optional: true
+      '@vue/devtools-api':
+        optional: true
+      launchdarkly-js-client-sdk:
+        optional: true
+      posthog-js:
+        optional: true
+      vue-i18n:
+        optional: true
 
   '@vueuse/core@10.11.1':
     resolution: {integrity: sha512-guoy26JQktXPcz+0n3GukWIy/JDNKti9v6VEMu6kV2sYBsWuGiTU8OWdg+ADfUbHg3/3DlqySDe7JmdHrktiww==}
@@ -2185,10 +2319,6 @@ packages:
     resolution: {integrity: sha512-GwxlMgTTXwIom+ebC7an3k6RaJDwklRQQnfiXsLPGicu8FYV/k/+1/9YY2OU2+r938H2t4X0TDxoif+HP2rjzQ==}
     engines: {node: '>=4'}
 
-  postcss@8.5.33:
-    resolution: {integrity: sha512-RVHEU9/Pp1Fnjr/MpAJsZoADukCKhfIi15OunEYiGktIkYLkPVvC1sioWolGDS7XByMTx9m/IGbro0Js13zhnQ==}
-    engines: {node: ^10 || ^12 || >=14}
-
   postcss@8.5.35:
     resolution: {integrity: sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA==}
     engines: {node: ^10 || ^12 || >=14}
@@ -2471,6 +2601,21 @@ packages:
       typescript: '>=4.7'
       vite-plugin-vuetify: '>=2.1.0'
       vue: ^3.5.0
+      webpack-plugin-vuetify: '>=3.1.0'
+    peerDependenciesMeta:
+      typescript:
+        optional: true
+      vite-plugin-vuetify:
+        optional: true
+      webpack-plugin-vuetify:
+        optional: true
+
+  vuetify@4.4.2:
+    resolution: {integrity: sha512-ig9LyTQHs+vFc9uRgd3bYh5ZF0AWU2qb1Po7eqGDtb2CxdFMcMM9wRM+84f5fFUeShOYgCrmjtTdXuaDaIWByA==}
+    peerDependencies:
+      typescript: '>=5.4'
+      vite-plugin-vuetify: '>=2.1.0'
+      vue: ^3.5.0 || ^3.6.0-0
       webpack-plugin-vuetify: '>=3.1.0'
     peerDependenciesMeta:
       typescript:
@@ -3068,7 +3213,7 @@ snapshots:
       '@vue/shared': 3.5.47
       estree-walker: 2.0.2
       magic-string: 0.30.21
-      postcss: 8.5.33
+      postcss: 8.5.35
       source-map-js: 1.3.0
 
   '@vue/compiler-ssr@3.5.47':
@@ -3124,6 +3269,12 @@ snapshots:
 
   '@vue/shared@3.5.47': {}
 
+  '@vuetify/v0@1.5.0(@vue/devtools-api@8.2.1)(vue@3.5.47(typescript@6.0.3))':
+    dependencies:
+      vue: 3.5.47(typescript@6.0.3)
+    optionalDependencies:
+      '@vue/devtools-api': 8.2.1
+
   '@vueuse/core@10.11.1(vue@3.5.47(typescript@6.0.3))':
     dependencies:
       '@types/web-bluetooth': 0.0.20
@@ -3174,9 +3325,9 @@ snapshots:
 
   asynckit@0.4.0: {}
 
-  axios@1.22.0:
+  axios@1.22.0(debug@4.4.3):
     dependencies:
-      follow-redirects: 1.16.3
+      follow-redirects: 1.16.3(debug@4.4.3)
       form-data: 4.0.6
       https-proxy-agent: 5.0.1
     transitivePeerDependencies:
@@ -3384,12 +3535,12 @@ snapshots:
     optionalDependencies:
       '@typescript-eslint/parser': 8.76.0(eslint@10.17.0)(typescript@6.0.3)
 
-  eslint-plugin-vuetify@2.7.3(@typescript-eslint/parser@8.76.0(eslint@10.17.0)(typescript@6.0.3))(eslint@10.17.0)(vue-eslint-parser@10.5.1(eslint@10.17.0))(vuetify@3.13.8(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))):
+  eslint-plugin-vuetify@2.7.3(@typescript-eslint/parser@8.76.0(eslint@10.17.0)(typescript@6.0.3))(eslint@10.17.0)(vue-eslint-parser@10.5.1(eslint@10.17.0))(vuetify@4.4.2(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))):
     dependencies:
       eslint: 10.17.0
       eslint-plugin-vue: 10.13.0(@typescript-eslint/parser@8.76.0(eslint@10.17.0)(typescript@6.0.3))(eslint@10.17.0)(vue-eslint-parser@10.5.1(eslint@10.17.0))
       requireindex: 1.2.0
-      vuetify: 3.13.8(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
+      vuetify: 4.4.2(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
     transitivePeerDependencies:
       - '@stylistic/eslint-plugin'
       - '@typescript-eslint/parser'
@@ -3501,7 +3652,9 @@ snapshots:
 
   flatted@3.4.2: {}
 
-  follow-redirects@1.16.3: {}
+  follow-redirects@1.16.3(debug@4.4.3):
+    optionalDependencies:
+      debug: 4.4.3
 
   form-data@4.0.6:
     dependencies:
@@ -3753,12 +3906,6 @@ snapshots:
     dependencies:
       util-deprecate: 1.0.2
 
-  postcss@8.5.33:
-    dependencies:
-      nanoid: 3.3.20
-      picocolors: 1.1.1
-      source-map-js: 1.2.4
-
   postcss@8.5.35:
     dependencies:
       nanoid: 3.3.20
@@ -3971,11 +4118,40 @@ snapshots:
       - '@nuxt/schema'
       - nuxt
 
+  vuetify-sonner@0.4.2(vue@3.5.47(typescript@6.0.3))(vuetify@4.4.2(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))):
+    dependencies:
+      vue: 3.5.47(typescript@6.0.3)
+      vue-component-type-helpers: 3.3.6
+      vue-sonner: 2.0.9
+      vuetify: 4.4.2(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
+    transitivePeerDependencies:
+      - '@nuxt/kit'
+      - '@nuxt/schema'
+      - nuxt
+
   vuetify@3.13.8(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)):
     dependencies:
       vue: 3.5.47(typescript@6.0.3)
     optionalDependencies:
       typescript: 6.0.3
+
+  vuetify@4.4.2(@vue/devtools-api@8.2.1)(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3)):
+    dependencies:
+      '@vuetify/v0': 1.5.0(@vue/devtools-api@8.2.1)(vue@3.5.47(typescript@6.0.3))
+      vue: 3.5.47(typescript@6.0.3)
+    optionalDependencies:
+      typescript: 6.0.3
+    transitivePeerDependencies:
+      - '@adobe/leonardo-contrast-colors'
+      - '@ant-design/colors'
+      - '@flagsmith/flagsmith'
+      - '@floating-ui/dom'
+      - '@js-temporal/polyfill'
+      - '@material/material-color-utilities'
+      - '@vue/devtools-api'
+      - launchdarkly-js-client-sdk
+      - posthog-js
+      - vue-i18n
 
   which@2.0.2:
     dependencies:

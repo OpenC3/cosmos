@@ -34,8 +34,11 @@
           />
         </template>
         <v-card class="pa-3" width="280">
-          <div class="text-subtitle-2 mb-2">{{ def.label }}</div>
-          <div v-if="def.help" class="text-caption text-medium-emphasis mb-2">
+          <div class="text-title-small mb-2">{{ def.label }}</div>
+          <div
+            v-if="def.help"
+            class="text-body-small text-medium-emphasis mb-2"
+          >
             {{ def.help }}
           </div>
           <color-swatches

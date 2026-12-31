@@ -14,10 +14,11 @@
 ;(function () {
   const nagCount = 3
 
-  const minChromeVersion = 108 // November 2022
-  const minFirefoxVersion = 108 // December 2022
-  const minEdgeVersion = 108 // December 2022
-  const minSafariVersion = 16 // September 2022
+  // What Vuetify 4 and the runtimes' CSS (:where, @layer, nesting, :has) need
+  const minChromeVersion = 120 // December 2023
+  const minFirefoxVersion = 121 // December 2023
+  const minEdgeVersion = 120 // December 2023
+  const minSafariVersion = 17.2 // December 2023
   const currentMinVersionString = `c${minChromeVersion},f${minFirefoxVersion},e${minEdgeVersion},s${minSafariVersion}`
 
   const uaChrome = navigator.userAgent.match(/Chrome\/\d+/)
@@ -74,8 +75,8 @@
       )
     }
   } else if (uaSafari) {
-    const uaSafariVersion = navigator.userAgent.match(/Version\/\d+/)
-    const version = parseUaVersion(uaSafariVersion)
+    const uaSafariVersion = navigator.userAgent.match(/Version\/\d+(\.\d+)?/)
+    const version = parseFloat(uaSafariVersion?.at(0).split('/').at(1))
     if (Number.isNaN(version) || version < minSafariVersion) {
       localStorage.browserCheckAlertCounter++
       alert(

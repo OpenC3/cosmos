@@ -1656,26 +1656,77 @@ def tool_base_asset_name(package, dir = 'js')
   end
 end
 
-# The runtime tool-base vendors vue, vuetify, vue-router and pinia into
-# (public/js/runtime/<runtime>/), alongside the js-common and vue-common its
-# build adds (viteRuntimePlugin.mjs). Plugins built against a runtime keep
-# loading it, so it only takes backwards compatible updates. A major version
-# of any of these packages needs a new runtime: change RUNTIME in
-# viteRuntimePlugin.mjs (read here) and rename the runtime folder, keeping the
-# old runtime folder. Runtimes are named vue<major>-vuetify<major>-v<n>: a vue
-# or vuetify major starts a new name at v1, a vue-router or pinia major
-# increments n.
-TOOL_BASE_RUNTIME = File.read(File.join(ROOT_DIR, 'openc3-cosmos-init', 'plugins', 'packages', 'openc3-js-common', 'viteRuntimePlugin.mjs'))[/^export const RUNTIME = '([^']+)'/, 1] or
-  raise('RUNTIME not found in viteRuntimePlugin.mjs')
+# The runtimes tool-base serves (viteRuntimePlugin.mjs, read here) and where it
+# vendors their packages: vuetify in public/js/runtime/<runtime>/, and vue,
+# vue-router and pinia, which the runtimes of one vue major share, in
+# public/js/runtime/vue<major>/. Plugins built against a runtime keep loading
+# it, so it only takes backwards compatible updates. A major version of any of
+# these packages needs a new runtime, and the old one moves to OLD_RUNTIMES.
+# Runtimes are named vue<major>-vuetify<major>-v<n>: a vue or vuetify major
+# starts a new name at v1, a vue-router or pinia major increments n.
+RUNTIME_PLUGIN = File.read(File.join(ROOT_DIR, 'openc3-cosmos-init', 'plugins', 'packages', 'openc3-js-common', 'viteRuntimePlugin.mjs'))
+TOOL_BASE_RUNTIME = RUNTIME_PLUGIN[/^export const RUNTIME = '([^']+)'/, 1] or raise('RUNTIME not found in viteRuntimePlugin.mjs')
+# { older runtime => its version of @openc3/vue-common }
+TOOL_BASE_OLD_RUNTIMES = RUNTIME_PLUGIN[/^export const OLD_RUNTIMES = \{(.*?)^\}/m, 1].to_s.scan(/'([^']+)':\s*'([^']+)'/).to_h
 TOOL_BASE_RUNTIME_PKGS = %w(vue vuetify vue-router pinia)
 
-# The folder under public/ a package's file is vendored into: its stylesheet
-# goes in css, a runtime package's script in the runtime, everything else in js
-def tool_base_asset_dir(package, dir = 'js')
+# The folder under public/ a package's file is vendored into
+def tool_base_asset_dir(package, dir = 'js', runtime: TOOL_BASE_RUNTIME)
+  return "js/runtime/#{runtime}" if package == 'vuetify'
   return 'css' if dir == 'css' || CSS_ONLY_PKGS[package]
-  return "js/runtime/#{TOOL_BASE_RUNTIME}" if TOOL_BASE_RUNTIME_PKGS.include?(package)
+  return "js/runtime/#{runtime.split('-')[0]}" if TOOL_BASE_RUNTIME_PKGS.include?(package)
 
   'js'
+end
+
+# Vendor a runtime's vuetify, replacing the version that's there
+def download_vuetify(version, runtime: TOOL_BASE_RUNTIME)
+  dir = "public/#{tool_base_asset_dir('vuetify', runtime: runtime)}"
+  # vuetify only publishes the labs ES module unminified. jsDelivr serves a
+  # minified copy of any file when .min.js is requested.
+  files = {
+    "#{tool_base_asset_name('vuetify', 'css')}-#{version}.min.css" => 'vuetify-labs.min.css',
+    "#{tool_base_asset_name('vuetify')}-#{version}.min.js" => 'vuetify-labs.esm.min.js',
+  }
+  files.each do |name, source|
+    outfile = File.join(dir, name)
+    system('curl', "https://cdn.jsdelivr.net/npm/vuetify@#{version}/dist/#{source}", '--output', outfile)
+    validate_outfile(outfile, 'vuetify', version)
+  end
+  FileUtils.rm_f(Dir["#{dir}/vuetify-*"].reject { |file| files.key?(File.basename(file)) })
+end
+
+# Offer each older runtime the updates within its vuetify's major. Its
+# vue-common package pins the version that tool-base vendors.
+def check_old_runtimes(path, client, runtimes: TOOL_BASE_OLD_RUNTIMES)
+  Dir.chdir(path) do
+    runtimes.each do |runtime, common|
+      package_json = File.join('..', common.sub('@openc3/', 'openc3-'), 'package.json')
+      body = File.read(package_json)
+      pinned = JSON.parse(body).values_at('dependencies', 'devDependencies').compact.filter_map { |deps| deps['vuetify'] }.first
+      raise "#{package_json} has no vuetify version" unless pinned
+
+      version = pinned
+      npm_upgrade_candidates(client, 'vuetify', pinned).each do |candidate|
+        next if candidate == pinned || major_version_change?(pinned, candidate)
+        next unless prompt_update?("Update vuetify in #{runtime} from #{pinned} to #{candidate}?", pinned, candidate)
+
+        version = candidate
+        break
+      end
+      if version != pinned
+        File.write(package_json, bump_pnpm_dep(body, 'vuetify', version))
+        system('pnpm install')
+      end
+      folder = tool_base_asset_dir('vuetify', runtime: runtime)
+      file = "#{tool_base_asset_name('vuetify')}-#{version}.min.js"
+      download_vuetify(version, runtime: runtime) unless File.exist?("public/#{folder}/#{file}")
+      importmap = JSON.parse(File.read('public/js/importmap.json'))
+      importmap['scopes']["/js/runtime/#{runtime}/"]['vuetify'] = "/#{folder}/#{file}"
+      File.write('public/js/importmap.json', JSON.pretty_generate(importmap) + "\n")
+    end
+    verify_tool_base_refs
+  end
 end
 
 def check_tool_base(path, base_pkgs, force: false)
@@ -1770,16 +1821,7 @@ def check_tool_base(path, base_pkgs, force: false)
           `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/lib/es2015/esm/#{package}.min.js.map --output #{outfile}`
           validate_outfile(outfile, package, latest)
         when 'vuetify'
-          old_css = Dir["public/css/vuetify-*"][0] # Delete the existing vuetify css (if a different version)
-          FileUtils.rm_f(old_css) if old_css && !old_css.include?(latest)
-          outfile = "public/css/#{tool_base_asset_name(package, 'css')}-#{latest}.min.css"
-          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}-labs.min.css --output #{outfile}`
-          validate_outfile(outfile, package, latest)
-          # vuetify only publishes the labs ES module unminified. jsDelivr
-          # serves a minified copy of any file when .min.js is requested.
-          outfile = "public/#{dir}/#{alt_package}-#{latest}.min.js"
-          `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/#{package}-labs.esm.min.js --output #{outfile}`
-          validate_outfile(outfile, package, latest)
+          download_vuetify(latest)
         when 'import-map-overrides'
           outfile = "public/js/#{package}-#{latest}.min.js"
           `curl https://cdn.jsdelivr.net/npm/#{package}@#{latest}/dist/import-map-overrides.js --output #{outfile}`
@@ -2238,6 +2280,9 @@ def update_outdated_pnpm(dir, client = nil)
       # stale) — either way we still want `pnpm install` to reconcile.
       touched = false
       package_jsons.each do |pkg_path|
+        # An older runtime keeps its vuetify major (check_old_runtimes)
+        next if name == 'vuetify' && pkg_path.match?(%r{/openc3-vue-common-vuetify\d+/})
+
         body = File.read(pkg_path)
         new_body = bump_pnpm_dep(body, name, latest)
         next if new_body == body

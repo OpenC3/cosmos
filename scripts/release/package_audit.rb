@@ -141,6 +141,7 @@ base_pkgs = %w(@astrouxds/astro-web-components es-module-shims import-map-overri
 # FORCE=1 re-downloads the tool-base js/css even when it already matches
 # package.json (and downloads fresh when the existing file was deleted).
 check_tool_base('openc3-cosmos-init/plugins/packages/openc3-tool-base', base_pkgs, force: ENV['FORCE'] == '1')
+check_old_runtimes('openc3-cosmos-init/plugins/packages/openc3-tool-base', client)
 
 # The generator templates follow core's versions rather than being audited on
 # their own, so this has to run after update_outdated_pnpm / check_tool_base.

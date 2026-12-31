@@ -9,7 +9,8 @@
   },
   "dependencies": {
     "@openc3/js-common": "workspace:*",
-    "@openc3/vue-common": "workspace:*"
+    "@openc3/vue-common": "workspace:*",
+    "@openc3/vue-common-vuetify3": "workspace:*"
   },
   "devDependencies": {
     "@rushstack/eslint-patch": "1.16.1",

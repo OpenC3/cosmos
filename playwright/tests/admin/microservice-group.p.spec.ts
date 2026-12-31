@@ -66,7 +66,9 @@ test('targets in a microservice group share microservices', async ({
     page.getByRole('button', { name: 'Install From File' }).click(),
   ])
   await fileChooser.setFiles(`./${plugin}/${pluginGem}`)
-  await expect(page.locator('.v-dialog:has-text("Variables")')).toBeVisible()
+  await expect(
+    page.locator('[role=dialog]:has-text("Variables")'),
+  ).toBeVisible()
   await page.locator('data-test=edit-submit').click()
   await expect(page.locator('[data-test=plugin-alert]')).toContainText(
     'Started installing',
@@ -80,7 +82,7 @@ test('targets in a microservice group share microservices', async ({
     // the install has stopped restarting the group's processes
     for (const name of groupMicroservices) {
       await expect(
-        list.locator('.v-list-item').filter({ hasText: name }),
+        list.getByRole('listitem').filter({ hasText: name }),
       ).toContainText('RUNNING', { timeout })
     }
     for (const name of ['DEFAULT__MULTI__PW_GRP1', 'DEFAULT__MULTI__PW_GRP2']) {
@@ -96,7 +98,9 @@ test('targets in a microservice group share microservices', async ({
     // Data for both targets flows through their decom microservices in the
     // shared processes. inject_tlm and build_cmd are both handled by decom.
     await page.goto('/tools/scriptrunner')
-    await expect(page.locator('.v-app-bar')).toContainText('Script Runner')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Script Runner',
+    )
     await page.locator('textarea')
       .fill(`# Retry in case a group microservice is still restarting
 def inject(target, value)

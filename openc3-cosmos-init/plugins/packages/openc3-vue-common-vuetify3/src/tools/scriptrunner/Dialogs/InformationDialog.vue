@@ -1,0 +1,59 @@
+<!--
+# Copyright 2022 Ball Aerospace & Technologies Corp.
+# All Rights Reserved.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE.md for more details.
+
+# Modified by OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
+# All Rights Reserved
+#
+# This file may also be used under the terms of a commercial license
+# if purchased from OpenC3, Inc.
+-->
+
+<template>
+  <!-- INFO -->
+  <v-dialog v-model="show" :width="width">
+    <v-card>
+      <v-toolbar height="24">
+        <v-spacer />
+        <span style="white-space: pre" v-text="title" />
+        <v-spacer />
+      </v-toolbar>
+      <div class="pa-2">
+        <v-card-text>
+          <v-row v-for="(line, index) in text" :key="index" no-gutters>
+            <span style="white-space: pre" v-text="line" />
+          </v-row>
+        </v-card-text>
+      </div>
+      <v-card-actions class="px-2">
+        <v-spacer />
+        <v-btn variant="flat" @click="show = !show"> Ok </v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+</template>
+
+<script setup>
+const show = defineModel({ type: Boolean, required: true })
+
+defineProps({
+  title: {
+    type: String,
+    required: true,
+  },
+  text: {
+    type: String,
+    required: true,
+  },
+  width: {
+    type: String,
+    required: true,
+  },
+})
+</script>

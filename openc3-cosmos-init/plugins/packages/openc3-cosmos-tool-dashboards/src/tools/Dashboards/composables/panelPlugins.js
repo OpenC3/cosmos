@@ -32,6 +32,7 @@
 // https://docs.openc3.com/docs/guides/custom-panels
 
 import { Api } from '@openc3/js-common/services'
+import { importPlugin, inPluginRuntime } from '@openc3/vue-common/plugins'
 import { registerPanelType } from '../panels/registry'
 import { panelProps, usePanel } from '../panels/panelBase'
 import { itemLabel, pollType, useTlmPanel } from '../panels/tlmPanel'
@@ -111,15 +112,25 @@ async function load() {
       // isn't loaded as a script path
       if (!/^[A-Z0-9_-]+$/.test(name)) return `Invalid panel name ${name}`
       try {
-        // importShim resolves the panel's vue and vuetify imports through
-        // the import map to the copies Dashboards uses
-        const module = await window.importShim(
-          `/tools/panels/${name}/${name}.js`,
-        )
+        const url = `/tools/panels/${name}/${name}.js`
+        const module = await importPlugin(url)
         const exported = module.default ?? module
         const definition =
           typeof exported === 'function' ? exported(PANEL_SDK) : exported
-        return registerPanelType(name, definition)
+        // The panel's parts render inside Dashboards, which may use another
+        // runtime
+        const parts = await Promise.all(
+          ['component', 'content']
+            .filter((part) => definition?.[part])
+            .map(async (part) => [
+              part,
+              await inPluginRuntime(url, definition[part]),
+            ]),
+        )
+        return registerPanelType(name, {
+          ...definition,
+          ...Object.fromEntries(parts),
+        })
       } catch (error) {
         return `Panel ${name} failed to load: ${error.message || error}`
       }

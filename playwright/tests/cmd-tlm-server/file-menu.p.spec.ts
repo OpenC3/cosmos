@@ -13,6 +13,7 @@
 */
 
 import { test, expect } from './../fixture'
+import { toggleMenu } from '../../utilities'
 
 test.use({
   toolPath: '/tools/cmdtlmserver',
@@ -23,11 +24,11 @@ test.use({
 // about waiting for changes and detecting changes. It mostly works
 // but we skip it since it's fairly flaky.
 test.skip('changes the polling rate', async ({ page, utils }) => {
-  await page.locator('[data-test=cmdtlmserver-file]').click()
+  await toggleMenu(page.locator('[data-test=cmdtlmserver-file]'))
   await page.locator('[data-test=cmdtlmserver-file-options]').click()
-  await page.locator('.v-dialog input').fill('5000')
-  await page.locator('.v-dialog input').press('Enter')
-  await page.locator('.v-dialog').press('Escape')
+  await page.locator('[role=dialog] input').fill('5000')
+  await page.locator('[role=dialog] input').press('Enter')
+  await page.locator('[role=dialog]').press('Escape')
   await utils.sleep(1000)
   let rxbytes = await page.$('tr:has-text("INST_INT") td >> nth=7')
   const count1 = await rxbytes?.textContent()
@@ -37,11 +38,11 @@ test.skip('changes the polling rate', async ({ page, utils }) => {
   // Now it's been more than 5s so it shouldn't match
   expect(await rxbytes?.textContent()).not.toBe(count1)
   // Set it back to 1000
-  await page.locator('[data-test=cmdtlmserver-file]').click()
+  await toggleMenu(page.locator('[data-test=cmdtlmserver-file]'))
   await page.locator('[data-test=cmdtlmserver-file-options]').click()
-  await page.locator('.v-dialog input').fill('1000')
-  await page.locator('.v-dialog input').press('Enter')
-  await page.locator('.v-dialog').press('Escape')
+  await page.locator('[role=dialog] input').fill('1000')
+  await page.locator('[role=dialog] input').press('Enter')
+  await page.locator('[role=dialog]').press('Escape')
 })
 
 test('stops polling after switching tabs', async ({ page, utils }) => {

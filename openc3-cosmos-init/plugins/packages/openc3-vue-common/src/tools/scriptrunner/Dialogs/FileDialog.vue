@@ -27,7 +27,7 @@
         <div class="pa-2">
           <v-card-text>
             <v-row>
-              <span class="text-h6">{{ title }}</span>
+              <span class="text-title-large">{{ title }}</span>
             </v-row>
             <v-row v-if="message">
               <span

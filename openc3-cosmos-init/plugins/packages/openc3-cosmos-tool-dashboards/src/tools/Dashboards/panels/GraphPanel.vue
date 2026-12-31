@@ -14,7 +14,7 @@
 <template>
   <div class="d-flex flex-column flex-grow-1 min-h-0">
     <div
-      class="d-flex flex-wrap align-center px-4 pt-1 text-caption text-medium-emphasis"
+      class="d-flex flex-wrap align-center px-4 pt-1 text-body-small text-medium-emphasis"
       style="gap: 4px 16px"
     >
       <span

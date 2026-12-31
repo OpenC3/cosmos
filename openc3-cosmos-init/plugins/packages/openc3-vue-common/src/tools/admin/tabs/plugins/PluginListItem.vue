@@ -25,12 +25,12 @@
       <button
         v-if="hasDetails"
         type="button"
-        class="text-h6 d-block text-left"
+        class="text-title-large d-block text-left"
         @click="openDetails"
         v-text="displayTitle"
       />
-      <div v-else class="text-h6" v-text="displayTitle" />
-      <div class="text-subtitle-2 v-list-item-subtitle pl-0">
+      <div v-else class="text-title-large" v-text="displayTitle" />
+      <div class="text-title-small v-list-item-subtitle pl-0">
         <!-- subtitle -->
         <template v-if="isModified"> * </template>
         {{ name }}

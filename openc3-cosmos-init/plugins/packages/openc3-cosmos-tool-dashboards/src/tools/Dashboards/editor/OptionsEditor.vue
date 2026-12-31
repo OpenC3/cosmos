@@ -101,7 +101,7 @@
         :data-test="`option-${def.name}`"
         @update:model-value="(v) => setItem(def, v)"
       />
-      <div v-if="def.help" class="text-caption text-medium-emphasis mt-1">
+      <div v-if="def.help" class="text-body-small text-medium-emphasis mt-1">
         {{ def.help }}
       </div>
     </div>

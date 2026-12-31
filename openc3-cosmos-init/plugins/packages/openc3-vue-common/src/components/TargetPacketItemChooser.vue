@@ -410,7 +410,7 @@ export default {
         this.internalDisabled ||
         this.selectedTargetName === null ||
         this.selectedPacketName === null ||
-        this.selectedItemNameWIndex === null
+        this.selectedItemName === null
       )
     },
     colSize: function () {
@@ -562,13 +562,10 @@ export default {
     this.api
       .get_target_names()
       .then((result) => {
-        this.targetNames = result.flatMap((target) => {
-          // Ignore the UNKNOWN target as it doesn't make sense to select this
-          if (target == 'UNKNOWN') {
-            return []
-          }
-          return { label: target, value: target }
-        })
+        // Ignore the UNKNOWN target as it doesn't make sense to select this
+        this.targetNames = result
+          .filter((target) => target !== 'UNKNOWN')
+          .map((target) => ({ label: target, value: target }))
         // TODO: This is a nice enhancement but results in logs of API calls for many targets
         // See if we can reduce this to a single API call
         // Filter out any targets without packets
@@ -665,7 +662,9 @@ export default {
       if (!search) return
       this.$nextTick(() => {
         requestAnimationFrame(() => {
-          const input = this.$refs[refName]?.$el.querySelector('input')
+          const input = this.$refs[refName]?.$el.querySelector(
+            'input:not([type=hidden])',
+          )
           const menuId = input?.getAttribute('aria-controls')
           const list = menuId
             ? document.getElementById(menuId)?.querySelector('.v-list')
@@ -684,7 +683,7 @@ export default {
       this.$nextTick(() => {
         const component = this.$refs[refName]
         if (component) {
-          const input = component.$el.querySelector('input')
+          const input = component.$el.querySelector('input:not([type=hidden])')
           if (input) {
             input.select()
           }

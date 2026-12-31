@@ -26,7 +26,9 @@ test.use({ storageState: 'adminStorageState.json' })
 // anywhere else: navigating away aborts the request.
 async function setTimeZone(page: Page, zone: 'local' | 'UTC') {
   await page.goto('/tools/admin/settings')
-  await expect(page.locator('.v-app-bar')).toContainText('Administrator')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Administrator',
+  )
   await page.locator('[data-test=time-zone]').click()
   await page.getByRole('option', { name: zone }).click()
   await page.locator('[data-test="save-time-zone"]').click()
@@ -75,7 +77,9 @@ test.describe('CmdTlmServer', () => {
     await setTimeZone(page, 'UTC')
 
     await page.goto('/tools/cmdtlmserver')
-    await expect(page.locator('.v-app-bar')).toContainText('CmdTlmServer')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'CmdTlmServer',
+    )
     // Allow the table to populate
     await expect(page.locator('[data-test=log-messages]')).toContainText('INFO')
     // First row is the header: Index, Name, Value so grab second (1)
@@ -155,9 +159,12 @@ test.describe('Data Extractor', () => {
     await setTimeZone(page, 'UTC')
 
     await page.goto('/tools/dataextractor')
-    await expect(page.locator('.v-app-bar')).toContainText('Data Extractor', {
-      timeout: 20000,
-    })
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Data Extractor',
+      {
+        timeout: 20000,
+      },
+    )
     await page.locator('[data-test="nav-drawer-toggle"]').click()
     await expect(page.locator('#openc3-nav-drawer')).not.toBeInViewport()
 
@@ -245,9 +252,12 @@ test.describe('Data Viewer', () => {
     await setTimeZone(page, 'UTC')
 
     await page.goto('/tools/dataviewer')
-    await expect(page.locator('.v-app-bar')).toContainText('Data Viewer', {
-      timeout: 20000,
-    })
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Data Viewer',
+      {
+        timeout: 20000,
+      },
+    )
     await page.locator('[data-test="nav-drawer-toggle"]').click()
     await expect(page.locator('#openc3-nav-drawer')).not.toBeInViewport()
 
@@ -342,7 +352,9 @@ test.describe('Packet Viewer', () => {
     await setTimeZone(page, 'UTC')
 
     await page.goto('/tools/packetviewer/INST/HEALTH_STATUS/')
-    await expect(page.locator('.v-app-bar')).toContainText('Packet Viewer')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Packet Viewer',
+    )
     await expect(page.locator('tbody')).toContainText('PACKET_TIMEFORMATTED')
     await expect(page.locator('tbody')).toContainText('RECEIVED_TIMEFORMATTED')
 
@@ -425,7 +437,9 @@ test.describe('Telemetry Grapher', () => {
     await setTimeZone(page, 'UTC')
 
     await page.goto('/tools/tlmgrapher')
-    await expect(page.locator('.v-app-bar')).toContainText('Telemetry Grapher')
+    await expect(page.locator('#openc3-app-toolbar')).toContainText(
+      'Telemetry Grapher',
+    )
     // This is the expansion panel button
     await page.locator('#innerapp button').first().click()
     await utils.sleep(3000) // Wait for graphing to occur
@@ -456,7 +470,7 @@ test.describe('Telemetry Grapher', () => {
 
     // Verify we can stream in data using UTC time
     await page.locator('[data-test=edit-graph-icon]').click()
-    await expect(page.locator('.v-dialog')).toContainText('Edit Graph')
+    await expect(page.locator('[role=dialog]')).toContainText('Edit Graph')
     const start = sub(new Date(), { minutes: 2 })
     await page.getByLabel('Start Date').fill(format(start, 'yyyy-MM-dd'))
     await page.getByLabel('Start Time').fill(format(start, 'HH:mm:ss'))

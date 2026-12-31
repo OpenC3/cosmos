@@ -10,6 +10,7 @@
 
 import { Page } from '@playwright/test'
 import { test, expect } from './fixture'
+import { toggleMenu } from '../utilities'
 
 test.use({
   toolPath: '/tools/bucketexplorer',
@@ -24,7 +25,7 @@ test.use({
 async function openScriptRunnerFileMenu(page: Page) {
   await expect(async () => {
     if (!(await page.locator('text=New File').isVisible())) {
-      await page.locator('[data-test=script-runner-file]').click()
+      await toggleMenu(page.locator('[data-test=script-runner-file]'))
     }
     await expect(page.locator('text=New File')).toBeVisible({ timeout: 2000 })
   }).toPass()
@@ -34,7 +35,9 @@ async function openScriptRunnerFileMenu(page: Page) {
 // and has something in it for the bucket explorer tests below.
 async function runTempScript(page: Page) {
   await page.goto('/tools/scriptrunner')
-  await expect(page.locator('.v-app-bar')).toContainText('Script Runner')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Script Runner',
+  )
   await openScriptRunnerFileMenu(page)
   await page.locator('text=New File').click()
   await expect(page.locator('textarea')).toHaveText('')
@@ -178,7 +181,9 @@ test.describe(() => {
       const size = 2_200_000_000
 
       await page.goto('/tools/scriptrunner')
-      await expect(page.locator('.v-app-bar')).toContainText('Script Runner')
+      await expect(page.locator('#openc3-app-toolbar')).toContainText(
+        'Script Runner',
+      )
       await openScriptRunnerFileMenu(page)
       await page.locator('text=New File').click()
       await expect(page.locator('textarea')).toHaveText('')
@@ -196,7 +201,7 @@ test.describe(() => {
 
       try {
         await page.goto('/tools/bucketexplorer/%2Fplugin_default%2F')
-        await expect(page.locator('.v-app-bar')).toContainText(
+        await expect(page.locator('#openc3-app-toolbar')).toContainText(
           'Bucket Explorer',
         )
         await page.locator('[data-test="search-input"] input').fill(filename)
@@ -239,13 +244,17 @@ test('direct URLs', async ({ page, utils }) => {
   await utils.sleep(500) // Wait for the app to be ready
   // Verify using slashes rather than %2F works
   await page.goto('/tools/bucketexplorer/config%2FDEFAULT%2Ftargets%2F')
-  await expect(page.locator('.v-app-bar')).toContainText('Bucket Explorer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Bucket Explorer',
+  )
   // Can't match exact because Enterprise has the PW_TEST target
   await expect.poll(() => page.locator('tr').count()).toBeGreaterThan(4)
 
   // Basic makes it a bucket
   await page.goto('/tools/bucketexplorer/blah')
-  await expect(page.locator('.v-app-bar')).toContainText('Bucket Explorer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Bucket Explorer',
+  )
   await expect(
     page.getByText('Unknown bucket / volume OPENC3_BLAH_BUCKET', {
       exact: true,
@@ -253,7 +262,9 @@ test('direct URLs', async ({ page, utils }) => {
   ).toBeVisible()
   // Prepending %2F makes it a volume
   await page.goto('/tools/bucketexplorer/%2FBAD')
-  await expect(page.locator('.v-app-bar')).toContainText('Bucket Explorer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Bucket Explorer',
+  )
   await expect(
     page.getByText('Unknown bucket / volume OPENC3_BAD_VOLUME', {
       exact: true,
@@ -346,7 +357,9 @@ test('delete multiple selected files', async ({ page, utils }) => {
   await page.goto(
     '/tools/bucketexplorer/config%2FDEFAULT%2Ftargets_modified%2F__TEMP__%2F',
   )
-  await expect(page.locator('.v-app-bar')).toContainText('Bucket Explorer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Bucket Explorer',
+  )
 
   for (const f of files) {
     await uploadAs(page, f)
@@ -471,10 +484,10 @@ test('auto refreshes to update files', async ({ page, utils, context }) => {
   await pageTwo.getByRole('cell', { name: '__TEMP__' }).click()
 
   // Set the refresh interval on the second tab to be really slow
-  await pageTwo.locator('[data-test=bucket-explorer-file]').click()
+  await toggleMenu(pageTwo.locator('[data-test=bucket-explorer-file]'))
   await pageTwo.locator('[data-test=bucket-explorer-file-options]').click()
   await pageTwo
-    .locator('.v-dialog [data-test=refresh-interval] input')
+    .locator('[role=dialog] [data-test=refresh-interval] input')
     .fill('1000')
   await pageTwo.getByRole('button', { name: 'Save' }).click()
 
@@ -482,7 +495,9 @@ test('auto refreshes to update files', async ({ page, utils, context }) => {
   await page.goto(
     'tools/bucketexplorer/config%2FDEFAULT%2Ftargets_modified%2F__TEMP__%2F',
   )
-  await expect(page.locator('.v-app-bar')).toContainText('Bucket Explorer')
+  await expect(page.locator('#openc3-app-toolbar')).toContainText(
+    'Bucket Explorer',
+  )
   await expect(page.getByLabel('prepended action')).toBeVisible()
   const [fileChooser] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -500,10 +515,10 @@ test('auto refreshes to update files', async ({ page, utils, context }) => {
   })
 
   // Set the refresh interval on the second tab to 1s
-  await pageTwo.locator('[data-test=bucket-explorer-file]').click()
+  await toggleMenu(pageTwo.locator('[data-test=bucket-explorer-file]'))
   await pageTwo.locator('[data-test=bucket-explorer-file-options]').click()
   await pageTwo
-    .locator('.v-dialog [data-test=refresh-interval] input')
+    .locator('[role=dialog] [data-test=refresh-interval] input')
     .fill('1')
   await pageTwo.getByRole('button', { name: 'Save' }).click()
 

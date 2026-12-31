@@ -14,7 +14,7 @@
 <template>
   <v-card :style="computedStyle" min-width="400">
     <v-card-title class="d-flex align-center pa-2">
-      <span class="text-caption text-medium-emphasis font-weight-regular">
+      <span class="text-body-small text-medium-emphasis font-weight-regular">
         {{ files.length === 1 ? 'File Checksum' : 'File Checksum Comparison' }}
       </span>
       <v-spacer />
@@ -29,13 +29,13 @@
     <v-divider />
     <v-card-text class="pa-3">
       <template v-for="(file, index) in files" :key="index">
-        <div class="text-caption text-medium-emphasis mb-2">
+        <div class="text-body-small text-medium-emphasis mb-2">
           {{ files.length === 1 ? 'File:' : `File ${index + 1}:` }}
           <span class="ml-1 text-high-emphasis">{{ file.path }}</span>
         </div>
         <v-sheet
           :class="file.error ? 'text-error' : ''"
-          class="d-flex align-center ga-2 px-2 py-1 mb-3 rounded text-caption"
+          class="d-flex align-center ga-2 px-2 py-1 mb-3 rounded text-body-small"
           style="background-color: rgba(128, 128, 128, 0.2)"
         >
           <span class="flex-grow-1 overflow-wrap-anywhere">

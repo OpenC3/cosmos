@@ -24,7 +24,7 @@
         <!-- Shortcuts -->
         <template v-if="topic === 'shortcuts'">
           <template v-for="group in shortcutGroups" :key="group.title">
-            <div class="text-overline">{{ group.title }}</div>
+            <div class="text-label-medium">{{ group.title }}</div>
             <v-table density="compact" class="mb-4">
               <tbody>
                 <tr v-for="row in group.rows" :key="row.action">
@@ -38,7 +38,7 @@
               </tbody>
             </v-table>
           </template>
-          <p class="text-caption text-medium-emphasis">
+          <p class="text-body-small text-medium-emphasis">
             Page shortcuts are ignored while typing in a field or while a dialog
             is open. None of them send a command: only the Send button does.
           </p>
@@ -46,7 +46,7 @@
 
         <!-- Using Command Sender -->
         <template v-else-if="topic === 'guide'">
-          <div class="text-overline">Sending a command</div>
+          <div class="text-label-medium">Sending a command</div>
           <p class="mb-2">
             Select a target and packet, fill in the parameters and press
             <strong>Send</strong>. Send is the only way to send: loading a
@@ -70,7 +70,7 @@
             </li>
           </ul>
 
-          <div class="text-overline">Hazardous commands</div>
+          <div class="text-label-medium">Hazardous commands</div>
           <p class="mb-2">
             Command Sender checks the command as the parameters change. A
             hazardous command, or a hazardous state outlines the form in yellow
@@ -93,7 +93,7 @@
             </li>
           </ul>
 
-          <div class="text-overline">History</div>
+          <div class="text-label-medium">History</div>
           <ul class="ps-5 mb-4">
             <li class="mb-1">
               Every command sent is listed, newest first, with the time it was
@@ -115,7 +115,7 @@
             </li>
           </ul>
 
-          <div class="text-overline">Script line</div>
+          <div class="text-label-medium">Script line</div>
           <p class="mb-2">
             The <strong>Script</strong> line below the parameters shows the
             command as a script would send it, updated as you change the form,
@@ -238,8 +238,8 @@ const shortcutGroups = [
   font-size: 14px;
   line-height: 1.5;
 }
-.cs-help .text-overline,
-.cs-help .text-caption,
+.cs-help .text-label-medium,
+.cs-help .text-body-small,
 .cs-help :deep(.v-table) {
   font-family: inherit;
 }
