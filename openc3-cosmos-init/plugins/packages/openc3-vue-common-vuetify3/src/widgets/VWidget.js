@@ -1,0 +1,247 @@
+/*
+# Copyright 2022 Ball Aerospace & Technologies Corp.
+# All Rights Reserved.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE.md for more details.
+
+# Modified by OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
+# All Rights Reserved
+#
+# This file may also be used under the terms of a commercial license
+# if purchased from OpenC3, Inc.
+*/
+
+import { TimeFilters } from '@/util'
+import Widget from './Widget'
+import FormatValueBase from './FormatValueBase'
+import { limitsColor, astroStatus } from './LimitsColor'
+
+// A value fades from AGING_START to AGING_MIN by AGING_RATE on every update
+// where it didn't change. The screen uses AGING_UPDATES to know when the fade
+// is done and it can stop pushing unchanged values to the widget.
+export const AGING_START = 80
+export const AGING_MIN = 30
+export const AGING_RATE = 5
+export const AGING_UPDATES = Math.ceil((AGING_START - AGING_MIN) / AGING_RATE)
+
+export default {
+  mixins: [Widget, TimeFilters, FormatValueBase],
+  // ValueWidget can either get it's value and limitsState directly through props
+  // or it will register itself in the store and be updated asynchronously
+  props: {
+    value: {
+      default: null,
+    },
+    limitsState: {
+      type: String,
+      default: null,
+    },
+    counter: {
+      default: null,
+    },
+    formatString: null,
+    timeZone: {
+      type: String,
+      default: 'local',
+    },
+  },
+  emits: ['addItem', 'open'],
+  data() {
+    return {
+      appliedTimeZone: 'local',
+      curValue: null,
+      prevValue: null,
+      grayLevel: AGING_START,
+      grayRate: AGING_RATE,
+      valueId: null,
+      // The item to look up, from parameters[2]. Parsed in created without
+      // writing back to parameters: that array is the caller's, and a widget
+      // created again with it would parse the name a second time.
+      itemName: this.parameters[2],
+      arrayIndex: null,
+      viewDetails: false,
+      contextMenuShown: false,
+      x: 0,
+      y: 0,
+      contextMenuOptions: [
+        {
+          title: 'Details',
+          action: () => {
+            this.contextMenuShown = false
+            this.viewDetails = true
+          },
+        },
+        {
+          title: 'Graph',
+          action: () => {
+            window.open(this.tlmGrapherUrl, '_blank')
+          },
+        },
+      ],
+    }
+  },
+  watch: {
+    _counter: function (newVal, oldVal) {
+      // Refresh the computed value before comparing: this watcher runs before
+      // rendering, and the screen stops updates once the fade is complete.
+      const value = this._value
+      if (value !== this.prevValue) {
+        this.grayLevel = AGING_START
+      } else {
+        this.grayLevel -= this.grayRate
+        if (this.grayLevel < AGING_MIN) {
+          this.grayLevel = AGING_MIN
+        }
+      }
+      this.prevValue = value
+    },
+  },
+  computed: {
+    _value: function () {
+      this.curValue = this.value
+      if (this.curValue === null) {
+        // See store.js for how this is set
+        if (this.screenValues) {
+          if (this.screenValues[this.valueId]) {
+            if (
+              this.arrayIndex !== null &&
+              this.screenValues[this.valueId][0]
+            ) {
+              this.curValue =
+                this.screenValues[this.valueId][0][this.arrayIndex]
+            } else {
+              this.curValue = this.screenValues[this.valueId][0]
+            }
+          }
+        } else {
+          this.curValue = null
+        }
+      }
+      this.curValue = this.formatValue(this.curValue)
+      return this.curValue
+    },
+    _limitsState: function () {
+      let limitsState = this.limitsState
+      if (limitsState === null) {
+        if (this.screenValues) {
+          if (this.screenValues[this.valueId]) {
+            limitsState = this.screenValues[this.valueId][1]
+          }
+        } else {
+          limitsState = null
+        }
+      }
+      return limitsState
+    },
+    _counter: function () {
+      let counter = this.counter
+      if (counter === null) {
+        if (this.screenValues) {
+          if (this.screenValues[this.valueId]) {
+            counter = this.screenValues[this.valueId][2]
+          }
+        } else {
+          counter = null
+        }
+      }
+      return counter
+    },
+    valueClass: function () {
+      return 'value shrink pa-1 ' + 'openc3-' + this.limitsColor
+    },
+    limitsColor() {
+      return limitsColor(this._limitsState)
+    },
+    astroStatus() {
+      return astroStatus(this.limitsColor)
+    },
+    limitsLetter() {
+      let limitsState = this._limitsState
+      if (limitsState != null) {
+        let c = limitsState.charAt(0)
+        if (limitsState.endsWith('_LOW')) {
+          c = c.toLowerCase()
+        }
+        return c
+      }
+      return ''
+    },
+    tlmGrapherUrl() {
+      let url =
+        '/tools/tlmgrapher/' +
+        encodeURIComponent(this.parameters[0]) +
+        '/' +
+        encodeURIComponent(this.parameters[1]) +
+        '/' +
+        encodeURIComponent(this.itemName)
+      if (this.arrayIndex !== null) {
+        // square brackets must be encoded, unencoded they break the keycloak redirect_uri
+        url += encodeURIComponent(`[${this.arrayIndex}]`)
+      }
+      return url + '/'
+    },
+  },
+  created() {
+    // If they're not passing us the value and limitsState we have to register
+    if (this.value === null || this.limitsState === null) {
+      const parsed = this.parseItemName(this.parameters[2])
+      this.itemName = parsed.name
+      this.arrayIndex = parsed.arrayIndex
+      this.valueId = `${this.parameters[0]}__${this.parameters[1]}__${
+        this.itemName
+      }__${this.getType()}`
+
+      this.$emit('addItem', this.valueId)
+      if (this.screenTimeZone) {
+        this.appliedTimeZone = this.screenTimeZone
+      } else {
+        this.appliedTimeZone = this.timeZone
+      }
+    }
+  },
+  methods: {
+    getType() {
+      let type = 'FORMATTED'
+      if (this.parameters[3]) {
+        type = this.parameters[3]
+      }
+      return type
+    },
+    formatValue(value) {
+      try {
+        if (
+          value &&
+          this.valueId &&
+          (this.valueId.toUpperCase().includes('PACKET_TIMEFORMATTED') ||
+            this.valueId.toUpperCase().includes('RECEIVED_TIMEFORMATTED'))
+        ) {
+          // Our dates have / rather than - which results in an invalid date on old browsers
+          // when they call new Date(value)
+          value = this.formatUtcToLocal(
+            new Date(value.replaceAll('/', '-')),
+            this.appliedTimeZone,
+          )
+        }
+        return this.formatValueBase(value, this.formatString)
+      } catch (e) {
+        console.error(
+          `${this.valueId} formatValue on ${value} with ${this.formatString} failed due to ${e}`,
+        )
+        return value
+      }
+    },
+    showContextMenu(e) {
+      e.preventDefault()
+      this.contextMenuShown = false
+      this.x = e.clientX
+      this.y = e.clientY
+      this.$nextTick(() => {
+        this.contextMenuShown = true
+      })
+    },
+  },
+}

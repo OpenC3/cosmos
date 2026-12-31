@@ -2,6 +2,7 @@
 
 - **openc3-tool-base** - Base Vue components for tools
 - **openc3-vue-common** - Shared Vue components
+- **openc3-vue-common-vuetify3** - The Vuetify 3 version of openc3-vue-common, served to plugins built against Vuetify 3. Security and bug fixes only (see its README). When you fix a bug in one, check the other
 - **openc3-js-common** - Shared JavaScript utilities
 - **openc3-cosmos-demo** - Demo plugin with test targets (INST, INST2, EXAMPLE, TEMPLATED)
 

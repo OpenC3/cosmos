@@ -2,7 +2,7 @@
   "name": "openc3",
   "private": true,
   "scripts": {
-    "build:common": "pnpm -F @openc3/*-common build",
+    "build:common": "pnpm -F @openc3/*-common -F @openc3/vue-common-vuetify3 build",
     "lint": "./lint-all.mjs"
   },
   "devDependencies": {

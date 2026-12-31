@@ -33,6 +33,7 @@ COPY ./plugins/packages/openc3-cosmos-tool-tlmgrapher/*.json packages/openc3-cos
 COPY ./plugins/packages/openc3-cosmos-tool-tlmviewer/*.json packages/openc3-cosmos-tool-tlmviewer/
 COPY ./plugins/packages/openc3-js-common/ packages/openc3-js-common/
 COPY ./plugins/packages/openc3-vue-common/ packages/openc3-vue-common/
+COPY ./plugins/packages/openc3-vue-common-vuetify3/ packages/openc3-vue-common-vuetify3/
 COPY ./plugins/packages/openc3-cosmos-demo/*.json packages/openc3-cosmos-demo/
 
 ARG NPM_URL=https://registry.npmjs.org
@@ -47,7 +48,7 @@ RUN pnpm install --frozen-lockfile --ignore-scripts
 ARG COVERAGE_BUILD=0
 ENV COVERAGE_BUILD=${COVERAGE_BUILD}
 
-# Build @openc3/js-common and @openc3/vue-common
+# Build @openc3/js-common and both versions of @openc3/vue-common
 RUN pnpm build:common
 
 # docker-package-build.sh relocks each plugin's uv.lock against PYPI_URL, which
@@ -187,6 +188,7 @@ COPY --from=openc3-tmp4 --chown=${IMAGE_USER}:${IMAGE_GROUP} /openc3/uv_cache_pl
 COPY --from=openc3-tmp5 --chown=${IMAGE_USER}:${IMAGE_GROUP} /openc3/uv_cache_plugins/ /openc3/uv_cache/
 COPY --from=openc3-frontend-tmp --chown=${IMAGE_USER}:${IMAGE_GROUP} /openc3/plugins/packages/openc3-js-common/ /openc3/plugins/packages/openc3-js-common/
 COPY --from=openc3-frontend-tmp --chown=${IMAGE_USER}:${IMAGE_GROUP} /openc3/plugins/packages/openc3-vue-common/ /openc3/plugins/packages/openc3-vue-common/
+COPY --from=openc3-frontend-tmp --chown=${IMAGE_USER}:${IMAGE_GROUP} /openc3/plugins/packages/openc3-vue-common-vuetify3/ /openc3/plugins/packages/openc3-vue-common-vuetify3/
 COPY --from=openc3-tmp1 --chown=${IMAGE_USER}:${IMAGE_GROUP} /openc3/plugins/packages/openc3-tool-base/ /openc3/plugins/packages/openc3-tool-base/
 COPY --from=openc3-frontend-tmp --chown=${IMAGE_USER}:${IMAGE_GROUP} /openc3/plugins/pnpm-lock.yaml /openc3/plugins/pnpm-lock.yaml
 COPY --from=openc3-frontend-tmp --chown=${IMAGE_USER}:${IMAGE_GROUP} /openc3/plugins/pnpm-workspace.yaml /openc3/plugins/pnpm-workspace.yaml
