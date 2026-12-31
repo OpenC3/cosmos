@@ -1,0 +1,226 @@
+/*
+# Copyright 2026 OpenC3, Inc.
+# All Rights Reserved.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+# See LICENSE.md for more details.
+#
+# This file may also be used under the terms of a commercial license
+# if purchased from OpenC3, Inc.
+*/
+
+import type { Browser, Page } from '@playwright/test'
+import { toggleMenu } from '../utilities'
+import { expect, test } from './fixture'
+
+// A plugin built against Vuetify 3 keeps working in COSMOS on Vuetify 4. The
+// gem is built by `./playwright.sh build-plugin` from the stock generators.
+const plugin = 'openc3-cosmos-pw-vuetify3'
+const pluginGem = `${plugin}-1.0.0.gem`
+
+// One install serves every test in the file
+test.describe.configure({ mode: 'serial' })
+
+test.use({
+  toolPath: '/tools/tlmviewer',
+  toolName: 'Telemetry Viewer',
+})
+
+async function withPluginsPage(
+  browser: Browser,
+  baseURL: string | undefined,
+  callback: (page: Page, known: Process[]) => Promise<void>,
+) {
+  const context = await browser.newContext({
+    baseURL,
+    storageState: 'adminStorageState.json',
+  })
+  const page = await context.newPage()
+  const known = processes(page)
+  await page.goto('/tools/admin/plugins', { waitUntil: 'domcontentloaded' })
+  // The demo is always installed, so its row means that the list has loaded
+  await expect(page.locator('[data-test=plugin-list]')).toContainText(
+    'openc3-cosmos-demo',
+  )
+  await callback(page, await known)
+  await context.close()
+}
+
+type Process = { name: string; process_type: string; state: string }
+
+// The next answer to the page's own polling that accept likes
+async function processes(
+  page: Page,
+  accept: (list: Process[]) => boolean = () => true,
+): Promise<Process[]> {
+  const response = await page.waitForResponse(
+    async (r) =>
+      r.url().includes('/process_status/plugin_') &&
+      accept(Object.values(await r.json())),
+    { timeout: 60000 },
+  )
+  return Object.values(await response.json())
+}
+
+// Runs action and waits for the process it starts. The list keeps finished
+// processes for 10 minutes, so an earlier run's would match by its text.
+async function runProcess(
+  page: Page,
+  type: string,
+  known: Process[],
+  action: () => Promise<void>,
+) {
+  const names = known.map(({ name }) => name)
+  const started = (list: Process[]) =>
+    list.find((p) => p.process_type === type && !names.includes(p.name))
+  const finished = processes(page, (list) => {
+    const state = started(list)?.state
+    return state !== undefined && state !== 'Running'
+  })
+  await action()
+  expect(started(await finished)?.state).toBe('Complete')
+}
+
+async function uninstall(page: Page, known: Process[]) {
+  const installed = page
+    .locator('[data-test=plugin-list-item]')
+    .filter({ hasText: plugin })
+  if ((await installed.count()) === 0) return
+  await runProcess(page, 'plugin_uninstall', known, async () => {
+    await installed.locator('[data-test=plugin-actions]').click()
+    await page.locator('[data-test=delete-plugin]').click()
+    await page.locator('[data-test=confirm-dialog-delete]').click()
+  })
+  await expect(installed).toHaveCount(0)
+}
+
+test.beforeAll(async ({ browser, baseURL }) => {
+  test.setTimeout(3 * 60 * 1000)
+  await withPluginsPage(browser, baseURL, async (page, known) => {
+    await uninstall(page, known)
+    await runProcess(page, 'plugin_install', known, async () => {
+      const [fileChooser] = await Promise.all([
+        page.waitForEvent('filechooser'),
+        page.getByRole('button', { name: 'Install From File' }).click(),
+      ])
+      await fileChooser.setFiles(`./${plugin}/${pluginGem}`)
+      await page.locator('data-test=edit-submit').click()
+    })
+  })
+})
+
+test.afterAll(async ({ browser, baseURL }) => {
+  test.setTimeout(2 * 60 * 1000)
+  await withPluginsPage(browser, baseURL, uninstall)
+})
+
+test.beforeEach(({ page }) => {
+  page.on('pageerror', (exception) => {
+    throw exception
+  })
+})
+
+async function newScreen(page: Page, name: string, lines: string[]) {
+  await page.locator('[data-test="new-screen"]').click()
+  await page.locator('[data-test="new-screen-target"]').click()
+  await page.getByRole('option', { name: 'INST', exact: true }).click()
+  await expect(page.getByRole('listbox')).not.toBeVisible()
+  await page.locator('[data-test="new-screen-name"] input').fill(name)
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(
+    page.locator(`[data-test=screen-toolbar]:has-text("INST ${name}")`),
+  ).toBeVisible()
+  await page.locator('[data-test=edit-screen-icon]').click()
+  await page.locator('[role=dialog] textarea').first().fill(lines.join('\n'))
+  await page.locator('[data-test="edit-screen-save"]').click()
+}
+
+async function deleteScreen(page: Page) {
+  await page.locator('[data-test=edit-screen-icon]').click()
+  await page.locator('[data-test=delete-screen-icon]').click()
+  await page.getByRole('button', { name: 'Delete' }).click()
+}
+
+test('a Vuetify 3 tool runs in the Vuetify 4 shell', async ({
+  page,
+  utils,
+}) => {
+  await page.goto('/tools/pwvuetify3')
+  // Vuetify 3's own button spacing: Vuetify 4 has 0.1px
+  const button = page.getByRole('button', { name: 'Send Command' })
+  await expect(button).toHaveCSS('letter-spacing', '1.25px')
+
+  const file = page.getByRole('button', { name: 'File' })
+  const command = page
+    .getByText('Send Command', { exact: true })
+    .filter({ visible: true })
+  await toggleMenu(file)
+  await expect(command).toHaveCount(2)
+  await toggleMenu(file)
+  await expect(command).toHaveCount(1)
+
+  // Going to a stock tool from the menu keeps the Vuetify 3 styles loaded
+  await page.getByRole('link', { name: 'Command Sender' }).click()
+  const send = page.locator('[data-test="select-send"]')
+  await expect(send).toHaveCSS('letter-spacing', '0.114286px')
+})
+
+test('a Vuetify 3 widget draws with its own Vuetify', async ({
+  page,
+  utils,
+}) => {
+  const screen = `RUNTIME${Date.now() % 100000}`
+  await newScreen(page, screen, [
+    'SCREEN AUTO AUTO 1.0',
+    'PWVUETIFY3 INST HEALTH_STATUS TEMP1',
+    'VALUE INST HEALTH_STATUS TEMP1',
+  ])
+  const values = page.locator('[data-test=value]')
+  await expect(values).toHaveCount(2)
+  // Which runtime draws each one, and so whose styles apply to it
+  for (const [index, runtime] of [
+    'vue3-vuetify3-v1',
+    'vue3-vuetify4-v1',
+  ].entries()) {
+    const value = values.nth(index)
+    await expect(value.locator('input')).toHaveValue(/^-?\d+\.\d+/)
+    expect(
+      await value.evaluate((element) => element.closest('.o3rt')?.className),
+    ).toContain(`o3rt-${runtime}`)
+  }
+  await deleteScreen(page)
+})
+
+test('a Vuetify 3 panel shows on a dashboard', async ({ page, utils }) => {
+  await page.goto('/tools/dashboards')
+  const name = `RUNTIME${Date.now() % 100000}`
+  await page.getByRole('button', { name: 'File' }).click()
+  await page.getByText('New Dashboard', { exact: true }).click()
+  await page.locator('[data-test="dashboard-dialog-target"]').click()
+  await page.getByRole('option', { name: 'INST', exact: true }).click()
+  await page.locator('[data-test="dashboard-dialog-name"] input').fill(name)
+  await page.locator('[data-test="dashboard-dialog-submit"]').click()
+  await page.locator('[data-test="dashboard-code-btn"]').click()
+  await page
+    .locator('[data-test="dashboard-code"] textarea')
+    .fill(
+      [
+        'DASHBOARD "Runtimes"',
+        'PANEL PWVUETIFY3 0 0 3 3 "Vuetify 3"',
+        '  ITEM INST HEALTH_STATUS TEMP1',
+        'END',
+      ].join('\n'),
+    )
+  await page.locator('[data-test="code-dialog"]').getByLabel('Close').click()
+  const panel = page
+    .locator('[data-test="dashboard-panel"]')
+    .filter({ hasText: 'Vuetify 3' })
+  await expect(panel).toContainText(/TEMP1\s*-?\d+\.\d+/)
+
+  await page.getByRole('button', { name: 'File' }).click()
+  await page.getByText('Delete Dashboard', { exact: true }).click()
+  await page.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(page.locator('[data-test="dashboard-title"]')).toHaveCount(0)
+})
