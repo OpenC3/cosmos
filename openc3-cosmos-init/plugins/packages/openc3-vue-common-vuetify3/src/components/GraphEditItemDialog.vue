@@ -21,7 +21,6 @@
     v-model="show"
     persistent
     width="400"
-    @keydown.enter="success()"
     @keydown.esc="$emit('cancel')"
   >
     <v-card>

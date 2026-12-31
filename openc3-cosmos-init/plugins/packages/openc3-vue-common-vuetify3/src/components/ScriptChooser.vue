@@ -89,8 +89,10 @@ export default {
           error: error,
         })
       })
+      .finally(() => {
+        this.loading = false
+      })
     this.selected = this.modelValue ? this.modelValue : null
-    this.loading = false
   },
   methods: {
     querySelections: function (v) {

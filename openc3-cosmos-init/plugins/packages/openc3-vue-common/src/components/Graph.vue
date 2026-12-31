@@ -1944,7 +1944,7 @@ export default {
             ctx.fillStyle = 'rgba(255,0,0,0.15)'
             if (u.scales.y.min < limits[0]) {
               let start = redLow < yMax ? yMax : redLow
-              ctx.fillRect(bbox.left, redLow, bbox.width, yMin - start)
+              ctx.fillRect(bbox.left, start, bbox.width, yMin - start)
             }
             if (u.scales.y.max > limits[3]) {
               let end = yMin < redHigh ? yMin : redHigh

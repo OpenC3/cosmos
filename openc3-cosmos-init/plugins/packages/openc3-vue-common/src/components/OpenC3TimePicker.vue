@@ -256,6 +256,7 @@ export default {
     },
     cancel() {
       this.tempTime = this.normalizeTime(this.modelValue) || '00:00:00'
+      this.inputValue = this.formatForDisplay(this.modelValue)
       this.menu = false
     },
     // Normalize time to HH:mm:ss format (strips milliseconds if present)
