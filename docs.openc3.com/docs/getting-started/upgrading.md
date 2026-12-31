@@ -251,11 +251,28 @@ COSMOS 8 also serves the plugin API of `@openc3/js-common` and `@openc3/vue-comm
 - **Tools:** change `format: 'systemjs'` to `format: 'es'` in `build.rolldownOptions.output`, and add `entryCssPlugin()` to `plugins` (`import { entryCssPlugin } from '@openc3/js-common/viteEntryCssPlugin'`). Without it, CSS imported by your tool's entry is not loaded, and lazy-loaded chunks are requested from the site root and fail with 404 errors. If your config sets `base`, it must be your tool's folder (`/tools/<tool>/`) or `'./'`. See [Custom Tools](../guides/custom-tools.md#step-6-configure-your-build-output).
 - **Widgets:** change `formats: ['umd']` to `formats: ['es']`, remove `name`, set `fileName: () => 'YourcustomWidget.js'`, and add `output: { codeSplitting: false }` to `build.rolldownOptions` so the widget builds to that one file. COSMOS now loads `tools/widgets/YourcustomWidget/YourcustomWidget.js` instead of `YourcustomWidget.umd.min.js`. See [Custom Widgets](../guides/custom-widgets.md#step-6-configure-your-build-output).
 - **Panels:** change `formats: ['system']` to `formats: ['es']` and add `output: { codeSplitting: false }` to `build.rolldownOptions`.
-- **All plugins:** add `/^@openc3\/(js-common\/(services|utils)|vue-common\/(components|composables|icons|plugins|util|widgets))$/` to `build.rolldownOptions.external`. Imports of anything else from these packages (such as `@openc3/vue-common/styles`) are still bundled. Also add `runtimeManifestPlugin()` to `plugins` (`import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'`), which records the runtime the plugin is built against.
+- **All plugins:** add `/^@openc3\/(js-common\/(services|utils)|vue-common\/(components|composables|icons|plugins|util|widgets))$/` to `build.rolldownOptions.external`. Imports of anything else from these packages are still bundled, except `@openc3/vue-common/styles`, which COSMOS provides. Also add `runtimeManifestPlugin({ runtime: 'vue3-vuetify3-v1' })` to `plugins` (`import { runtimeManifestPlugin } from '@openc3/js-common/viteRuntimePlugin'`), which records the runtime the plugin is built against. **COSMOS 8 doesn't install a tool, widget or panel that has no runtime.**
+
+#### Vuetify 3 and Vuetify 4
+
+The COSMOS 8 UI uses Vuetify 4. Your plugins can stay on Vuetify 3, because COSMOS 8 serves both versions and keeps their styles apart:
+
+- **To stay on Vuetify 3:** set `"@openc3/vue-common": "npm:@openc3/vue-common-vuetify3@^8.0.0"` in `package.json`, name the `vue3-vuetify3-v1` runtime as above, and rebuild. Your components don't need to change for Vuetify.
+- **To move to Vuetify 4:** name the `vue3-vuetify4-v1` runtime, set `vuetify` to `^4.4.2`, and follow [Vuetify's upgrade guide](https://vuetifyjs.com/en/getting-started/upgrade-guide/).
+
+COSMOS supports both for all of COSMOS 8. COSMOS 9 will probably drop Vuetify 3. See [Choose a runtime](../guides/frontend-architecture.md#3-choose-a-runtime).
+
+A plugin's own CSS applies to the whole page. Global rules for Vuetify's classes (such as `.v-btn`) that a COSMOS 7 plugin added can now also change the Vuetify 4 UI, so scope them to your plugin.
+
+#### Other changes
 
 Code that called `System.import()` should call `importShim()` instead, so the shared packages resolve through the import map. Import map overrides (`localStorage.setItem('devtools', true)`) work as before.
 
 COSMOS no longer processes the JavaScript (`.js`) files of tools and widgets with [ERB](../configuration/format.md#erb) when a plugin is installed, because bundled libraries can contain text that looks like ERB tags. If your tool or widget used ERB in a `.js` file (for example `<%= tool_name %>`), move that value into a non-JavaScript file, such as `index.html` or a JSON file the tool loads. Other tool files are still processed with ERB unless you use [DISABLE_ERB](../configuration/plugins.md#disable_erb-2).
+
+### Supported Browsers
+
+COSMOS 8 needs Chrome or Edge 120, Firefox 121, or Safari 17.2, or later (all from December 2023). COSMOS shows a warning in older versions.
 
 ## Migrating From COSMOS 6 to COSMOS 7
 
