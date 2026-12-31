@@ -94,7 +94,7 @@ module OpenC3
       filename = File.join(gem_path, 'tools', 'panels', @name, @filename)
       # Bundled JavaScript isn't run through ERB; it can legitimately contain '<%'
       data = File.read(filename, mode: "rb")
-      @runtime = FrontendRuntime.read_supported(File.dirname(filename), "Panel #{@name}", ToolModel.all)
+      @runtime = FrontendRuntime.read_supported(File.dirname(filename), "Panel #{@name}", FrontendRuntime.installed_tools(validate_only: validate_only))
       return if validate_only
 
       update

@@ -102,6 +102,11 @@ module OpenC3
         expect { PanelModel.new(name: 'MAP', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true) }.to raise_error(/Panel MAP was built against vue3-vuetify4-v1/)
       end
 
+      it "validates without a running COSMOS" do
+        allow(ToolModel).to receive(:all).and_raise(Redis::CannotConnectError)
+        expect { PanelModel.new(name: 'MAP', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true) }.not_to raise_error
+      end
+
       it "refuses a build that doesn't name its frontend runtime" do
         File.delete(File.join(@gem_path, 'tools', 'panels', 'MAP', 'openc3-runtime.json'))
         expect { PanelModel.new(name: 'MAP', scope: 'DEFAULT').deploy(@gem_path, {}, validate_only: true) }.to raise_error(/Panel MAP doesn't name a frontend runtime/)

@@ -246,7 +246,7 @@ module OpenC3
       elsif @window == 'INLINE' && File.exist?(File.join(tool_path, @inline_url || 'main.js'))
         # Only a tool that COSMOS loads as a module shares its libraries. One
         # with its own page, or a link, needs no runtime.
-        @runtime = FrontendRuntime.read_supported(tool_path, "Tool #{@name}", self.class.all)
+        @runtime = FrontendRuntime.read_supported(tool_path, "Tool #{@name}", FrontendRuntime.installed_tools(validate_only: validate_only))
       end
       update if !validate_only and (@runtime or @runtimes)
     end

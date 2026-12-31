@@ -402,6 +402,12 @@ module OpenC3
           expect { deploy('Demo', 'demo', validate_only: true) }.to raise_error(/Tool Demo was built against vue3-vuetify4-v1/)
         end
 
+        it "validates a tool without a running COSMOS" do
+          allow(ToolModel).to receive(:all).and_raise(Redis::CannotConnectError)
+          write_tool('demo', { 'main.js' => 'export {}', 'openc3-runtime.json' => '{ "runtime": "vue3-vuetify3-v1" }' })
+          expect { deploy('Demo', 'demo', validate_only: true) }.not_to raise_error
+        end
+
         it "refuses an inline tool that doesn't name its runtime" do
           write_tool('demo', { 'main.js' => 'export {}' })
           expect { deploy('Demo', 'demo', validate_only: true) }.to raise_error(/Tool Demo doesn't name a frontend runtime/)

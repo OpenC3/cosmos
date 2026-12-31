@@ -14,6 +14,7 @@
 require 'spec_helper'
 require 'tmpdir'
 require 'openc3/utilities/frontend_runtime'
+require 'openc3/models/tool_model'
 
 module OpenC3
   describe FrontendRuntime do
@@ -100,6 +101,23 @@ module OpenC3
 
       it "refuses an unsupported runtime and lists the supported ones" do
         expect { read({ 'Base' => base }, manifest: 'vue3-vuetify2-v1') }.to raise_error(/Widget BIG was built against vue3-vuetify2-v1.*supports vue3-vuetify3-v1, vue3-vuetify3-v2/m)
+      end
+    end
+
+    describe "installed_tools" do
+      it "returns the installed tools" do
+        allow(ToolModel).to receive(:all).and_return({ 'Base' => base })
+        expect(FrontendRuntime.installed_tools(validate_only: false)).to eql({ 'Base' => base })
+      end
+
+      it "returns none when validating without a running COSMOS" do
+        allow(ToolModel).to receive(:all).and_raise(Redis::CannotConnectError)
+        expect(FrontendRuntime.installed_tools(validate_only: true)).to eql({})
+      end
+
+      it "raises when installing and COSMOS can't be reached" do
+        allow(ToolModel).to receive(:all).and_raise(Redis::CannotConnectError)
+        expect { FrontendRuntime.installed_tools(validate_only: false) }.to raise_error(Redis::CannotConnectError)
       end
     end
 

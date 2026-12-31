@@ -133,7 +133,7 @@ module OpenC3
 
     def deploy(gem_path, variables, validate_only: false)
       filename = gem_path + "/tools/widgets/" + @full_name + '/' + @filename
-      @runtime = FrontendRuntime.read_supported(File.dirname(filename), "Widget #{@name}", ToolModel.all)
+      @runtime = FrontendRuntime.read_supported(File.dirname(filename), "Widget #{@name}", FrontendRuntime.installed_tools(validate_only: validate_only))
       update unless validate_only
 
       # Load widget file

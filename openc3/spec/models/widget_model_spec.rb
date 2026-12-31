@@ -186,6 +186,18 @@ module OpenC3
         expect(WidgetModel.get(name: 'BIG', scope: 'DEFAULT')['runtime']).to eql 'vue3-vuetify3-v1'
       end
 
+      it "validates without a running COSMOS" do
+        allow(ToolModel).to receive(:all).and_raise(Redis::CannotConnectError)
+        Dir.mktmpdir do |dir|
+          widget_dir = File.join(dir, 'tools', 'widgets', 'BigWidget')
+          FileUtils.mkdir_p(widget_dir)
+          File.write(File.join(widget_dir, 'BigWidget.js'), 'export default {}')
+          File.write(File.join(widget_dir, 'openc3-runtime.json'), '{ "runtime": "vue3-vuetify3-v1" }')
+          model = WidgetModel.new(name: "BIG", scope: 'DEFAULT')
+          expect { model.deploy(dir, {}, validate_only: true) }.not_to raise_error
+        end
+      end
+
       it "refuses a build that doesn't name its frontend runtime" do
         Dir.mktmpdir do |dir|
           widget_dir = File.join(dir, 'tools', 'widgets', 'BigWidget')

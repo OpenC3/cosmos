@@ -64,9 +64,19 @@ module OpenC3
     end
 
     # The tool (tool-base) that recorded the runtimes COSMOS serves, from
-    # ToolModel.all, or nil
+    # installed_tools, or nil
     def self.served(tools)
       tools.each_value.find { |tool| tool['runtimes'] }
+    end
+
+    # ToolModel.all. Validating a plugin has to work without a running COSMOS,
+    # so then this is empty and any runtime is accepted. An install raises.
+    def self.installed_tools(validate_only:)
+      ToolModel.all
+    rescue Redis::BaseConnectionError
+      raise unless validate_only
+
+      {}
     end
 
     # The runtime a tool, widget or panel was built against. Raises if its
