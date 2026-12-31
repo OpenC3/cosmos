@@ -49,9 +49,11 @@ lock-ruby:
     set -euo pipefail
     gem list -i bundler -v {{ bundler_version }} >/dev/null || gem install bundler -v {{ bundler_version }} --no-document
     # openc3 first: the API locks pick up its gemspec as a path gem
+    # --update with --bundler unlocks only Bundler, not the gems. Without both,
+    # Bundler leaves an old BUNDLED WITH version in place.
     for lock in openc3/Gemfile.lock $(git ls-files '*Gemfile.lock' | grep -v '^openc3/Gemfile.lock$'); do
       echo "--- ${lock}"
-      (cd "$(dirname "${lock}")" && bundle _{{ bundler_version }}_ lock --add-platform x86_64-linux aarch64-linux)
+      (cd "$(dirname "${lock}")" && bundle _{{ bundler_version }}_ lock --update --bundler={{ bundler_version }} --add-platform x86_64-linux aarch64-linux)
     done
 
 # Regenerate the committed uv.lock files and uv script locks
