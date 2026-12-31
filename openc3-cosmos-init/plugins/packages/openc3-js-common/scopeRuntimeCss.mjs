@@ -111,8 +111,9 @@ function layerOrder(root) {
 // and size from the card it's on, which these would replace with the page's.
 const PAGE_ONLY = /^(overflow|background|color$|font-size|height|min-height)/i
 
-// Not part of any runtime: the import-map-overrides panel on the page itself
-const UNSCOPED = /^\.imo-/
+// Not part of any runtime: the import-map-overrides panel and the code editor's
+// autocomplete popup, which are added to the page itself
+const UNSCOPED = /^\.(imo-|ace_autocomplete)/
 
 const isPage = (text) =>
   UNSCOPED.test(text) ||

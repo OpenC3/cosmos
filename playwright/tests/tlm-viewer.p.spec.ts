@@ -395,6 +395,11 @@ test('autocompletes screen keywords and their parameters', async ({
       await expect(autocomplete).toBeVisible({ timeout: 1000 })
     }).toPass({ timeout: 20000 })
     await expect(autocomplete).toContainText('LABELVALUE')
+    // 60% of the window, or long commands are cut off
+    await expect(autocomplete).toHaveCSS(
+      'width',
+      `${page.viewportSize()!.width * 0.6}px`,
+    )
 
     // Two tokens: the first parameter is the target name
     await editor.pressSequentially('LUE INS')

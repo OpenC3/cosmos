@@ -77,6 +77,13 @@ test('rules for the import map panel are for the page', () => {
   assert.equal(scope('.imo-a b{top:0}'), `${near}{}.imo-a b{top:0}`)
 })
 
+test("rules for the code editor's popup are for the page", () => {
+  assert.equal(
+    scope('.ace_autocomplete{width:60vw}', { page: true }),
+    `${near}{}.ace_autocomplete{width:60vw}`,
+  )
+})
+
 test('page state rules keep applying to the page', () => {
   const css = 'html.v-overlay-scroll-blocked{position:fixed}'
   assert.equal(scope(css), `${near}{}${css}`)
