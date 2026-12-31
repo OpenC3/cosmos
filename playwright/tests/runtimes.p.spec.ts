@@ -15,6 +15,7 @@ import type { Browser, Page } from '@playwright/test'
 import * as fs from 'node:fs'
 import * as http from 'node:http'
 import type { AddressInfo } from 'node:net'
+import * as path from 'node:path'
 import { toggleMenu } from '../utilities'
 import { expect, test } from './fixture'
 
@@ -329,9 +330,10 @@ test('a local build of a Vuetify 3 tool and widget gets Vuetify 3', async ({
   const requests: string[] = []
   const serve: http.RequestListener = (request, response) => {
     requests.push(request.url!)
-    const file = `./${plugin}${request.url}`
+    const root = path.resolve(plugin)
+    const file = path.resolve(root, `.${request.url}`)
     response.setHeader('Access-Control-Allow-Origin', '*')
-    if (!fs.existsSync(file)) {
+    if (!file.startsWith(root + path.sep) || !fs.existsSync(file)) {
       response.writeHead(404).end()
       return
     }
@@ -406,5 +408,7 @@ test('Safari 17.1 is told to update', async ({ browser }) => {
   await expect
     .poll(() => messages)
     .toEqual([expect.stringContaining('version 17.2 or later')])
+  // Closing the message doesn't bring up another
+  expect(messages).toHaveLength(1)
   await context.close()
 })
