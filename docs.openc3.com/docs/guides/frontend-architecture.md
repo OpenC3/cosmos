@@ -376,7 +376,26 @@ COSMOS 7 plugins are written for Vuetify 3. You can keep them there or move them
 
 Your imports of `@openc3/vue-common/...` stay as they are. COSMOS supports this runtime for all of COSMOS 8 (see [How long a runtime is supported](#how-long-a-runtime-is-supported)).
 
-**To move to Vuetify 4**, use `@openc3/vue-common` and `"vuetify": "^4.4.2"`, set the runtime to `vue3-vuetify4-v1`, and follow [Vuetify's upgrade guide](https://vuetifyjs.com/en/getting-started/upgrade-guide/). Do this by the time you support COSMOS 9.
+**To move to Vuetify 4**, use `@openc3/vue-common` and `"vuetify": "^4.4.2"`, set the runtime to `vue3-vuetify4-v1`, and follow [Vuetify's upgrade guide](https://vuetifyjs.com/en/getting-started/upgrade-guide/). Do this by the time you support COSMOS 9. These are the changes that affected COSMOS's own tools the most:
+
+- **Text classes are renamed.** An old class has no effect, and nothing reports it:
+
+  | Vuetify 3                        | Vuetify 4             |
+  | -------------------------------- | --------------------- |
+  | `text-h3`                        | `text-display-medium` |
+  | `text-h4`                        | `text-headline-large` |
+  | `text-h5`                        | `text-headline-small` |
+  | `text-h6`                        | `text-title-large`    |
+  | `text-subtitle-1`, `text-body-1` | `text-body-large`     |
+  | `text-subtitle-2`                | `text-title-small`    |
+  | `text-body-2`                    | `text-body-medium`    |
+  | `text-caption`                   | `text-body-small`     |
+  | `text-overline`                  | `text-label-medium`   |
+
+- **Rows and columns:** `v-row` spaces its columns with CSS `gap` instead of padding, so CSS that relied on a column's padding or a row's negative margins needs a change. The `align`, `justify` and `dense` props are deprecated: use classes such as `align-center` and `justify-end`, and `density="compact"`. In CSS selectors, `.v-col-6` is now `.v-col--cols-6`.
+- **Item slots get your own item.** In the slots of `v-select`, `v-autocomplete` and `v-combobox`, replace `item.raw.name` with `item.name`. Vuetify's wrapper is now `internalItem`.
+- **Vuetify's CSS is in cascade layers.** CSS outside a layer always wins over it, whatever the selectors. Rules of yours that used to lose to Vuetify now apply, so look for old overrides you can remove.
+- **`v-select` has an extra hidden `<input>`** for its value. Tests and CSS that look for `input` in a dropdown find two.
 
 ### 4. Update your code
 

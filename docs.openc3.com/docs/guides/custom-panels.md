@@ -158,11 +158,15 @@ The generated `src/BatteryPanel.vue` shows one value with its limits status:
   >
     <div class="d-flex align-center ga-2">
       <StatusSymbol :level="first.level" :size="16" />
-      <span class="text-medium-emphasis text-caption">{{ first.label }}</span>
+      <span class="text-medium-emphasis text-body-small"
+        >{{ first.label }}</span
+      >
     </div>
     <div :class="['value', { 'text-disabled': first.stale }]">
       {{ text }}
-      <span class="text-body-2 text-medium-emphasis">{{ first.units }}</span>
+      <span class="text-body-medium text-medium-emphasis"
+        >{{ first.units }}</span
+      >
     </div>
   </div>
 </template>
