@@ -308,9 +308,7 @@ async function withServer(
   const server = http.createServer(handler)
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   try {
-    await callback(
-      `http://localhost:${(server.address() as AddressInfo).port}`,
-    )
+    await callback(`http://localhost:${(server.address() as AddressInfo).port}`)
   } finally {
     server.closeAllConnections()
     server.close()
@@ -347,12 +345,14 @@ test('a local build of a Vuetify 3 tool and widget gets Vuetify 3', async ({
     const tool = '/tools/pwvuetify3/main.js'
     const widget = '/tools/widgets/Pwvuetify3Widget/Pwvuetify3Widget.js'
     await override(page, '@openc3/tool-pwvuetify3', url + tool)
-    await override(page, widget, url + widget)
+    // A widget's key can be a path or, as TlmViewer loads it, a full URL
+    await override(page, new URL(widget, page.url()).href, url + widget)
 
     await page.goto('/tools/pwvuetify3')
-    await expect(
-      page.getByRole('button', { name: 'Send Command' }),
-    ).toHaveCSS('letter-spacing', '1.25px')
+    await expect(page.getByRole('button', { name: 'Send Command' })).toHaveCSS(
+      'letter-spacing',
+      '1.25px',
+    )
     expect(requests).toContain(tool)
 
     await page.goto('/tools/tlmviewer')
@@ -389,4 +389,22 @@ test("COSMOS loads when an override's server doesn't answer", async ({
   expect(
     warnings.filter((text) => text.includes('@openc3/tool-pwvuetify3')),
   ).toHaveLength(1)
+})
+
+test('Safari 17.1 is told to update', async ({ browser }) => {
+  const context = await browser.newContext({
+    userAgent:
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15',
+  })
+  const page = await context.newPage()
+  const messages: string[] = []
+  page.on('dialog', async (dialog) => {
+    messages.push(dialog.message())
+    await dialog.accept()
+  })
+  await page.goto('/')
+  await expect
+    .poll(() => messages)
+    .toEqual([expect.stringContaining('version 17.2 or later')])
+  await context.close()
 })

@@ -36,11 +36,14 @@
 
   async function addOverrideScopes() {
     const { imports } = window.importMapOverrides.getOverrideMap()
-    const overrides = Object.entries(imports).filter(
-      ([name]) =>
-        /^(@openc3\/tool-|\/tools\/)/.test(name) &&
-        name !== '@openc3/tool-base',
-    )
+    // Tools go by name, and widgets and panels by path or full URL
+    const isPlugin = (name) =>
+      name.startsWith('@openc3/tool-')
+        ? name !== '@openc3/tool-base'
+        : new URL(name, location.origin).href.startsWith(
+            `${location.origin}/tools/`,
+          )
+    const overrides = Object.entries(imports).filter(([name]) => isPlugin(name))
     if (overrides.length === 0) return
     const { scopes } = await fetchJson('/js/importmap.json')
     await Promise.all(
