@@ -93,7 +93,7 @@ export default class MnemonicChecker {
           return result
         }
 
-        const parenOrSpaceMatch = matchStr.match(/[\(\s)]/)
+        const parenOrSpaceMatch = matchStr.match(/[(\s)]/)
         if (!parenOrSpaceMatch) {
           return result
         }
@@ -173,8 +173,8 @@ export default class MnemonicChecker {
 
     const problems = await this._checkLines(linesToCheck)
     return {
-      skipped: linesToSkip.sort(),
-      problems: problems.sort((a, b) => a.lineNumber - b.lineNumber),
+      skipped: linesToSkip,
+      problems: problems.toSorted((a, b) => a.lineNumber - b.lineNumber),
     }
   }
 
