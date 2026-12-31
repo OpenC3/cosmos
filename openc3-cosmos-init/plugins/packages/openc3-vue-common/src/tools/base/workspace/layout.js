@@ -73,11 +73,9 @@ export function insertPane(layout, id, side, targetId = null) {
   if (!layout) return { id }
   const { dir, before } = SIDES[side]
   const beside = (node, share) => {
-    const entries = [
-      { node, size: 1 - share },
-      { node: { id }, size: share },
-    ]
-    return split(dir, before ? entries.reverse() : entries)
+    const existing = { node, size: 1 - share }
+    const added = { node: { id }, size: share }
+    return split(dir, before ? [added, existing] : [existing, added])
   }
   if (targetId === null) {
     const count = layout.dir === dir ? layout.children.length : 1

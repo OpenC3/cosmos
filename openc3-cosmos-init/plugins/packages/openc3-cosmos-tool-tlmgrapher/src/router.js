@@ -33,4 +33,6 @@ const routes = [
 ]
 routes.forEach((route) => prependBasePath(route, __BASE_URL__))
 
-export default (history) => createRouter({ history, routes })
+export default function createToolRouter(history) {
+  return createRouter({ history, routes })
+}

@@ -178,7 +178,9 @@ const routes = [
   // Your tool's routes
 ];
 
-export default (history) => createRouter({ history, routes });
+export default function createToolRouter(history) {
+  return createRouter({ history, routes });
+}
 ```
 
 A tool that doesn't do this still works, but COSMOS loads it in a frame when it's opened next to another tool.

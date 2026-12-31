@@ -33,7 +33,7 @@ export function createPaneHistory({ getUrl, push, replace }) {
     destroy: () => listeners.clear(),
     // The URL changed from outside the tool, e.g. the browser's Back button
     notify(to, from) {
-      for (const callback of [...listeners]) {
+      for (const callback of listeners) {
         callback(to, from, { type: 'pop', direction: '', delta: 0 })
       }
     },
