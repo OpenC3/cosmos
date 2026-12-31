@@ -96,6 +96,7 @@
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
+import { navigateToUrl } from 'single-spa'
 import { Api } from '@openc3/js-common/services'
 import {
   SCREEN_HEIGHT,
@@ -169,7 +170,7 @@ async function convert() {
         text: convertToDashboard(props.definitions, name.value),
       },
     })
-    window.location.assign(
+    navigateToUrl(
       `/tools/dashboards/${encodeURIComponent(target.value)}/${encodeURIComponent(dashboard)}`,
     )
   } catch (e) {

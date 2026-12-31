@@ -151,9 +151,13 @@
 
       <v-expand-transition @after-enter="resize">
         <div v-show="expand" id="chart" ref="chart" class="pa-1">
-          <div :id="`chart${id}`"></div>
+          <div :id="`chart${id}`" ref="chartPlot"></div>
           <div id="betweenCharts"></div>
-          <div v-show="showOverview" :id="`overview${id}`"></div>
+          <div
+            v-show="showOverview"
+            :id="`overview${id}`"
+            ref="overviewPlot"
+          ></div>
         </div>
       </v-expand-transition>
     </v-card>
@@ -333,10 +337,12 @@ import {
 } from '@openc3/js-common/services'
 import { useStore } from '@/plugins/store'
 import { TimeFilters } from '@/util'
+import { toolRoot, toolScroller } from '@/util/toolArea'
 import { FrameBudgetQueue } from '@/util/frameBudgetQueue'
 import 'uplot/dist/uPlot.min.css'
 
 const DEFAULT_X_AXIS_ITEM = '__time'
+const MIN_PANE_CHART_HEIGHT = 100 // px
 // Max milliseconds to spend processing buffered data per animation frame
 // before yielding back to the browser for rendering
 // We're calling requestAnimationFrame which is typically 60Hz or every 16.667ms
@@ -953,11 +959,7 @@ export default {
           },
         ],
       }
-      this.graph = new uPlot(
-        this.chartOpts,
-        this.data,
-        document.getElementById(`chart${this.id}`),
-      )
+      this.graph = new uPlot(this.chartOpts, this.data, this.$refs.chartPlot)
     } else {
       // Uplot wants the real timezone name ('local' doesn't work)
       let timeZoneName = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -1071,11 +1073,7 @@ export default {
           ],
         },
       }
-      this.graph = new uPlot(
-        this.chartOpts,
-        this.data,
-        document.getElementById(`chart${this.id}`),
-      )
+      this.graph = new uPlot(this.chartOpts, this.data, this.$refs.chartPlot)
 
       this.overviewOpts = {
         ...this.getSize('overview'),
@@ -1120,7 +1118,7 @@ export default {
         this.overview = new uPlot(
           this.overviewOpts,
           this.data,
-          document.getElementById(`overview${this.id}`),
+          this.$refs.overviewPlot,
         )
       }
       this.moveLegend(this.legendPosition)
@@ -1188,18 +1186,14 @@ export default {
       this.graph.destroy()
       this.chartOpts.series[0].label = this.xAxisLabel
       this.chartOpts.scales.x.time = this.xAxisIsTime
-      this.graph = new uPlot(
-        this.chartOpts,
-        this.data,
-        document.getElementById(`chart${this.id}`),
-      )
+      this.graph = new uPlot(this.chartOpts, this.data, this.$refs.chartPlot)
       if (!this.hideOverview) {
         this.overview.destroy()
         this.overviewOpts.scales.x.time = this.xAxisIsTime
         this.overview = new uPlot(
           this.overviewOpts,
           this.data,
-          document.getElementById(`overview${this.id}`),
+          this.$refs.overviewPlot,
         )
       }
       this.addItems(clonedItems)
@@ -1714,6 +1708,9 @@ export default {
     //   }
     // },
     getSize: function (type) {
+      const root = toolRoot(this.$el)
+      // Set when the tool is in a pane instead of having the whole window
+      const scroller = toolScroller(this.$el)
       let navDrawerWidth = 0
       const navDrawer = document.getElementById('openc3-nav-drawer')
       if (navDrawer) {
@@ -1725,19 +1722,20 @@ export default {
       }
       let legendWidth = 0
       if (this.legendPosition === 'right' || this.legendPosition === 'left') {
-        const legend = document.getElementsByClassName('u-legend')[0]
+        const legend = root.getElementsByClassName('u-legend')[0]
         legendWidth = legend.clientWidth
       }
       const viewWidth =
-        Math.max(document.documentElement.clientWidth, window.innerWidth || 0) -
-        navDrawerWidth -
-        legendWidth
-      const viewHeight = Math.max(
-        document.documentElement.clientHeight,
-        window.innerHeight || 0,
-      )
+        (scroller?.clientWidth ??
+          Math.max(
+            document.documentElement.clientWidth,
+            window.innerWidth || 0,
+          ) - navDrawerWidth) - legendWidth
+      const viewHeight =
+        scroller?.clientHeight ??
+        Math.max(document.documentElement.clientHeight, window.innerHeight || 0)
 
-      const panel = document.getElementsByClassName('v-expansion-panel')[0]
+      const panel = root.getElementsByClassName('v-expansion-panel')[0]
       let height = 100
       if (type === 'overview') {
         // Show overview if we're full height and we're not explicitly hiding it
@@ -1747,8 +1745,11 @@ export default {
           this.showOverview = false
         }
       } else {
-        // Height of chart is viewportSize - expansion-panel - overview - fudge factor (primarily padding)
-        height = viewHeight - panel.clientHeight - height - 250
+        // Height of chart is viewportSize - expansion-panel - overview - fudge factor (primarily padding).
+        // The window also has the app bar and footer.
+        const fudge = scroller ? 105 : 250
+        height = viewHeight - (panel?.clientHeight ?? 0) - height - fudge
+        if (scroller) height = Math.max(height, MIN_PANE_CHART_HEIGHT)
         if (!this.fullHeight) {
           height = height / 2.0 + 10 // 5px padding top and bottom
         }

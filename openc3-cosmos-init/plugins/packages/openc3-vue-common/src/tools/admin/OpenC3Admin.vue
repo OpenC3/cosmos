@@ -17,7 +17,6 @@
 
 <template>
   <div>
-    <top-bar :title="title" />
     <v-card>
       <v-tabs v-model="curTab" fixed-tabs>
         <v-tab v-for="(tab, index) in tabs" :key="index" :to="tab.path">
@@ -30,13 +29,10 @@
 </template>
 
 <script>
-import { TopBar } from '@/components'
+import { useToolHeader } from '@/composables'
 import { TabsList } from './tabs'
 
 export default {
-  components: {
-    TopBar,
-  },
   data() {
     return {
       title: 'Administrator Console',
@@ -52,6 +48,9 @@ export default {
         }
       })
     },
+  },
+  created() {
+    useToolHeader({ title: () => this.title })
   },
 }
 </script>

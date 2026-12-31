@@ -16,7 +16,6 @@
 -->
 
 <template>
-  <top-bar :menus="menus" :title="title" />
   <!-- .v-table--fixed-header>.v-table__wrapper>table>thead has z-index: 2
        which makes the LogMessages table header go above the raw dialogs
        so we must increase the z-index of the card above 2 -->
@@ -100,12 +99,12 @@
 
 <script>
 import { OpenC3Api } from '@openc3/js-common/services'
-import { LogMessages, TopBar } from '@openc3/vue-common/components'
+import { LogMessages } from '@openc3/vue-common/components'
+import { useToolHeader } from '@openc3/vue-common/composables'
 
 export default {
   components: {
     LogMessages,
-    TopBar,
   },
   data() {
     return {
@@ -178,6 +177,7 @@ export default {
     }
   },
   created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     this.api = new OpenC3Api()
     this.api
       .get_setting('time_zone')

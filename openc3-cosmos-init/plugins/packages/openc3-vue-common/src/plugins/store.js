@@ -53,68 +53,74 @@ export const useStore = defineStore('app', {
   },
 })
 
-const store = createPinia()
+// Each tool on the page needs its own. With one store, two Telemetry Viewers
+// would replace each other's named widgets and playback time.
+export function createStore() {
+  const store = createPinia()
 
-// Add a global $store property like Vuex
-store.use(({ store }) => {
-  // Mimic Vuex's commit/dispatch on each store
-  store.commit = (mutation, payload) => {
-    if (typeof store[mutation] === 'function') {
-      store[mutation](payload)
+  // Add a global $store property like Vuex
+  store.use(({ store }) => {
+    // Mimic Vuex's commit/dispatch on each store
+    store.commit = (mutation, payload) => {
+      if (typeof store[mutation] === 'function') {
+        store[mutation](payload)
+      }
+    }
+    store.dispatch = (action, payload) => {
+      if (typeof store[action] === 'function') {
+        return store[action](payload)
+      }
+    }
+  })
+
+  // Wrap the original install to also set up $store global property
+  const originalInstall = store.install.bind(store)
+  store.install = (app) => {
+    // Call Pinia's original install
+    originalInstall(app)
+    // Create the store instance and make it available as $store
+    const piniaStore = useStore(store)
+    app.config.globalProperties.$store = {
+      state: new Proxy(
+        {},
+        {
+          get(_, module) {
+            return piniaStore.$state
+          },
+        },
+      ),
+      getters: new Proxy(
+        {},
+        {
+          get(_, key) {
+            if (key.includes('/')) {
+              const [, getter] = key.split('/')
+              return piniaStore[getter]
+            }
+            return piniaStore[key]
+          },
+        },
+      ),
+      commit(type, payload) {
+        if (type.includes('/')) {
+          const [, mutation] = type.split('/')
+          piniaStore[mutation]?.(payload)
+        } else {
+          piniaStore[type]?.(payload)
+        }
+      },
+      dispatch(type, payload) {
+        if (type.includes('/')) {
+          const [, action] = type.split('/')
+          return piniaStore[action]?.(payload)
+        } else {
+          return piniaStore[type]?.(payload)
+        }
+      },
     }
   }
-  store.dispatch = (action, payload) => {
-    if (typeof store[action] === 'function') {
-      return store[action](payload)
-    }
-  }
-})
 
-// Wrap the original install to also set up $store global property
-const originalInstall = store.install.bind(store)
-store.install = (app) => {
-  // Call Pinia's original install
-  originalInstall(app)
-  // Create the store instance and make it available as $store
-  const piniaStore = useStore(store)
-  app.config.globalProperties.$store = {
-    state: new Proxy(
-      {},
-      {
-        get(_, module) {
-          return piniaStore.$state
-        },
-      },
-    ),
-    getters: new Proxy(
-      {},
-      {
-        get(_, key) {
-          if (key.includes('/')) {
-            const [, getter] = key.split('/')
-            return piniaStore[getter]
-          }
-          return piniaStore[key]
-        },
-      },
-    ),
-    commit(type, payload) {
-      if (type.includes('/')) {
-        const [, mutation] = type.split('/')
-        piniaStore[mutation]?.(payload)
-      } else {
-        piniaStore[type]?.(payload)
-      }
-    },
-    dispatch(type, payload) {
-      if (type.includes('/')) {
-        const [, action] = type.split('/')
-        return piniaStore[action]?.(payload)
-      } else {
-        return piniaStore[type]?.(payload)
-      }
-    },
-  }
+  return store
 }
 
-export default store
+export default createStore()

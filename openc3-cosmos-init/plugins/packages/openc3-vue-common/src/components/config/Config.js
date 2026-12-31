@@ -15,10 +15,12 @@ import { OpenC3Api } from '@openc3/js-common/services'
 
 export const CONFIG_POSTFIX = '__default'
 export default {
-  data: {
-    // Applications can set to avoid persisting default config
-    // Useful when loading and setting existing config
-    dontSaveDefaultConfig: false,
+  data() {
+    return {
+      // Applications can set to avoid persisting default config
+      // Useful when loading and setting existing config
+      dontSaveDefaultConfig: false,
+    }
   },
   created: function () {
     if (!this.configKey) {

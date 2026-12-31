@@ -50,6 +50,7 @@
 import { Api, logUnlessAuthRequired } from '@openc3/js-common/services'
 import { UpgradeToEnterpriseDialog } from '@/components'
 import { getCachedSetting } from '@/util'
+import { isChromeless, isToolFrame } from './shellMode'
 import ClockFooter from './ClockFooter.vue'
 
 export default {
@@ -83,8 +84,7 @@ export default {
     },
   },
   created: function () {
-    const urlParams = new URLSearchParams(window.location.search)
-    this.chromeless = urlParams.get('chromeless')
+    this.chromeless = isChromeless() || isToolFrame()
 
     this.getSourceUrl()
     Api.get('/openc3-api/info')

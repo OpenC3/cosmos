@@ -16,7 +16,7 @@
 -->
 
 <template>
-  <v-app id="app" :style="classificationStyles">
+  <v-app id="app" :style="toolFrame ? undefined : classificationStyles">
     <app-nav class="d-print-none" />
 
     <!-- Sizes your content based upon application components -->
@@ -24,11 +24,11 @@
     <v-main :style="mainStyle" min-height="100vh">
       <v-container fluid height="100%">
         <div><router-view /></div>
-        <div id="openc3-tool" style="overflow: auto"></div>
+        <tool-workspace />
       </v-container>
     </v-main>
     <app-footer app class="d-print-none" />
-    <time-check />
+    <time-check v-if="!toolFrame" />
   </v-app>
 </template>
 
@@ -39,6 +39,9 @@ import {
   ClassificationBanners,
   ThemeSwitcher,
   TimeCheck,
+  ToolWorkspace,
+  isChromeless,
+  isToolFrame,
 } from '@openc3/vue-common/tools/base'
 
 export default {
@@ -46,17 +49,20 @@ export default {
     AppFooter,
     AppNav,
     TimeCheck,
+    ToolWorkspace,
   },
   mixins: [ClassificationBanners, ThemeSwitcher],
   data() {
     return {
       mainStyle: {},
+      toolFrame: isToolFrame(),
     }
   },
   created() {
-    const urlParams = new URLSearchParams(window.location.search)
-    const chromeless = urlParams.get('chromeless')
-    if (chromeless) {
+    if (this.toolFrame) {
+      // The height of AppNav's tool-frame-bar
+      this.mainStyle = { 'padding-top': '44px !important' }
+    } else if (isChromeless()) {
       this.mainStyle = { 'padding-top': '0px !important' }
     }
   },
@@ -90,8 +96,4 @@ export default {
   height: var(--classification-height-bottom);
 }
 /* END classification banners */
-
-#openc3-tool {
-  height: 100%;
-}
 </style>

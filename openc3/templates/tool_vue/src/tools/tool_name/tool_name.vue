@@ -8,7 +8,6 @@
 
 <template>
   <div>
-    <top-bar :menus="menus" :title="title" />
     <v-card>
       <v-card-title> Example Card </v-card-title>
       <v-card-text>
@@ -20,12 +19,9 @@
 
 <script>
 import { OpenC3Api } from '@openc3/js-common/services'
-import { TopBar } from '@openc3/vue-common/components'
+import { useToolHeader } from '@openc3/vue-common/composables'
 
 export default {
-  components: {
-    TopBar,
-  },
   data() {
     return {
       title: '<%= tool_name_display %>',
@@ -50,6 +46,7 @@ export default {
     }
   },
   created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     this.api = new OpenC3Api()
   },
   methods: {

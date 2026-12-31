@@ -17,7 +17,6 @@
 
 <template>
   <div class="cmd-sender d-flex flex-column ga-3">
-    <top-bar :menus="menus" :title="title" />
     <!-- Hazardous commands ring the panel, as Dashboards marks a panel
          that needs attention, so nothing above the table moves -->
     <section
@@ -262,13 +261,13 @@ import {
   CommandEditor,
   AceEditorUtils,
   Openc3Screen,
-  TopBar,
 } from '@openc3/vue-common/components'
 import {
   CmdUtilities,
   getCachedSetting,
   parseCmdLine,
 } from '@openc3/vue-common/util'
+import { useToolHeader, useToolPane } from '@openc3/vue-common/composables'
 import CommandHistory from './CommandHistory.vue'
 import CommandLine from './CommandLine.vue'
 import HelpDialog from './HelpDialog.vue'
@@ -283,7 +282,6 @@ export default {
     CommandEditor,
     Openc3Screen,
     HelpDialog,
-    TopBar,
   },
   mixins: [CmdUtilities],
   setup() {
@@ -292,6 +290,7 @@ export default {
       historyEntries: history.entries,
       addHistory: history.add,
       clearHistoryEntries: history.clear,
+      toolPane: useToolPane(),
     }
   },
   data() {
@@ -557,6 +556,7 @@ export default {
     },
   },
   created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     this.api = new OpenC3Api()
     // If we're passed in the route then manually call commandChanged to update
     if (this.$route.params.target && this.$route.params.packet) {
@@ -597,6 +597,7 @@ export default {
     // (where Mod+V pastes and Alt+arrows move the cursor) or in a dialog
     pageHasFocus(event) {
       return (
+        this.toolPane.isActive() &&
         !this.overlayOpen &&
         !event.target?.closest?.(
           'input, textarea, select, [contenteditable], .v-overlay__content',

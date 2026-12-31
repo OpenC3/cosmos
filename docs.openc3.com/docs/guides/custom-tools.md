@@ -121,6 +121,76 @@ If it doesn't exist already, create a Vue component file in the `src` directory,
 
 This is where you'll design the actual layout and functionality of your tool. Follow [Vue.js documentation](https://vuejs.org/guide/introduction) for best practices on Front-End development for Vue.js development.
 
+### Set the Title and Menus
+
+Call `useToolHeader` in `setup()` or `created()` with your tool's title and menus. COSMOS draws them for you, either at the top of the window or above your tool when there's more than one on the page. Each option can be a value, a ref, or a function that returns the current value.
+
+```javascript
+import { useToolHeader } from "@openc3/vue-common/composables";
+
+export default {
+  data() {
+    return {
+      title: "My Tool",
+      menus: [
+        {
+          label: "File",
+          items: [
+            {
+              label: "Reset",
+              icon: "mdi-refresh",
+              command: () => this.reset(),
+            },
+          ],
+        },
+      ],
+    };
+  },
+  created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus });
+  },
+};
+```
+
+The `<top-bar>` component from `@openc3/vue-common/components` still works and does the same thing.
+
+### Sharing the Page With Other Tools
+
+Users can show [several tools side by side](../tools/multiple-tools.md). To let yours share the page, create its lifecycles with `createToolLifecycles` and export a function from `router.js` that creates the router:
+
+```javascript
+// src/main.js
+import App from "./App.vue";
+import createRouter from "./router";
+import { createToolLifecycles } from "@openc3/vue-common/plugins";
+
+export const { bootstrap, mount, unmount } = createToolLifecycles({
+  component: App,
+  createRouter,
+});
+```
+
+```javascript
+// src/router.js
+import { createRouter } from "vue-router";
+
+const routes = [
+  // Your tool's routes
+];
+
+export default function createToolRouter(history) {
+  return createRouter({ history, routes });
+}
+```
+
+A tool that doesn't do this still works, but COSMOS loads it in a frame when it's opened next to another tool.
+
+Your tool can be on the page twice, and other tools can be next to it, so:
+
+- Find elements with template refs instead of `document.getElementById` or `document.querySelector`.
+- Size your tool with `var(--openc3-tool-height, calc(100vh - 150px))` instead of `100vh` alone. COSMOS sets `--openc3-tool-height` when your tool is in a pane. It also sends the window a `resize` event when the pane changes size.
+- In keyboard handlers on `window` or `document`, return early unless `useToolPane().isActive()` is true. `useToolPane` is in `@openc3/vue-common/composables`, and is also called in `setup()` or `created()`.
+
 ## Step 6: Configure Your Build Output
 
 Ensure your `vite.config.js` file is configured to properly build your tool. COSMOS loads tools as ES modules, so the output `format` must be `'es'`. The packages COSMOS shares between tools are `external` and resolve through the COSMOS import map, so your tool uses the copy COSMOS loads instead of bundling its own: `single-spa`, and the COSMOS runtime your tool is built against (see [Runtimes](#runtimes)): `vue`, `vuetify`, `vue-router`, `pinia`, and the plugin API of `@openc3/js-common` (`services`, `utils`) and `@openc3/vue-common` (`components`, `composables`, `icons`, `plugins`, `util`, `widgets`). Anything else you import from them, such as `@openc3/vue-common/styles`, is bundled into your tool. `entryCssPlugin` loads the CSS your tool imports, since a tool has no `index.html` of its own. It also sets Vite's `base` to `'./'` (unless you set one), so the chunks and CSS your tool loads on demand are fetched from your tool's folder rather than the site root. `runtimeManifestPlugin` records the runtime your tool is built against, so COSMOS keeps serving it that runtime ([Which runtime a plugin uses](frontend-architecture.md#which-runtime-a-plugin-uses)):

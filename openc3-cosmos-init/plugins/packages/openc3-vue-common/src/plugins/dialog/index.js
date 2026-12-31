@@ -33,7 +33,9 @@ class Dialog {
     app.use(vuetify)
 
     const el = document.createElement('div')
-    document.querySelector('#openc3-app-toolbar > div').appendChild(el)
+    const parent =
+      document.querySelector('#openc3-app-toolbar > div') ?? document.body
+    parent.appendChild(el)
     this.$root = app.mount(el)
 
     this.mounted = true

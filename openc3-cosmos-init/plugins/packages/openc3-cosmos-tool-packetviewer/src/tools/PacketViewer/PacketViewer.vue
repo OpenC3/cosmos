@@ -20,7 +20,6 @@
     :style="{ height: containerHeight }"
     class="d-flex flex-column overflow-hidden"
   >
-    <top-bar :menus="menus" :title="title" />
     <v-expansion-panels v-model="panel" class="mb-1">
       <v-expansion-panel>
         <v-expansion-panel-title class="pulse-i"></v-expansion-panel-title>
@@ -239,10 +238,12 @@ import {
   OpenConfigDialog,
   SaveConfigDialog,
   TargetPacketItemChooser,
-  TopBar,
 } from '@openc3/vue-common/components'
 import { ValueWidget } from '@openc3/vue-common/widgets'
-import { useContainerHeight } from '@openc3/vue-common/composables'
+import {
+  useContainerHeight,
+  useToolHeader,
+} from '@openc3/vue-common/composables'
 import { SerialUpdater } from '@openc3/vue-common/util'
 import { tokenizedSearch } from '@openc3/js-common/utils'
 import {
@@ -264,7 +265,6 @@ export default {
   components: {
     TargetPacketItemChooser,
     ValueWidget,
-    TopBar,
     OpenConfigDialog,
     SaveConfigDialog,
   },
@@ -611,6 +611,7 @@ export default {
     },
   },
   async created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     this.api = new OpenC3Api()
     // Not reactive on purpose: LATEST on a large target lists hundreds of
     // thousands of names and Vue would wrap every one

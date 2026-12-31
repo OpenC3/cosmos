@@ -12,7 +12,7 @@
 -->
 
 <template>
-  <div :id="`chart${id}`" class="pa-1"></div>
+  <div :id="`chart${id}`" ref="chart" class="pa-1"></div>
 </template>
 
 <script>
@@ -150,11 +150,7 @@ export default {
         ...chartSeries,
       ],
     }
-    this.graph = new uPlot(
-      chartOpts,
-      this.data,
-      document.getElementById(`chart${this.id}`),
-    )
+    this.graph = new uPlot(chartOpts, this.data, this.$refs.chart)
     this.subscribe()
   },
   beforeUnmount: function () {

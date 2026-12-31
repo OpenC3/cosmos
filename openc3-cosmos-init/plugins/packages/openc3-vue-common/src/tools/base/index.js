@@ -11,28 +11,21 @@
 # if purchased from OpenC3, Inc.
 */
 
-import AppFooter from './AppFooter.vue'
-import AppNav from './AppNav.vue'
-import ClassificationBanners from './ClassificationBanners.vue'
-import ClockFooter from './ClockFooter.vue'
-import Login from './Login.vue'
-import Notifications from './Notifications.vue'
-import ScopeSelector from './ScopeSelector.vue'
-import ThemeSwitcher from './ThemeSwitcher.vue'
-import TimeCheck from './TimeCheck.vue'
-import UserMenu from './UserMenu.vue'
-import ContextTag from './ContextTag.vue'
-
+export { default as AppFooter } from './AppFooter.vue'
+export { default as AppNav } from './AppNav.vue'
+export { default as ClassificationBanners } from './ClassificationBanners.vue'
+export { default as ClockFooter } from './ClockFooter.vue'
+export { default as ContextTag } from './ContextTag.vue'
+export { default as Login } from './Login.vue'
+export { default as Notifications } from './Notifications.vue'
+export { default as ScopeSelector } from './ScopeSelector.vue'
+export { isChromeless, isToolFrame } from './shellMode'
+export { default as ThemeSwitcher } from './ThemeSwitcher.vue'
+export { default as TimeCheck } from './TimeCheck.vue'
+export { default as UserMenu } from './UserMenu.vue'
 export {
-  AppFooter,
-  AppNav,
-  ClassificationBanners,
-  ClockFooter,
-  Login,
-  Notifications,
-  ScopeSelector,
-  ThemeSwitcher,
-  TimeCheck,
-  UserMenu,
-  ContextTag,
-}
+  AppBarToolHeader,
+  startWorkspace,
+  ToolWorkspace,
+  workspace,
+} from './workspace'

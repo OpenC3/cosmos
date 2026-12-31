@@ -120,6 +120,8 @@ import {
   useTemplateRef,
   watch,
 } from 'vue'
+import { useToolPane } from '@openc3/vue-common/composables'
+import { toolScroller } from '@openc3/vue-common/util'
 import PanelFrame from './components/PanelFrame.vue'
 import { PANEL_TYPES as types, panelTitle } from './panels/registry'
 import { LEVEL_LABELS, stateToLevel, worstLevel } from './status'
@@ -154,6 +156,7 @@ const props = defineProps({
 const emit = defineEmits(['configure', 'duplicate', 'delete', 'layout'])
 
 const poller = inject('poller', null)
+const toolPane = useToolPane()
 const wrapEl = useTemplateRef('wrap')
 const gridRef = useTemplateRef('grid')
 
@@ -304,6 +307,20 @@ onMounted(() => {
     width.value = entry.contentRect.width
   })
   resizeObserver.observe(wrapEl.value)
+  observeCells()
+  window.addEventListener('keydown', panelKey)
+})
+// The scrolling element changes when another tool joins or leaves the page
+watch(
+  () => toolPane.isTiled(),
+  // Dashboards.vue measures after nextTick, and this reads what it sets
+  () => setTimeout(observeCells),
+)
+function observeCells() {
+  nearby?.disconnect()
+  visibility?.disconnect()
+  if (!wrapEl.value) return
+  const root = toolScroller(wrapEl.value)
   // Near means within 1.5 screens: those panels render, the rest wait
   nearby = new IntersectionObserver(
     (entries) => {
@@ -311,12 +328,12 @@ onMounted(() => {
         near[Number(entry.target.dataset.uid)] = entry.isIntersecting
       }
     },
-    { rootMargin: '150% 0px' },
+    { root, rootMargin: '150% 0px' },
   )
   for (const el of cells.values()) nearby.observe(el)
-  // Visible means inside the window minus the app bar, the pinned health
-  // banner and the footer (measured by Dashboards.vue), else Vuetify's
-  // layout variables
+  // Visible means inside the window (or the tool's pane) minus the app bar,
+  // the pinned health banner and the footer (measured by Dashboards.vue),
+  // else Vuetify's layout variables
   const style = getComputedStyle(wrapEl.value)
   const px = (...names) => {
     for (const name of names) {
@@ -326,7 +343,7 @@ onMounted(() => {
     return 0
   }
   const top = px('--sticky-top', '--v-layout-top')
-  const bottom = px('--chrome-bottom', '--v-layout-bottom')
+  const bottom = px('--sticky-bottom', '--v-layout-bottom')
   visibility = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
@@ -340,11 +357,10 @@ onMounted(() => {
         }
       }
     },
-    { rootMargin: `-${top}px 0px -${bottom}px 0px` },
+    { root, rootMargin: `-${top}px 0px -${bottom}px 0px` },
   )
   for (const el of cells.values()) visibility.observe(el)
-  window.addEventListener('keydown', panelKey)
-})
+}
 // Before the panels unmount and release their keys, so they don't send
 // removes to a subscription that's closing
 onBeforeUnmount(() => seriesStore?.dispose())
@@ -361,6 +377,7 @@ onUnmounted(() => {
 // the mouse: V shows it full screen (V or Esc goes back) and, while
 // editing, E configures it. Not while typing or with a dialog open.
 function panelKey(event) {
+  if (!toolPane.isActive()) return
   if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return
   const key = event.key.toLowerCase()
   if (!['v', 'e', 'escape'].includes(key)) return
@@ -638,13 +655,15 @@ defineExpose({ health, scrollToPanel })
   position: relative;
 }
 /* Over the whole dashboard, inside the app bar and footer (measured,
-   --chrome-top / --chrome-bottom from Dashboards.vue) and the nav drawer
-   (Vuetify's layout variables). Its place in the grid stays empty. */
+   --chrome-* from Dashboards.vue) and the nav drawer (Vuetify's layout
+   variables). Its place in the grid stays empty. */
 .grid-cell.panel-fullscreen {
   position: fixed;
   z-index: 5;
-  inset: var(--chrome-top, var(--v-layout-top, 0px)) var(--v-layout-right, 0px)
-    var(--chrome-bottom, var(--v-layout-bottom, 0px)) var(--v-layout-left, 0px);
+  inset: var(--chrome-top, var(--v-layout-top, 0px))
+    var(--chrome-right, var(--v-layout-right, 0px))
+    var(--chrome-bottom, var(--v-layout-bottom, 0px))
+    var(--chrome-left, var(--v-layout-left, 0px));
   padding: 16px;
   background: rgb(var(--v-theme-background));
 }
@@ -680,7 +699,7 @@ defineExpose({ health, scrollToPanel })
   top: var(--sticky-top, var(--v-layout-top, 0px));
 }
 .attention-anchor.bottom {
-  bottom: var(--chrome-bottom, var(--v-layout-bottom, 0px));
+  bottom: var(--sticky-bottom, var(--v-layout-bottom, 0px));
 }
 /* A 12px hit area with a 4px glowing bar on the outer edge */
 /* Its color is --status, from st-critical / st-caution (dashboards.scss) */

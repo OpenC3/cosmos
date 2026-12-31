@@ -16,7 +16,6 @@
 -->
 
 <template>
-  <top-bar :menus="menus" :title="title" />
   <v-expansion-panels v-model="panel" class="expansion">
     <v-expansion-panel>
       <v-expansion-panel-title class="pulse-i"></v-expansion-panel-title>
@@ -103,7 +102,7 @@
     prepend-icon="mdi-plus"
     @click="addGraph"
   />
-  <div class="grid">
+  <div ref="gridEl" class="grid">
     <div
       v-for="graph in graphs"
       v-show="timeZone"
@@ -172,8 +171,8 @@ import {
   OpenConfigDialog,
   SaveConfigDialog,
   TargetPacketItemChooser,
-  TopBar,
 } from '@openc3/vue-common/components'
+import { useToolHeader } from '@openc3/vue-common/composables'
 import SettingsDialog from './SettingsDialog'
 
 const MUURI_REFRESH_TIME = 250
@@ -184,7 +183,6 @@ export default {
     SaveConfigDialog,
     SettingsDialog,
     TargetPacketItemChooser,
-    TopBar,
   },
   mixins: [Config],
   data() {
@@ -373,6 +371,7 @@ export default {
     },
   },
   created() {
+    useToolHeader({ title: () => this.title, menus: () => this.menus })
     this.api = new OpenC3Api()
     this.api
       .get_setting('time_zone')
@@ -404,7 +403,7 @@ export default {
       this.saveDefaultConfig(this.currentConfig)
     },
     setup: function () {
-      this.grid = new Muuri('.grid', {
+      this.grid = new Muuri(this.$refs.gridEl, {
         dragEnabled: true,
         layoutOnResize: true,
         // Only allow drags starting from the v-toolbar title
@@ -564,7 +563,7 @@ export default {
       this.saveDefaultConfig(this.currentConfig)
     },
     closeGraph: function (id) {
-      let items = this.grid.getItems([document.getElementById(`gridItem${id}`)])
+      let items = this.grid.getItems(this.$refs[`gridItem${id}`])
       this.grid.remove(items)
       this.graphs.splice(this.graphs.indexOf(id), 1)
       // Clear out the startTimes if we close all the graphs ... we're starting over
@@ -600,7 +599,7 @@ export default {
     },
     resize: function () {
       // Calculate the largest height of the legend elements and apply it to all
-      const elements = document.querySelectorAll('.u-legend')
+      const elements = this.$refs.gridEl.querySelectorAll('.u-legend')
       let maxHeight = 0
       elements.forEach((element) => {
         element.style.height = ''

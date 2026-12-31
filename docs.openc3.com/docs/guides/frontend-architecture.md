@@ -26,7 +26,7 @@ All of them are written in [Vue 3](https://vuejs.org/) with [Vuetify 3](https://
 
 Three pieces of technology tie this together:
 
-- **[single-spa](https://single-spa.js.org/)** runs the shell. Each tool is a single-spa application that the shell mounts when the URL matches `/tools/<tool>` and unmounts when you leave.
+- **[single-spa](https://single-spa.js.org/)** starts and stops the tools. The shell reads which tools to show from the URL and mounts each one as a single-spa parcel, so [several tools can share the page](../tools/multiple-tools.md).
 - **Import maps** tell the browser where a bare import such as `import { ref } from 'vue'` comes from. COSMOS serves the shared libraries through an import map, so every tool, widget and panel uses the same copy of Vue, Vuetify and the COSMOS libraries instead of bundling its own.
 - **[es-module-shims](https://github.com/guybedford/es-module-shims)** loads the modules and applies the import maps. It lets COSMOS keep its import maps in separate files (so the Content Security Policy doesn't have to allow inline scripts) and lets developers override entries while developing.
 
@@ -59,7 +59,15 @@ When you open COSMOS, the browser loads the shell's `index.html`. In order, it:
 4. Loads `import-map-overrides` (see [Developing against a running COSMOS](#developing-against-a-running-cosmos)) and es-module-shims.
 5. Imports `@openc3/tool-base`, the shell's own module.
 
-The shell asks the API which tools are installed and registers each one with single-spa as `@openc3/tool-<tool>`, active on `/tools/<tool>`. When you navigate to a tool, single-spa calls `importShim('@openc3/tool-<tool>')`. The import map turns that name into the tool's `main.js`, and the module's `bootstrap`, `mount` and `unmount` exports take it from there. A tool mounts into the `#openc3-tool` element, so it appears inside the shell's navigation and app bar.
+The shell asks the API which tools are installed. When you navigate to `/tools/<tool>`, it calls `importShim('@openc3/tool-<tool>')`. The import map turns that name into the tool's `main.js`, and single-spa calls the module's `bootstrap`, `mount` and `unmount` exports from there. The tool mounts into a pane inside the shell's navigation and app bar, and gives the shell its title and menus to draw (see [Set the Title and Menus](custom-tools.md#set-the-title-and-menus)).
+
+With more than one tool on the page, one tool has the URL's path and the rest are in its query, along with the layout:
+
+```
+/tools/cmdsender/INST/COLLECT?panes=r(1:50,2:50)&pane2=/tools/packetviewer/INST/ADCS
+```
+
+Each tool's router only sees its own part of the URL. The shell passes it a [vue-router](https://router.vuejs.org/) history for that part, which is why a tool's `router.js` exports a function that takes one. A tool that isn't created with `createToolLifecycles` uses the browser's URL and the `#openc3-tool` element directly, so the shell can only mount it in the page when it's alone. Next to other tools, the shell loads it in an iframe.
 
 Widgets and panels aren't single-spa applications. They're components loaded by the tool that uses them:
 
@@ -199,7 +207,7 @@ A plugin built against the default runtime needs no scope, and neither does a pl
 Code in `@openc3/js-common` and `@openc3/vue-common` is built once and shared by every tool, widget and panel, so it can't depend on the tool that loads it:
 
 - **No build-time values from the tool.** A tool's Vite `define` (such as `__BASE_URL__`) only applies to the tool's own code. Functions that need a value like this take it as an argument. For example, `prependBasePath(route, __BASE_URL__)` receives the base path from the tool.
-- **Shared state is shared.** Module-level state in a runtime library, such as a Pinia store, is the same object for every tool on the page. Treat it as page-wide.
+- **Shared state is shared.** Module-level state in a runtime library is the same object for every tool on the page, including two copies of the same tool. Treat it as page-wide. State that belongs to one tool goes in a component, or in the Pinia store that `createToolLifecycles` creates for each tool.
 
 ## Developing against a running COSMOS
 
@@ -324,6 +332,7 @@ export default defineConfig({
 - **`System.import()`:** replace it with `importShim()`, so the module's imports resolve through the import map.
 - **`prependBasePath`:** pass your tool's base path as the second argument: `routes.forEach((route) => prependBasePath(route, __BASE_URL__))`.
 - **`window.Vue` and other globals:** COSMOS 7 put some libraries on `window` when SystemJS loaded them. Import them instead, e.g. `import { createApp } from 'vue'`.
+- **Sharing the page (optional):** use `createToolLifecycles` in `main.js` and export a function from `router.js`, so COSMOS can show your tool next to others without an iframe. See [Sharing the Page With Other Tools](custom-tools.md#sharing-the-page-with-other-tools).
 - **Internal imports:** if you import `@openc3/vue-common/tools/...`, it's now bundled into your plugin and can change between COSMOS releases. Prefer the plugin API where it has what you need.
 
 ### 4. Rebuild, reinstall and test

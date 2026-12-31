@@ -11,10 +11,9 @@
 # if purchased from OpenC3, Inc.
 */
 
-import cosmosThemeDark from './cosmosThemeDark'
-import Dialog from './dialog'
-import Notify from './notify'
-import store, { useStore } from './store'
-import vuetify from './vuetify'
-
-export { cosmosThemeDark, Dialog, Notify, store, useStore, vuetify }
+export { default as cosmosThemeDark } from './cosmosThemeDark'
+export { default as Dialog } from './dialog'
+export { default as Notify } from './notify'
+export { default as store, useStore } from './store'
+export { createToolLifecycles } from './toolLifecycles'
+export { default as vuetify } from './vuetify'

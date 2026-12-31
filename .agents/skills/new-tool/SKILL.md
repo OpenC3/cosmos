@@ -107,10 +107,9 @@ allowBuilds:
 Then run `pnpm install` again; it should finish without errors.
 
 Unlike a widget, a tool must be installed before the override works. The
-navigation drawer (`AppNav.vue` in openc3-vue-common) only calls single-spa's
-`registerApplication` for tools that the `/openc3-api/tools` list returns, so
-an uninstalled tool has no route and no `@openc3/tool-<toolname>` import-map
-entry to override. Build and load the gem (COSMOS must be running):
+base tool (`startWorkspace`, called by `AppNav.vue` in openc3-vue-common) only
+opens tools that the `/openc3-api/tools` list returns, so an uninstalled tool
+has no route and no `@openc3/tool-<toolname>` import-map entry to override. Build and load the gem (COSMOS must be running):
 
 ```bash
 rake build VERSION=1.0.0

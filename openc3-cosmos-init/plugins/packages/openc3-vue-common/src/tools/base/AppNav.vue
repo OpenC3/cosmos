@@ -42,7 +42,7 @@
           :href="tool.url"
           class="fixcenter"
           color="primary"
-          @click.prevent="() => navigateToUrl(tool.url)"
+          @click.prevent="() => openTool(tool.url)"
         >
           Admin Console
         </v-btn>
@@ -62,7 +62,7 @@
             <a
               v-if="item.window === 'INLINE'"
               :href="item.url"
-              @click.prevent="() => navigateToUrl(item.url)"
+              @click.prevent="() => openTool(item.url)"
             >
               <v-icon class="mr-2"> {{ item.icon }} </v-icon>
             </a>
@@ -85,20 +85,9 @@
           <template v-else>
             <!-- Tool Link -->
             <a
-              v-if="item.window === 'INLINE'"
-              :href="item.url"
-              @click.prevent="() => navigateToUrl(item.url)"
-            >
-              {{ item.name }}
-            </a>
-            <a
-              v-else-if="item.window === 'IFRAME'"
-              :href="
-                '/tools/iframe?title=' +
-                encodeURIComponent(item.name) +
-                '&url=' +
-                item.url
-              "
+              v-if="item.window === 'INLINE' || item.window === 'IFRAME'"
+              :href="inlineUrl(item)"
+              @click.prevent="() => openTool(inlineUrl(item))"
             >
               {{ item.name }}
             </a>
@@ -112,19 +101,36 @@
           </template>
         </template>
 
-        <!-- New Tab Link -->
         <template #append="{ item }">
-          <a v-if="item.icon" :href="newTabUrl(item)" target="_blank">
-            <v-icon>mdi-open-in-new</v-icon>
-          </a>
+          <div class="d-flex align-center">
+            <button
+              v-if="canOpenBeside(item)"
+              type="button"
+              class="open-beside mr-1"
+              aria-label="Side by side"
+              :title="`Open ${item.name} beside the current tool`"
+              :data-test="`open-beside-${item.name.replaceAll(' ', '-').toLowerCase()}`"
+              @click.stop="workspace.openBeside(inlineUrl(item))"
+            >
+              <v-icon>mdi-view-split-vertical</v-icon>
+            </button>
+            <!-- New Tab Link -->
+            <a v-if="item.icon" :href="newTabUrl(item)" target="_blank">
+              <v-icon>mdi-open-in-new</v-icon>
+            </a>
+          </div>
         </template>
       </v-treeview>
     </v-navigation-drawer>
+    <!-- In a tool pane of another COSMOS page, just the tool's menus -->
+    <v-app-bar v-if="toolFrame" id="openc3-app-toolbar" class="tool-frame-bar">
+      <span id="openc3-menu" />
+    </v-app-bar>
     <!-- Mobile devices get their own simpler bar. Chosen once at load:
-         tools teleport their title and menus into #openc3-menu, which
-         swapping bars on a resize would remove -->
+         tools built before tool panes teleport their title and menus into
+         #openc3-menu, which swapping bars on a resize would remove -->
     <mobile-app-bar
-      v-if="!chromeless && isMobile"
+      v-else-if="!chromeless && isMobile"
       @toggle-drawer="drawer = !drawer"
     />
     <v-app-bar v-else-if="!chromeless" id="openc3-app-toolbar">
@@ -138,7 +144,7 @@
               data-test="nav-drawer-toggle"
               @click="drawer = !drawer"
             ></rux-icon>
-            <span id="openc3-menu" />
+            <span id="openc3-menu"><app-bar-tool-header /></span>
           </v-row>
         </v-col>
         <v-col style="margin: auto">
@@ -205,7 +211,7 @@
 </template>
 
 <script>
-import { navigateToUrl, registerApplication, start } from 'single-spa'
+import { navigateToUrl } from 'single-spa'
 import {
   Api,
   OpenC3Api,
@@ -214,11 +220,13 @@ import {
 } from '@openc3/js-common/services'
 import { UpgradeToEnterpriseDialog } from '@/components'
 import { getCachedSetting } from '@/util'
+import { isChromeless, isToolFrame } from './shellMode'
 import Notifications from './Notifications.vue'
 import ScopeSelector from './ScopeSelector.vue'
 import UserMenu from './UserMenu.vue'
 import ContextTag from './ContextTag.vue'
 import MobileAppBar from './MobileAppBar.vue'
+import { AppBarToolHeader, startWorkspace, workspace } from './workspace'
 
 export default {
   components: {
@@ -228,12 +236,16 @@ export default {
     UpgradeToEnterpriseDialog,
     ContextTag,
     MobileAppBar,
+    AppBarToolHeader,
   },
   props: {
     edition: {
       type: String,
       default: '',
     },
+  },
+  setup() {
+    return { workspace }
   },
   data() {
     return {
@@ -265,7 +277,8 @@ export default {
       initiallyOpen: [],
       activeItems: [],
       showUpgradeToEnterpriseDialog: false,
-      chromeless: null,
+      chromeless: false,
+      toolFrame: false,
       isMobile: false,
     }
   },
@@ -305,10 +318,16 @@ export default {
         this.astro.itemClockTitle || `${item.targetName} ${item.packetName}`
       )
     },
+    activeUrl: function () {
+      return workspace.activePane.value?.url.value
+    },
+  },
+  watch: {
+    activeUrl: 'updateActiveItem',
   },
   created() {
-    const urlParams = new URLSearchParams(window.location.search)
-    this.chromeless = urlParams.get('chromeless')
+    this.toolFrame = isToolFrame()
+    this.chromeless = isChromeless() || this.toolFrame
     // Under 600px wide at load: the mobile app bar, and a closed drawer since
     // on mobile it covers the whole page. Set here, not in data(): $vuetify
     // is a computed property, which data() can't see yet.
@@ -339,18 +358,8 @@ export default {
     })
     this.getTools()
   },
-  mounted() {
-    globalThis.addEventListener(
-      'single-spa:routing-event',
-      this.updateActiveItem,
-    )
-  },
   beforeUnmount() {
     this.stopItemClock()
-    globalThis.removeEventListener(
-      'single-spa:routing-event',
-      this.updateActiveItem,
-    )
   },
   methods: {
     async getTools() {
@@ -366,7 +375,6 @@ export default {
         this.appNav = response.data
 
         let id = 1
-        // Register apps and start single-spa
         for (let key of Object.keys(this.appNav)) {
           if (this.appNav[key].shown) {
             if (
@@ -421,25 +429,9 @@ export default {
             }
             id++
           }
-          if (this.appNav[key].inline_url) {
-            if (
-              this.appNav[key].folder_name &&
-              this.appNav[key].folder_name !== 'base'
-            ) {
-              let folder_name = this.appNav[key].folder_name
-              let name = '@openc3/tool-' + folder_name
-              registerApplication({
-                name: name,
-                // Loaded through es-module-shims, which resolves the
-                // tool name with the import map from /openc3-api/map.json
-                app: () => window.importShim(name),
-                activeWhen: ['/tools/' + folder_name],
-              })
-            }
-          }
         }
-        start({
-          urlRerouteOnly: true,
+        startWorkspace(this.appNav, {
+          allowTiling: !this.isMobile && !this.toolFrame,
         })
         this.updateActiveItem()
 
@@ -461,6 +453,26 @@ export default {
       }
     },
     navigateToUrl,
+    openTool(url) {
+      if (workspace.hasTool(url)) {
+        workspace.open(url)
+      } else {
+        navigateToUrl(url)
+      }
+    },
+    // The URL that shows the tool in this page
+    inlineUrl(tool) {
+      if (tool.window !== 'IFRAME') return tool.url
+      return `/tools/iframe?title=${encodeURIComponent(tool.name)}&url=${tool.url}`
+    },
+    canOpenBeside(tool) {
+      return (
+        !!workspace.activePane.value &&
+        workspace.canTile() &&
+        ['INLINE', 'IFRAME'].includes(tool.window) &&
+        workspace.hasTool(this.inlineUrl(tool))
+      )
+    },
     async startItemClock() {
       const item = this.astro.itemClock
       if (
@@ -571,7 +583,7 @@ export default {
       return date.toISOString()
     },
     updateActiveItem() {
-      const path = globalThis.location.pathname
+      const path = this.activeUrl ?? globalThis.location.pathname
       const allTools = this.items.flatMap((item) =>
         item.children ? item.children : [item],
       )
@@ -675,6 +687,10 @@ div a {
 a.fixcenter {
   display: flex;
 }
+.open-beside {
+  display: flex;
+  cursor: pointer;
+}
 </style>
 
 <style>
@@ -696,6 +712,15 @@ header {
   );
 }
 /* END classification banners */
+
+/* The app bar of a tool in another page's pane. The pane has the title. */
+#openc3-app-toolbar.tool-frame-bar,
+#openc3-app-toolbar.tool-frame-bar > .v-toolbar__content {
+  height: 44px !important;
+}
+.tool-frame-bar .app-title {
+  display: none;
+}
 
 /* Remove the padding on root level nodes since we removed the expand icon */
 #openc3-nav-drawer
