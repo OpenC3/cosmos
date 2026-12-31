@@ -61,7 +61,7 @@
             <v-card-text>
               <div class="pa-2">
                 <color-select-form v-model="color" />
-                <v-row dense>
+                <v-row density="compact">
                   <v-text-field
                     v-model="startDate"
                     type="date"

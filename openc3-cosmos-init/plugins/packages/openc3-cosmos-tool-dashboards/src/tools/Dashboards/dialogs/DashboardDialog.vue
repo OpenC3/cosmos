@@ -16,7 +16,7 @@
     <v-card>
       <dialog-toolbar :title="heading" @close="show = false" />
       <v-card-text class="d-flex flex-column ga-4 pt-4">
-        <div class="text-body-2 text-medium-emphasis">
+        <div class="text-body-medium text-medium-emphasis">
           Dashboards are saved with a target, like screens, but can show items
           from any target.
         </div>
@@ -41,7 +41,7 @@
         />
         <!-- A copy keeps its source's grid -->
         <div v-if="mode === 'new'">
-          <div class="text-body-2 mb-2">Grid columns</div>
+          <div class="text-body-medium mb-2">Grid columns</div>
           <v-btn-toggle
             v-model="columns"
             mandatory
@@ -56,7 +56,7 @@
               24 columns
             </v-btn>
           </v-btn-toggle>
-          <div class="text-caption text-medium-emphasis mt-2">
+          <div class="text-body-small text-medium-emphasis mt-2">
             Fits most screens. Choose 24 for big monitors and ultra wide
             screens.
           </div>

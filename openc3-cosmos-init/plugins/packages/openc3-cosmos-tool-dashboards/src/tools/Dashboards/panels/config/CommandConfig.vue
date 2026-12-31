@@ -46,15 +46,15 @@
       />
       <div
         v-if="panel.command"
-        class="mono text-body-2 mb-4"
+        class="mono text-body-medium mb-4"
         data-test="config-command"
       >
         {{ panel.command.targetName }} {{ panel.command.commandName }}
       </div>
     </template>
     <template v-if="mode === 'command' && params.length">
-      <div class="text-subtitle-2 mb-1">Preset parameters</div>
-      <div class="text-caption text-medium-emphasis mb-3">
+      <div class="text-title-small mb-1">Preset parameters</div>
+      <div class="text-body-small text-medium-emphasis mb-3">
         Values shown in the panel when it opens. Leave blank to use the command
         default. Hidden parameters get no field in the panel and send their
         preset or default.
@@ -105,7 +105,7 @@
         </div>
         <div
           v-if="hiddenUnset.length"
-          class="text-caption text-warning"
+          class="text-body-small text-warning"
           data-test="config-hidden-required"
         >
           {{ hiddenUnset.join(', ') }}

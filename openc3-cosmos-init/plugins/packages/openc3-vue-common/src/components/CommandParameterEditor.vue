@@ -234,7 +234,9 @@ export default {
     resetSearchAndFocus() {
       this.search = ''
       this.$nextTick(() => {
-        this.$refs.stateAutocomplete?.$el.querySelector('input')?.select()
+        this.$refs.stateAutocomplete?.$el
+          .querySelector('input:not([type=hidden])')
+          ?.select()
       })
     },
     handleChange(value) {

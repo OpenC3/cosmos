@@ -23,7 +23,7 @@
     data-test="script-explorer"
   >
     <div class="d-flex align-center px-2">
-      <span class="explorer-title text-overline text-truncate">
+      <span class="explorer-title text-label-medium text-truncate">
         {{ mode === 'files' ? 'Files' : 'Library' }}
       </span>
       <v-tooltip :open-delay="600" location="bottom" text="File Tree">
@@ -213,7 +213,7 @@
               />
               <span
                 v-if="item.node.modified"
-                class="text-caption font-weight-bold text-warning"
+                class="text-body-small font-weight-bold text-warning"
                 title="Modified on the server"
               >
                 M

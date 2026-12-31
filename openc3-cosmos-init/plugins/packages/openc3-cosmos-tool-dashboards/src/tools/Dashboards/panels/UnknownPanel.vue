@@ -17,10 +17,10 @@
     data-test="unknown-panel"
   >
     <v-icon icon="mdi-puzzle-remove-outline" size="28" />
-    <div class="text-body-2">
+    <div class="text-body-medium">
       <span class="mono">{{ panel.originalType }}</span> panels aren't installed
     </div>
-    <div class="text-caption">
+    <div class="text-body-small">
       Install the plugin that provides it. The panel is kept as written.
     </div>
   </div>

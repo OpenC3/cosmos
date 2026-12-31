@@ -36,7 +36,7 @@
         />
       </v-col>
     </v-row>
-    <v-row no-gutters align="center" style="padding-left: 10px">
+    <v-row class="align-center" no-gutters style="padding-left: 10px">
       <v-col cols="3">
         <v-text-field v-model="secretName" label="Secret Name" class="px-2" />
       </v-col>

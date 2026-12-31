@@ -20,12 +20,12 @@
       <h2 id="cs-history-title" class="cs-panel-title">History</h2>
       <span
         v-if="entries.length"
-        class="text-caption text-medium-emphasis num"
+        class="text-body-small text-medium-emphasis num"
         data-test="history-count"
       >
         {{ entries.length }}
       </span>
-      <span class="cs-hint text-caption text-medium-emphasis text-truncate">
+      <span class="cs-hint text-body-small text-medium-emphasis text-truncate">
         Click a command to load it
       </span>
       <v-spacer />
@@ -42,7 +42,7 @@
     </header>
     <div
       v-if="!entries.length"
-      class="px-4 pb-4 text-caption text-medium-emphasis"
+      class="px-4 pb-4 text-body-small text-medium-emphasis"
     >
       Commands you send are listed here, newest first.
     </div>

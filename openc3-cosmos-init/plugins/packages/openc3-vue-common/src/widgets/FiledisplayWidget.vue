@@ -14,7 +14,7 @@
 <template>
   <v-card :style="computedStyle">
     <v-card-title class="d-flex align-center pa-2">
-      <span class="text-caption text-medium-emphasis font-weight-regular">
+      <span class="text-body-small text-medium-emphasis font-weight-regular">
         {{ filePath }}
       </span>
       <v-spacer />

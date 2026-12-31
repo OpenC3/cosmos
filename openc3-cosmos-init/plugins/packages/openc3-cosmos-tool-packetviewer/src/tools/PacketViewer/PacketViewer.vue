@@ -97,6 +97,7 @@
         multi-sort
         fixed-header
         density="compact"
+        data-test="packet-items"
       >
         <template #loading>
           <v-skeleton-loader type="table-row@10"></v-skeleton-loader>

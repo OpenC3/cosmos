@@ -17,7 +17,7 @@
     :class="[
       'panel-frame d-flex flex-column h-100 rounded-lg position-relative overflow-hidden',
       ring,
-      { 'elevation-12': dragging, 'is-arranging': editing },
+      { 'elevation-2': dragging, 'is-arranging': editing },
     ]"
     flat
     :aria-label="title"

@@ -26,6 +26,54 @@
   color: white !important;
 }
 
+// Vuetify 4 dropped the reset Vuetify 3 had. COSMOS sets its own spacing, so
+// keep it, in Vuetify's lowest layer so its components still set theirs.
+@layer vuetify-core.reset {
+  * {
+    padding: 0;
+    margin: 0;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    background-color: transparent;
+    border-style: none;
+    color: inherit;
+  }
+}
+
+@layer vuetify-overrides {
+  // Vuetify 4 spaces a row's children with gap, where Vuetify 3 padded each
+  // v-col. COSMOS has many rows of plain buttons and fields that set their own
+  // spacing, so rows without a v-col keep the Vuetify 3 layout.
+  .v-row:not(.v-row--no-gutters, :has(> .v-col)) {
+    gap: 0;
+    margin: -12px;
+  }
+  .v-row--density-compact:not(.v-row--no-gutters, :has(> .v-col)) {
+    margin: -4px;
+  }
+
+  // Vuetify 4 containers are narrower at each window size. These are the
+  // Vuetify 3 widths.
+  .v-container:not(.v-container--fluid) {
+    max-width: 100%;
+    @media (min-width: 960px) {
+      max-width: 900px;
+    }
+    @media (min-width: 1280px) {
+      max-width: 1200px;
+    }
+    @media (min-width: 1920px) {
+      max-width: 1800px;
+    }
+    @media (min-width: 2560px) {
+      max-width: 2400px;
+    }
+  }
+}
+
 // The naming convention for Astro background colors is as follows:
 // --color-background-<TYPE>-<ACTION> where TYPE is base, surface, interactive
 // and ACTION is default, header, hover, selected
@@ -200,7 +248,7 @@ table,
   background-color: var(--color-background-base-default) !important;
 }
 @include themed('.v-select') {
-  [role='combobox'] {
+  .v-field {
     border-color: var(--button-color-border-interactive-default) !important;
     color: var(--color-text-interactive-default) !important;
     background-color: var(--color-background-base-default) !important;
@@ -254,6 +302,13 @@ table,
   height: 96px !important;
 }
 
+// Astro colors links in unlayered CSS, which beats Vuetify's utility classes
+a.text-white {
+  color: white;
+}
+a.text-decoration-underline {
+  text-decoration: underline;
+}
 // Astro underlines links but I don't like it
 body a:hover {
   text-decoration: none;
@@ -266,8 +321,12 @@ body a:hover {
   font-size: 1rem;
 }
 // Astro recommends their Heading 5 for card titles
-.v-card-title {
-  font-size: 1.125rem;
+@layer vuetify-overrides {
+  .v-card-title {
+    font-size: 1.125rem;
+    font-weight: 500;
+    line-height: 1.6;
+  }
 }
 // Astro recommends 1rem for text and table items
 .v-card,

@@ -74,7 +74,7 @@
             </template>
             <div
               v-if="Object.keys(localVariables).length === 0"
-              class="text-body-1 text-medium-emphasis pa-3"
+              class="text-body-large text-medium-emphasis pa-3"
             >
               No variables defined for this plugin.
             </div>
@@ -113,7 +113,7 @@
                   <!-- VARIABLE_GROUP title -->
                   <div
                     v-else-if="section.title"
-                    class="variable-group text-subtitle-1 font-weight-medium mt-4 px-1"
+                    class="variable-group text-body-large font-weight-medium mt-4 px-1"
                     data-test="variable-group"
                   >
                     {{ section.title }}
@@ -201,7 +201,7 @@
                         <template #item="{ item, props }">
                           <v-list-item
                             v-bind="props"
-                            :subtitle="item.raw.description"
+                            :subtitle="item.description"
                           >
                             <template #prepend="{ isSelected }">
                               <v-checkbox-btn
@@ -209,10 +209,7 @@
                                 density="compact"
                                 tabindex="-1"
                               />
-                              <v-icon
-                                v-if="item.raw.icon"
-                                :icon="item.raw.icon"
-                              />
+                              <v-icon v-if="item.icon" :icon="item.icon" />
                             </template>
                           </v-list-item>
                         </template>
@@ -318,14 +315,14 @@
                         <template #item="{ item, props }">
                           <v-list-item
                             v-bind="props"
-                            :subtitle="item.raw.description"
-                            :prepend-icon="item.raw.icon"
-                            @click="pickItem(name, item.raw)"
+                            :subtitle="item.description"
+                            :prepend-icon="item.icon"
+                            @click="pickItem(name, item)"
                           >
                             <template #title>
                               <span
                                 v-for="(part, index) in highlightParts(
-                                  item.raw.text,
+                                  item.text,
                                   searches[name],
                                 )"
                                 :key="index"

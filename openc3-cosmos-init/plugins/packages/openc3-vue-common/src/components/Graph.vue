@@ -192,7 +192,7 @@
         <v-spacer />
       </v-toolbar>
       <v-card class="pa-3">
-        <v-row dense>
+        <v-row density="compact">
           <v-text-field
             v-model="title"
             readonly

@@ -128,11 +128,11 @@
       @toggle-drawer="drawer = !drawer"
     />
     <v-app-bar v-else-if="!chromeless" id="openc3-app-toolbar">
-      <v-row class="flex-nowrap" justify="space-between" no-gutters>
-        <v-col align-self="start">
-          <v-row class="flex-nowrap">
+      <v-row class="flex-nowrap justify-space-between" no-gutters>
+        <v-col class="align-self-start">
+          <v-row class="flex-nowrap" no-gutters>
             <rux-icon
-              class="ml-3 mr-2 pa-2"
+              class="mr-2 pa-2"
               size="small"
               icon="apps"
               data-test="nav-drawer-toggle"
@@ -142,7 +142,7 @@
           </v-row>
         </v-col>
         <v-col style="margin: auto">
-          <v-row class="clock flex-nowrap mt-0">
+          <v-row class="clock flex-nowrap mt-0" no-gutters>
             <rux-clock
               v-if="!astro.hideClock"
               date-in=""
@@ -156,7 +156,9 @@
                 <div
                   v-bind="props"
                   class="item-clock ml-4"
-                  :class="{ 'item-clock-error': itemClockError }"
+                  :class="{
+                    'item-clock-error': itemClockError,
+                  }"
                   data-test="item-clock"
                 >
                   <!-- Static so the clock only moves when the item updates.
@@ -184,15 +186,15 @@
             </v-tooltip>
           </v-row>
         </v-col>
-        <v-col align-self="center" class="mt-2">
-          <v-row class="flex-nowrap">
+        <v-col class="mt-2 align-self-center">
+          <v-row class="flex-nowrap" no-gutters>
             <v-spacer />
             <context-tag />
             <div>
               <scope-selector class="mr-6 mt-4" />
             </div>
             <notifications class="mr-6" data-test="notifications" />
-            <user-menu class="mr-6" />
+            <user-menu class="mr-3" />
           </v-row>
         </v-col>
       </v-row>
@@ -674,6 +676,7 @@ div a {
 }
 a.fixcenter {
   display: flex;
+  height: var(--v-btn-height);
 }
 </style>
 
@@ -724,9 +727,16 @@ header {
   padding-left: 8px;
   padding-right: 8px;
 }
+#openc3-nav-drawer .v-treeview .v-list-group__items .v-treeview-item {
+  padding-left: var(--indent-padding);
+}
 #openc3-nav-drawer .v-treeview .v-treeview-item .v-list-item-action {
   width: 0px;
   padding-left: 0px;
+}
+/* Center the expand icon on its zero width column, clear of the name */
+#openc3-nav-drawer .v-list-group__header .v-list-item-action .v-btn {
+  margin-left: -14px;
 }
 #openc3-nav-drawer
   .v-treeview-item__children

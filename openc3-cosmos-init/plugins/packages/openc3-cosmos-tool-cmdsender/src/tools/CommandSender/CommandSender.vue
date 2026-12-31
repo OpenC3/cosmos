@@ -68,7 +68,7 @@
            command line fills in the form above but never sends it -->
       <div class="cs-send-bar d-flex align-center ga-2 px-4 pb-4 pt-2">
         <div
-          class="cs-status flex-grow-1 min-w-0 text-body-2"
+          class="cs-status flex-grow-1 min-w-0 text-body-medium"
           aria-live="polite"
           data-test="sender-status"
         >
@@ -1271,10 +1271,10 @@ export default {
   line-height: 1.4;
   padding-bottom: 16px;
 }
-/* Vuetify's typography classes (text-body-2, text-caption) set Roboto, so
+/* Vuetify's typography classes (text-body-medium, text-body-small) set Roboto, so
    keep their sizes but use the Command Sender type */
-.cmd-sender :deep(.text-body-2),
-.cmd-sender :deep(.text-caption) {
+.cmd-sender :deep(.text-body-medium),
+.cmd-sender :deep(.text-body-small) {
   font-family: inherit;
 }
 .cmd-sender :deep(.mono) {

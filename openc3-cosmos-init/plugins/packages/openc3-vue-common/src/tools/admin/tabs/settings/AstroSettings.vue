@@ -38,7 +38,7 @@
         data-test="show-item-clock"
       />
       <div v-if="showItemClock">
-        <div class="text-body-2">
+        <div class="text-body-medium">
           Displays a second clock driven by a telemetry item such as
           PACKET_TIMEFORMATTED or PACKET_TIMESECONDS. Formatted times are
           treated as UTC and numeric values as seconds since the Unix epoch.

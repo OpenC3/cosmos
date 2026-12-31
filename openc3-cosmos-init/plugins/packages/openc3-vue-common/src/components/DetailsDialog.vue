@@ -34,7 +34,7 @@
             <v-col cols="5" class="label">Item Values</v-col>
             <v-col />
           </v-row>
-          <v-row no-gutters align="center">
+          <v-row class="align-center" no-gutters>
             <v-col cols="1"></v-col>
             <v-col cols="4" class="label">Raw Value</v-col>
             <v-col :class="limitsColorClass" class="d-flex align-center">
@@ -46,7 +46,7 @@
               {{ rawValue }}
             </v-col>
           </v-row>
-          <v-row no-gutters align="center">
+          <v-row class="align-center" no-gutters>
             <v-col cols="1"></v-col>
             <v-col cols="4" class="label">Converted Value</v-col>
             <v-col :class="limitsColorClass" class="d-flex align-center">
@@ -58,7 +58,7 @@
               {{ convertedValue }}
             </v-col>
           </v-row>
-          <v-row no-gutters align="center">
+          <v-row class="align-center" no-gutters>
             <v-col cols="1"></v-col>
             <v-col cols="4" class="label">Formatted Value</v-col>
             <v-col :class="limitsColorClass" class="d-flex align-center">

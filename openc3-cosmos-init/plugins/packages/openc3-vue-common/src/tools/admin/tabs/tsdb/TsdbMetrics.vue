@@ -56,7 +56,10 @@
 
       <div v-if="metricsRows.length">
         <template v-for="(section, idx) in sections" :key="section.title">
-          <h3 class="text-h6 ml-2" :class="idx === 0 ? 'mt-4' : 'mt-6'">
+          <h3
+            class="text-title-large ml-2"
+            :class="idx === 0 ? 'mt-4' : 'mt-6'"
+          >
             {{ section.title }}
           </h3>
           <v-data-table
@@ -192,7 +195,7 @@
               </tbody>
             </v-table>
             <div v-if="gapSummary.gaps.length">
-              <h4 class="text-subtitle-1 font-weight-bold mb-2">
+              <h4 class="text-body-large font-weight-bold mb-2">
                 Data Gaps (periods with no data)
               </h4>
               <v-data-table
@@ -241,7 +244,7 @@
                 :key="result.tableName"
                 class="mb-6"
               >
-                <h4 class="text-subtitle-1 font-weight-bold mb-1">
+                <h4 class="text-body-large font-weight-bold mb-1">
                   {{ result.packet }}
                 </h4>
                 <div class="text-medium-emphasis monospace mb-2">

@@ -20,7 +20,7 @@
   >
     <div
       v-if="!panel.command && !panel.script"
-      class="text-caption text-medium-emphasis"
+      class="text-body-small text-medium-emphasis"
     >
       Nothing to send. Pick a command or script for this panel.
     </div>
@@ -43,7 +43,7 @@
       >
         <div
           v-if="details"
-          class="text-pre-line text-body-2 text-medium-emphasis"
+          class="text-pre-line text-body-medium text-medium-emphasis"
           data-test="command-details"
         >
           {{ details }}
@@ -56,7 +56,7 @@
           <div v-for="param in shownParams" :key="param.name" class="param-row">
             <label
               :for="`${uid}-${param.name}`"
-              class="param-label flex-shrink-0 mono text-caption text-medium-emphasis text-truncate"
+              class="param-label flex-shrink-0 mono text-body-small text-medium-emphasis text-truncate"
               :title="
                 [param.name, param.description].filter(Boolean).join(': ')
               "
@@ -73,7 +73,7 @@
         </div>
         <div
           v-if="!isScript && loaded && !shownParams.length"
-          class="text-caption text-medium-emphasis"
+          class="text-body-small text-medium-emphasis"
         >
           {{ params.length ? 'All parameters are preset' : 'No parameters' }}
         </div>
@@ -83,7 +83,7 @@
       <div :class="['d-flex flex-column mt-auto', slim ? 'ga-1' : 'ga-2']">
         <div
           :class="[
-            'status text-caption text-medium-emphasis',
+            'status text-body-small text-medium-emphasis',
             { 'text-truncate slim': slim },
           ]"
           :title="statusText"
@@ -104,7 +104,7 @@
           v-if="confirm === 'HOLD'"
           type="button"
           :class="[
-            'hold d-flex align-center justify-center position-relative overflow-hidden rounded-lg text-body-2',
+            'hold d-flex align-center justify-center position-relative overflow-hidden rounded-lg text-body-medium',
             'w-100',
             { slim, holding, hz: hazardous },
           ]"

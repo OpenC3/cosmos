@@ -13,8 +13,8 @@
 
 <template>
   <div>
-    <div class="text-subtitle-2 mb-1">Targets</div>
-    <div class="text-caption text-medium-emphasis mb-3">
+    <div class="text-title-small mb-1">Targets</div>
+    <div class="text-body-small text-medium-emphasis mb-3">
       Show out of limits items for these targets. Leave empty for all targets.
     </div>
     <v-autocomplete

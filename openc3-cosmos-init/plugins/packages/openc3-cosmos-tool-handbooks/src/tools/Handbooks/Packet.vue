@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 
 # Modified by OpenC3, Inc.
-# All changes Copyright 2022, OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
 # All Rights Reserved
 #
 # This file may also be used under the terms of a commercial license
@@ -17,7 +17,7 @@
 
 <template>
   <v-card>
-    <v-card-title class="text-h4 justify-center">
+    <v-card-title class="text-headline-large justify-center">
       {{ packet.target_name }} {{ packet.packet_name }}
     </v-card-title>
     <v-card-subtitle>
@@ -26,7 +26,7 @@
     </v-card-subtitle>
     <v-card-text>
       <v-container fluid>
-        <v-row dense>
+        <v-row density="compact">
           <v-col v-for="item in items" :key="item.name" :cols="columns">
             <item
               :item="item"

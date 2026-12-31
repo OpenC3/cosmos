@@ -97,7 +97,7 @@
               width="2"
               color="primary"
             />
-            <span v-else class="text-caption text-medium-emphasis">
+            <span v-else class="text-body-small text-medium-emphasis">
               {{ row.item.language }}
             </span>
           </template>

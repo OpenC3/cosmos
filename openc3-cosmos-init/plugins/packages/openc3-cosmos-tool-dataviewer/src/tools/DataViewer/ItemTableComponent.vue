@@ -13,7 +13,7 @@
 
 <template>
   <div class="pa-2">
-    <v-row dense class="mb-2" align="center">
+    <v-row density="compact" class="mb-2 align-center">
       <v-col cols="4">
         <v-text-field
           v-model="filterText"
@@ -54,7 +54,7 @@
           <v-card width="320">
             <v-card-title>Display settings</v-card-title>
             <v-card-text class="pb-0">
-              <div class="text-overline">Columns</div>
+              <div class="text-label-medium">Columns</div>
               <v-switch
                 v-model="currentConfig.showTimestamp"
                 label="Show packet time"
@@ -84,7 +84,7 @@
                   data-test="item-table-settings-items"
                 >
                   <template #append>
-                    <span class="text-caption text-medium-emphasis">
+                    <span class="text-body-small text-medium-emphasis">
                       {{ shownColumns.length }} of {{ columns.length }}
                     </span>
                   </template>
@@ -154,7 +154,7 @@
             </v-menu>
             <v-divider class="mt-2" />
             <v-card-text>
-              <div class="text-overline">Rows</div>
+              <div class="text-label-medium">Rows</div>
               <v-radio-group
                 v-model="currentConfig.newestAtTop"
                 label="Print newest on"
@@ -198,7 +198,9 @@
         />
         <v-btn
           class="ml-2"
-          :class="{ blink: paused }"
+          :class="{
+            blink: paused,
+          }"
           color="primary"
           :icon="paused ? 'mdi-play' : 'mdi-pause'"
           size="large"

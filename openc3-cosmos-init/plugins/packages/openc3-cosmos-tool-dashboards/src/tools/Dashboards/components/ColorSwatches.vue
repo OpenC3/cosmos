@@ -31,7 +31,7 @@
       <button
         type="button"
         :class="[
-          'default-option d-inline-flex align-center ga-1 rounded-pill px-2 cursor-pointer text-caption',
+          'default-option d-inline-flex align-center ga-1 rounded-pill px-2 cursor-pointer text-body-small',
           { selected: !modelValue },
         ]"
         :style="{ height: `${size}px` }"

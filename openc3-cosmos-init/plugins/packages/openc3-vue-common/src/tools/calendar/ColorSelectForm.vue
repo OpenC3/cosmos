@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 
 # Modified by OpenC3, Inc.
-# All changes Copyright 2022, OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
 # All Rights Reserved
 #
 # This file may also be used under the terms of a commercial license
@@ -22,9 +22,9 @@
         <v-icon :color="color"> mdi-square </v-icon>
       </template>
       <template #item="{ props, item }">
-        <v-list-item v-bind="props" :value="item.raw">
+        <v-list-item v-bind="props" :value="item">
           <template #prepend>
-            <v-icon :color="item.raw"> mdi-square </v-icon>
+            <v-icon :color="item"> mdi-square </v-icon>
           </template>
         </v-list-item>
       </template>

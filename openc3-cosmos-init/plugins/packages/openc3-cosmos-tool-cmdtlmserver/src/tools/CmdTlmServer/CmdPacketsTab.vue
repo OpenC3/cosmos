@@ -30,6 +30,7 @@
         single-line
         hide-details
         class="search"
+        data-test="search-cmd-packets"
       />
     </v-card-title>
     <v-data-table

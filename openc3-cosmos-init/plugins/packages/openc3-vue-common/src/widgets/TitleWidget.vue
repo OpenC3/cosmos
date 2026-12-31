@@ -16,7 +16,10 @@
 -->
 
 <template>
-  <div class="text-h5 text-center pa-1 mt-1 label" :style="computedStyle">
+  <div
+    class="text-headline-small text-center pa-1 mt-1 label"
+    :style="computedStyle"
+  >
     {{ labelText }}
   </div>
 </template>

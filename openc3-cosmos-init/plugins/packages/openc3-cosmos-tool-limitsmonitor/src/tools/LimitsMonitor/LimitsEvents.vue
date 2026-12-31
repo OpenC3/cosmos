@@ -41,6 +41,7 @@
         single-line
         hide-details
         class="search"
+        data-test="search-limits-events"
       />
     </v-card-title>
     <!-- Virtual so a flood of limits events only renders the visible rows -->

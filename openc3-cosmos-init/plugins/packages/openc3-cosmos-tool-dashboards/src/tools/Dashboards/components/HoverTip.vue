@@ -20,7 +20,7 @@
       v-if="visible"
       ref="tip"
       :class="[
-        'hover-tip pointer-events-none text-caption text-no-wrap bg-surface-light rounded-lg border pa-2 elevation-4',
+        'hover-tip pointer-events-none text-body-small text-no-wrap bg-surface-light rounded-lg border pa-2 elevation-2',
       ]"
       :style="position()"
       v-bind="$attrs"

@@ -8,7 +8,7 @@
 # See LICENSE.md for more details.
 
 # Modified by OpenC3, Inc.
-# All changes Copyright 2022, OpenC3, Inc.
+# All changes Copyright 2026, OpenC3, Inc.
 # All Rights Reserved
 #
 # This file may also be used under the terms of a commercial license
@@ -17,7 +17,7 @@
 
 <template>
   <v-container>
-    <v-row dense>
+    <v-row density="compact">
       <v-col> Current Time: </v-col>
       <v-col>
         <v-text-field
@@ -32,7 +32,7 @@
         />
       </v-col>
     </v-row>
-    <v-row dense>
+    <v-row density="compact">
       <v-col> UTC Time: </v-col>
       <v-col>
         <v-text-field
@@ -47,7 +47,7 @@
         />
       </v-col>
     </v-row>
-    <v-row dense>
+    <v-row density="compact">
       <v-col> Stream Time (UTC): </v-col>
       <v-col>
         <v-text-field
@@ -62,7 +62,7 @@
         />
       </v-col>
     </v-row>
-    <v-row v-if="hasDecom" dense>
+    <v-row v-if="hasDecom" density="compact">
       <v-col> Packet Time: </v-col>
       <v-col>
         <v-text-field
@@ -77,7 +77,7 @@
         />
       </v-col>
     </v-row>
-    <v-row v-if="hasDecom" dense>
+    <v-row v-if="hasDecom" density="compact">
       <v-col> Received Time: </v-col>
       <v-col>
         <v-text-field

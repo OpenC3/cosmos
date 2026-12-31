@@ -18,7 +18,7 @@
 <template>
   <div>
     <div id="tr-container">
-      <v-row no-gutters align="center">
+      <v-row class="align-center" no-gutters>
         <v-col cols="4">
           <v-row no-gutters>
             <v-col cols="6">
@@ -62,7 +62,7 @@
           </v-row>
         </v-col>
         <v-col cols="8">
-          <v-row no-gutters justify="end">
+          <v-row class="justify-end" no-gutters>
             <v-col cols="5">
               <v-select
                 v-model="suite"
@@ -156,7 +156,7 @@
           </v-row>
         </v-col>
         <v-col cols="8">
-          <v-row no-gutters justify="end">
+          <v-row class="justify-end" no-gutters>
             <v-col cols="5">
               <v-select
                 v-model="group"
@@ -258,7 +258,7 @@
           </v-row>
         </v-col>
         <v-col cols="8">
-          <v-row no-gutters justify="end">
+          <v-row class="justify-end" no-gutters>
             <v-col cols="5">
               <v-select
                 v-model="script"

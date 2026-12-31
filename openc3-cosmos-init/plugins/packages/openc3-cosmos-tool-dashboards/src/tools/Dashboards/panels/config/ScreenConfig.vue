@@ -14,8 +14,8 @@
 <template>
   <div class="screen-config d-flex flex-column">
     <div class="d-flex align-center ga-2 mb-3">
-      <span class="text-subtitle-2">Screen</span>
-      <span class="text-caption text-medium-emphasis">
+      <span class="text-title-small">Screen</span>
+      <span class="text-body-small text-medium-emphasis">
         A Telemetry Viewer screen, shown as it is in Telemetry Viewer
       </span>
     </div>
@@ -110,7 +110,7 @@
          so nothing jumps or flashes -->
     <div v-show="!creating" class="d-flex flex-column flex-grow-1">
       <div class="definition-bar d-flex align-center ga-2 mt-3 mb-1">
-        <span class="text-subtitle-2">Screen definition</span>
+        <span class="text-title-small">Screen definition</span>
         <v-chip
           v-if="panel.screenNew || edited"
           size="small"
@@ -159,7 +159,7 @@
         <div
           v-if="overlay"
           :class="[
-            'overlay position-absolute d-flex align-center justify-center pa-4 text-center text-body-2',
+            'overlay position-absolute d-flex align-center justify-center pa-4 text-center text-body-medium',
             loadError ? 'text-error' : 'text-medium-emphasis',
           ]"
           :data-test="loadError ? 'config-screen-error' : undefined"
@@ -167,7 +167,7 @@
           {{ overlay }}
         </div>
       </div>
-      <div class="text-caption text-medium-emphasis">
+      <div class="text-body-small text-medium-emphasis">
         Changes apply to the screen everywhere it's shown, including Telemetry
         Viewer.
       </div>

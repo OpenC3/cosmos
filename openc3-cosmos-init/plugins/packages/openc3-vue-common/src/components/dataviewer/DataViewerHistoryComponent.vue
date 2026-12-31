@@ -17,7 +17,7 @@
 
 <template>
   <div class="pa-2">
-    <v-row dense class="mb-2">
+    <v-row density="compact" class="mb-2">
       <v-col cols="4">
         <v-text-field
           v-model="filterText"
@@ -46,7 +46,7 @@
         />
       </v-col>
     </v-row>
-    <v-row dense no-gutters>
+    <v-row density="compact" no-gutters>
       <v-col>
         <div class="text-area-container">
           <!-- Note: Can't use auto-grow because we're constantly updating it
@@ -81,7 +81,7 @@
                 </v-card-title>
                 <v-card-text>
                   <!-- What each entry shows -->
-                  <div class="text-overline">Content</div>
+                  <div class="text-label-medium">Content</div>
                   <!-- showTimestamp is the packet time, named before received time could be shown -->
                   <v-switch
                     v-model="currentConfig.showTimestamp"
@@ -135,7 +135,7 @@
                 <v-divider />
                 <v-card-text>
                   <!-- Their order and how many are kept and shown -->
-                  <div class="text-overline">Entries</div>
+                  <div class="text-label-medium">Entries</div>
                   <v-radio-group
                     v-model="currentConfig.newestAtTop"
                     label="Print newest on"

@@ -28,7 +28,7 @@
       Saved! (Refresh the page to see changes)
     </v-alert>
     <v-card-text class="pb-0">
-      <v-row dense>
+      <v-row density="compact">
         <v-col>
           <v-text-field
             v-model="text"
@@ -38,7 +38,7 @@
           />
         </v-col>
       </v-row>
-      <v-row dense>
+      <v-row density="compact">
         <v-col>
           <v-switch
             v-model="displayContextTag"
@@ -60,7 +60,7 @@
             <template v-if="selectedBackgroundColor" #prepend-inner>
               <v-icon :color="selectedBackgroundColor"> mdi-square </v-icon>
             </template>
-            <template #item="{ props, item }">
+            <template #item="{ props, internalItem: item }">
               <v-list-item v-bind="props" :value="item.text">
                 <template #prepend>
                   <v-icon v-if="item.value" :color="item.value">
@@ -104,7 +104,7 @@
                 mdi-square
               </v-icon>
             </template>
-            <template #item="{ props, item }">
+            <template #item="{ props, internalItem: item }">
               <v-list-item v-bind="props" :value="item.text">
                 <template #prepend>
                   <v-icon v-if="item.value" :color="item.value">

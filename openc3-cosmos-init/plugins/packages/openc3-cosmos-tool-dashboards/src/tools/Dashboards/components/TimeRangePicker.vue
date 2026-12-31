@@ -52,7 +52,9 @@
       </v-list>
       <v-divider />
       <form class="pa-3" @submit.prevent="applyCustom">
-        <div class="text-caption text-medium-emphasis mb-2">Custom range</div>
+        <div class="text-body-small text-medium-emphasis mb-2">
+          Custom range
+        </div>
         <div class="d-flex ga-2">
           <v-text-field
             v-model.number="amount"
@@ -74,7 +76,7 @@
             data-test="time-range-unit"
           />
         </div>
-        <div v-if="problem" class="text-caption text-error mt-1">
+        <div v-if="problem" class="text-body-small text-error mt-1">
           {{ problem }}
         </div>
         <v-btn

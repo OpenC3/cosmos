@@ -28,7 +28,7 @@
     />
     <v-card>
       <v-card-text>
-        <v-row dense>
+        <v-row density="compact">
           <v-col cols="6">
             <v-text-field
               id="filename"
@@ -56,9 +56,9 @@
             />
           </v-col>
         </v-row>
-        <v-row dense>
+        <v-row density="compact">
           <v-col cols="auto" class="mr-auto">
-            <span class="text-body-1 ma-2">File Download:</span>
+            <span class="text-body-large ma-2">File Download:</span>
             <v-btn
               dense
               color="primary"
@@ -177,7 +177,7 @@
             </template>
             <template v-if="tables.length > 1" #tfoot>
               <div style="position: absolute" class="ma-3">
-                <span class="text-body-1 mr-3">Table Download:</span>
+                <span class="text-body-large mr-3">Table Download:</span>
                 <v-btn
                   dense
                   color="primary"

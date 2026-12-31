@@ -15,7 +15,7 @@
   <!-- Panels pass their data-test and padding. One that hides it in a
        container query wraps it instead (d-flex is !important). -->
   <div
-    class="d-flex flex-0-0 align-center justify-end ga-1 text-caption text-medium-emphasis num"
+    class="d-flex flex-0-0 align-center justify-end ga-1 text-body-small text-medium-emphasis num"
     :title="`Packet time ${time}`"
   >
     <v-icon icon="mdi-clock-outline" size="12" />

@@ -15,7 +15,7 @@
   <div ref="wrap" class="w-100">
     <div
       v-if="editing && breakpoint !== 'desktop'"
-      class="d-flex align-center ga-2 text-caption text-medium-emphasis mb-3"
+      class="d-flex align-center ga-2 text-body-small text-medium-emphasis mb-3"
       data-test="dashboard-breakpoint-note"
     >
       <v-icon icon="mdi-information-outline" size="16" />

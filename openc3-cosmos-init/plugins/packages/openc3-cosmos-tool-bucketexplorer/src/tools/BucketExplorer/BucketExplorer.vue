@@ -132,7 +132,7 @@
               aria-label="Navigate Back"
               @click.stop="backArrow"
             />
-            <div class=".text-body-1 ma-2 font-size" data-test="file-path">
+            <div class="text-body-large ma-2 font-size" data-test="file-path">
               <span v-for="(part, index) in breadcrumbPath" :key="index">
                 /&nbsp;<a
                   style="cursor: pointer"

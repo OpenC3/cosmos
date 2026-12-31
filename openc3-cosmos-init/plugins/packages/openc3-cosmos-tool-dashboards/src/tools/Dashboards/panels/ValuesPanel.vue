@@ -60,7 +60,7 @@
             {{ row.text }}
           </span>
           <span
-            class="text-caption text-disabled flex-shrink-0"
+            class="text-body-small text-disabled flex-shrink-0"
             style="width: 28px"
           >
             {{ row.units }}
@@ -68,7 +68,7 @@
         </component>
       </template>
     </v-virtual-scroll>
-    <div v-else class="pa-4 text-caption text-medium-emphasis">
+    <div v-else class="pa-4 text-body-small text-medium-emphasis">
       No items. Configure this panel to add some.
     </div>
   </div>

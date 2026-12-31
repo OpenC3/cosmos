@@ -24,7 +24,7 @@
         <!-- Shortcuts -->
         <template v-if="topic === 'shortcuts'">
           <template v-for="group in shortcutGroups" :key="group.title">
-            <div class="text-overline">{{ group.title }}</div>
+            <div class="text-label-medium">{{ group.title }}</div>
             <v-table density="compact" class="mb-4">
               <tbody>
                 <tr v-for="row in group.rows" :key="row.action">
@@ -38,7 +38,7 @@
               </tbody>
             </v-table>
           </template>
-          <p class="text-caption text-medium-emphasis">
+          <p class="text-body-small text-medium-emphasis">
             Single key shortcuts act on the panel with keyboard focus, or else
             the one under the mouse. They're ignored while typing in a field.
           </p>
@@ -53,7 +53,7 @@
             screens for a custom dashboard.
           </p>
 
-          <div class="text-overline">1. Bring your screens over</div>
+          <div class="text-label-medium">1. Bring your screens over</div>
           <ol class="ps-5 mb-4">
             <li class="mb-2">In Telemetry Viewer, open the screens you use.</li>
             <li class="mb-2">
@@ -73,7 +73,7 @@
             Telemetry Viewer shows them too.
           </p>
 
-          <div class="text-overline">2. Replace widgets with panels</div>
+          <div class="text-label-medium">2. Replace widgets with panels</div>
           <p class="mb-2">
             Panels bring convenient and simple layouts that are screen-size
             aware for a simpler UX. Telemetry Viewer widgets can be migrated to
@@ -90,10 +90,12 @@
             </thead>
             <tbody>
               <tr v-for="row in widgetMap" :key="row.panel">
-                <td class="mono text-body-2 text-break">{{ row.widgets }}</td>
+                <td class="mono text-body-medium text-break">
+                  {{ row.widgets }}
+                </td>
                 <td class="text-break">
                   <strong>{{ row.panel }}</strong>
-                  <div class="text-caption text-medium-emphasis">
+                  <div class="text-body-small text-medium-emphasis">
                     {{ row.note }}
                   </div>
                 </td>
@@ -101,7 +103,7 @@
             </tbody>
           </v-table>
 
-          <div class="text-overline">3. Things that work differently</div>
+          <div class="text-label-medium">3. Things that work differently</div>
           <ul class="ps-5 mb-2">
             <li class="mb-2">
               <strong>Layout</strong>: panels sit on a 12 (or 24) column grid.

@@ -17,7 +17,7 @@
 
 <template>
   <div>
-    <v-row no-gutters align="center" class="px-2">
+    <v-row no-gutters class="px-2 align-center">
       <v-col class="pa-2 mt-2">
         <v-btn append-icon="mdi-store" @click="openStore">
           Browse Plugins
@@ -73,7 +73,7 @@
       data-test="process-list"
     >
       <v-row no-gutters class="px-4">
-        <v-col class="text-h5"> Process List </v-col>
+        <v-col class="text-headline-small"> Process List </v-col>
         <v-col align="right">
           <!-- See openc3/lib/openc3/utilities/process_manager.rb CLEANUP_CYCLE_SECONDS -->
           <div>Showing last 10 min of activity</div>
@@ -123,7 +123,7 @@
       </div>
     </v-list>
     <v-row no-gutters class="px-4">
-      <v-col class="text-h5"> Installed Plugins </v-col>
+      <v-col class="text-headline-small"> Installed Plugins </v-col>
       <v-col class="v-col-auto">
         <v-switch
           v-model="showDefaultTools"

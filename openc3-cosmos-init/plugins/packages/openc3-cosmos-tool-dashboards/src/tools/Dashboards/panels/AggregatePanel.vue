@@ -53,7 +53,7 @@
         :data-test="`aggregate-${cell.name}`"
       >
         <div
-          class="d-flex align-center ga-1 text-caption text-medium-emphasis min-w-0"
+          class="d-flex align-center ga-1 text-body-small text-medium-emphasis min-w-0"
         >
           <status-symbol
             v-if="cell.out"
@@ -72,7 +72,7 @@
           >
             {{ cell.text }}
           </span>
-          <span class="text-caption text-medium-emphasis text-no-wrap">
+          <span class="text-body-small text-medium-emphasis text-no-wrap">
             {{ cell.units }}
           </span>
         </div>
@@ -134,18 +134,18 @@
           </span>
           <template v-else>{{ cell.text }}</template>
         </span>
-        <span class="text-caption text-disabled text-truncate">
+        <span class="text-body-small text-disabled text-truncate">
           {{ row.units }}
         </span>
       </component>
     </div>
-    <div v-else class="pa-4 text-caption text-medium-emphasis">
+    <div v-else class="pa-4 text-body-small text-medium-emphasis">
       No items. Configure this panel to add some.
     </div>
 
     <div
       v-if="rows.length"
-      class="aggregate-footer flex-0-0 px-4 pb-2 pt-1 text-caption text-medium-emphasis text-truncate"
+      class="aggregate-footer flex-0-0 px-4 pb-2 pt-1 text-body-small text-medium-emphasis text-truncate"
       data-test="aggregate-range"
     >
       {{ rangeText }}

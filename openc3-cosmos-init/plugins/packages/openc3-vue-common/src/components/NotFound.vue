@@ -1,5 +1,5 @@
 <!--
-# Copyright 2025 OpenC3, Inc.
+# Copyright 2026 OpenC3, Inc.
 # All Rights Reserved.
 #
 # This program is distributed in the hope that it will be useful,
@@ -18,7 +18,7 @@
       The requested URL
       <code class="mx-1"> {{ $route.fullPath }} </code>
       was not routable.
-      <span class="text-h3 mx-1"> 🦄 </span>
+      <span class="text-display-medium mx-1"> 🦄 </span>
     </v-card-text>
   </v-card>
   <div v-if="showSpinner" class="d-flex justify-center align-center">

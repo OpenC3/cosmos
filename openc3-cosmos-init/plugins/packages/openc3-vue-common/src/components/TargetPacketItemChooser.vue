@@ -665,7 +665,9 @@ export default {
       if (!search) return
       this.$nextTick(() => {
         requestAnimationFrame(() => {
-          const input = this.$refs[refName]?.$el.querySelector('input')
+          const input = this.$refs[refName]?.$el.querySelector(
+            'input:not([type=hidden])',
+          )
           const menuId = input?.getAttribute('aria-controls')
           const list = menuId
             ? document.getElementById(menuId)?.querySelector('.v-list')
@@ -684,7 +686,7 @@ export default {
       this.$nextTick(() => {
         const component = this.$refs[refName]
         if (component) {
-          const input = component.$el.querySelector('input')
+          const input = component.$el.querySelector('input:not([type=hidden])')
           if (input) {
             input.select()
           }

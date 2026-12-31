@@ -86,7 +86,7 @@
               @click="view = 'starred'"
             >
               <template #append>
-                <span class="text-caption text-medium-emphasis num">
+                <span class="text-body-small text-medium-emphasis num">
                   {{ starred.length }}
                 </span>
               </template>
@@ -113,7 +113,7 @@
                 {{ folder.target }}/
               </v-list-item-title>
               <template #append>
-                <span class="text-caption text-medium-emphasis num">
+                <span class="text-body-small text-medium-emphasis num">
                   {{ folder.count }}
                 </span>
               </template>
@@ -136,20 +136,20 @@
             />
             <v-icon :icon="heading.icon" size="18" />
             <span
-              class="text-subtitle-1 font-weight-bold"
+              class="text-body-large font-weight-bold"
               :class="heading.class"
             >
               {{ heading.label }}
             </span>
             <span
               v-if="heading.path"
-              class="mono text-body-2 text-medium-emphasis text-truncate"
+              class="mono text-body-medium text-medium-emphasis text-truncate"
             >
               {{ heading.path }}
             </span>
             <v-spacer />
             <span
-              class="text-body-2 text-medium-emphasis text-no-wrap"
+              class="text-body-medium text-medium-emphasis text-no-wrap"
               data-test="navigator-count"
             >
               {{ rows.length }} dashboard{{ rows.length === 1 ? '' : 's' }}
@@ -157,7 +157,7 @@
           </div>
           <div
             v-if="!rows.length"
-            class="d-flex flex-column align-center ga-3 pa-12 text-body-1 text-medium-emphasis text-center"
+            class="d-flex flex-column align-center ga-3 pa-12 text-body-large text-medium-emphasis text-center"
           >
             <v-icon :icon="empty.icon" size="48" />
             {{ empty.text }}
@@ -197,7 +197,7 @@
       </div>
       <div
         v-if="!lean"
-        class="d-flex align-center ga-4 px-4 py-2 border-t text-body-2 text-medium-emphasis"
+        class="d-flex align-center ga-4 px-4 py-2 border-t text-body-medium text-medium-emphasis"
       >
         <span>
           <kbd class="db-kbd">↑</kbd> <kbd class="db-kbd">↓</kbd> move ·

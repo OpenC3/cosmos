@@ -61,7 +61,7 @@
           {{ 'mdi-file-document' }}
         </v-icon>
         <span
-          class="text-h6"
+          class="text-title-large"
           :tabindex="node.children ? -1 : 0"
           @mouseenter="showGlobalTooltip($event, node.title)"
           @mouseleave="hideGlobalTooltip"

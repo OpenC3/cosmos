@@ -143,7 +143,7 @@
               @loaded="doResize"
             />
             <div id="sr-controls">
-              <v-row no-gutters justify="space-between">
+              <v-row class="justify-space-between" no-gutters>
                 <v-icon v-if="showDisconnect" class="mt-2" color="red">
                   mdi-connection
                 </v-icon>
@@ -301,7 +301,7 @@
                         <template #item="{ item, props: itemProps }">
                           <v-list-item
                             v-bind="itemProps"
-                            :subtitle="item.raw.venv"
+                            :subtitle="item.venv"
                           />
                         </template>
                       </v-select>
@@ -577,7 +577,7 @@
       padding: 0px;
     "
   >
-    <v-row no-gutters justify="right">
+    <v-row class="justify-right" no-gutters>
       <v-tabs v-model="inlineTab" density="compact">
         <v-tab value="script" text="Script" data-test="script-tab" />
         <v-tab value="messages" text="Messages" data-test="messages-tab" />
@@ -3650,7 +3650,7 @@ export default {
       this.answerPrompt(this.prompt.method, {
         answer: value,
         multiple: this.prompt.multiple,
-      })
+      }).catch(console.error)
     },
     handleScript(data) {
       if (data.prompt_complete) {
@@ -3704,7 +3704,9 @@ export default {
             this.ask.show = false // Close the dialog
             // Using password as a key automatically filters it from rails logs
             const key = this.ask.password ? 'password' : 'answer'
-            this.answerPrompt(data.method, { [key]: value })
+            this.answerPrompt(data.method, { [key]: value }).catch(
+              console.error,
+            )
           }
           this.ask.show = true // Display the dialog
           break
@@ -3774,7 +3776,9 @@ export default {
         case 'metadata_input':
           this.inputMetadata.callback = (value) => {
             this.inputMetadata.show = false
-            this.answerPrompt(data.method, { answer: value })
+            this.answerPrompt(data.method, { answer: value }).catch(
+              console.error,
+            )
           }
           this.showMetadata()
           break
@@ -3835,7 +3839,7 @@ export default {
         this.answerPrompt(
           this.file.multiple ? 'open_files_dialog' : 'open_file_dialog',
           { answer },
-        )
+        ).catch(console.error)
         this.file.show = false // Close the dialog immediately to avoid race condition
       }
       try {
@@ -3852,7 +3856,9 @@ export default {
     },
     bucketDialogCallback(response) {
       this.bucket.show = false
-      this.answerPrompt('open_bucket_dialog', { answer: response })
+      this.answerPrompt('open_bucket_dialog', { answer: response }).catch(
+        console.error,
+      )
     },
     setError(event) {
       this.alertType = 'error'

@@ -71,7 +71,10 @@
                     fullLabel(v, idx)
                   }}</span>
                 </v-tooltip>
-                <v-list-item-title class="text-body-2" data-test="version-view">
+                <v-list-item-title
+                  class="text-body-medium"
+                  data-test="version-view"
+                >
                   <span>Version {{ versions.length - idx }}</span>
                   <span v-if="v.plugin" class="ml-1">— {{ v.plugin }}</span>
                 </v-list-item-title>

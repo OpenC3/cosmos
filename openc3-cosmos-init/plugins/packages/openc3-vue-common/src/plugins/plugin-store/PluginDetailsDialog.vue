@@ -96,7 +96,7 @@
           <v-img v-else-if="versionImageUrl" :src="versionImageUrl" />
         </div>
         <div class="mt-3" v-text="versionDescription" />
-        <div class="mt-3 text-caption font-italic">
+        <div class="mt-3 text-body-small font-italic">
           Keywords:
           <template v-if="versionKeywords">
             <v-chip
@@ -112,7 +112,7 @@
           </template>
           <span v-else class="font-italic"> none </span>
         </div>
-        <div class="mt-3 text-caption font-italic">
+        <div class="mt-3 text-body-small font-italic">
           Licenses:
           <v-chip
             v-for="license in versionLicenses"
@@ -124,7 +124,7 @@
           </v-chip>
         </div>
         <div class="mt-3">
-          <span class="text-caption font-italic">
+          <span class="text-body-small font-italic">
             Minimum COSMOS version:
           </span>
           {{ versionMinimumCosmosVersion }}

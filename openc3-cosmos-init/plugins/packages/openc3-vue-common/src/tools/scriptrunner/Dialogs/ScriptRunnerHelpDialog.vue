@@ -28,7 +28,7 @@
         <!-- Shortcuts -->
         <template v-if="topic === 'shortcuts'">
           <template v-for="group in shortcutGroups" :key="group.title">
-            <div class="text-overline">{{ group.title }}</div>
+            <div class="text-label-medium">{{ group.title }}</div>
             <v-table density="compact" class="mb-4">
               <tbody>
                 <tr v-for="row in group.rows" :key="row.action">
@@ -70,7 +70,7 @@
                   <v-list-item-title class="font-weight-bold">
                     {{ entry.name }}
                   </v-list-item-title>
-                  <div class="text-body-2 text-medium-emphasis mt-1">
+                  <div class="text-body-medium text-medium-emphasis mt-1">
                     {{ entry.text }}
                   </div>
                 </v-list-item>

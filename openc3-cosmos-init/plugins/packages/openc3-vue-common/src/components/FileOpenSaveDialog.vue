@@ -41,7 +41,7 @@
         <v-card-text class="overflow-y-auto">
           <div class="pa-3">
             <v-row>{{ helpText }} </v-row>
-            <v-row dense class="mt-5">
+            <v-row density="compact" class="mt-5">
               <v-text-field
                 v-model="search"
                 flat
@@ -75,7 +75,7 @@
                 :disabled="disableButtons || type === 'open'"
               />
             </v-row>
-            <v-row dense>
+            <v-row density="compact">
               <div
                 v-show="error"
                 class="my-2 text-red overflow-y-auto error-container"

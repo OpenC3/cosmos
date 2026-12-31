@@ -7,7 +7,7 @@ const DEFAULT_EXTENSIONS = ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json']
 
 // The build config for one of the demo's widgets: src/<name>.vue builds to
 // tools/widgets/<name>/<name>.js. Each vite-<name>.config.js calls this.
-export function widgetConfig(name) {
+export function widgetConfig(name, runtime) {
   return defineConfig({
     build: {
       outDir: `tools/widgets/${name}`,
@@ -37,7 +37,7 @@ export function widgetConfig(name) {
       },
     },
     // runtimeManifestPlugin records the COSMOS runtime this is built against
-    plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin()],
+    plugins: [vue(), VitePluginStyleInject(), runtimeManifestPlugin({ runtime })],
     resolve: {
       extensions: [...DEFAULT_EXTENSIONS, '.vue'], // not recommended but saves us from having to change every SFC import
     },

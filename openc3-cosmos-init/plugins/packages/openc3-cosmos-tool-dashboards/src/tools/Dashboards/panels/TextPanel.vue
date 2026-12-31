@@ -20,7 +20,7 @@
     v-html="html"
   />
   <!-- eslint-enable vue/no-v-html -->
-  <div v-else class="pa-4 text-caption text-medium-emphasis">
+  <div v-else class="pa-4 text-body-small text-medium-emphasis">
     No text. Configure this panel to write some.
   </div>
 </template>

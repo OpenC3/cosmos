@@ -13,8 +13,8 @@
 
 <template>
   <div>
-    <div class="text-subtitle-2 mb-1">Items</div>
-    <div class="text-caption text-medium-emphasis">
+    <div class="text-title-small mb-1">Items</div>
+    <div class="text-body-small text-medium-emphasis">
       Pick a target, packet and item, then Add. Repeat to mix items from other
       targets.
     </div>
@@ -24,7 +24,7 @@
       button-text="Add"
       @add-item="addItem"
     />
-    <div v-else class="text-caption text-medium-emphasis py-4">
+    <div v-else class="text-body-small text-medium-emphasis py-4">
       {{ type.label }} panels show {{ type.maxItems }} item{{
         type.maxItems === 1 ? '' : 's'
       }}. Remove one to add another.
@@ -44,7 +44,7 @@
         data-test="config-item"
       >
         <span
-          class="mono text-body-2 text-truncate flex-grow-1"
+          class="mono text-body-medium text-truncate flex-grow-1"
           :title="`${item.targetName} ${item.packetName} ${item.itemName}`"
         >
           {{ item.targetName }} {{ item.packetName }} {{ item.itemName }}
