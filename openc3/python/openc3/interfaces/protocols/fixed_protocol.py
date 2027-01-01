@@ -67,6 +67,7 @@ class FixedProtocol(BurstProtocol):
     def identify_and_finish_packet(self):
         packet_data = None
         identified_packet = None
+        catchall_packet = None
 
         if self.telemetry:
             target_names = self.interface.tlm_target_names
@@ -95,8 +96,11 @@ class FixedProtocol(BurstProtocol):
                     if not packet.subpacket and packet.identify(
                         self.data[self.discard_leading_bytes :]
                     ):  # identify handles virtual
-                        identified_packet = packet
-                        break
+                        if packet.id_items:
+                            identified_packet = packet
+                            break
+                        if catchall_packet is None:
+                            catchall_packet = packet
             else:
                 # Do a lookup to quickly identify the packet
                 if len(target_packets) > 0:
@@ -106,33 +110,41 @@ class FixedProtocol(BurstProtocol):
                             continue
                         if target_packet.subpacket:
                             continue
+                        # Catch-all packets can't be used to read the ID values
+                        if not target_packet.id_items:
+                            continue
                         packet = target_packet
                         break
+                    if self.telemetry:
+                        id_values = System.telemetry.config.tlm_id_value_hash.get(target_name, {})
+                    else:
+                        id_values = System.commands.config.cmd_id_value_hash.get(target_name, {})
                     if packet:
                         key = packet.read_id_values(self.data[self.discard_leading_bytes :])
-                        if self.telemetry:
-                            id_values = System.telemetry.config.tlm_id_value_hash[target_name]
-                        else:
-                            id_values = System.commands.config.cmd_id_value_hash[target_name]
                         identified_packet = id_values.get(repr(key))
-                        if identified_packet is None:
-                            identified_packet = id_values.get("CATCHALL")
+                    if catchall_packet is None:
+                        catchall_packet = id_values.get("CATCHALL")
 
             if identified_packet is not None:
-                if identified_packet.defined_length + self.discard_leading_bytes > len(self.data):
-                    # Check if need more data to finish packet:
-                    return ("STOP", self.extra)
-
-                # Set some variables so we can update the packet in
-                # read_packet
-                self.received_time = datetime.now(timezone.utc)
-                self.target_name = identified_packet.target_name
-                self.packet_name = identified_packet.packet_name
-
-                # Get the data from this packet
-                packet_data = self.data[0 : (identified_packet.defined_length + self.discard_leading_bytes)]
-                self.data = self.data[(identified_packet.defined_length + self.discard_leading_bytes) :]
                 break
+
+        # Only use a catch-all if no packet with ID items matched in any target
+        if identified_packet is None:
+            identified_packet = catchall_packet
+        if identified_packet is not None:
+            if identified_packet.defined_length + self.discard_leading_bytes > len(self.data):
+                # Check if need more data to finish packet:
+                return ("STOP", self.extra)
+
+            # Set some variables so we can update the packet in
+            # read_packet
+            self.received_time = datetime.now(timezone.utc)
+            self.target_name = identified_packet.target_name
+            self.packet_name = identified_packet.packet_name
+
+            # Get the data from this packet
+            packet_data = self.data[0 : (identified_packet.defined_length + self.discard_leading_bytes)]
+            self.data = self.data[(identified_packet.defined_length + self.discard_leading_bytes) :]
 
         if identified_packet is None:
             if self.unknown_raise:

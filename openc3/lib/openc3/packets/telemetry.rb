@@ -268,6 +268,8 @@ module OpenC3
 
     # Finds a packet from the Current Value Table that matches the given data
     # and returns it.  Does not fill the packets buffer.  Use identify! to update the CVT.
+    # Packets without ID items (catch-alls) are only returned if no packet with ID items
+    # matches in any of the targets.
     #
     # @param packet_data [String] The binary packet data buffer
     # @param target_names [Array<String>] List of target names to limit the search. The
@@ -275,6 +277,7 @@ module OpenC3
     # @return [Packet] The identified packet, Returns nil if no packet could be identified.
     def identify(packet_data, target_names = nil, subpackets: false)
       target_names = target_names() unless target_names
+      catchall_packet = nil
 
       target_names.each do |target_name|
         target_name = target_name.to_s.upcase
@@ -288,7 +291,7 @@ module OpenC3
           next
         end
 
-        if (not subpackets and System.telemetry.tlm_unique_id_mode(target_name)) or (subpackets and System.telemetry.tlm_subpacket_unique_id_mode(target_name))
+        if (not subpackets and tlm_unique_id_mode(target_name)) or (subpackets and tlm_subpacket_unique_id_mode(target_name))
           # Iterate through the packets and see if any represent the buffer
           target_packets.each do |_packet_name, packet|
             if subpackets
@@ -296,7 +299,10 @@ module OpenC3
             else
               next if packet.subpacket
             end
-            return packet if packet.identify?(packet_data) # Handles virtual
+            next unless packet.identify?(packet_data) # Handles virtual
+            return packet unless packet.id_items.empty?
+
+            catchall_packet ||= packet
           end
         else
           # Do a hash lookup to quickly identify the packet
@@ -308,24 +314,27 @@ module OpenC3
             else
               next if target_packet.subpacket
             end
+            # Catch-all packets can't be used to read the ID values
+            next if target_packet.id_items.empty?
+
             packet = target_packet
             break
           end
-          if packet
-            key = packet.read_id_values(packet_data)
-            if subpackets
-              hash = @config.tlm_subpacket_id_value_hash[target_name]
-            else
-              hash = @config.tlm_id_value_hash[target_name]
-            end
-            identified_packet = hash[key]
-            identified_packet = hash['CATCHALL'.freeze] unless identified_packet
+          if subpackets
+            hash = @config.tlm_subpacket_id_value_hash[target_name]
+          else
+            hash = @config.tlm_id_value_hash[target_name]
+          end
+          if hash
+            identified_packet = hash[packet.read_id_values(packet_data)] if packet
             return identified_packet if identified_packet
+
+            catchall_packet ||= hash['CATCHALL'.freeze]
           end
         end
       end
 
-      return nil
+      return catchall_packet
     end
 
     def identify_and_define_packet(packet, target_names = nil, subpackets: false)

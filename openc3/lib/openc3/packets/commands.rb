@@ -102,6 +102,7 @@ module OpenC3
     # @return (see #identify_tlm!)
     def identify(packet_data, target_names = nil, subpackets: false)
       identified_packet = nil
+      catchall_packet = nil
 
       target_names = target_names() unless target_names
 
@@ -115,7 +116,7 @@ module OpenC3
           next
         end
 
-        if (not subpackets and System.commands.cmd_unique_id_mode(target_name)) or (subpackets and System.commands.cmd_subpacket_unique_id_mode(target_name))
+        if (not subpackets and cmd_unique_id_mode(target_name)) or (subpackets and cmd_subpacket_unique_id_mode(target_name))
           # Iterate through the packets and see if any represent the buffer
           target_packets.each do |_packet_name, packet|
             if subpackets
@@ -123,7 +124,11 @@ module OpenC3
             else
               next if packet.subpacket
             end
-            if packet.identify?(packet_data) # Handles virtual
+            next unless packet.identify?(packet_data) # Handles virtual
+
+            if packet.id_items.empty?
+              catchall_packet ||= packet
+            else
               identified_packet = packet
               break
             end
@@ -138,29 +143,34 @@ module OpenC3
             else
               next if target_packet.subpacket
             end
+            # Catch-all packets can't be used to read the ID values
+            next if target_packet.id_items.empty?
+
             packet = target_packet
             break
           end
-          if packet
-            key = packet.read_id_values(packet_data)
-            if subpackets
-              hash = @config.cmd_subpacket_id_value_hash[target_name]
-            else
-              hash = @config.cmd_id_value_hash[target_name]
-            end
-            identified_packet = hash[key]
-            identified_packet = hash['CATCHALL'.freeze] unless identified_packet
+          if subpackets
+            hash = @config.cmd_subpacket_id_value_hash[target_name]
+          else
+            hash = @config.cmd_id_value_hash[target_name]
+          end
+          if hash
+            identified_packet = hash[packet.read_id_values(packet_data)] if packet
+            catchall_packet ||= hash['CATCHALL'.freeze]
           end
         end
 
-        if identified_packet
-          identified_packet = identified_packet.clone
-          identified_packet.received_time = nil
-          identified_packet.stored = false
-          identified_packet.extra = nil
-          identified_packet.buffer = packet_data
-          break
-        end
+        break if identified_packet
+      end
+
+      # Only use a catch-all if no packet with ID items matched in any target
+      identified_packet ||= catchall_packet
+      if identified_packet
+        identified_packet = identified_packet.clone
+        identified_packet.received_time = nil
+        identified_packet.stored = false
+        identified_packet.extra = nil
+        identified_packet.buffer = packet_data
       end
 
       return identified_packet

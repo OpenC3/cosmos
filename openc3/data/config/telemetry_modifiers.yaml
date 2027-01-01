@@ -289,6 +289,8 @@ CATCHALL:
   summary: Marks this packet as an intentional catch-all packet
   description: Suppresses the warning that is normally generated for packets defined without ID_ITEMs.
     Use this when a packet is intentionally designed to match all incoming data that doesn't match other packets.
+    Packets without ID_ITEMs are always matched last, after every packet with ID_ITEMs in all of the targets
+    mapped to the interface, regardless of the order they are defined.
   since: 7.0.0
 VIRTUAL:
   summary: Marks this packet as virtual and not participating in identification

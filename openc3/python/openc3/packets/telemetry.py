@@ -275,21 +275,31 @@ class Telemetry:
             identified_packet.buffer = packet_data
         return identified_packet
 
-    # Finds a packet from the Current Value Table that matches the given data
-    # and returns it.  Does not fill the packets buffer.  Use identify! to update the CVT.
-    #
-    # @param packet_data [String] The binary packet data buffer
-    # @param target_names [Array<String>] List of target names to limit the search. The
-    #   default value of nil means to search all known targets.
-    # @return [Packet] The identified packet, Returns nil if no packet could be identified.
     def identify(
         self,
         packet_data: bytes,
         target_names: list[str] | None = None,
         subpackets: bool = False,
     ) -> Optional["Packet"]:
+        """Find the packet definition that matches the given data.
+
+        Does not fill the packet's buffer. Use identify_and_set_buffer to update
+        the current value table. Packets without ID items (catch-alls) are only
+        returned if no packet with ID items matches in any of the targets.
+
+        Args:
+            packet_data: The binary packet data buffer
+            target_names: Target names to limit the search, or None to search all
+                known targets
+            subpackets: Whether to search only subpackets instead of only
+                normal packets
+
+        Returns:
+            The identified packet, or None if no packet could be identified
+        """
         if target_names is None:
             target_names = self.target_names()
+        catchall_packet = None
 
         for target_name in target_names:
             target_name = str(target_name).upper()
@@ -313,7 +323,10 @@ class Telemetry:
                         if packet.subpacket:
                             continue
                     if packet.identify(packet_data):  # Handles virtual
-                        return packet
+                        if packet.id_items:
+                            return packet
+                        if catchall_packet is None:
+                            catchall_packet = packet
             else:
                 # Do a hash lookup to quickly identify the packet
                 packet = None
@@ -326,21 +339,23 @@ class Telemetry:
                     else:
                         if target_packet.subpacket:
                             continue
+                    # Catch-all packets can't be used to read the ID values
+                    if not target_packet.id_items:
+                        continue
                     packet = target_packet
                     break
+                if subpackets:
+                    id_values = self.config.tlm_subpacket_id_value_hash.get(target_name, {})
+                else:
+                    id_values = self.config.tlm_id_value_hash.get(target_name, {})
                 if packet:
-                    key = packet.read_id_values(packet_data)
-                    if subpackets:
-                        id_values = self.config.tlm_subpacket_id_value_hash[target_name]
-                    else:
-                        id_values = self.config.tlm_id_value_hash[target_name]
-                    identified_packet = id_values.get(repr(key))
-                    if identified_packet is None:
-                        identified_packet = id_values.get("CATCHALL")
+                    identified_packet = id_values.get(repr(packet.read_id_values(packet_data)))
                     if identified_packet is not None:
                         return identified_packet
+                if catchall_packet is None:
+                    catchall_packet = id_values.get("CATCHALL")
 
-        return None
+        return catchall_packet
 
     def identify_and_define_packet(
         self,

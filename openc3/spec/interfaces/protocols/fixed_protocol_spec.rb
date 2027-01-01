@@ -19,6 +19,10 @@ require 'spec_helper'
 require 'openc3/interfaces/protocols/fixed_protocol'
 require 'openc3/interfaces/interface'
 require 'openc3/interfaces/stream_interface'
+require 'openc3/packets/commands'
+require 'openc3/packets/packet_config'
+require 'openc3/packets/telemetry'
+require 'openc3/system/system'
 require 'openc3/streams/stream'
 require 'tempfile'
 
@@ -374,6 +378,53 @@ module OpenC3
         packet = @interface.read
         expect(packet.target_name).to be_nil
         expect(packet.packet_name).to be_nil
+      end
+    end
+
+    describe "identify_and_finish_packet with catch-all packets" do
+      def config(keyword, item, id_item, catch_first:, mixed:)
+        catchall = "#{keyword} TEST CATCH BIG_ENDIAN\n  CATCHALL\n  #{item}"
+        packets = ["#{keyword} TEST PKT1 BIG_ENDIAN\n  #{id_item.call(8, 1)}\n  #{item}"]
+        # A different ID size triggers unique_id_mode
+        packets << "#{keyword} TEST PKT2 BIG_ENDIAN\n  #{id_item.call(16, 0x0200)}" if mixed
+        packets << "#{keyword} OTHER PKT3 BIG_ENDIAN\n  #{id_item.call(8, 3)}\n  #{item}"
+        packets.insert(catch_first ? 0 : -2, catchall)
+        # SYSTEM keeps the target names in the definitions
+        PacketConfig.from_config(packets.join("\n") + "\n", 'SYSTEM')
+      end
+
+      def identify(data, direction)
+        protocol = FixedProtocol.new(1)
+        protocol.interface = @interface
+        protocol.instance_variable_set(:@telemetry, direction == :READ)
+        protocol.instance_variable_set(:@data, data.dup)
+        packet_data, _extra = protocol.identify_and_finish_packet
+        [protocol.instance_variable_get(:@packet_name), packet_data]
+      end
+
+      before(:each) do
+        @interface.tlm_target_names = ['TEST', 'OTHER']
+        @interface.cmd_target_names = ['TEST', 'OTHER']
+      end
+
+      [true, false].product([true, false]).each do |catch_first, mixed|
+        it "matches the catch-all last with catch_first: #{catch_first} unique_id_mode: #{mixed}" do
+          tlm_id = ->(bits, value) { "APPEND_ID_ITEM ID #{bits} UINT #{value}" }
+          tlm = Telemetry.new(config('TELEMETRY', 'APPEND_ITEM VALUE 8 UINT', tlm_id, catch_first: catch_first, mixed: mixed))
+          cmd_id = ->(bits, value) { "APPEND_ID_PARAMETER ID #{bits} UINT #{value} #{value} #{value}" }
+          cmd = Commands.new(config('COMMAND', 'APPEND_PARAMETER VALUE 8 UINT 0 255 0', cmd_id, catch_first: catch_first, mixed: mixed))
+          allow(System).to receive(:telemetry).and_return(tlm)
+          allow(System).to receive(:commands).and_return(cmd)
+
+          [:READ, :WRITE].each do |direction|
+            expect(identify("\x01\x05", direction)).to eql ["PKT1", "\x01\x05"]
+            expect(identify("\x02\x00", direction)).to eql ["PKT2", "\x02\x00"] if mixed
+            # In a later target than the catch-all
+            expect(identify("\x03\x05", direction)).to eql ["PKT3", "\x03\x05"]
+            # CATCH is only 1 byte long
+            expect(identify("\x09\x05", direction)).to eql ["CATCH", "\x09"]
+          end
+        end
       end
     end
   end

@@ -831,3 +831,85 @@ class TestCommandsRequiredParameters(unittest.TestCase):
             "TGT1 STAT_FILE OPTION2 default value: value of 50 bytes does not fit into 32 bytes for data_type STRING",
         ):
             self.cmd.build_cmd("TGT1", "STAT_FILE", {"OPTION1": "test"}, True, False, False)
+
+
+class TestCommandsCatchAll(unittest.TestCase):
+    CATCHALL = "COMMAND TGT1 CATCH BIG_ENDIAN\n  CATCHALL\n  APPEND_PARAMETER VALUE 8 UINT 0 255 0\n"
+    PKT1 = "COMMAND TGT1 PKT1 BIG_ENDIAN\n  APPEND_ID_PARAMETER id 8 UINT 1 1 1\n"
+    PKT2 = "COMMAND TGT1 PKT2 BIG_ENDIAN\n  APPEND_ID_PARAMETER id 8 UINT 2 2 2\n"
+    # Different ID size than PKT1 which triggers unique_id_mode
+    PKT3 = "COMMAND TGT1 PKT3 BIG_ENDIAN\n  APPEND_ID_PARAMETER id 16 UINT 768 768 768\n"
+
+    def build(self, *definitions: str) -> Commands:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt") as tf:
+            tf.write("".join(definitions))
+            tf.flush()
+            pc = PacketConfig()
+            # SYSTEM keeps the target names in the definitions
+            pc.process_file(tf.name, "SYSTEM")
+        return Commands(pc, Mock())
+
+    def assert_identifies(
+        self,
+        cmd: Commands,
+        data: bytes,
+        name: str | None,
+        targets: tuple[str, ...] = ("TGT1",),
+        subpackets: bool = False,
+    ) -> None:
+        packet = cmd.identify(data, list(targets), subpackets=subpackets)
+        self.assertEqual(packet.packet_name if packet else None, name)
+
+    def test_matches_the_catchall_last_regardless_of_definition_order(self):
+        for definitions in (
+            (self.CATCHALL, self.PKT1, self.PKT2),
+            (self.PKT1, self.CATCHALL, self.PKT2),
+            (self.PKT1, self.PKT2, self.CATCHALL),
+        ):
+            with self.subTest(definitions=definitions):
+                cmd = self.build(*definitions)
+                self.assertFalse(cmd.cmd_unique_id_mode("TGT1"))
+                self.assert_identifies(cmd, b"\x01\x00", "PKT1")
+                self.assert_identifies(cmd, b"\x02\x00", "PKT2")
+                self.assert_identifies(cmd, b"\x09\x00", "CATCH")
+
+    def test_matches_the_catchall_last_in_unique_id_mode(self):
+        for definitions in (
+            (self.CATCHALL, self.PKT1, self.PKT3),
+            (self.PKT1, self.CATCHALL, self.PKT3),
+            (self.PKT1, self.PKT3, self.CATCHALL),
+        ):
+            with self.subTest(definitions=definitions):
+                cmd = self.build(*definitions)
+                self.assertTrue(cmd.cmd_unique_id_mode("TGT1"))
+                self.assert_identifies(cmd, b"\x01\x00", "PKT1")
+                self.assert_identifies(cmd, b"\x03\x00", "PKT3")
+                self.assert_identifies(cmd, b"\x09\x00", "CATCH")
+
+    def test_matches_packets_with_ids_in_later_targets_before_the_catchall(self):
+        other = "COMMAND TGT2 OTHER BIG_ENDIAN\n  APPEND_ID_PARAMETER id 8 UINT 5 5 5\n"
+        for definitions in (
+            (self.CATCHALL, self.PKT1, other),
+            (self.CATCHALL, self.PKT1, self.PKT3, other),
+            (self.CATCHALL, other),
+        ):
+            with self.subTest(definitions=definitions):
+                cmd = self.build(*definitions)
+                self.assert_identifies(cmd, b"\x05\x00", "OTHER", targets=("TGT1", "TGT2"))
+                self.assert_identifies(cmd, b"\x09\x00", "CATCH", targets=("TGT1", "TGT2"))
+
+    def test_matches_catchall_subpackets_last(self):
+        sub = "COMMAND TGT1 SUB BIG_ENDIAN\n  SUBPACKET\n  APPEND_ID_PARAMETER id 8 UINT 1 1 1\n"
+        subcatch = (
+            "COMMAND TGT1 SUBCATCH BIG_ENDIAN\n  SUBPACKET\n  CATCHALL\n  APPEND_PARAMETER VALUE 8 UINT 0 255 0\n"
+        )
+        cmd = self.build(self.PKT1, subcatch, sub)
+        self.assert_identifies(cmd, b"\x01\x00", "SUB", subpackets=True)
+        self.assert_identifies(cmd, b"\x09\x00", "SUBCATCH", subpackets=True)
+        self.assert_identifies(cmd, b"\x09\x00", None)
+
+    def test_never_matches_a_virtual_packet_without_ids(self):
+        virtual = "COMMAND TGT1 VIRT BIG_ENDIAN\n  VIRTUAL\n  APPEND_PARAMETER VALUE 8 UINT 0 255 0\n"
+        for definitions in ((virtual, self.PKT1), (virtual, self.PKT1, self.PKT3)):
+            with self.subTest(definitions=definitions):
+                self.assert_identifies(self.build(*definitions), b"\x09\x00", None)

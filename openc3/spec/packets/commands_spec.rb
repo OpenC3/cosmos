@@ -593,6 +593,70 @@ module OpenC3
       end
     end
 
+    describe "identify with catch-all packets" do
+      def build_cmd(*definitions)
+        tf = Tempfile.new('unittest')
+        tf.puts definitions.join("\n")
+        tf.close
+        pc = PacketConfig.new
+        # SYSTEM keeps the target names in the definitions
+        pc.process_file(tf.path, "SYSTEM")
+        tf.unlink
+        Commands.new(pc)
+      end
+
+      let(:catchall) { "COMMAND tgt1 catch BIG_ENDIAN\n  CATCHALL\n  APPEND_PARAMETER value 8 UINT 0 255 0" }
+      let(:pkt1) { "COMMAND tgt1 pkt1 BIG_ENDIAN\n  APPEND_ID_PARAMETER id 8 UINT 1 1 1" }
+      let(:pkt2) { "COMMAND tgt1 pkt2 BIG_ENDIAN\n  APPEND_ID_PARAMETER id 8 UINT 2 2 2" }
+      # Different ID size than pkt1 which triggers unique_id_mode
+      let(:pkt3) { "COMMAND tgt1 pkt3 BIG_ENDIAN\n  APPEND_ID_PARAMETER id 16 UINT 768 768 768" }
+
+      it "matches the catch-all last regardless of definition order" do
+        [[catchall, pkt1, pkt2], [pkt1, catchall, pkt2], [pkt1, pkt2, catchall]].each do |definitions|
+          cmd = build_cmd(*definitions)
+          expect(cmd.cmd_unique_id_mode("TGT1")).to be_falsey
+          expect(cmd.identify("\x01\x00", ["TGT1"]).packet_name).to eql "PKT1"
+          expect(cmd.identify("\x02\x00", ["TGT1"]).packet_name).to eql "PKT2"
+          expect(cmd.identify("\x09\x00", ["TGT1"]).packet_name).to eql "CATCH"
+        end
+      end
+
+      it "matches the catch-all last in unique_id_mode" do
+        [[catchall, pkt1, pkt3], [pkt1, catchall, pkt3], [pkt1, pkt3, catchall]].each do |definitions|
+          cmd = build_cmd(*definitions)
+          expect(cmd.cmd_unique_id_mode("TGT1")).to be true
+          expect(cmd.identify("\x01\x00", ["TGT1"]).packet_name).to eql "PKT1"
+          expect(cmd.identify("\x03\x00", ["TGT1"]).packet_name).to eql "PKT3"
+          expect(cmd.identify("\x09\x00", ["TGT1"]).packet_name).to eql "CATCH"
+        end
+      end
+
+      it "matches packets with IDs in later targets before the catch-all" do
+        other = "COMMAND tgt2 other BIG_ENDIAN\n  APPEND_ID_PARAMETER id 8 UINT 5 5 5"
+        [[catchall, pkt1, other], [catchall, pkt1, pkt3, other], [catchall, other]].each do |definitions|
+          cmd = build_cmd(*definitions)
+          expect(cmd.identify("\x05\x00", ["TGT1", "TGT2"]).packet_name).to eql "OTHER"
+          expect(cmd.identify("\x09\x00", ["TGT1", "TGT2"]).packet_name).to eql "CATCH"
+        end
+      end
+
+      it "matches catch-all subpackets last" do
+        sub = "COMMAND tgt1 sub BIG_ENDIAN\n  SUBPACKET\n  APPEND_ID_PARAMETER id 8 UINT 1 1 1"
+        subcatch = "COMMAND tgt1 subcatch BIG_ENDIAN\n  SUBPACKET\n  CATCHALL\n  APPEND_PARAMETER value 8 UINT 0 255 0"
+        cmd = build_cmd(pkt1, subcatch, sub)
+        expect(cmd.identify("\x01\x00", ["TGT1"], subpackets: true).packet_name).to eql "SUB"
+        expect(cmd.identify("\x09\x00", ["TGT1"], subpackets: true).packet_name).to eql "SUBCATCH"
+        expect(cmd.identify("\x09\x00", ["TGT1"])).to be_nil
+      end
+
+      it "never matches a virtual packet without IDs" do
+        virtual = "COMMAND tgt1 virt BIG_ENDIAN\n  VIRTUAL\n  APPEND_PARAMETER value 8 UINT 0 255 0"
+        [[virtual, pkt1], [virtual, pkt1, pkt3]].each do |definitions|
+          expect(build_cmd(*definitions).identify("\x09\x00", ["TGT1"])).to be_nil
+        end
+      end
+    end
+
     describe "cmd_unique_id_mode" do
       it "returns unique_id_mode for target" do
         expect(@cmd.cmd_unique_id_mode("TGT1")).to be_falsey
