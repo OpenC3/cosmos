@@ -267,6 +267,16 @@ module OpenC3
       # fonts first, then CSS, then index.html last (it triggers all other loads)
       filenames = Dir.glob(gem_path + start_path + "**/*")
       filenames.reject! { |f| f == '.' or f == '..' or File.directory?(f) }
+      # An INLINE tool with no files under tools/<folder_name>/ installs but 404s
+      # in the browser. Skip tools whose URL points elsewhere, as they need no gem
+      # files. Other window types can also serve files from here but aren't checked.
+      tool_path = (@url || "/tools/#{@folder_name}").split(/[?#]/, 2).first
+      loads_packaged_assets = tool_path == "/tools/#{@folder_name}" || tool_path.start_with?("/tools/#{@folder_name}/")
+      if filenames.empty? && @window == 'INLINE' && loads_packaged_assets
+        raise "Tool '#{@name}' declares folder_name '#{@folder_name}' but the plugin gem contains no files under tools/#{@folder_name}/. " \
+              "The tool would install with zero static files and fail to load in the browser (e.g. 404 for /tools/#{@folder_name}/index.html). " \
+              "Rename the gem's tool directory to tools/#{@folder_name}/ so it matches the TOOL folder name in plugin.txt."
+      end
       filenames.sort_by! do |filename|
         if filename.include?('/fonts/')
           [0, filename]
