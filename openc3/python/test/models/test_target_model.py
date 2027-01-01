@@ -560,6 +560,24 @@ class TestTargetModelMultipleDbShards(unittest.TestCase):
         self.assertIn(b"TEMP1", self.shard1.zrange("DEFAULT__openc3tlm__INST__allitems", 0, -1))
         self.assertFalse(self.shard0.exists("DEFAULT__openc3tlm__INST__allitems"))
 
+    def test_item_names_are_added_with_one_redis_call_per_packet(self):
+        packets = System.telemetry.packets("INST")
+        item_names = {item.name for packet in packets.values() for item in packet.sorted_items}
+        model = TargetModel(name="INST", scope="DEFAULT", db_shard=1)
+        with patch.object(self.shard1, "zadd", wraps=self.shard1.zadd) as zadd:
+            model.update_store_telemetry({"INST": packets})
+            self.assertEqual(zadd.call_count, len(packets))
+            self.assertEqual(set(TargetModel.all_item_names("INST", scope="DEFAULT")), item_names)
+            zadd.reset_mock()
+            self.assertEqual(set(TargetModel.rebuild_target_allitems_list("INST", scope="DEFAULT")), item_names)
+            self.assertEqual(zadd.call_count, len(packets))
+
+    def test_adds_one_item_name_many_or_none(self):
+        TargetModel.add_to_target_allitems_list("INST", "NEW1", scope="DEFAULT")
+        TargetModel.add_to_target_allitems_list("INST", ["NEW2", "NEW3"], scope="DEFAULT")
+        TargetModel.add_to_target_allitems_list("INST", [], scope="DEFAULT")
+        self.assertEqual(self.shard1.zrange("DEFAULT__openc3tlm__INST__allitems", 0, -1), [b"NEW1", b"NEW2", b"NEW3"])
+
     def test_all_item_names_leaves_out_the_limits_group_items(self):
         # LATEST can't resolve a limits group so listing one breaks get_tlm_available
         packets = System.telemetry.packets("SYSTEM")
