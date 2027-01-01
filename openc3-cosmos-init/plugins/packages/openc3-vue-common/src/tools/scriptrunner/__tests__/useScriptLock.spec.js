@@ -391,4 +391,64 @@ describe('useScriptLock', () => {
     )
     expect(fetch.mock.calls[0][1].headers.Authorization).toBe('token')
   })
+
+  describe('when the page unloads during an unlock', () => {
+    let fetch
+
+    beforeEach(() => {
+      fetch = vi.fn().mockResolvedValue({})
+      vi.stubGlobal('fetch', fetch)
+      vi.stubGlobal('window', { openc3Scope: 'DEFAULT' })
+      vi.stubGlobal('localStorage', { openc3Token: 'token' })
+    })
+
+    function keepaliveUnlocks() {
+      return fetch.mock.calls.map(([url]) => url)
+    }
+
+    it('sends the unlock again with keepalive', async () => {
+      await lock.acquireLock(SCRIPT, { forRun: true })
+      Api.post.mockReturnValueOnce(deferred().promise)
+      lock.releaseRunLock()
+      lock.releaseLock({ keepalive: true })
+      expect(keepaliveUnlocks()).toEqual([
+        `/script-api/scripts/${SCRIPT}/unlock?scope=DEFAULT`,
+      ])
+    })
+
+    it('also releases the lock it holds on another script', async () => {
+      await lock.acquireLock(SCRIPT)
+      Api.post.mockReturnValueOnce(deferred().promise)
+      await lock.acquireLock(OTHER)
+      lock.releaseLock({ keepalive: true })
+      expect(keepaliveUnlocks().sort()).toEqual(
+        [
+          `/script-api/scripts/${SCRIPT}/unlock?scope=DEFAULT`,
+          `/script-api/scripts/${OTHER}/unlock?scope=DEFAULT`,
+        ].sort(),
+      )
+    })
+
+    it('sends one unlock for a script locked again during its unlock', async () => {
+      await lock.acquireLock(SCRIPT)
+      Api.post.mockReturnValueOnce(deferred().promise)
+      lock.releaseLock()
+      await lock.acquireLock(SCRIPT)
+      lock.releaseLock({ keepalive: true })
+      expect(keepaliveUnlocks()).toHaveLength(1)
+    })
+
+    it('does not send an unlock again once it finished', async () => {
+      await lock.acquireLock(SCRIPT)
+      const unlock = deferred()
+      Api.post.mockReturnValueOnce(unlock.promise)
+      lock.releaseLock()
+      unlock.resolve({ status: 200 })
+      await vi.waitFor(() => {
+        fetch.mockClear()
+        lock.releaseLock({ keepalive: true })
+        expect(fetch).not.toHaveBeenCalled()
+      })
+    })
+  })
 })
