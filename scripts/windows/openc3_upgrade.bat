@@ -201,10 +201,47 @@ if "%2"=="--preview" (
     exit /b 0
 )
 
+set ACL=openc3-redis/users.acl
+if "%UPGRADING_TO_ENTERPRISE%"=="true" set ACL=openc3-enterprise-redis/users.acl
+set "OLD_ACL=%TEMP%\openc3_users_%RANDOM%%RANDOM%.acl"
+if exist "openc3-redis\users.acl" copy /y "openc3-redis\users.acl" "%OLD_ACL%" >nul
+if exist "%ACL:/=\%" copy /y "%ACL:/=\%" "%OLD_ACL%" >nul
+
+REM The release's users.acl has the default Redis passwords. The PowerShell
+REM below puts back the user's, or Redis rejects the ones in .env.local
+REM (WRONGPASS). openc3_upgrade.sh does the same. It reads .env.local itself
+REM because cmd would mangle passwords with characters like percent signs. Quotes
+REM stay in the password because :load_env in openc3.bat keeps them too.
+
 REM Apply the changes. 'git apply' can rewrite this file, so the rest is one
 REM block that cmd parses before the apply runs (see the handoff above).
 (
-    git diff -R %HASH% --binary -- . %EXCLUDE_PATHSPECS% | git apply --whitespace=fix
+    git diff --quiet %HASH% -- . %EXCLUDE_PATHSPECS% || git diff -R %HASH% --binary -- . %EXCLUDE_PATHSPECS% | git apply --whitespace=fix
+    if exist "%ACL:/=\%" powershell -NoProfile -Command ^
+        "function Hash($s) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($s))).Replace('-', '').ToLower() };" ^
+        "$old = ''; if (Test-Path $env:OLD_ACL) { $old = [IO.File]::ReadAllText($env:OLD_ACL) };" ^
+        "$envLocal = ''; if (Test-Path .env.local) { $envLocal = [IO.File]::ReadAllText((Resolve-Path .env.local).Path) };" ^
+        "$path = (Resolve-Path $env:ACL).Path; $acl = [IO.File]::ReadAllText($path);" ^
+        "foreach ($pair in 'openc3=OPENC3_REDIS_PASSWORD', 'scriptrunner=OPENC3_SR_REDIS_PASSWORD') {" ^
+        "  $user, $key = $pair.Split('='); $want = '';" ^
+        "  $new = [regex]::Match($acl, '(?m)^user ' + $user + ' on #(\S+)').Groups[1].Value;" ^
+        "  $was = [regex]::Match($old, '(?m)^user ' + $user + ' on ([#>]\S+)').Groups[1].Value;" ^
+        "  if ($was.StartsWith('>')) { $was = Hash $was.Substring(1) } else { $was = $was.TrimStart('#') };" ^
+        "  $found = [regex]::Matches($envLocal, '(?m)^ *' + $key + '=([^\r\n]*)');" ^
+        "  $password = ''; if ($found.Count) { $password = $found[$found.Count - 1].Groups[1].Value };" ^
+        "  if ($password) { $want = Hash $password }" ^
+        "  elseif ($was -and $was -ne $new) {" ^
+        "    Write-Host ($env:ACL + ' had your own password for Redis user ' + $user + ', but ' + $key + ' is not in .env.local.');" ^
+        "    Write-Host ('Keep it only if you set ' + $key + ' another way or will add it to .env.local.');" ^
+        "    if ((Read-Host 'Keep your password? No resets it to the default. (yes/no)') -match '^y(es)?$') { $want = $was };" ^
+        "  };" ^
+        "  if ($new -and $want -and $want -ne $new) {" ^
+        "    $acl = $acl.Replace('user ' + $user + ' on #' + $new, 'user ' + $user + ' on #' + $want);" ^
+        "    [IO.File]::WriteAllText($path, $acl);" ^
+        "    Write-Host ('Set your password for Redis user ' + $user + ' in ' + $env:ACL + '.');" ^
+        "  };" ^
+        "}"
+    del "%OLD_ACL%" >nul 2>&1
     echo Applied changes from tag '%1'.
     echo We recommend committing these changes to your local repository.
     echo e.g. git commit -am "Upgrade to %1"
