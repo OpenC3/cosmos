@@ -122,7 +122,7 @@ RUN apt-get update && \
       tini \
       unzip \
       vim && \
-    gem update --system 4.1.2 && \
+    gem update --system 4.1.4 && \
     # rake, grpc and google-protobuf come from each image's Gemfile.lock
     # through bundle install, not from global installs here.
     # resolv 0.7.2 fixes CVE-2026-80212. Ruby ships resolv as a default gem
@@ -181,7 +181,7 @@ ENV OPENC3_PYTHON_BIN=/openc3/python/.venv/bin/python
 
 # rbspy - https://github.com/rbspy/rbspy
 # Not packaged for Debian, so ship the prebuilt release binary per architecture.
-ARG RBSPY_VERSION=0.56.0
+ARG RBSPY_VERSION=0.57.0
 ARG TARGETARCH
 COPY rbspy-*-unknown-linux-gnu-${RBSPY_VERSION}.tar.gz /tmp/
 RUN RB_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "aarch64" || echo "x86_64") && \
