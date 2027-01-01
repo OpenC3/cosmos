@@ -131,6 +131,7 @@
             :value="item.value"
             :limits-state="item.limitsState"
             :counter="item.counter"
+            :updates-since-change="item.updatesSinceChange"
             :parameters="[targetName, packetName, item.name]"
             :settings="[['WIDTH', '100%']]"
             :screen-time-zone="timeZone"
@@ -252,6 +253,7 @@ import {
   latestSelectionSearch,
   selectLatestItems,
 } from './latestItems'
+import { ValueAges } from './valueAges'
 
 // Used in the menu and openConfiguration lookup
 const valueTypeToRadioGroup = {
@@ -615,6 +617,7 @@ export default {
     // Not reactive on purpose: LATEST on a large target lists hundreds of
     // thousands of names and Vue would wrap every one
     this.resetLatest()
+    this.valueAges = new ValueAges() // Not reactive on purpose, as above
     // One request at a time: a large target (especially LATEST) can take
     // longer than the refresh interval to answer, and polling regardless
     // piles requests up on the server. Back off while requests are failing.
@@ -807,6 +810,10 @@ export default {
           }
           const itemValue = values[index]
           if (itemValue) {
+            const updatesSinceChange = this.valueAges.update(
+              itemName,
+              itemValue[0],
+            )
             if (this.derivedItems.includes(itemName)) {
               derived.push({
                 name: itemName,
@@ -814,6 +821,7 @@ export default {
                 limitsState: itemValue[1],
                 derived: true,
                 counter: this.counter,
+                updatesSinceChange,
                 pinned: this.isPinned(itemName),
               })
             } else {
@@ -823,6 +831,7 @@ export default {
                 limitsState: itemValue[1],
                 derived: false,
                 counter: this.counter,
+                updatesSinceChange,
                 pinned: this.isPinned(itemName),
               })
             }
@@ -842,6 +851,7 @@ export default {
       }
       if (clearExisting) {
         this.rows = []
+        this.valueAges.clear()
         this.resetLatest()
         // Drop any response still coming for the previous packet and fetch the
         // new one right away
@@ -902,6 +912,8 @@ export default {
           let derived = []
           let other = []
           data.forEach((value) => {
+            // Before the ignored check so hidden items keep aging
+            const updatesSinceChange = this.valueAges.update(value[0], value[1])
             if (!this.showIgnored && this.ignoredItems.includes(value[0])) {
               return
             }
@@ -912,6 +924,7 @@ export default {
                 limitsState: value[2],
                 derived: true,
                 counter: this.counter,
+                updatesSinceChange,
                 pinned: this.isPinned(value[0]),
               })
             } else {
@@ -921,6 +934,7 @@ export default {
                 limitsState: value[2],
                 derived: false,
                 counter: this.counter,
+                updatesSinceChange,
                 pinned: this.isPinned(value[0]),
               })
             }
@@ -1014,6 +1028,7 @@ export default {
         this.latestKey = key
         this.latestListedSearch = search
         this.latestItemNames = []
+        this.valueAges.clear()
         this.latestAvailable = []
         this.rows = []
         return Promise.resolve()
@@ -1033,6 +1048,7 @@ export default {
           this.latestKey = key
           this.latestListedSearch = search
           this.latestItemNames = itemNames
+          this.valueAges.retain(itemNames)
           this.latestAvailable = available
           return this.api.get_tlm_values(available, this.staleLimit)
         })

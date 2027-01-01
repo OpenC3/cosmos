@@ -18,15 +18,8 @@
 import { TimeFilters } from '@/util'
 import Widget from './Widget'
 import FormatValueBase from './FormatValueBase'
+import { AGING_MIN, AGING_RATE, AGING_START, agingLevel } from './aging'
 import { limitsColor, astroStatus } from './LimitsColor'
-
-// A value fades from AGING_START to AGING_MIN by AGING_RATE on every update
-// where it didn't change. The screen uses AGING_UPDATES to know when the fade
-// is done and it can stop pushing unchanged values to the widget.
-export const AGING_START = 80
-export const AGING_MIN = 30
-export const AGING_RATE = 5
-export const AGING_UPDATES = Math.ceil((AGING_START - AGING_MIN) / AGING_RATE)
 
 export default {
   mixins: [Widget, TimeFilters, FormatValueBase],
@@ -43,6 +36,12 @@ export default {
     counter: {
       default: null,
     },
+    // Set by a parent that tracks changes itself because it unmounts widgets
+    // that are out of view. Otherwise the widget tracks them while mounted.
+    updatesSinceChange: {
+      type: Number,
+      default: null,
+    },
     formatString: null,
     timeZone: {
       type: String,
@@ -55,7 +54,7 @@ export default {
       appliedTimeZone: 'local',
       curValue: null,
       prevValue: null,
-      grayLevel: AGING_START,
+      grayLevel: agingLevel(this.updatesSinceChange ?? 0),
       grayRate: AGING_RATE,
       valueId: null,
       // The item to look up, from parameters[2]. Parsed in created without
@@ -86,6 +85,10 @@ export default {
   },
   watch: {
     _counter: function (newVal, oldVal) {
+      if (this.updatesSinceChange !== null) {
+        this.grayLevel = agingLevel(this.updatesSinceChange)
+        return
+      }
       // Refresh the computed value before comparing: this watcher runs before
       // rendering, and the screen stops updates once the fade is complete.
       const value = this._value

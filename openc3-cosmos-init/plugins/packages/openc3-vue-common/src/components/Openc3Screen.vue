@@ -240,7 +240,7 @@ import {
   OpenC3Api,
 } from '@openc3/js-common/services'
 import WidgetComponents from '@/widgets/WidgetComponents'
-import { AGING_UPDATES } from '@/widgets/VWidget'
+import { AGING_UPDATES } from '@/widgets/aging'
 import { SerialUpdater } from '@/util/serialUpdater'
 import EditScreenDialog from './EditScreenDialog.vue'
 
