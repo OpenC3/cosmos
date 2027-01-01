@@ -160,6 +160,18 @@ test.afterAll(async ({ browser, baseURL }) => {
   await context.close()
 })
 
+test('generates a system configuration report', async ({ page, utils }) => {
+  await utils.download(
+    page,
+    '[data-test=generate-system-configuration-report]',
+    function (contents) {
+      expect(contents).toContain('# COSMOS System Configuration Report')
+      expect(contents).toContain('openc3-cosmos-demo')
+      expect(contents).toMatch(/\| INST +\|/)
+    },
+  )
+})
+
 test('resets clock sync warning suppression', async ({ page, utils }) => {
   await page.evaluate(
     `window.localStorage['suppresswarning__clock_out_of_sync_with_server'] = true`,
