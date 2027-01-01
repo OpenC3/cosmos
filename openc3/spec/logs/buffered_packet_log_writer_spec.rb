@@ -16,6 +16,7 @@ require 'openc3/logs/buffered_packet_log_writer'
 require 'openc3/logs/packet_log_reader'
 require 'openc3/utilities/aws_bucket'
 require 'fileutils'
+require 'tempfile'
 require 'zlib'
 
 module OpenC3
@@ -45,6 +46,39 @@ module OpenC3
     end
 
     describe "buffered_write" do
+      it "keeps stored packets in one file when topics are read in batches" do
+        # Topic.read_topics returns a batch of messages per packet topic, so replayed
+        # packets go back in time at every topic by more than the buffer can reorder
+        capture_io do |stdout|
+          base = Time.now.to_nsec_from_epoch - (3600 * 1_000_000_000)
+          bplw = BufferedPacketLogWriter.new(@log_dir, 'test', true, nil, 1_000_000_000, nil, nil, true, 5)
+          (0...60).each_slice(20) do |batch|
+            ['PKT1', 'PKT2', 'PKT3'].each do |packet_name|
+              batch.each do |i|
+                bplw.buffered_write(:RAW_PACKET, :TLM, 'TGT', packet_name, base + (i * 1_000_000_000), true, "\x01\x02", nil, "TOPIC__#{packet_name}", "#{i}-0")
+              end
+            end
+          end
+          bplw.shutdown.each { |t| t.join }
+          expect(stdout.string).to_not include("Unexpected file name conflict")
+          expect(stdout.string).to_not include("out of order time detected")
+        end
+
+        expect(@files.length).to eq 1
+        # Every packet must reach the bucket. Files with the same first and last
+        # times have the same bucket key and overwrite each other.
+        counts = Hash.new(0)
+        @files.each_value do |data|
+          Tempfile.create(['stored', '.bin']) do |file|
+            file.binmode
+            file.write(Zlib.gunzip(data))
+            file.close
+            PacketLogReader.new.each(file.path, false) { |packet| counts[packet.packet_name] += 1 }
+          end
+        end
+        expect(counts).to eq({ 'PKT1' => 60, 'PKT2' => 60, 'PKT3' => 60 })
+      end
+
       it "buffers data writes" do
         time1 = Time.now.to_nsec_from_epoch
         time2 = time1 += 1_000_000_000

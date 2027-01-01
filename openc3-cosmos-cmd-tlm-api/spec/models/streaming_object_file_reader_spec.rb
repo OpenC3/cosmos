@@ -179,6 +179,22 @@ RSpec.describe StreamingObjectFileReader, type: :model do
       expect(@max_reserved).to eq(4)
     end
 
+    # A stored file holds a batch of one packet type followed by a batch of the
+    # next, so the time goes back by more than BufferedPacketLogReader reorders
+    it "reads packets in range that follow packets past the end time" do
+      past_end = (1..20).map { |index| end_time + index }
+      in_range = [start_time + 1, start_time + 2]
+      times = [start_time] + past_end + in_range
+      serve_files(log_path("INST", times.min, times.max, mode: "stored") => times)
+
+      sent = []
+      done = reader.each { |packet, _topic| sent << packet.packet_time }
+
+      expect(sent).to eq([start_time] + in_range)
+      expect(done).to be true # Callers use this to know they are done reading
+      expect(@reserved).to eq(0)
+    end
+
     # The bucket is listed once more after every listed file has been opened.
     # That has to wait for the next read, so files uploaded while the stream
     # runs are found. Listing again before the first packet goes out finds
@@ -274,16 +290,15 @@ RSpec.describe StreamingObjectFileReader, type: :model do
       expect { reader.close }.to_not raise_error
     end
 
-    it "releases open files when each stops at the end time" do
-      file1 = bucket_file("bucket_file1")
-      # Sits past @end_time so each returns on the first packet, before this
-      # reader ever runs out and gets unreserved the normal way
-      reader.instance_variable_set(:@open_readers, [log_reader(end_time + 1, file1)])
-      allow(reader).to receive(:open_current_files)
+    it "releases files that only have packets past the end time" do
+      times = [end_time + 1, end_time + 2]
+      serve_files(log_path("INST", times[0], times[-1]) => times)
 
-      expect(@bucket_file_cache).to receive(:unreserve).with(file1)
+      sent = 0
+      expect(reader.each { |_packet, _topic| sent += 1 }).to be true
 
-      expect(reader.each { |_packet, _topic| }).to be true
+      expect(sent).to eq(0)
+      expect(@reserved).to eq(0)
       expect(reader.instance_variable_get(:@open_readers)).to be_empty
     end
 
