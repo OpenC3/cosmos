@@ -1088,21 +1088,21 @@ module OpenC3
       self.class.get_model(name: @name, scope: @scope).limits_groups.each do |group|
         Store.hdel("#{@scope}__limits_groups", LimitsEventTopic.limits_group_key(@name, group))
       end
-      self.class.packets(@name, type: :CMD, scope: @scope).each do |packet|
-        Topic.del("#{@scope}__COMMAND__{#{@name}}__#{packet['packet_name']}", db_shard: @db_shard)
-        Topic.del("#{@scope}__DECOMCMD__{#{@name}}__#{packet['packet_name']}", db_shard: @db_shard)
+      cmd_topics = self.class.packet_names(@name, type: :CMD, scope: @scope).flat_map do |packet_name|
+        ["#{@scope}__COMMAND__{#{@name}}__#{packet_name}", "#{@scope}__DECOMCMD__{#{@name}}__#{packet_name}"]
       end
-      self.class.packets(@name, scope: @scope).each do |packet|
-        Topic.del("#{@scope}__TELEMETRY__{#{@name}}__#{packet['packet_name']}", db_shard: @db_shard)
-        Topic.del("#{@scope}__DECOM__{#{@name}}__#{packet['packet_name']}", db_shard: @db_shard)
-        CvtModel.del(target_name: @name, packet_name: packet['packet_name'], scope: @scope)
+      tlm_topics = self.class.packet_names(@name, scope: @scope).flat_map do |packet_name|
+        ["#{@scope}__TELEMETRY__{#{@name}}__#{packet_name}", "#{@scope}__DECOM__{#{@name}}__#{packet_name}"]
       end
+      (cmd_topics + tlm_topics).each_slice(100) { |topics| Topic.del(topics, db_shard: @db_shard) }
       LimitsEventTopic.delete(@name, scope: @scope)
       db_shard_store = Store.instance(db_shard: @db_shard)
+      self.class.store_for_target(@name, scope: @scope).del("#{@scope}__tlm__#{@name}")
       db_shard_store.del("#{@scope}__openc3tlm__#{@name}")
       db_shard_store.del("#{@scope}__openc3cmd__#{@name}")
       db_shard_store.del("#{@scope}__openc3tlm__#{@name}__hidden")
       db_shard_store.del("#{@scope}__openc3cmd__#{@name}__hidden")
+      db_shard_store.del("#{@scope}__openc3tlm__#{@name}__allitems")
       db_shard_store.del("#{@scope}__TELEMETRYCNTS__{#{@name}}")
       db_shard_store.del("#{@scope}__COMMANDCNTS__{#{@name}}")
 

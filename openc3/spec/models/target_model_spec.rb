@@ -1485,8 +1485,6 @@ module OpenC3
         orig_keys << "DEFAULT__openc3tlm__UNKNOWN"
         orig_keys << "DEFAULT__openc3cmd__UNKNOWN__hidden"
         orig_keys << "DEFAULT__openc3tlm__UNKNOWN__hidden"
-        orig_keys << "DEFAULT__openc3tlm__INST__allitems"
-        orig_keys << "DEFAULT__openc3tlm__SYSTEM__allitems"
         orig_keys << "DEFAULT__limits_sets"
         orig_keys << "DEFAULT__tlm__UNKNOWN"
         orig_keys << "openc3_microservices"
@@ -1888,6 +1886,32 @@ module OpenC3
           expect(@db_shard0.exists?(key)).to be(true), "expected #{key} on db_shard 0"
           expect(@db_shard1.exists?(key)).to be(false), "expected no #{key} on db_shard 1"
         end
+      end
+
+      it "undeploys topics in batches and the CVT on the target's db_shard only" do
+        cmds = TargetModel.packet_names("INST", type: :CMD, scope: "DEFAULT")
+        tlms = TargetModel.packet_names("INST", scope: "DEFAULT")
+        topics = %w(COMMAND DECOMCMD).product(cmds) + %w(TELEMETRY DECOM).product(tlms)
+        topics.map! { |type, packet_name| "DEFAULT__#{type}__{INST}__#{packet_name}" }
+        [0, 1].each { |db_shard| topics.each { |topic| EphemeralStore.instance(db_shard: db_shard).xadd(topic, { 'a' => '1' }) } }
+        @db_shard0.hset("DEFAULT__tlm__INST", "HEALTH_STATUS", "{}")
+
+        allow(Topic).to receive(:del).and_call_original
+        expect(Topic).to receive(:del).with(match_array(topics), db_shard: 1).once.and_call_original
+        @inst_model.undeploy
+        topics.each do |topic|
+          expect(EphemeralStore.instance(db_shard: 1).exists?(topic)).to be(false), "expected no #{topic} on db_shard 1"
+          expect(EphemeralStore.instance(db_shard: 0).exists?(topic)).to be(true), "expected #{topic} on db_shard 0"
+        end
+        expect(@db_shard1.exists?("DEFAULT__tlm__INST")).to be false
+        expect(@db_shard0.exists?("DEFAULT__tlm__INST")).to be true
+      end
+
+      it "undeploys the allitems list on the target's db_shard only" do
+        [@db_shard0, @db_shard1].each { |store| store.zadd("DEFAULT__openc3tlm__INST__allitems", 0, "TEMP1") }
+        @inst_model.undeploy
+        expect(@db_shard1.exists?("DEFAULT__openc3tlm__INST__allitems")).to be false
+        expect(@db_shard0.exists?("DEFAULT__openc3tlm__INST__allitems")).to be true
       end
 
       it "deploys target microservices on the target's db_shard" do
