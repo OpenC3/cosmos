@@ -856,7 +856,10 @@ module OpenC3
             next
           end
           temp_type, reference = entry_reference(item)
-          if item.array_size
+          # A whole fixed command array can use the dimensions on its argument type.
+          fixed_command_array = temp_type == 'Argument' && item.array_size&.positive? &&
+                                item.bit_size.positive? && !item.variable_bit_size
+          if item.array_size && !fixed_command_array
             # XTCE 1.2 defines dedicated argumentRef/parameterRef attributes for
             # Array{Argument,Parameter}RefEntry, so derive the reference from the type.
             reference_symbol = "#{temp_type.downcase}Ref".to_sym
