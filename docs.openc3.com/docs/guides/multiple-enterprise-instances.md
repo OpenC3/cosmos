@@ -128,7 +128,7 @@ These steps are for COSMOS Enterprise 7.7.0 and later, where Grafana reads its K
 
 Each installation needs to know the Keycloak URL that browsers use, the Keycloak URL that the COSMOS containers and Grafana use, the realm, the client ID, and the `grafana` client secret. Usually both URLs are the shared Keycloak's public URL. They differ only if the containers have to reach Keycloak through a different address than browsers do.
 
-If Keycloak's certificate is signed by a private certificate authority, add that certificate authority to the `cacert.pem` file in your COSMOS Enterprise project (or the `openc3-cacert` secret in Kubernetes) so the COSMOS containers trust it.
+If Keycloak's certificate is signed by a private certificate authority, add that certificate authority to the `cacert.local.pem` file in your COSMOS Enterprise project (or the `openc3-cacert` secret in Kubernetes) so the COSMOS containers trust it.
 
 #### Docker Compose
 

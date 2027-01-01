@@ -24,7 +24,7 @@ REM touch them. Without the exclude, a committed compose.override.yaml shows up
 REM in 'git diff -R TAG' as a deletion (it doesn't exist in the tag) and would
 REM be removed. plugins/ holds the user's own plugins, and custom/ the Dockerfiles
 REM for images that extend COSMOS (docs/guides/container-extension.md).
-set EXCLUDE_PATHSPECS=":(exclude)plugins/" ":(exclude)compose.override.yaml" ":(exclude).env.local" ":(exclude)custom/"
+set EXCLUDE_PATHSPECS=":(exclude)plugins/" ":(exclude)compose.override.yaml" ":(exclude).env.local" ":(exclude)cacert.local.pem" ":(exclude)custom/"
 
 REM Check if arguments are provided
 if "%1"=="" goto usage
@@ -138,13 +138,14 @@ if not defined HASH (
 REM Run the upgrade logic from the version being installed rather than this
 REM (older) copy, so fixes to the upgrade itself - like new files to exclude -
 REM apply to the upgrade that delivers them. Only hand off to a script that
-REM knows about OPENC3_UPGRADE_REEXEC; an older tag's script would hand back.
+REM knows about cacert.local.pem; an older tag's script would delete that file
+REM or hand back.
 REM --filters applies .gitattributes so the copy gets the CRLF endings cmd needs.
 if defined OPENC3_UPGRADE_REEXEC goto confirm
 set NEW_SCRIPT=%TEMP%\openc3_upgrade_%RANDOM%%RANDOM%.bat
 git cat-file --filters "%HASH%:scripts/windows/openc3_upgrade.bat" > "%NEW_SCRIPT%" 2>nul
 if errorlevel 1 goto cleanup_new_script
-findstr /c:"OPENC3_UPGRADE_REEXEC" "%NEW_SCRIPT%" >nul 2>&1
+findstr /c:"cacert.local.pem" "%NEW_SCRIPT%" >nul 2>&1
 if errorlevel 1 goto cleanup_new_script
 echo Running the upgrade script from '%TAG%'.
 REM cmd re-reads this file from disk at a saved offset after each command, and
@@ -194,6 +195,27 @@ if not "!MIGRATE_RESULT!"=="0" (
 )
 :migrate_done
 del "%MIGRATE_SCRIPT%" >nul 2>&1
+
+REM Move private CAs the user added to cacert.pem into cacert.local.pem. The
+REM logic is only in openc3_upgrade.sh: a git alias starting with '!' runs it
+REM with the sh that comes with Git for Windows, which isn't on the PATH. The
+REM caret keeps delayed expansion from removing the '!'.
+set CACERT_SCRIPT=%TEMP%\openc3_upgrade_cacert_%RANDOM%%RANDOM%.sh
+REM Older releases don't have this step: git grep returns 1 for those, and more
+REM if it can't read the release
+git grep -q -e "--migrate-cacert" %HASH% -- scripts/linux/openc3_upgrade.sh
+if errorlevel 2 goto cacert_failed
+if errorlevel 1 goto cacert_done
+REM cmd only reports a failed redirect to '||', not in errorlevel
+git cat-file -p "%HASH%:scripts/linux/openc3_upgrade.sh" > "%CACERT_SCRIPT%" || goto cacert_failed
+git -c "alias.openc3-sh=^!sh" openc3-sh "%CACERT_SCRIPT:\=/%" --migrate-cacert %HASH% %2
+if not errorlevel 1 goto cacert_done
+:cacert_failed
+del "%CACERT_SCRIPT%" >nul 2>&1
+echo Upgrade stopped: could not check cacert.pem for private CAs.
+exit /b 1
+:cacert_done
+del "%CACERT_SCRIPT%" >nul 2>&1
 
 REM If the --preview flag is set, show the diff without applying changes
 if "%2"=="--preview" (
