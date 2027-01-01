@@ -13,6 +13,7 @@
 
 require "spec_helper"
 require "open3"
+require "rubygems/package"
 require "tmpdir"
 
 # Runs the real openc3/bin/openc3cli in a child process, so what is asserted is
@@ -136,6 +137,94 @@ module OpenC3
         expect(output).to include("Error installing plugin")
         expect(output).to include("cannot load such file -- missing_helper")
         expect(status.exitstatus).to eql 1
+      end
+
+      context "with a plugin installed from the Store" do
+        INSTALLED_PLUGIN = {
+          "name" => "plugin-1.0.0.gem__0",
+          "variables" => { "port" => { "value" => "8080" } },
+          "plugin_txt_lines" => ["VARIABLE port 8080"],
+          "store_plugin_id" => 65,
+          "store_version_id" => 90,
+        }.freeze
+
+        def build_gem(version)
+          File.write(File.join(@dir, "plugin.txt"), "VARIABLE port 8080\n")
+          spec = Gem::Specification.new do |s|
+            s.name = "plugin"
+            s.version = version
+            s.summary = "Test plugin"
+            s.authors = ["OpenC3"]
+            s.files = ["plugin.txt"]
+          end
+          Dir.chdir(@dir) { Gem::DefaultUserInteraction.use_ui(Gem::SilentUI.new) { Gem::Package.build(spec, true) } }
+        end
+
+        # Loads the gem as the Admin page does. Installing needs Redis and a gem
+        # server, so phase 2 prints the plugin it was given instead.
+        def load_over_installed(gem, plugin_hash, failing_gem: nil)
+          File.write(File.join(@dir, "installed.json"), JSON.generate(INSTALLED_PLUGIN))
+          File.write(File.join(@dir, "plugin_hash.json"), JSON.generate(INSTALLED_PLUGIN.merge(plugin_hash)))
+          stub = <<~RUBY
+            require 'resolv'
+            require 'openc3/models/plugin_model'
+            require 'openc3/models/scope_model'
+            Resolv.define_singleton_method(:getaddress) { |*_args| '127.0.0.1' }
+            OpenC3::ScopeModel.define_singleton_method(:names) { |*_args, **_kwargs| ['DEFAULT'] }
+            OpenC3::GemModel.define_singleton_method(:put) { |*_args, **_kwargs| nil }
+            installed = JSON.parse(File.read('installed.json'))
+            model = OpenC3::PluginModel.new(**installed.transform_keys(&:to_sym), scope: 'DEFAULT')
+            model.define_singleton_method(:destroy) { @destroyed = true }
+            OpenC3::PluginModel.define_singleton_method(:get) { |*_args, **_kwargs| installed }
+            OpenC3::PluginModel.define_singleton_method(:get_model) { |*_args, **_kwargs| model }
+            OpenC3::PluginModel.define_singleton_method(:install_phase2) do |plugin_hash, **_kwargs|
+              raise 'install failed' if plugin_hash['name'] == #{failing_gem.inspect}
+              puts "INSTALLED \#{JSON.generate(plugin_hash)}"
+              plugin_hash
+            end
+            load #{File.join(OPENC3_DIR, 'bin', 'openc3cli').inspect}
+          RUBY
+          env = { "OPENC3_API_HOSTNAME" => "openc3-cosmos-cmd-tlm-api", "OPENC3_LOCAL_MODE" => nil }
+          output, status = Open3.capture2e(env, RbConfig.ruby, "-I", File.join(OPENC3_DIR, "lib"),
+                                           "-e", stub, "load", gem, "DEFAULT", "plugin_hash.json", "force", chdir: @dir)
+          installed = output[/^INSTALLED (.*)$/, 1]
+          raise "Nothing was installed:\n#{output}" unless installed
+
+          return JSON.parse(installed), status
+        end
+
+        it "keeps the Store link when its variables are edited" do
+          build_gem("1.0.0")
+          plugin, status = load_over_installed("plugin-1.0.0.gem", { "variables" => { "port" => { "value" => "9090" } } })
+
+          expect(status.exitstatus).to eql 0
+          expect(plugin["variables"]["port"]["value"]).to eql "9090"
+          expect(plugin).to include("store_plugin_id" => 65, "store_version_id" => 90)
+        end
+
+        it "records the new Store version when upgraded from the Store" do
+          build_gem("2.0.0")
+          plugin, status = load_over_installed("plugin-2.0.0.gem", { "store_version_id" => 91 })
+
+          expect(status.exitstatus).to eql 0
+          expect(plugin).to include("name" => "plugin-2.0.0.gem", "store_plugin_id" => 65, "store_version_id" => 91)
+        end
+
+        it "clears the Store link when upgraded from a gem file" do
+          build_gem("2.0.0")
+          plugin, status = load_over_installed("plugin-2.0.0.gem", { "store_plugin_id" => nil, "store_version_id" => nil })
+
+          expect(status.exitstatus).to eql 0
+          expect(plugin).to include("name" => "plugin-2.0.0.gem", "store_plugin_id" => nil, "store_version_id" => nil)
+        end
+
+        it "restores the original Store link when the upgrade fails" do
+          build_gem("2.0.0")
+          plugin, status = load_over_installed("plugin-2.0.0.gem", { "store_version_id" => 91 }, failing_gem: "plugin-2.0.0.gem")
+
+          expect(status.exitstatus).to eql 1
+          expect(plugin).to include("name" => "plugin-1.0.0.gem__0", "store_plugin_id" => 65, "store_version_id" => 90)
+        end
       end
     end
   end

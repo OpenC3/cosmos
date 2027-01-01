@@ -61,6 +61,7 @@ module OpenC3
       PluginStoreModel.update
       expect(@requested).to eql ['/api/v1.3/cosmos_plugins']
       expect(JSON.parse(PluginStoreModel.all)['body']).to include('status: 500')
+      expect(PluginStoreModel.get_by_id(1)).to be_nil
     end
   end
 end

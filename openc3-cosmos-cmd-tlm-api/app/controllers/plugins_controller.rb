@@ -100,11 +100,13 @@ class PluginsController < ModelController
       end
       OpenC3::PluginStoreModel.ensure_exists()
       store_plugins = OpenC3::PluginStoreModel.all()
-      store_plugins = JSON.parse(store_plugins)
+      store_plugins = JSON.parse(store_plugins) rescue []
       if store_plugins.is_a?(Array) # as opposed to a Hash, which indicates an error
         plugins.each do |plugin_name, plugin|
           if plugin['store_plugin_id']
             store_plugin = store_plugins.find { |store_plugin| store_plugin['id'] == plugin['store_plugin_id'] }
+            next unless store_plugin
+
             store_version_id = plugin['store_version_id'] || store_plugin['current_version_id']
             store_version = store_plugin['versions'].find { |store_version| store_version['id'] == store_version_id }
             plugin.merge!(store_version) if store_version
@@ -112,8 +114,8 @@ class PluginsController < ModelController
         end
       end
 
-      # Flag the plugins that ship with COSMOS so clients can hide them by default
       plugins.each do |plugin_name, plugin|
+        # Clients hide the plugins that ship with COSMOS by default
         plugin['default'] = OpenC3::DefaultPlugins.default?(plugin_name)
       end
 
@@ -122,9 +124,11 @@ class PluginsController < ModelController
       plugin = @model_class.get(name: params[:id], scope: params[:scope])
       if plugin && plugin['store_plugin_id']
         store_plugin = OpenC3::PluginStoreModel.get_by_id(plugin['store_plugin_id'])
-        store_version_id = plugin['store_version_id'] || store_plugin['current_version_id']
-        store_version = store_plugin['versions'].find { |store_version| store_version['id'] == store_version_id }
-        plugin.merge!(store_version) if store_version
+        if store_plugin
+          store_version_id = plugin['store_version_id'] || store_plugin['current_version_id']
+          store_version = store_plugin['versions'].find { |store_version| store_version['id'] == store_version_id }
+          plugin.merge!(store_version) if store_version
+        end
       end
 
       render json: text_json(plugin)
@@ -348,7 +352,7 @@ class PluginsController < ModelController
       return unless gem_name
       gem_name = gem_name[0].split("__")[0]
       result = OpenC3::ProcessManager.instance.spawn(
-        ["ruby", "/openc3/bin/openc3cli", "load", gem_name, scope, plugin_hash_file_path, "force"], # force install
+        ["ruby", "/openc3/bin/openc3cli", "load", gem_name, scope, plugin_hash_file_path, "force"],
         "plugin_install", params[:id], Time.now + 1.hour, temp_dir: temp_dir, scope: scope
       )
       render json: result.name
